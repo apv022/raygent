@@ -98,6 +98,9 @@ type ToolResult struct {
 	Truncated bool   `json:"truncated"`
 	SavedAt   string `json:"saved_at,omitempty"` // full output path when truncated
 	Millis    int64  `json:"millis"`
+	// Interrupted marks a call that started but never finished because the
+	// process stopped; it was not re-run (spec section 3).
+	Interrupted bool `json:"interrupted,omitempty"`
 }
 
 // DecisionInfo is the rules decision for a call.
