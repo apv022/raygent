@@ -1,0 +1,88 @@
+package tools
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+)
+
+// ResolvePath turns a path from the model into the absolute, symlink-free path
+// that rules match and the tool acts on. A relative path is taken relative to
+// base. Symlinks are resolved on the longest prefix that exists; the rest, which
+// does not exist yet (a file about to be written), is appended and cleaned.
+//
+// ".." is resolved by the filesystem walk, not lexically, so "link/.." means the
+// parent of the link's target, as the kernel would see it.
+func ResolvePath(base, p string) (string, error) {
+	if p == "" {
+		return "", errors.New("path is empty")
+	}
+	if strings.ContainsRune(p, 0) {
+		return "", errors.New("path contains a NUL byte")
+	}
+	if !filepath.IsAbs(p) {
+		// Plain concatenation: filepath.Join would clean ".." lexically.
+		p = base + string(filepath.Separator) + p
+	}
+	existing, rest := p, []string(nil)
+	for {
+		r, err := filepath.EvalSymlinks(existing)
+		if err == nil {
+			parts := append([]string{r}, rest...)
+			return filepath.Clean(filepath.Join(parts...)), nil
+		}
+		// A missing component, or a regular file used as a directory: step up and
+		// let the tool's own operation report the error.
+		if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+			return "", fmt.Errorf("resolve %s: %w", p, err)
+		}
+		// A dangling symlink exists but does not resolve. Writing through it would
+		// create its target, a path the rules never saw, so refuse it.
+		if _, lerr := os.Lstat(existing); lerr == nil {
+			return "", fmt.Errorf("resolve %s: %s is a dangling symlink", p, existing)
+		}
+		parent, last := filepath.Split(strings.TrimRight(existing, string(filepath.Separator)))
+		if parent == "" || parent == existing {
+			return "", fmt.Errorf("resolve %s: no existing prefix", p)
+		}
+		rest = append([]string{last}, rest...)
+		existing = parent
+	}
+}
+
+// protectedWrite are the agent/ entries the file tools never write (a hard floor,
+// spec section 6). The rules engine enforces this too; checking here as well
+// means a bug in one layer is not enough to rewrite the rules.
+var protectedWrite = []string{"rules", "skills", "schedules", "sessions", "AGENT.md", "config.toml"}
+
+// checkWritable refuses paths under the protected parts of agentDir.
+func checkWritable(agentDir, path string) error {
+	for _, p := range protectedWrite {
+		if within(filepath.Join(agentDir, p), path) {
+			return fmt.Errorf("refused: the file tools never write %s (hard floor)", filepath.Join("agent", p))
+		}
+	}
+	return nil
+}
+
+// checkReadable refuses the secrets file and /run/secrets (a hard floor).
+func checkReadable(secretsPath, path string) error {
+	if within("/run/secrets", path) {
+		return errors.New("refused: read never returns /run/secrets (hard floor)")
+	}
+	if secretsPath != "" {
+		if r, err := ResolvePath("/", secretsPath); err == nil && r == path {
+			return errors.New("refused: read never returns the secrets file (hard floor)")
+		}
+	}
+	return nil
+}
+
+// within reports whether path is dir or inside it. Both must be clean and absolute.
+func within(dir, path string) bool {
+	return path == dir || strings.HasPrefix(path, dir+string(filepath.Separator))
+}
