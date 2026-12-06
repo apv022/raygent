@@ -2,16 +2,37 @@
 // confirm or deny for every tool call and every sandbox connection.
 //
 // This file is the contract the core codes against. The engine lives in this
-// package's other files.
+// package's other files: [Engine] implements [Decider].
+//
+// Invariants the engine keeps:
+//
+//   - Hard floors are checked first and no rule, approval or missing ruleset can
+//     turn them off. A floor always yields Deny with Decision.Floor set.
+//   - The most restrictive matching rule wins (deny > confirm > allow). Rule order,
+//     file order and file names never change a decision.
+//   - A call that no rule matches is denied. With no ruleset ever loaded, every
+//     call that passes the floors is denied.
+//   - A saved approval can only turn a Confirm into an Allow. It never touches a
+//     Deny, a floor, or a call no rule matched.
+//   - Paths are evaluated after path.Clean, so ".." can never step around a floor
+//     or a rule; a path that is not absolute is denied.
+//   - A ruleset that does not parse, uses an unknown key, or fails a case in
+//     tests.toml is rejected and the last good ruleset stays active, so a broken
+//     edit can never fail open.
+//   - Engine is safe for concurrent use; a decision always sees one complete
+//     ruleset, never a mix of an old and a new one.
 package rules
 
 // Action is a decision.
 type Action string
 
 const (
-	Allow   Action = "allow"
+	// Allow lets the call run.
+	Allow Action = "allow"
+	// Confirm pauses the task until a person answers.
 	Confirm Action = "confirm"
-	Deny    Action = "deny"
+	// Deny refuses the call.
+	Deny Action = "deny"
 )
 
 // Call is one thing to decide. Only the fields for Tool are used.
@@ -22,8 +43,8 @@ type Call struct {
 	Path   string   // read, write, edit: resolved absolute path
 	Host   string   // fetch, egress
 	Port   int      // egress; fetch: 0 means the scheme's default
-	Method string   // fetch
-	Scheme string   // fetch
+	Method string   // fetch; compared case-insensitively
+	Scheme string   // fetch: "https", "http"; required, never defaulted
 	Node   string   // delegate: target node
 	Name   string   // hand: folder name
 }

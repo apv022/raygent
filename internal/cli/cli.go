@@ -40,6 +40,21 @@ const usage = `usage: raygent [global flags] <command> [args]
 commands:
   init                 create the agent directory and a secrets file
   ask <prompt>         send one prompt to the main model and stream the answer
+  rules check          parse and lint the ruleset and run rules/tests.toml
+  rules explain [flags] <tool> <args...>
+                       show the decision for one call and every rule that matched:
+                         sol <args...>             e.g. rules explain sol drive put x --tainted
+                         read|write|edit <path>    {agent} means the agent directory
+                         fetch <url>|<host>        scheme defaults to https
+                         egress <host>[:<port>]    port defaults to 443
+                         delegate <node>   hand <name>   shell
+                       flags, accepted anywhere after explain (put -- before
+                       arguments that would be taken for one of them):
+                         --tainted                 the session is tainted
+                         --origin ORIGIN           client (default), schedule or delegate
+                         --session-node NAME       node running the session (default this node)
+                         --device NAME             device that sent the prompt
+                         --method METHOD           fetch method (default GET)
   version              print the version
 
 global flags:
@@ -92,6 +107,8 @@ func Run(ctx context.Context, args []string, env Env) int {
 		return report(env, cmdInit(g, env))
 	case "ask":
 		return report(env, cmdAsk(ctx, g, cmdArgs, env))
+	case "rules":
+		return report(env, cmdRules(g, cmdArgs, env))
 	default:
 		fmt.Fprintf(env.Stderr, "raygent: unknown command %q\n\n%s", cmd, usage)
 		return exitUsage
