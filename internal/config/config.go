@@ -194,6 +194,23 @@ func (c *Config) Model(role string) (ModelConfig, error) {
 	return ModelConfig{}, errors.New("no [models.main] in config.toml")
 }
 
+// ProviderHosts returns the host of every configured model endpoint, sorted
+// and without duplicates. The rules engine's fetch floor never reaches them.
+func (c *Config) ProviderHosts() []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, m := range c.Models {
+		u, err := url.Parse(m.BaseURL)
+		if err != nil || u.Hostname() == "" || seen[u.Hostname()] {
+			continue
+		}
+		seen[u.Hostname()] = true
+		out = append(out, u.Hostname())
+	}
+	sort.Strings(out)
+	return out
+}
+
 // Price returns the price for model, if one is configured.
 func (c *Config) Price(model string) (Price, bool) {
 	p, ok := c.Prices[model]
