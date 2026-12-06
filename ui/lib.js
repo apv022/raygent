@@ -1,0 +1,293 @@
+// Raygent UI helpers with no DOM and no network: the markdown renderer, the timeline reducer
+// that turns core events into chat items, and formatting. Tested in ui/test (a real browser,
+// no Node). Everything that returns markup escapes its input first.
+import { esc } from '/sol.js';
+
+// ---------- time ----------
+
+const DAY = 86400000;
+const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+
+/** "14:03" for a time of day, in the browser's locale. */
+export function clock(t) {
+  return new Date(t).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+}
+
+/** The time shown in the session list: the clock today, "Yesterday", a weekday this week, else a date. */
+export function listTime(t, now = new Date()) {
+  if (!t) return '';
+  const d = new Date(t), n = Math.round((startOfDay(now) - startOfDay(d)) / DAY);
+  if (n <= 0) return clock(d);
+  if (n === 1) return 'Yesterday';
+  if (n < 7) return d.toLocaleDateString(undefined, { weekday: 'short' });
+  const opts = { month: 'short', day: 'numeric' };
+  if (d.getFullYear() !== now.getFullYear()) opts.year = 'numeric';
+  return d.toLocaleDateString(undefined, opts);
+}
+
+// ---------- numbers ----------
+
+/** 6120 -> "6.1k", 212 -> "212". */
+export function fmtTokens(n) {
+  n = Number(n) || 0;
+  if (n >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M';
+  if (n >= 1e3) return (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'k';
+  return String(n);
+}
+
+/** Dollars with enough digits to mean something for cents-sized costs. */
+export function fmtCost(usd) {
+  if (usd === null || usd === undefined || Number.isNaN(Number(usd))) return '';
+  const v = Number(usd);
+  if (v === 0) return '$0';
+  return '$' + (v < 0.01 ? v.toFixed(4) : v.toFixed(2));
+}
+
+/** 1530 -> "1.5 s", 3 -> "3 ms". */
+export function fmtMillis(ms) {
+  ms = Number(ms) || 0;
+  return ms >= 1000 ? (ms / 1000).toFixed(1) + ' s' : ms + ' ms';
+}
+
+/** The one-line usage summary of a task; cost and cached tokens are left out when unknown. */
+export function usageLine(u) {
+  const parts = [u.calls === 1 ? '1 model call' : `${u.calls} model calls`];
+  parts.push(`${fmtTokens(u.input)} in` + (u.cachedKnown ? ` (${fmtTokens(u.cached)} cached)` : ''));
+  parts.push(`${fmtTokens(u.output)} out`);
+  parts.push(u.costKnown ? fmtCost(u.cost) : 'cost unknown');
+  return parts.join(' · ');
+}
+
+// ---------- tool calls ----------
+
+/** Pretty-printed JSON arguments, or the text as it is when it is not JSON. */
+export function prettyArgs(text) {
+  try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return String(text ?? ''); }
+}
+
+/** A short description of a call for its card's title line: the argument that says most. */
+export function callSummary(call, n = 70) {
+  let a;
+  try { a = JSON.parse(call.arguments); } catch { a = null; }
+  let s = '';
+  if (a && typeof a === 'object') {
+    const k = ['command', 'path', 'url', 'query', 'pattern', 'file', 'name'].find((x) => typeof a[x] === 'string');
+    s = k ? a[k] : Object.values(a).find((v) => typeof v === 'string') || '';
+  } else s = String(call.arguments || '');
+  s = s.replace(/\s+/g, ' ').trim();
+  const r = [...s];
+  return r.length > n ? r.slice(0, n - 1).join('') + '…' : s;
+}
+
+/** The label of a session state. */
+export function stateLabel(s) {
+  return { idle: 'Idle', running: 'Running', confirming: 'Needs you', failed: 'Failed' }[s] || String(s || '');
+}
+
+/** The badge class of a session state. */
+export function stateClass(s) {
+  return { running: 'tint', confirming: 'warn', failed: 'err' }[s] || '';
+}
+
+/** The answer buttons of a confirmation, in order; always says what it will save. */
+export const ANSWERS = [
+  { answer: 'once', label: 'Once' },
+  { answer: 'task', label: 'For this task' },
+  { answer: 'deny', label: 'Deny' },
+  { answer: 'always', label: 'Always' },
+];
+
+/** What the person said, for a resolved confirmation. */
+export function answerLabel(a) {
+  return { once: 'Allowed once', task: 'Allowed for this task', deny: 'Denied', always: 'Always allowed' }[a] || String(a || '');
+}
+
+// ---------- markdown ----------
+
+/**
+ * Renders a small, safe subset of Markdown to HTML text: fenced code, inline code, **bold**,
+ * *italic*, [text](http(s) link), "- " lists, paragraphs and line breaks. The whole input is
+ * escaped first, so no markup from the model reaches the DOM; the rules then only add tags
+ * of their own. Returns a string for raw() (it is safe).
+ */
+export function markdown(text) {
+  const src = String(text ?? '').replace(/\r\n?/g, '\n');
+  const out = [];
+  const lines = src.split('\n');
+  let i = 0, para = [], list = null;
+  const flushPara = () => { if (para.length) { out.push('<p>' + para.map(inline).join('<br>') + '</p>'); para = []; } };
+  const flushList = () => { if (list) { out.push('<ul>' + list.map((li) => '<li>' + inline(li) + '</li>').join('') + '</ul>'); list = null; } };
+  while (i < lines.length) {
+    const line = lines[i];
+    const fence = /^```\s*([\w+-]*)\s*$/.exec(line);
+    if (fence) {
+      flushPara(); flushList();
+      const body = [];
+      i++;
+      while (i < lines.length && !/^```\s*$/.test(lines[i])) body.push(lines[i++]);
+      i++; // the closing fence (or the end of an unfinished block, while streaming)
+      out.push('<pre class="code"><code>' + esc(body.join('\n')) + '</code></pre>');
+      continue;
+    }
+    const li = /^\s*[-*]\s+(.*)$/.exec(line);
+    if (li) { flushPara(); (list ||= []).push(li[1]); i++; continue; }
+    if (line.trim() === '') { flushPara(); flushList(); i++; continue; }
+    flushList();
+    para.push(line);
+    i++;
+  }
+  flushPara(); flushList();
+  return out.join('');
+}
+
+// inline applies the span rules to one line of already-untrusted text.
+function inline(s) {
+  // Split out `code` first so its content is not formatted; escape every piece.
+  return s.split(/(`[^`\n]+`)/).map((part, k) => {
+    if (k % 2 === 1) return '<code>' + esc(part.slice(1, -1)) + '</code>';
+    let e = esc(part);
+    e = e.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`);
+    e = e.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+    e = e.replace(/(^|[^*\w])\*([^*\s][^*\n]*?)\*(?![*\w])/g, '$1<em>$2</em>');
+    return e;
+  }).join('');
+}
+
+// ---------- the timeline ----------
+
+/**
+ * Timeline folds a session's events into the items the chat shows, in order. It is idempotent:
+ * an event with a Seq it has already seen is ignored, so replays after a reconnect are safe.
+ *
+ * Item kinds: user, assistant ({text}), reasoning ({text}), tool ({call, decision, result,
+ * status: running|ok|error|denied}), confirm ({confirm, answer, status: pending|answered}),
+ * notice ({text, tone}), usage ({calls, input, cached, cachedKnown, output, cost, costKnown}).
+ */
+export class Timeline {
+  constructor() {
+    this.items = [];
+    this.lastSeq = 0;
+    this.state = 'idle';
+    this.title = '';
+    this.tainted = false;
+    this.running = false;
+    this.usage = null; // totals of the task in progress; becomes an item when it ends
+    this._tools = new Map(); // call id -> item
+    this._confirms = new Map(); // confirmation id -> item
+    this._id = 0;
+  }
+
+  _push(item) { item.key = 'i' + (++this._id); this.items.push(item); return item; }
+
+  /** Applies one event; returns false when it was already applied. */
+  apply(e) {
+    if (!e || typeof e.seq !== 'number' || e.seq <= this.lastSeq) return false;
+    this.lastSeq = e.seq;
+    const last = this.items[this.items.length - 1];
+    switch (e.type) {
+      case 'user':
+        this._push({ kind: 'user', text: e.text || '', time: e.time });
+        break;
+      case 'text':
+        if (last && last.kind === 'assistant') last.text += e.text || '';
+        else this._push({ kind: 'assistant', text: e.text || '', time: e.time });
+        break;
+      case 'reasoning':
+        if (last && last.kind === 'reasoning') last.text += e.text || '';
+        else this._push({ kind: 'reasoning', text: e.text || '', time: e.time });
+        break;
+      case 'tool_start': {
+        const t = this._tool(e.call);
+        t.status = 'running';
+        t.decision = e.decision || t.decision || null;
+        break;
+      }
+      case 'tool_result': {
+        const t = this._tool(e.call);
+        t.result = e.result || null;
+        t.status = e.result && e.result.is_error ? 'error' : 'ok';
+        break;
+      }
+      case 'tool_denied': {
+        const t = this._tool(e.call);
+        t.decision = e.decision || t.decision || null;
+        t.status = 'denied';
+        break;
+      }
+      case 'confirm': {
+        const c = e.confirm;
+        if (!c) break;
+        const item = this._push({ kind: 'confirm', confirm: c, answer: '', status: 'pending', time: e.time });
+        this._confirms.set(c.id, item);
+        break;
+      }
+      case 'confirmed': {
+        const id = e.confirm && e.confirm.id;
+        const item = this._confirms.get(id);
+        if (item) { item.status = 'answered'; item.answer = e.answer || ''; }
+        break;
+      }
+      case 'tainted':
+        this.tainted = true;
+        this._push({ kind: 'notice', tone: 'warn', text: 'Tainted: ' + (e.text || 'untrusted content entered this session') });
+        break;
+      case 'state':
+        this.state = e.state || this.state;
+        this.running = this.state === 'running' || this.state === 'confirming';
+        break;
+      case 'usage':
+        this._addUsage(e.usage);
+        break;
+      case 'error':
+        this._push({ kind: 'notice', tone: 'err', text: e.text || 'Error' });
+        this._endTask();
+        break;
+      case 'done':
+        this._endTask();
+        break;
+      case 'compacted':
+        this._push({ kind: 'notice', tone: '', text: 'Earlier messages were compacted.' });
+        break;
+      case 'session_title':
+        this.title = e.text || this.title;
+        break;
+      default:
+        break;
+    }
+    return true;
+  }
+
+  _tool(call) {
+    const id = call && call.id;
+    let t = id ? this._tools.get(id) : null;
+    if (!t) {
+      t = this._push({ kind: 'tool', call: call || { id: '', tool: '?', arguments: '' }, decision: null, result: null, status: 'running' });
+      if (id) this._tools.set(id, t);
+    }
+    return t;
+  }
+
+  _addUsage(u) {
+    if (!u) return;
+    const x = (this.usage ||= { kind: 'usage', calls: 0, input: 0, cached: 0, cachedKnown: true, output: 0, cost: 0, costKnown: true });
+    x.calls++;
+    x.input += u.input || 0;
+    x.output += u.output || 0;
+    if (u.cached === undefined || u.cached === null) x.cachedKnown = false; else x.cached += u.cached;
+    if (u.cost_usd === undefined || u.cost_usd === null) x.costKnown = false; else x.cost += u.cost_usd;
+  }
+
+  // The usage of a task becomes one item when the task ends; until then it is `usage`.
+  _endTask() {
+    if (this.usage) this._push(this.usage);
+    this.usage = null;
+  }
+
+  /** The confirmation waiting for an answer, if any. */
+  pending() { return this.items.find((i) => i.kind === 'confirm' && i.status === 'pending') || null; }
+}
+
+/** Whether the composer's key event sends: Enter without Shift, and not while an IME composes. */
+export function sendsOnKey(e) {
+  return e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229;
+}

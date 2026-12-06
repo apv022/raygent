@@ -1,0 +1,29 @@
+{
+  "id": "raygent",
+  "name": "Raygent",
+  "version": "0.1.0",
+  "description": "A personal AI agent on your Sol nodes: it works in a sandbox and asks you before anything risky.",
+  "exec": "raygent",
+  "ui": "/",
+  "icon": "icon.svg",
+  "scopes": ["actions", "inbox", "people"],
+  "runs_on": ["any"],
+  "actions": [
+    {"name": "raygent.ask", "description": "Give the agent a task and wait for its final answer. Starts a new session. A task that needs a confirmation waits until you answer it in Raygent.",
+     "input": {"type": "object", "required": ["prompt"], "properties": {"prompt": {"type": "string"}}}, "effect": "write", "approval": "agents"},
+    {"name": "raygent.start", "description": "Start a session with a prompt and return its id without waiting. Follow it with raygent.session.",
+     "input": {"type": "object", "required": ["prompt"], "properties": {"prompt": {"type": "string"}}}, "effect": "write", "approval": "agents"},
+    {"name": "raygent.prompt", "description": "Send a follow-up prompt to a session. If a task is running, the prompt reaches the model at its next step.",
+     "input": {"type": "object", "required": ["session", "text"], "properties": {"session": {"type": "string"}, "text": {"type": "string"}}}, "effect": "write", "approval": "agents"},
+    {"name": "raygent.sessions", "description": "Every session, newest first, with its state, owner node and whether it is tainted (it has read untrusted content).",
+     "input": {"type": "object"}, "effect": "read", "columns": ["id", "title", "state", "owner", "tainted", "updated"]},
+    {"name": "raygent.session", "description": "One session and its events after a sequence number (after, default 0), oldest first. last_seq is where to continue from.",
+     "input": {"type": "object", "required": ["session"], "properties": {"session": {"type": "string"}, "after": {"type": "integer"}}}, "effect": "read"},
+    {"name": "raygent.cancel", "description": "Stop the running task of a session.",
+     "input": {"type": "object", "required": ["session"], "properties": {"session": {"type": "string"}}}, "effect": "write", "approval": "agents"},
+    {"name": "raygent.confirm", "description": "Answer a pending confirmation: once (this call), task (this kind of call for the rest of the task), deny, or always (save the rule it shows).",
+     "input": {"type": "object", "required": ["session", "id", "answer"], "properties": {"session": {"type": "string"}, "id": {"type": "string"}, "answer": {"type": "string", "enum": ["once", "task", "deny", "always"]}}}, "effect": "write", "approval": "agents"},
+    {"name": "raygent.status", "description": "This node's name, whether the sandbox is available, and whether a model is configured.",
+     "input": {"type": "object"}, "effect": "read", "columns": ["node", "version", "model_configured"]}
+  ]
+}

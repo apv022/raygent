@@ -4,7 +4,7 @@ EXE := $(shell $(GO) env GOEXE)
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X github.com/apv022/raygent/internal/version.Version=$(VERSION)
 
-.PHONY: check build package apk clean
+.PHONY: check build dev browser-test package apk clean
 
 # gofmt + go vet + tests with -race. Must pass before a change is done.
 check:
@@ -14,6 +14,27 @@ check:
 
 build:
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o bin/raygent$(EXE) ./cmd/raygent
+
+# The UI against an in-memory Sol and a scripted fake core (no model, no daemon).
+dev:
+	$(GO) run ./cmd/raygent-dev
+
+# Every */test/index.html in headless Firefox ($$SOL_BROWSER, else ~/.local/opt/firefox).
+browser-test:
+	$(GO) run ./cmd/browsertest
+
+# build/raygent-app/: a directory `sol app install build/raygent-app` accepts: app.json, the
+# raygent binary its exec names, and icon.svg. Cross-build with GOOS/GOARCH.
+package:
+	mkdir -p build/raygent-app
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o build/raygent-app/raygent$(EXE) ./cmd/raygent
+	sed 's/"exec": "raygent"/"exec": "raygent$(EXE)"/' app.json > build/raygent-app/app.json
+	cp ui/icon.svg build/raygent-app/icon.svg
+	@echo "Install with: sol app install build/raygent-app"
+
+# android/build/raygent.apk is built later (android/).
+apk:
+	android/build.sh
 
 clean:
 	rm -rf bin build android/build

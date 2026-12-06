@@ -1,0 +1,161 @@
+// Package solapp is Raygent as a Sol app: the HTTP handler Sol forwards to (SOL_APP_LISTEN),
+// serving the web UI, the app's actions and the live event streams the UI follows.
+//
+// Invariants:
+//   - everything requires a Sol-Self caller (my own devices and my own agents); a peer, who
+//     reaches Raygent through Sol's proxy without Sol-Self, gets 403 on every path, UI included;
+//   - the UI and the actions use only core.Core; this package knows nothing of models, rules
+//     or the sandbox beyond the status it is handed;
+//   - write actions are gated by Sol itself through app.json's "approval" field, so an agent's
+//     raygent.ask waits in the person's inbox before it reaches this code;
+//   - nothing from a session (prompts, tool output) is written to a log line.
+package solapp
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"net/http"
+	"strings"
+
+	"github.com/apv022/raygent"
+	"github.com/apv022/raygent/internal/core"
+	"github.com/apv022/raygent/internal/sandbox"
+	"github.com/apv022/raygent/internal/version"
+	"github.com/apv022/sol/sdk/go/sol"
+	"github.com/apv022/sol/sdk/js"
+	"github.com/apv022/sol/ui/kit"
+)
+
+// Status is what raygent.status reports besides the node name: the facts of this node that the
+// core does not own.
+type Status struct {
+	// ModelConfigured is whether the main model has an endpoint and a key.
+	ModelConfigured bool
+	// Model is the main model's name, when configured.
+	Model string
+	// Sandbox is the sandbox runner's status; the zero value reads as "not available".
+	Sandbox sandbox.Status
+	// Note is shown to the person as a banner, for example "demo core, not the real agent".
+	Note string
+}
+
+// Config is how an App is set up.
+type Config struct {
+	// Core is the agent. Required.
+	Core core.Core
+	// Status reports sandbox and model facts; nil means all unknown (not configured).
+	Status func(ctx context.Context) Status
+	// Logf receives diagnostics; nil discards them. Never given session content.
+	Logf func(format string, args ...any)
+}
+
+// App is one running Raygent Sol app.
+type App struct {
+	api      sol.API // nil in tests that do not need Sol
+	cfg      Config
+	manifest *sol.Manifest
+	handler  http.Handler
+
+	me, dev string // this device's person and device ids, for external mode
+}
+
+// New creates the app. api is the Sol app API (nil only in tests that never touch it).
+func New(api sol.API, cfg Config) *App {
+	if cfg.Core == nil {
+		panic("solapp: Config.Core is required")
+	}
+	m, err := sol.ParseManifest(raygent.ManifestJSON)
+	if err != nil {
+		panic("solapp: bad embedded app.json: " + err.Error())
+	}
+	a := &App{api: api, cfg: cfg, manifest: m}
+	a.handler = a.buildHandler()
+	return a
+}
+
+// Handler serves the UI, the action endpoints and the event streams.
+func (a *App) Handler() http.Handler { return a.handler }
+
+// Start learns this device's identity from Sol (needed by external mode). It is a no-op
+// without an API.
+func (a *App) Start(ctx context.Context) error {
+	if a.api == nil {
+		return nil
+	}
+	who, err := a.api.WhoAmI(ctx)
+	if err != nil {
+		return err
+	}
+	a.me, a.dev = who.Person.ID, who.Device.ID
+	return nil
+}
+
+// Run starts the app and serves on SOL_APP_LISTEN until ctx ends.
+func (a *App) Run(ctx context.Context) error {
+	if err := a.Start(ctx); err != nil {
+		return err
+	}
+	err := sol.Serve(ctx, a.api, a.handler)
+	if ctx.Err() != nil {
+		return nil
+	}
+	return err
+}
+
+func (a *App) logf(format string, args ...any) {
+	if a.cfg.Logf != nil {
+		a.cfg.Logf(format, args...)
+	}
+}
+
+func (a *App) buildHandler() http.Handler {
+	mux := http.NewServeMux()
+	act := sol.NewActions(a.manifest)
+	a.registerActions(act)
+	if miss := act.Missing(); len(miss) > 0 {
+		panic("solapp: actions without a handler: " + strings.Join(miss, ", "))
+	}
+	mux.Handle("POST /_sol/actions/", act)
+	mux.HandleFunc("GET /api/sessions/stream", a.streamSessions)
+	mux.HandleFunc("GET /api/sessions/{id}/events", a.streamEvents)
+	mux.Handle("GET /kit/", http.StripPrefix("/kit/", http.FileServerFS(kit.FS)))
+	mux.HandleFunc("GET /sol.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		b, _ := js.FS.ReadFile("sol.js")
+		_, _ = w.Write(b)
+	})
+	var ui fs.FS = raygent.UI()
+	mux.Handle("GET /", http.FileServerFS(ui))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Sol sets Sol-Self itself; a request without it is a peer or something that bypassed
+		// Sol. Nothing here is for them, not even the static files.
+		if r.Header.Get("Sol-Self") != "1" {
+			sol.WriteError(w, sol.Errorf("forbidden", "only your own devices and agents can use Raygent"))
+			return
+		}
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		// Sessions carry prompts and tool output: never let anything cache them.
+		if strings.HasPrefix(r.URL.Path, "/_sol/actions/") || strings.HasPrefix(r.URL.Path, "/api/") {
+			w.Header().Set("Cache-Control", "no-store")
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+// apiError turns an error from the core into a Sol API error. The core has no error
+// vocabulary of its own yet, so an unknown session is recognised by its message.
+func apiError(err error) error {
+	var se *sol.Error
+	if errors.As(err, &se) {
+		return se
+	}
+	if errors.Is(err, fs.ErrNotExist) || strings.Contains(strings.ToLower(err.Error()), "not found") || strings.Contains(strings.ToLower(err.Error()), "no such session") {
+		return sol.Errorf("not_found", err.Error())
+	}
+	return sol.Errorf("internal", err.Error())
+}
+
+// versionString is the build version, for raygent.status.
+func versionString() string { return version.Version }

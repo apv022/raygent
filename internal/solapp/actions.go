@@ -1,0 +1,275 @@
+package solapp
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/apv022/raygent/internal/core"
+	"github.com/apv022/sol/sdk/go/sol"
+)
+
+// maxPrompt bounds one prompt, so an action cannot push megabytes into the model's context.
+const maxPrompt = 200_000
+
+// Snapshot limits for raygent.session: the core's Events follows forever, so a snapshot reads
+// the replay and stops once the stream goes quiet.
+const (
+	snapshotIdle  = 150 * time.Millisecond
+	snapshotMax   = 3 * time.Second
+	snapshotLimit = 20_000
+)
+
+func (a *App) registerActions(act *sol.Actions) {
+	act.Handle("raygent.ask", a.actAsk)
+	act.Handle("raygent.start", a.actStart)
+	act.Handle("raygent.prompt", a.actPrompt)
+	act.Handle("raygent.sessions", a.actSessions)
+	act.Handle("raygent.session", a.actSession)
+	act.Handle("raygent.cancel", a.actCancel)
+	act.Handle("raygent.confirm", a.actConfirm)
+	act.Handle("raygent.status", a.actStatus)
+}
+
+func promptArg(s string) (string, error) {
+	if strings.TrimSpace(s) == "" {
+		return "", sol.Errorf("bad_request", "the prompt is empty")
+	}
+	if len(s) > maxPrompt {
+		return "", sol.Errorf("bad_request", "the prompt is too long")
+	}
+	return s, nil
+}
+
+func sessionArg(s string) (core.SessionID, error) {
+	if s == "" {
+		return "", sol.Errorf("bad_request", "session is required")
+	}
+	return core.SessionID(s), nil
+}
+
+func (a *App) actAsk(ctx context.Context, c sol.Call) (any, error) {
+	var in struct {
+		Prompt string `json:"prompt"`
+	}
+	if err := c.Decode(&in); err != nil {
+		return nil, sol.Errorf("bad_request", "bad arguments")
+	}
+	p, err := promptArg(in.Prompt)
+	if err != nil {
+		return nil, err
+	}
+	if c.DryRun {
+		return map[string]any{"dry_run": true, "would": "start a session and wait for its answer"}, nil
+	}
+	info, err := a.cfg.Core.Start(ctx, core.NewSession{Prompt: p, Origin: core.OriginClient})
+	if err != nil {
+		return nil, apiError(err)
+	}
+	answer, err := a.cfg.Core.Wait(ctx, info.ID)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, sol.Errorf("unavailable", "gave up waiting; the session "+string(info.ID)+" keeps running")
+		}
+		return nil, apiError(err)
+	}
+	return map[string]any{"session": info.ID, "answer": answer}, nil
+}
+
+func (a *App) actStart(ctx context.Context, c sol.Call) (any, error) {
+	var in struct {
+		Prompt string `json:"prompt"`
+	}
+	if err := c.Decode(&in); err != nil {
+		return nil, sol.Errorf("bad_request", "bad arguments")
+	}
+	p, err := promptArg(in.Prompt)
+	if err != nil {
+		return nil, err
+	}
+	if c.DryRun {
+		return map[string]any{"dry_run": true, "would": "start a session"}, nil
+	}
+	info, err := a.cfg.Core.Start(ctx, core.NewSession{Prompt: p, Origin: core.OriginClient})
+	if err != nil {
+		return nil, apiError(err)
+	}
+	return map[string]any{"session": info.ID, "info": info}, nil
+}
+
+func (a *App) actPrompt(ctx context.Context, c sol.Call) (any, error) {
+	var in struct {
+		Session string `json:"session"`
+		Text    string `json:"text"`
+	}
+	if err := c.Decode(&in); err != nil {
+		return nil, sol.Errorf("bad_request", "bad arguments")
+	}
+	id, err := sessionArg(in.Session)
+	if err != nil {
+		return nil, err
+	}
+	p, err := promptArg(in.Text)
+	if err != nil {
+		return nil, err
+	}
+	if c.DryRun {
+		return map[string]any{"dry_run": true, "would": "send a prompt to " + in.Session}, nil
+	}
+	if err := a.cfg.Core.Prompt(ctx, id, p); err != nil {
+		return nil, apiError(err)
+	}
+	return map[string]any{"ok": true}, nil
+}
+
+func (a *App) actSessions(ctx context.Context, _ sol.Call) (any, error) {
+	list, err := a.cfg.Core.Sessions(ctx)
+	if err != nil {
+		return nil, apiError(err)
+	}
+	if list == nil {
+		list = []core.SessionInfo{}
+	}
+	return map[string]any{"sessions": list}, nil
+}
+
+func (a *App) actSession(ctx context.Context, c sol.Call) (any, error) {
+	var in struct {
+		Session string `json:"session"`
+		After   int64  `json:"after"`
+	}
+	if err := c.Decode(&in); err != nil {
+		return nil, sol.Errorf("bad_request", "bad arguments")
+	}
+	id, err := sessionArg(in.Session)
+	if err != nil {
+		return nil, err
+	}
+	if in.After < 0 {
+		return nil, sol.Errorf("bad_request", "after must not be negative")
+	}
+	info, err := a.cfg.Core.Session(ctx, id)
+	if err != nil {
+		return nil, apiError(err)
+	}
+	evs, err := a.snapshot(ctx, id, in.After)
+	if err != nil {
+		return nil, apiError(err)
+	}
+	last := in.After
+	if n := len(evs); n > 0 {
+		last = evs[n-1].Seq
+	}
+	return map[string]any{"session": info, "events": evs, "last_seq": last}, nil
+}
+
+// snapshot reads the events after seq that exist now: the core replays them at once, then
+// follows, so it stops when nothing arrives for a moment.
+func (a *App) snapshot(ctx context.Context, id core.SessionID, after int64) ([]core.Event, error) {
+	ctx, cancel := context.WithTimeout(ctx, snapshotMax)
+	defer cancel()
+	ch, err := a.cfg.Core.Events(ctx, id, after)
+	if err != nil {
+		return nil, err
+	}
+	out := []core.Event{}
+	idle := time.NewTimer(snapshotIdle)
+	defer idle.Stop()
+	for len(out) < snapshotLimit {
+		select {
+		case e, ok := <-ch:
+			if !ok {
+				return out, nil
+			}
+			out = append(out, e)
+			if !idle.Stop() {
+				select {
+				case <-idle.C:
+				default:
+				}
+			}
+			idle.Reset(snapshotIdle)
+		case <-idle.C:
+			return out, nil
+		case <-ctx.Done():
+			return out, nil
+		}
+	}
+	return out, nil
+}
+
+func (a *App) actCancel(ctx context.Context, c sol.Call) (any, error) {
+	var in struct {
+		Session string `json:"session"`
+	}
+	if err := c.Decode(&in); err != nil {
+		return nil, sol.Errorf("bad_request", "bad arguments")
+	}
+	id, err := sessionArg(in.Session)
+	if err != nil {
+		return nil, err
+	}
+	if c.DryRun {
+		return map[string]any{"dry_run": true, "would": "cancel the running task of " + in.Session}, nil
+	}
+	if err := a.cfg.Core.Cancel(ctx, id); err != nil {
+		return nil, apiError(err)
+	}
+	return map[string]any{"ok": true}, nil
+}
+
+func (a *App) actConfirm(ctx context.Context, c sol.Call) (any, error) {
+	var in struct {
+		Session string `json:"session"`
+		ID      string `json:"id"`
+		Answer  string `json:"answer"`
+	}
+	if err := c.Decode(&in); err != nil {
+		return nil, sol.Errorf("bad_request", "bad arguments")
+	}
+	id, err := sessionArg(in.Session)
+	if err != nil {
+		return nil, err
+	}
+	if in.ID == "" {
+		return nil, sol.Errorf("bad_request", "id is required")
+	}
+	ans := core.Answer(in.Answer)
+	switch ans {
+	case core.AnswerOnce, core.AnswerTask, core.AnswerDeny, core.AnswerAlways:
+	default:
+		return nil, sol.Errorf("bad_request", "answer must be once, task, deny or always")
+	}
+	if c.DryRun {
+		return map[string]any{"dry_run": true, "would": "answer " + in.Answer + " to " + in.ID}, nil
+	}
+	if err := a.cfg.Core.Confirm(ctx, id, in.ID, ans); err != nil {
+		return nil, apiError(err)
+	}
+	return map[string]any{"ok": true}, nil
+}
+
+// sandboxInfo is the sandbox status as raygent.status shows it.
+type sandboxInfo struct {
+	Available bool   `json:"available"`
+	Reason    string `json:"reason,omitempty"`
+	Landlock  int    `json:"landlock"`
+	NetNS     bool   `json:"netns"`
+	RootFS    string `json:"rootfs,omitempty"`
+}
+
+func (a *App) actStatus(ctx context.Context, _ sol.Call) (any, error) {
+	var st Status
+	if a.cfg.Status != nil {
+		st = a.cfg.Status(ctx)
+	}
+	sb := st.Sandbox
+	return map[string]any{
+		"node":             a.cfg.Core.Node(),
+		"version":          versionString(),
+		"model_configured": st.ModelConfigured,
+		"model":            st.Model,
+		"sandbox":          sandboxInfo{Available: sb.Available, Reason: sb.Reason, Landlock: sb.Landlock, NetNS: sb.NetNS, RootFS: sb.RootFS},
+		"note":             st.Note,
+	}, nil
+}
