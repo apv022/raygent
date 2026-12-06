@@ -1,8 +1,17 @@
 # Raygent Spec
 
-Status: tentative plan, draft v0.5, 2026-12-05
+Status: tentative plan, draft v0.6, 2026-12-06
 Owner: Angad (apv022)
 Related: Sol (github.com/apv022/sol), Sol Drive
+
+Changes from v0.5:
+- **No anchor required. A session runs on the node where it was started.** That node owns the session: the loop, tools, rules and secrets all live there. Any paired device can watch, prompt, confirm or cancel any session over Sol. An always-on machine is optional and serves only as a default target (section 3).
+- **The phone is a node.** Raygent runs inside the Android app with fewer capabilities: no `shell`, and file tools limited to the app's own workspace. It works with no other machine online (section 5).
+- **New `delegate` tool.** A session can start a child session on another node and get its result back. This is how a phone task reaches a shell: it delegates to the desktop. Taint carries across (sections 4 and 6).
+- **Sessions can move between nodes.** The owner is whichever node wrote the highest-term log file, so there is no shared "runner" file to conflict. `runner.toml` is gone.
+- **Device pairing moves to M4,** because remote prompting is now a main way in. Trusted devices are kept node-local.
+- **Each schedule names its node.**
+- Milestones: M4 becomes "multi-node", and M5 becomes the Android app with an embedded core.
 
 Changes from v0.4 (lessons from reading opencode and Hermes Agent):
 - **Security stance stated plainly:** only OS-level isolation is a boundary against the model. Regex checks on command text are not (section 10).
@@ -40,7 +49,7 @@ One-line pitch: **an agent that lives on your own network, in a box you can read
 ### Why it exists
 
 - Hosted agents keep your data and context on a vendor's infrastructure. Raygent keeps them on your machines.
-- Self-hosted agents like Hermes run on one box and die with it. Raygent has an anchor node it prefers, and every other node holds a full copy of its state and can take over.
+- Self-hosted agents like Hermes run on one box and die with it. Raygent runs on every machine you own, phone included. You start a task wherever you are and steer it from anywhere, and every node holds a copy of the shared state.
 - Sol already connects your machines. Raygent makes Sol the default place where work happens, because every Sol capability is a CLI the agent can call.
 - Most agents put their permissions in prompts, scattered flags, or nowhere at all. Raygent puts them in one ruleset that the core enforces and that you can test.
 
@@ -62,7 +71,8 @@ One-line pitch: **an agent that lives on your own network, in a box you can read
 - Email and other account integrations (deferred, see section 12).
 - Multi-user or team features.
 - A custom UI toolkit.
-- Automatic failover (deferred, see section 3).
+- Automatic failover of sessions from a dead node (deferred, see section 3).
+- `shell` on the phone (deferred, see section 12).
 - Docker, Kubernetes or any orchestrator. Rootless Podman only.
 
 ---
@@ -70,37 +80,30 @@ One-line pitch: **an agent that lives on your own network, in a box you can read
 ## 2. Architecture
 
 ```
-   Web UI (browser tab on desktop, WebView in Android app)
-        |
-        |  WebSocket over Sol (or localhost on the same machine)
-        v
-  +---------------------------------------------------------+
-  |  ANCHOR node (always on), rootless Podman               |
-  |                                                         |
-  |  +- raygent container (Alpine) ----------------------+  |
-  |  |  core: loop, rules engine, tools, memory, skills  |  |
-  |  |    reads  /run/secrets/raygent   (core only)      |  |
-  |  |    mounts /agent                 (synced dir)     |  |
-  |  |    talks  to Sol via mounted socket               |  |
-  |  |    runs   egress proxy for the sandbox            |  |
-  |  |      |                                            |  |
-  |  |      v  fork + exec, per shell call               |  |
-  |  |  sandboxed shell: Landlock, seccomp, own netns    |  |
-  |  |    sees /agent/workspace + handed folders only    |  |
-  |  +---------------------------------------------------+  |
-  |                                                         |
-  |  Sol daemon + Sol Drive (host)  syncs ~/Sol/agent       |
-  +-------------------------+-------------------------------+
-                            |
-           Sol network (Tor), agent/ directory synced
-                            |
-       +--------------------+------------------+
-       |                    |                  |
-   Desktop node        Laptop node       Phone (client)
-   (synced copy,       (synced copy,
-    image pulled)       image pulled)
-                            |
-                 Model provider (tokens only)
+     paired devices: any of them can watch, prompt, confirm or cancel
+     any session on any reachable node (WebSocket over Sol)
+                              |
+     +------------------------+-------------------------+
+     |                        |                         |
++----v-------------------+ +--v--------------------+ +--v-------------------+
+| Desktop (full node)    | | Laptop (full node)    | | Phone (phone node)   |
+| Podman, Alpine image   | | Podman, Alpine image  | | Android app          |
+|  core: loop, rules,    | |  core ...             | |  WebView UI          |
+|   tools, secrets       | |  sandboxed shell      | |  embedded core:      |
+|  sandboxed shell       | |                       | |   loop, rules,       |
+|  sessions it owns      | |  sessions it owns     | |   sol, fetch,        |
+|                        | |                       | |   app-local files    |
+|                        | |                       | |   NO shell           |
+|                        | |                       | |  sessions it owns    |
++-----------+------------+ +----------+------------+ +----------+-----------+
+            |                         |                         |
+            +-------- Sol network (Tor): live control ----------+
+            +-------- Sol Drive: agent/ synced -----------------+
+                              |
+                 Model provider (tokens only, called by each owner)
+
+  delegate:  phone session --(child session over Sol)--> desktop session
+             the result comes back to the phone as a tool result
 ```
 
 ### Components
@@ -115,7 +118,10 @@ One-line pitch: **an agent that lives on your own network, in a box you can read
 **Container image**
 - Alpine base, the static `raygent` binary, the `sol` CLI, and a small curated toolset for `shell` (section 5).
 - Runs rootless, read-only root filesystem, all capabilities dropped.
-- Started by a Podman Quadlet unit on the anchor, so systemd keeps it running.
+- Used on full nodes (Linux desktops, laptops, servers). Started by a Podman Quadlet unit, so systemd keeps it running.
+
+**Android app**
+- The same core, built for Android, embedded in the app, with the web UI in a WebView (section 9). It has no container and no `shell`.
 
 **Sandboxed shell**
 - A child process of the core inside the same container, created fresh for each `shell` call. Runs only the `shell` tool.
@@ -132,54 +138,72 @@ One-line pitch: **an agent that lives on your own network, in a box you can read
 
 ---
 
-## 3. Anchor and runner model
+## 3. Nodes and sessions
 
-### Anchor
+### Nodes
 
-If a Sol network has an **anchor**, meaning an always-on device such as the homeserver, Raygent runs there.
+Every device on your Sol network that runs Raygent is a **node**. There are two kinds:
 
-- **One runner per network.** The anchor runs every session. Several sessions can be open at once, but they all run on the same node.
-- Clients (phone, laptop browser) connect to the anchor over Sol. Several clients can watch the same session; any of them can send input or cancel.
-- All other devices keep a synced copy of `agent/` so they hold the full history, memory, skills and rules. A standby node needs only Sol Drive running. The Raygent container is pulled but not started.
+| | Full node | Phone node |
+|---|---|---|
+| Runs on | Linux desktop, laptop or server | Android app |
+| Packaging | Alpine container, rootless Podman | Core embedded in the app |
+| `shell` | Yes, sandboxed (section 5) | **No** |
+| File tools | `workspace/`, handed folders | The app's own workspace only |
+| `sol`, `fetch`, `delegate` | Yes | Yes |
+| Typical use | Real work: commands, projects | Quick tasks, questions, steering other nodes |
 
-### v1: manual takeover
+- No node is special and none has to be on. You can install Raygent only on your phone and it works.
+- `config.toml` may name a `default_target`, such as the homeserver. It is the suggested node for "run this while I'm away" and the default node for new schedules. Nothing depends on it.
 
-Automatic failover is the hardest part of this design and the least needed for daily use, so v1 does not do it.
+### Session ownership
 
-- If the anchor is down, run `raygent takeover` on another node. It starts the container on that node, which becomes the runner. (The UI's "take over" button only works when some Raygent instance is up to serve it. A standby node can optionally run `raygent serve --standby`, which serves the UI and node status but no loop.)
-- Before taking over, Raygent shows how fresh the node's synced copy is: the last log entry it has from the old runner. Then you know whether it is behind.
-- When the anchor comes back, it does not reclaim the role on its own. You hand it back the same way, between tasks.
+- **A session runs on exactly one node: its owner.** The owner runs the loop, makes the model calls, evaluates the rules, runs the tools, and holds the secrets the session uses.
+- **The owner is chosen when the session starts.** By default it is the node you are on. The new-session box has a "Run on" picker listing reachable nodes, so from the phone you can start a session that runs on your desktop.
+- **Any paired device can drive any session over Sol:** watch the stream, send a prompt, answer a confirmation, or cancel. Several devices can watch the same session at once.
+- **The session list covers every node.** Reachable nodes report live status over Sol. Sessions owned by an offline node appear from the synced logs as read-only history, marked with the owner's last-seen time.
+- A session whose owner is offline cannot continue until the owner returns or you move it.
 
-### Runner terms and logs
+### Delegation
 
-These rules apply from v1, so that automatic failover can be added later without changing the log format.
+The `delegate` tool lets a session start a **child session** on another node with a prompt, and receive the child's final answer as its tool result.
 
-- Each runner holds a **term**: a number that goes up by one at every takeover. The term is recorded in `agent/runner.toml` together with the node name.
-- Every log entry is stamped with the term that wrote it. Nodes ignore entries from an older term once they have seen a newer one. A runner that sees a newer term than its own stops immediately.
+- This is how a phone session gets a shell. The model sees that `shell` is not available on this node and delegates the step to a full node, for example "run the tests in ~/code/sol on desktop".
+- The child runs under the **child node's** rules and sandbox. Delegation is gated by the parent's rules (`tool = "delegate"`, `match = { node = [...] }`), and the child has to be allowed on the target node.
+- **Taint carries across:** a child started from a tainted session starts tainted, and the answer from a child that became tainted taints the parent.
+- The child is an ordinary session. It shows in the session list, linked to its parent, and you can open it, steer it or cancel it directly.
+- If the target node is unreachable, `delegate` fails at once with that reason. It never waits silently.
+
+### Moving a session
+
+- **Planned move** (both nodes online): the owner finishes the current tool call, writes a `released` entry, and the new node continues.
+- **Forced move** (owner offline): run "move here" on another node. Before moving, Raygent shows how fresh this node's copy is: the last log entry it has from the old owner. Unfinished calls follow the replay rules below.
+- A move is always your decision. v1 never moves sessions on its own.
+
+### Terms and logs
+
+- Each session has a **term**: a number that goes up by one at every move.
 - Each node writes its own log files: `sessions/<session-id>/<node>-<term>.log`. Two nodes never append to the same file, so file-level sync conflicts cannot happen. A session's history is the files read in term order.
+- **The owner is the node that wrote the highest-term log file.** A move is a new node creating the next term's file. There is no separate owner file that two nodes could both edit.
+- Every log entry is stamped with its term. A node that sees a higher term for a session it owns stops that session immediately, so a node that comes back after a forced move cannot keep writing.
 
 ### Tool calls and replay
 
-- Before running a tool call, the runner appends a `started` entry with the call id, tool, arguments, the rules decision, and the names of the matching rules. After it finishes, it appends `finished` with the result. A denied call gets a `denied` entry and never a `started` one.
-- When a node takes over and replays a session, a call with `started` but no `finished` is **not re-run automatically**. The UI shows it and asks whether to re-run, skip, or mark it as done.
+- Before running a tool call, the owner appends a `started` entry with the call id, tool, arguments, the rules decision, and the names of the matching rules. After it finishes, it appends `finished` with the result. A denied call gets a `denied` entry and never a `started` one.
+- When a session is moved by force and replayed, a call with `started` but no `finished` is **not re-run automatically**. The UI shows it and asks whether to re-run, skip, or mark it as done.
 - Calls allowed by a rule marked `idempotent = true` (section 6) are re-run without asking.
 
-### Later: automatic failover
+### Later: automatic moves
 
-Deferred until the manual flow is solid. Sketch:
-
-- The runner renews a lease with heartbeats sent directly to peers over Sol, not through Sol Drive (file sync is too slow and only eventually consistent).
-- A standby node may take over only after the lease expires, and only by bumping the term. Terms make a stale runner harmless: its writes are ignored.
-- Timeouts must allow for Tor delays: expect a lease timeout in the tens of seconds and a takeover within about a minute.
-- Without a central coordinator, two standbys could both bump the term. Priority order from `config.toml` decides: a lower-priority node waits an extra lease period before taking over. This is open question 2.
+Deferred. If a node stays unreachable, its running sessions could move to a node you chose in advance, using leases renewed over Sol (not Sol Drive) and term bumps. Lease timeouts must allow for Tor delays: tens of seconds. This is open question 2. Per-session ownership makes it far simpler than the old network-wide runner: only the sessions of the dead node move, and each one does so separately.
 
 ### Sync
 
-- `agent/` syncs through Sol Drive, the same way notes and files do. Sync runs on the host, not in the container.
+- `agent/` syncs through Sol Drive, the same way notes and files do. On full nodes, sync runs on the host, not in the container.
 - Session logs are append-only and per node, so they do not conflict.
-- Memory and skill files use last-writer-wins and keep a conflict copy when two edits collide. Only the runner's core writes them, so collisions should be rare.
+- Memory and skill files are now written by several nodes. They use last-writer-wins and keep a conflict copy when two edits collide. One subject per file keeps collisions rare, and the UI lists conflict copies for you to resolve.
 - Rule files are written by you, not by the agent (section 6), so they behave like `AGENT.md`.
-- Sync is eventual. The runner is authoritative for the sessions it is running.
+- **The phone syncs a subset:** `AGENT.md`, `config.toml`, `rules/`, `memory/`, `skills/`, `schedules/` and a session index. Full logs of other nodes' sessions are fetched from the owner on demand. This keeps the phone's storage use and data over Tor down (open question 14).
 
 ---
 
@@ -242,9 +266,11 @@ Deferred until the manual flow is solid. Sketch:
 | `sol` | core | Run a Sol CLI command allowed by the rules |
 | `read` / `write` / `edit` | core | File operations on paths allowed by the rules |
 | `fetch` | core | HTTP request to a host allowed by the rules |
+| `delegate` | core | Start a child session on another node and return its answer (section 3) |
 
 - `sol` runs in the core so the sandbox never needs Sol credentials or the Sol socket. The core runs the command directly from an argument list, never through a shell.
 - The file tools run in the core and check every path after resolving `..` and symlinks. Rules match the resolved path. Writing `skills/` and `AGENT.md` goes through the review flow, never through the file tools (a hard floor, section 6).
+- On a phone node, `shell` is not in the tool list at all, so the model never tries it. The system prompt says which node the session runs on and which nodes it can delegate to.
 - Each `shell` call is a new process. The core remembers the working directory between calls in a session. Environment changes do not carry over. Background processes die with the call.
 
 New capabilities should be CLIs the shell can call, not new tool types. The tool list stays small, which keeps the prompt prefix small. The order of preference is: extend what exists, then a CLI plus a skill, and only then a new tool.
@@ -254,8 +280,8 @@ New capabilities should be CLIs the shell can call, not new tool types. The tool
 A task can run on a schedule instead of being typed in, for example "every morning, summarise what changed on Sol Drive".
 
 - Schedules are TOML files in `agent/schedules/`, written by you or proposed by the agent through the same review flow as skills. Each has a prompt, a schedule (a 5-field cron expression, an interval such as `6h`, or a one-off time), a time zone, and optional `model`, `skills` and `grace` (catch-up window).
-- **Only the runner fires schedules.** After a takeover, the new runner picks them up from the synced files.
-- **At most once:** the runner records the next run time *before* it starts a run. A crash mid-run never causes a second run. A missed run is caught up only within its grace window (default: half the period, between 2 minutes and 2 hours), and every skipped run is logged with its reason.
+- **Each schedule names its node** (default: `default_target`, or the node where it was created). Only that node fires it. If the node is offline when the schedule is due, the run is caught up within the grace window or logged as missed. Schedules are not moved automatically.
+- **At most once:** the node records the next run time *before* it starts a run. A crash mid-run never causes a second run. A missed run is caught up only within its grace window (default: half the period, between 2 minutes and 2 hours), and every skipped run is logged with its reason.
 - **Inactivity watchdog:** a scheduled task that produces no output and makes no tool calls for 10 minutes is stopped. A long task that keeps working is not cut off.
 - Scheduled sessions have `origin = "schedule"`, so rules can treat them differently. Nobody is watching them, so the default ruleset asks for confirmation more often in them. A confirmation in a scheduled task notifies you and waits.
 
@@ -270,12 +296,12 @@ There are two boundaries. The **container** separates Raygent from the host. The
 - Base: pinned Alpine release, pinned by digest.
 - Contents: the static `raygent` binary, the `sol` CLI, busybox, and a short toolset: `git`, `curl`, `jq`, `ripgrep`, `python3`. The list stays short and every tool on it must earn its place.
 - Users who need more tools build their own image on top: `FROM raygent:<version>` plus `apk add`. The sandbox cannot install packages itself: it is unprivileged and the root filesystem is read-only.
-- Multi-arch builds (amd64, arm64), because the anchor may be a small ARM board.
+- Multi-arch builds (amd64, arm64), because a server node may be a small ARM board.
 - Raygent never updates itself. You change the image tag.
 
 ### Running it
 
-The anchor runs the container from a Quadlet unit. The equivalent command line:
+Each full node runs the container from a Quadlet unit. The equivalent command line:
 
 ```
 podman run --name raygent \
@@ -341,10 +367,16 @@ The core also marks itself non-dumpable (`PR_SET_DUMPABLE = 0`). A process with 
 - Inside the container the secret is mounted at `/run/secrets/raygent`. Landlock keeps it out of the sandbox, and the core reads it once at startup.
 - A tool that needs a credential receives it from the core through a narrow, logged call.
 
-### Android
+### Phone nodes
 
-- The phone is a client in v1, so it does not need a sandbox or a container.
-- If the phone later runs the agent itself, it uses an Alpine rootfs via proot, since a real container needs root. Landlock availability on the phone's kernel decides how strong that sandbox can be (open question 10).
+The phone runs Raygent without a container and without a sandbox. It is safe because it does less, not because it is boxed in:
+
+- **No `shell`.** Android has no Podman. proot is not a security boundary. A shell running as the app's own user could reach the app's stored keys. The phone therefore leaves `shell` out entirely, and delegates commands to a full node.
+- **File tools are limited to the app's private workspace,** plus files you share into the app through the share sheet. They never touch the rest of the phone's storage.
+- **`fetch`, `sol` and `delegate`** work as on a full node, under the same rules.
+- **Secrets** are encrypted with a key held in the Android Keystore and readable only by the app.
+- **The core stays alive only while it has work.** A phone-owned session runs inside a foreground service with a visible notification. When it finishes, the service stops. A phone that is asleep or offline cannot be prompted remotely, and its sessions show as read-only until it is back.
+- A sandboxed shell on the phone is deferred until a spike shows whether Landlock works for app processes on your phone (section 12).
 
 ---
 
@@ -413,12 +445,12 @@ action = "allow"
 | Field | Meaning |
 |-------|---------|
 | `name` | Unique. Shown in logs, the UI and denial messages. |
-| `tool` | `sol`, `read`, `write`, `edit`, `fetch`, `shell`, `egress` (sandbox connections), or `hand` (granting a handed-over folder to a session). |
+| `tool` | `sol`, `read`, `write`, `edit`, `fetch`, `shell`, `delegate`, `egress` (sandbox connections), or `hand` (granting a handed-over folder to a session). |
 | `match` | Tool-specific, see below. Missing means "any". |
-| `when` | Conditions on the session: `tainted`, `origin` (`client` or `schedule`), `node`. Missing means "always". |
+| `when` | Conditions on the session: `tainted`, `origin` (`client`, `schedule` or `delegate`), `node`, `device` (the paired device that sent the prompt). Missing means "always". |
 | `action` | `allow`, `confirm` or `deny`. |
 | `reason` | Shown to you on confirm and to the model on deny. |
-| `idempotent` | For replay after takeover (section 3). Only valid with `allow`. |
+| `idempotent` | For replay after a forced move (section 3). Only valid with `allow`. |
 | `taints` | For `fetch`, `read` and `egress`: whether results taint the session. Default `true` for `fetch` and `egress`, and for `read` outside `agent/`. |
 
 Match keys by tool:
@@ -428,6 +460,7 @@ Match keys by tool:
 - `fetch`: `host` (exact, or `*.` suffix), `method`, `scheme` (default `https` only).
 - `egress`: `host`, `port`.
 - `hand`: `name` of a folder from `[hand]` in `config.toml`.
+- `delegate`: `node`, the target node.
 - `shell`: **no command matching.** A shell command line cannot be judged reliably by pattern: quoting, variables and pipes make it easy to get around a pattern. `shell` rules use only `when`, for example "confirm `shell` when the origin is a schedule". What a command can actually do is limited by the sandbox, egress rules and granted folders.
 
 ### Evaluation
@@ -442,7 +475,7 @@ Because a deny always wins, a node-local `rules.toml` that denies something hold
 
 ### Confirm
 
-- A call that needs confirmation pauses the task. The prompt appears in the chat view and as an Android notification, with the call, the rule name and the reason.
+- A call that needs confirmation pauses the task. The prompt appears in the chat view of every device watching the session and as an Android notification, with the call, the rule name, the reason and the node it runs on.
 - Answers: **once**, **for this task** (the same match is allowed until the task ends), **deny**, or **always**.
 - "Always" writes a **saved approval** to `agent/rules/approvals.toml` after showing you its exact match. A saved approval is not a rule. It can only settle a `confirm`, and it can never override a `deny`, so it can't loosen anything you deliberately blocked. (An ordinary allow rule would not work here: under most-restrictive-wins, an allow never beats the confirm that triggered the prompt.)
 - Saved approvals are listed in the UI and can be revoked there or by editing the file.
@@ -452,7 +485,7 @@ Because a deny always wins, a node-local `rules.toml` that denies something hold
 
 These are not rules. No ruleset can turn them off:
 
-- The file tools never write `rules/`, `skills/`, `AGENT.md`, `config.toml`, `runner.toml` or `sessions/`. Skills change only through review, and rules only through you.
+- The file tools never write `rules/`, `skills/`, `schedules/`, `AGENT.md`, `config.toml` or `sessions/`. Skills change only through review, and rules only through you.
 - `read` never returns `/run/secrets` or the secrets file.
 - The sandbox never sees secrets, the Sol socket, or `agent/` outside `workspace/`.
 - A tainted session stays tainted until the task ends.
@@ -460,7 +493,7 @@ These are not rules. No ruleset can turn them off:
 
 ### Taint
 
-- These taint a session: `fetch` results, `read` of files outside `agent/`, and any allowed sandbox egress. A rule with `taints = false` exempts a specific host or path.
+- These taint a session: `fetch` results, `read` of files outside `agent/`, any allowed sandbox egress, and the answer of a tainted child session. A child session started from a tainted session starts tainted. A rule with `taints = false` exempts a specific host or path.
 - Taint matters only through rules with `when = { tainted = true }`. The default ruleset marks Sol subcommands that write or send, `fetch` to hosts not yet used in the task, and `write` or `edit` outside `workspace/` as `confirm` once a session is tainted.
 
 ### Reload and errors
@@ -545,11 +578,10 @@ The agent should not turn one-off events into skills.
 agent/                (host: ~/Sol/agent, container: /agent)
   AGENT.md            your instructions, user-controlled
   config.toml         provider, limits, prices, handed folders, node priority (no secrets, no permissions)
-  runner.toml         current runner node and term
   rules/              ruleset, rule tests, saved approvals; user-controlled
   schedules/          scheduled tasks
   memory/             markdown memory files; a short digest goes in the prompt
-  sessions/           append-only session logs, one file per node and term
+  sessions/           append-only session logs, one file per node and term; the highest term's node owns the session
   skills/             approved skills
   skills-candidates/  procedures seen once, not yet drafted
   skills-pending/     drafts awaiting review
@@ -561,6 +593,7 @@ agent/                (host: ~/Sol/agent, container: /agent)
 ~/.config/raygent/    (node-local, never synced)
   secrets.toml        API keys and tokens; loaded into a Podman secret
   rules.toml          node-local rules, mainly denies
+  devices.toml        devices paired with this node
 ```
 
 - Everything is plain markdown or TOML, human-readable and editable.
@@ -576,20 +609,22 @@ agent/                (host: ~/Sol/agent, container: /agent)
 
 - Served by the core at a local address and reachable from other devices over Sol.
 - Chat view with streaming output, tool call display (including the rules decision for each call), cancel, and session list.
-- Panels for: pending skills (approve, edit, reject), memory files, rules (read-only view, `explain` box, per-rule metrics, last load error), metrics, sandbox status (Landlock ABI, namespace mode, granted folders), node status (who is the runner, current term, how fresh each node's copy is), and the "take over" button.
+- Panels for: pending skills (approve, edit, reject), memory files, rules (read-only view, `explain` box, per-rule metrics, last load error), metrics, sandbox status (Landlock ABI, namespace mode, granted folders), nodes (which are reachable, what each can do, how fresh each copy is), and "move session here".
+- The new-session box has a **Run on** picker, defaulting to the current node.
+- Each session shows its owner node and any child sessions it delegated.
 - Confirmation prompts (section 6) appear in the chat view and in the Android notification.
 - Responsive layout designed for a phone screen first, then widened for desktop.
-- Installable as a PWA where the browser can reach the anchor.
+- Installable as a PWA on any device whose browser can reach a node.
 
 Rules are shown in the UI but edited as files. Policy edits should be deliberate, and a text editor plus `raygent rules check` is the right tool for that. The one exception is approving an "always" from a confirm prompt.
 
 ### Android (from the start)
 
-- v1 Android app is a thin **WebView shell around the same web UI**, so there is one UI codebase.
-- The app connects to the anchor over Sol.
-- The app needs a way to reach the Sol network from the phone. This is the main dependency (open question 1), and it decides open question 7: a PWA cannot reach Sol on its own, so if Sol has to run inside the app, a native shell is required.
-- Native extras that are worth adding early: notifications when a long task finishes or needs a confirmation, share-sheet "send to Raygent", and a foreground connection to stay reachable.
-- The phone does not run the agent loop in v1. Running Raygent on the phone as a standby node is a later option, using Alpine under proot.
+- The app has three parts: the **same web UI** in a WebView, the **embedded Raygent core** (Go built for `android/arm64`, a child process or a gomobile library, open question 7), and **Sol**, so it can reach other nodes.
+- It is a phone node: it owns sessions you start on the phone, with the limits in section 5.
+- It is also a client for every other node: list, open, prompt and steer their sessions, and start new ones there with the **Run on** picker.
+- Native extras worth adding early: notifications when a task finishes or needs a confirmation (from any node), share-sheet "send to Raygent" (choose phone or another node), and the foreground service while a phone session runs.
+- Sol on Android is the main dependency (open question 1). Without it, the phone can still run its own sessions but cannot reach other nodes.
 
 ### Optional TUI
 
@@ -619,12 +654,18 @@ Rules are shown in the UI but edited as files. Policy edits should be deliberate
 - `shell` itself is not confirmed in tainted sessions, because what it can reach is limited by the sandbox and egress rules. Keep the egress allow rules short: they are the remaining way out for data.
 
 **Authentication**
-- The web UI is reachable only over Sol or localhost, and still requires a device-bound token, so a compromised node on the network cannot just talk to the agent. Pairing and revocation (open question 3) are needed by M4.
+- Every node accepts control (prompts, confirmations, cancel, new sessions) only from devices paired **with that node**. The list is node-local in `~/.config/raygent/devices.toml` and never synced, so a compromised node cannot add a device to the others.
+- Pairing: the node's UI shows a QR code, the phone scans it, and they exchange device keys over Sol. Each request is signed with the device key. Revoking a device on a node takes effect at once on that node.
+- Rules can use `when = { device = ... }`, for example to require confirmation for anything sent from the phone while you are away.
+- The web UI is still reachable only over Sol or localhost.
+
+**Phone nodes**
+- The phone's protection is having fewer capabilities: no `shell`, and file tools confined to the app's workspace. Its sessions can reach other machines only through `delegate`, which runs under the target node's rules and sandbox.
 
 **Synced files trust every node**
 - Any node that syncs `agent/` can write `AGENT.md`, `skills/`, `rules/` or session logs that another node will later load or replay. A compromised Sol node can therefore loosen the synced ruleset.
 - Mitigation now: denies in the node-local `~/.config/raygent/rules.toml` always win and cannot be changed from another node. Put the denies you care most about there.
-- Planned mitigation (after v1): the anchor signs each approved skill and each ruleset version, each runner signs its log entries, and nodes refuse unsigned or badly signed ones. Until that exists, treat every synced node as fully trusted.
+- Planned mitigation (after v1): each node has a signing key, and nodes trust the keys of paired nodes. The node where you approve a skill or ruleset signs it, each owner signs its log entries, and nodes refuse unsigned or badly signed ones. Until that exists, treat every synced node as fully trusted.
 
 **Egress**
 - The sandbox reaches the network only through the core's proxy, under `egress` rules. Only the core talks to the model provider.
@@ -663,8 +704,8 @@ Still open: which provider and models to use by default (open question 4).
 
 - **Email.** Out of scope for now. If it comes back, it would be a separate CLI the shell calls, with sending always requiring confirmation.
 - Other account and API integrations.
-- **Automatic failover.** v1 uses manual takeover (section 3).
-- Phone as a full runner.
+- **Automatic session moves** from a dead node. v1 moves sessions only when you ask (section 3).
+- **`shell` on the phone.** It needs a spike on Landlock for Android app processes and a way to keep the app's keys out of reach.
 - Rule profiles (named rule sets chosen per session). `when` conditions cover v1.
 - **Credential-injecting egress proxy.** The sandbox would hold only placeholder tokens, and the proxy would swap in the real ones for allowed hosts. This would let `git push` work without the token ever entering the sandbox. It needs TLS interception and a Raygent CA installed in the sandbox, so it waits until a real task needs it.
 - Signed skills, rulesets and log entries (section 10).
@@ -679,7 +720,7 @@ Still open: which provider and models to use by default (open question 4).
 - Containerfile: static binary on pinned Alpine, multi-arch build. `raygent init` creates `agent/`.
 
 ### Spike S1: Sol on Android
-- Before M2: find out how Sol runs on Android and whether an app can reach the anchor through it (open question 1). If it cannot, the phone plan changes, and it is better to know now.
+- Before M2: find out how Sol runs on Android, whether an app can reach other nodes through it, and whether the Go core runs inside an app (open questions 1 and 7). If either fails, the phone plan changes, and it is better to know now.
 
 ### M1: Loop, rules engine, minimal web UI (first demo)
 - Type a task in the browser, the agent runs a Sol command allowed by a rule, and the result streams back. A denied command comes back to the model as a denial and shows in the UI.
@@ -695,27 +736,32 @@ Still open: which provider and models to use by default (open question 4).
 - Check cache hit rates with the chosen provider.
 
 ### Spike S2: Shell isolation inside rootless Podman
-- Before M3, on the actual anchor hardware: check the Landlock ABI version, whether nested user and network namespaces work inside the container under Podman's default seccomp profile, and whether the Unix-socket forwarder works. The result decides between the namespace design and the Landlock-network fallback (section 5).
+- Before M3, on every full node you plan to use: check the Landlock ABI version, whether nested user and network namespaces work inside the container under Podman's default seccomp profile, and whether the Unix-socket forwarder works. The result decides between the namespace design and the Landlock-network fallback (section 5).
 
 ### Spike S3: Sol from inside the container
 - Before M3: confirm the Sol CLI can work through a mounted socket, and what else it needs (config, keys) without that leaking to the sandbox (open question 9).
 
 ### M3: Container and sandbox
-- Image runs on the anchor via Quadlet, `--userns=keep-id`, read-only root, Podman secret.
+- Image runs on a full node via Quadlet, `--userns=keep-id`, read-only root, Podman secret.
 - `sandbox-exec`: namespaces, Landlock, seccomp, limits, fail-closed startup check.
 - Egress proxy with `egress` rules and taint.
 - Workspace snapshots and undo.
 - Full rules: `confirm` with once, for this task, deny and always (saved approvals); `when` conditions; `hand` grants; node-local rules.
 - A test suite of escape attempts that must all fail: reading secrets, reading `agent/config.toml`, reaching the Sol socket, writing `skills/`, connecting out without the proxy, DNS exfiltration, ptrace of the core.
 
-### M4: Anchor and sync
-- Run on the homeserver as the anchor, reach it from another device over Sol.
-- Device pairing and tokens.
-- `agent/` synced, per-node append-only logs, manual takeover with replay confirmation.
-- Scheduled tasks: at-most-once firing, catch-up windows, inactivity watchdog, picked up by a new runner after takeover.
+### M4: Multi-node
+- Device pairing and signed requests, node-local device lists.
+- Remote control over Sol: a session list across nodes, opening, prompting, confirming and cancelling a session owned by another node.
+- **Run on** picker: start a session on another node.
+- `delegate` with child sessions, taint carried across.
+- `agent/` synced, per-node append-only logs, ownership by highest term, planned and forced moves with replay confirmation.
+- Scheduled tasks pinned to a node: at-most-once firing, catch-up windows, inactivity watchdog.
 
-### M5: Android shell
-- WebView app connecting to the anchor over Sol, with notifications for finished tasks and confirmations.
+### M5: Android app
+- WebView UI, embedded core, Sol.
+- Phone sessions with no `shell` and app-local file tools; phone sessions work with no other node online.
+- Steering other nodes from the phone, starting sessions on them, and delegating to them.
+- Foreground service while a phone session runs; notifications for finished tasks and confirmations from any node; share sheet.
 
 ### M6: Skills
 - Candidates, capture, pending review in the UI, loading via the index and `read`, usage tracking.
@@ -730,16 +776,17 @@ Still open: which provider and models to use by default (open question 4).
 - Signed skills, rulesets and log entries (section 10).
 - Automatic failover with leases (section 3).
 
-Android is deliberately early (M5), right after the anchor works, because the phone depends on it. The spikes come before the milestones that depend on their answers.
+Android comes right after multi-node (M5), because steering other nodes from the phone depends on it. The spikes come before the milestones that depend on their answers.
 
 ---
 
 ## 14. Success criteria
 
 - You use it daily, from both phone and desktop.
-- If the anchor goes down, you can take over from another node in under a minute, and no tool call runs twice without your say-so.
+- From the phone with no other machine online, you can run a task end to end. With the desktop online, you can start, steer and confirm a task running there.
+- If a node dies mid-session, you can move its session to another node in under a minute, and no tool call runs twice without your say-so.
 - A typical task costs measurably fewer tokens after M2 than before it, still passes its benchmark criteria, and the metrics show it.
-- Every escape test in M3 fails, on every node that can be the runner.
+- Every escape test in M3 fails, on every full node.
 - You can answer "what is Raygent allowed to do?" by reading `agent/rules/` and nothing else.
 - After a month of use, the active skill set stays within its size budget and most skills have been used recently. No rule asks for confirmation so often that you approve it without reading.
 - A short demo recording of the phone driving the agent on your own machines.
@@ -748,19 +795,21 @@ Android is deliberately early (M5), right after the anchor works, because the ph
 
 ## 15. Open questions
 
-1. How does Sol run on Android, and can the app reach the anchor through it? (Spike S1, before M2.)
-2. Automatic failover: lease and heartbeat design over Sol without a central coordinator. Deferred; see the sketch in section 3.
-3. Anchor authentication: how devices pair and how tokens are issued and revoked. Needed by M4.
+1. How does Sol run on Android, and can the app reach other nodes through it? (Spike S1, before M2.)
+2. Automatic session moves: lease and heartbeat design over Sol without a central coordinator. Deferred; see the sketch in section 3.
+3. ~~Device authentication.~~ Proposed in section 10: node-local device lists, QR pairing, signed requests. The details are settled in M4.
 4. Default provider and models for the main, cheap and compaction roles, and whether their OpenAI-compatible endpoints report cached tokens.
 5. ~~Compaction strategy.~~ Resolved in section 4: prune old tool outputs first, then a structured summary computed ahead of time. The full log stays on disk for `shell` to search.
 6. Skill matching. **Proposed:** the index is in the prompt and the model loads skills with `read`. No keyword matcher.
-7. PWA versus native WebView as the first Android deliverable. Depends on question 1: if Sol must run inside the app, it has to be the native shell.
+7. How the Go core runs inside the Android app: a child process from the APK's native libraries, or a gomobile library? Either way the app is native, not a PWA, since it hosts the core and Sol. (Spike S1.)
 8. ~~Sol allow-list format.~~ Resolved by rulesets (section 6).
 9. Sol from inside the container: does the Sol CLI work through a mounted daemon socket, what else does it need, and how does Sol expose the web port to other nodes (port forward on the host, or a Sol service pointing at `127.0.0.1:7420`)? (Spike S3.)
-10. Kernel requirements. The namespace design needs nested user namespaces in rootless Podman. The fallback needs Landlock ABI 4 (Linux 6.7). Which kernels do the anchor and the likely standby nodes run? (Spike S2.)
+10. Kernel requirements. The namespace design needs nested user namespaces in rootless Podman. The fallback needs Landlock ABI 4 (Linux 6.7). Which kernels do your full nodes run? (Spike S2.)
 11. SELinux hosts (Fedora and similar): relabelling the synced `agent/` directory with `:z` may interfere with Sol Drive. Is a custom policy or `--security-opt label=disable` acceptable on those hosts?
 12. Default toolset in the image: is `python3` worth its size, or should it go in a user-built image?
 13. Can Sol Drive exclude paths from sync? `workspace/.outputs/` and other bulky scratch files should not travel over Tor to every node.
+14. Can Sol Drive sync a subset of `agent/` to the phone, and serve other files on demand? If not, the phone fetches session logs from their owners over Sol.
+15. Does the Sol CLI exist on Android, so that `sol` works in phone sessions? If not, phone sessions get `sol` only through `delegate`.
 
 ---
 
@@ -772,7 +821,11 @@ Android is deliberately early (M5), right after the anchor works, because the ph
 - **Sandbox network traffic goes only through the core's egress proxy, under `egress` rules.** Any egress taints the session.
 - **Rulesets:** one declarative TOML policy in `agent/rules/`, plus node-local rules. Default deny, the most restrictive match wins, built-in hard floors, tested by `tests.toml`, rejected on error, reloaded only between tasks. Shell commands are not pattern-matched.
 - Web UI is the primary client, shared with Android. Android is part of the plan from the start.
-- Always-on anchor is the runner. Other nodes sync `agent/` and can take over manually. One runner per network.
+- **No anchor. A session runs on the node where it was started, or the one you pick.** Any paired device can steer any session over Sol. An always-on node is optional and serves only as a default target.
+- **Two node kinds:** full nodes (container, sandboxed shell) and phone nodes (embedded core, no `shell`, app-local files).
+- **`delegate`** starts child sessions on other nodes, with taint carried across.
+- The owner is the node with the highest-term log file. Sessions move only when you ask.
+- Paired devices are node-local.
 - Session logs are per node and per term, with tool calls and their rules decisions logged before they run.
 - `sol` and the file tools run in the core.
 - Secrets are node-local, delivered as a Podman secret, never synced, never in the sandbox.
