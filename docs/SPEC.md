@@ -1,8 +1,15 @@
 # Raygent Spec
 
-Status: tentative plan, draft v0.6, 2026-12-06
+Status: tentative plan, draft v0.7, 2026-12-06
 Owner: Angad (apv022)
 Related: Sol (github.com/apv022/sol), Sol Drive
+
+Changes from v0.6 (made while building; details and rationale in docs/BUILD-PLAN.md):
+- **Raygent is a Sol app in its own repo, like Raychat and Raypass.** It has an `app.json` with actions (`sol do raygent.ask ...`), its UI is served through Sol, and it uses the Sol Go SDK and `memsol` in tests. Remote control of another node is Sol's peer proxy (`raygent.<petname>.localhost`), and requests carry verified `Sol-Person`, `Sol-Device` and `Sol-Self` headers. A node accepts control only from `Sol-Self` callers (your own devices and agents), which replaces Raygent's own device pairing. Confirmations can also use the Sol inbox, which already notifies on Android.
+- **The phone is its own APK** built like Raychat's: the Go program as `libraygent.so`, connected to Sol's loopback API through the external-app handshake, with the UI in a WebView. It is a phone node with no `shell`.
+- **The Alpine part, revised:** Sol starts the app's executable directly, so the core runs as a plain process under Sol. `shell` runs inside an Alpine minirootfs entered through unprivileged user, mount and network namespaces, with Landlock and seccomp. Commands still run in Alpine, without Podman between Sol and the app. The Podman image is kept as an option for headless servers.
+- Default agent directory: `$SOL_APP_DATA/agent` under Sol.
+- Session logs start as files and move to Sol feeds (signed, synced, per device) once the loop works.
 
 Changes from v0.5:
 - **No anchor required. A session runs on the node where it was started.** That node owns the session: the loop, tools, rules and secrets all live there. Any paired device can watch, prompt, confirm or cancel any session over Sol. An always-on machine is optional and serves only as a default target (section 3).
