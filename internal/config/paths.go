@@ -1,0 +1,88 @@
+package config
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"regexp"
+)
+
+// Paths are where this node keeps things. Flags override environment variables,
+// which override the defaults.
+type Paths struct {
+	// AgentDir is the agent/ directory. Env RAYGENT_AGENT_DIR; under Sol,
+	// $SOL_APP_DATA/agent; else $XDG_DATA_HOME/raygent/agent.
+	AgentDir string
+	// ConfigDir holds node-local files that never sync. Env RAYGENT_CONFIG_DIR,
+	// default $XDG_CONFIG_HOME/raygent.
+	ConfigDir string
+	// Secrets is the secrets file. Env RAYGENT_SECRETS, default ConfigDir/secrets.toml.
+	// In the container it is the Podman secret at /run/secrets/raygent.
+	Secrets string
+	// Node is this node's name. Env RAYGENT_NODE, default the hostname.
+	Node string
+}
+
+// ConfigFile is agent/config.toml.
+func (p Paths) ConfigFile() string { return filepath.Join(p.AgentDir, "config.toml") }
+
+var nodeName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+
+// ResolvePaths fills in every field left empty.
+func ResolvePaths(p Paths) (Paths, error) {
+	if p.AgentDir == "" {
+		p.AgentDir = os.Getenv("RAYGENT_AGENT_DIR")
+	}
+	if p.AgentDir == "" {
+		if d := os.Getenv("SOL_APP_DATA"); d != "" {
+			p.AgentDir = filepath.Join(d, "agent")
+		}
+	}
+	if p.AgentDir == "" {
+		base := os.Getenv("XDG_DATA_HOME")
+		if base == "" {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return p, err
+			}
+			base = filepath.Join(home, ".local", "share")
+		}
+		p.AgentDir = filepath.Join(base, "raygent", "agent")
+	}
+	if p.ConfigDir == "" {
+		p.ConfigDir = os.Getenv("RAYGENT_CONFIG_DIR")
+	}
+	if p.ConfigDir == "" {
+		dir, err := os.UserConfigDir()
+		if err != nil {
+			return p, err
+		}
+		p.ConfigDir = filepath.Join(dir, "raygent")
+	}
+	if p.Secrets == "" {
+		p.Secrets = os.Getenv("RAYGENT_SECRETS")
+	}
+	if p.Secrets == "" {
+		p.Secrets = filepath.Join(p.ConfigDir, "secrets.toml")
+	}
+	if p.Node == "" {
+		p.Node = os.Getenv("RAYGENT_NODE")
+	}
+	if p.Node == "" {
+		h, err := os.Hostname()
+		if err != nil {
+			return p, err
+		}
+		p.Node = h
+	}
+	if !nodeName.MatchString(p.Node) {
+		return p, errors.New("node name " + `"` + p.Node + `"` + " must be lowercase letters, digits and hyphens (set RAYGENT_NODE)")
+	}
+	var err error
+	for _, s := range []*string{&p.AgentDir, &p.ConfigDir, &p.Secrets} {
+		if *s, err = filepath.Abs(*s); err != nil {
+			return p, err
+		}
+	}
+	return p, nil
+}

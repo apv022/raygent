@@ -1,0 +1,18 @@
+# Expected decisions. A ruleset that fails any case is rejected.
+
+[[case]]
+call   = { tool = "sol", cmd = ["status"] }
+expect = "allow"
+
+[[case]]
+call   = { tool = "sol", cmd = ["reset", "--confirm", "me"] }
+expect = "deny"
+
+[[case]]
+call   = { tool = "write", path = "{agent}/memory/prefs.md" }
+when   = { tainted = true }
+expect = "confirm"
+
+[[case]]
+call   = { tool = "write", path = "{agent}/AGENT.md" }
+expect = "deny"

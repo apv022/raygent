@@ -1,0 +1,170 @@
+// Package core is Raygent's agent: sessions, the loop, tools and their log.
+//
+// This file is the contract between the core and its clients (the Sol app layer,
+// the web UI bridge, the CLI). Clients use only Core and the types here. The
+// implementation lives in this package's other files.
+package core
+
+import (
+	"context"
+	"time"
+)
+
+// SessionID identifies a session on every node: "<node>-<random>".
+type SessionID string
+
+// Origin is how a session started (spec section 6, `when.origin`).
+type Origin string
+
+const (
+	OriginClient   Origin = "client"
+	OriginSchedule Origin = "schedule"
+	OriginDelegate Origin = "delegate"
+)
+
+// State of a session.
+type State string
+
+const (
+	StateIdle       State = "idle"       // waiting for a prompt
+	StateRunning    State = "running"    // the loop is working
+	StateConfirming State = "confirming" // paused on a confirmation
+	StateFailed     State = "failed"     // the last task ended in an error or a limit
+)
+
+// SessionInfo is a session as listed.
+type SessionInfo struct {
+	ID      SessionID `json:"id"`
+	Title   string    `json:"title"`
+	Owner   string    `json:"owner"` // node name
+	Origin  Origin    `json:"origin"`
+	State   State     `json:"state"`
+	Tainted bool      `json:"tainted"`
+	Parent  SessionID `json:"parent,omitempty"`
+	Created time.Time `json:"created"`
+	Updated time.Time `json:"updated"`
+}
+
+// EventType names what an Event carries.
+type EventType string
+
+const (
+	EvUser         EventType = "user"          // Text: a prompt
+	EvText         EventType = "text"          // Text: a piece of assistant text (streamed)
+	EvReasoning    EventType = "reasoning"     // Text: a piece of reasoning (streamed)
+	EvToolStart    EventType = "tool_start"    // Call: decided and about to run
+	EvToolResult   EventType = "tool_result"   // Call + Result
+	EvToolDenied   EventType = "tool_denied"   // Call + Decision
+	EvConfirm      EventType = "confirm"       // Confirm: waiting for an answer
+	EvConfirmed    EventType = "confirmed"     // Confirm.ID + Answer
+	EvTainted      EventType = "tainted"       // Text: why
+	EvState        EventType = "state"         // State
+	EvUsage        EventType = "usage"         // Usage for one model call
+	EvError        EventType = "error"         // Text
+	EvDone         EventType = "done"          // the task finished; Text: final answer
+	EvCompacted    EventType = "compacted"     // history was compacted
+	EvSessionTitle EventType = "session_title" // Text: new title
+)
+
+// Event is one thing that happened in a session. Seq increases by one per
+// session, so a client that reconnects asks for events after the last Seq it saw.
+type Event struct {
+	Session SessionID `json:"session"`
+	Seq     int64     `json:"seq"`
+	Time    time.Time `json:"time"`
+	Type    EventType `json:"type"`
+
+	Text     string        `json:"text,omitempty"`
+	Call     *ToolCallInfo `json:"call,omitempty"`
+	Result   *ToolResult   `json:"result,omitempty"`
+	Decision *DecisionInfo `json:"decision,omitempty"`
+	Confirm  *ConfirmInfo  `json:"confirm,omitempty"`
+	Answer   Answer        `json:"answer,omitempty"`
+	State    State         `json:"state,omitempty"`
+	Usage    *UsageInfo    `json:"usage,omitempty"`
+}
+
+// ToolCallInfo is a tool call as shown to clients.
+type ToolCallInfo struct {
+	ID        string `json:"id"`
+	Tool      string `json:"tool"`
+	Arguments string `json:"arguments"` // JSON text, redacted
+}
+
+// ToolResult is the outcome of a tool call as shown to clients.
+type ToolResult struct {
+	Output    string `json:"output"` // redacted, truncated like the model sees it
+	IsError   bool   `json:"is_error"`
+	Truncated bool   `json:"truncated"`
+	SavedAt   string `json:"saved_at,omitempty"` // full output path when truncated
+	Millis    int64  `json:"millis"`
+}
+
+// DecisionInfo is the rules decision for a call.
+type DecisionInfo struct {
+	Action string   `json:"action"` // allow | confirm | deny
+	Rules  []string `json:"rules"`  // names of the matching rules
+	Reason string   `json:"reason,omitempty"`
+}
+
+// ConfirmInfo is a pending confirmation.
+type ConfirmInfo struct {
+	ID     string       `json:"id"`
+	Call   ToolCallInfo `json:"call"`
+	Rules  []string     `json:"rules"`
+	Reason string       `json:"reason"`
+	Node   string       `json:"node"`
+	Match  string       `json:"match"` // what "always" would save, shown before saving
+}
+
+// Answer to a confirmation.
+type Answer string
+
+const (
+	AnswerOnce   Answer = "once"
+	AnswerTask   Answer = "task"
+	AnswerDeny   Answer = "deny"
+	AnswerAlways Answer = "always"
+)
+
+// UsageInfo is one model call's tokens. Cached is nil when unknown.
+type UsageInfo struct {
+	Model   string   `json:"model"`
+	Input   int      `json:"input"`
+	Cached  *int     `json:"cached,omitempty"`
+	Output  int      `json:"output"`
+	CostUSD *float64 `json:"cost_usd,omitempty"`
+}
+
+// NewSession describes a session to start.
+type NewSession struct {
+	Prompt string    `json:"prompt"`
+	Origin Origin    `json:"origin"`
+	Parent SessionID `json:"parent,omitempty"`
+	// Tainted starts the session tainted (a child of a tainted session).
+	Tainted bool `json:"tainted,omitempty"`
+}
+
+// Core is the agent, as its clients see it. Every method is safe for concurrent use.
+type Core interface {
+	// Node is this node's name.
+	Node() string
+	// Start creates a session and runs its first prompt in the background.
+	Start(ctx context.Context, s NewSession) (SessionInfo, error)
+	// Prompt sends a follow-up prompt. If a task is running, the prompt is queued
+	// and reaches the model at its next step.
+	Prompt(ctx context.Context, id SessionID, text string) error
+	// Cancel stops the running task of a session. It is not an error if nothing runs.
+	Cancel(ctx context.Context, id SessionID) error
+	// Confirm answers a pending confirmation.
+	Confirm(ctx context.Context, id SessionID, confirmID string, a Answer) error
+	// Sessions lists sessions, newest first.
+	Sessions(ctx context.Context) ([]SessionInfo, error)
+	// Session returns one session.
+	Session(ctx context.Context, id SessionID) (SessionInfo, error)
+	// Events returns the events of a session with Seq > after, then follows new
+	// ones until ctx ends. The channel closes when ctx ends.
+	Events(ctx context.Context, id SessionID, after int64) (<-chan Event, error)
+	// Wait blocks until the session's current task ends and returns its final answer.
+	Wait(ctx context.Context, id SessionID) (string, error)
+}

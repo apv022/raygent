@@ -1,0 +1,264 @@
+// Package cli implements the raygent command line.
+package cli
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"strings"
+
+	"github.com/apv022/raygent/internal/agentdir"
+	"github.com/apv022/raygent/internal/config"
+	"github.com/apv022/raygent/internal/llm"
+	"github.com/apv022/raygent/internal/llm/openai"
+	"github.com/apv022/raygent/internal/logx"
+	"github.com/apv022/raygent/internal/redact"
+	"github.com/apv022/raygent/internal/secrets"
+	"github.com/apv022/raygent/internal/version"
+)
+
+// Env is what a command runs against, so tests can supply their own.
+type Env struct {
+	Stdin  io.Reader
+	Stdout io.Writer
+	Stderr io.Writer
+}
+
+// exit codes
+const (
+	exitOK    = 0
+	exitFail  = 1
+	exitUsage = 2
+)
+
+const usage = `usage: raygent [global flags] <command> [args]
+
+commands:
+  init                 create the agent directory and a secrets file
+  ask <prompt>         send one prompt to the main model and stream the answer
+  version              print the version
+
+global flags:
+  --agent-dir DIR      agent directory (env RAYGENT_AGENT_DIR)
+  --config-dir DIR     node-local config directory (env RAYGENT_CONFIG_DIR)
+  --secrets FILE       secrets file (env RAYGENT_SECRETS)
+  --node NAME          this node's name (env RAYGENT_NODE, default hostname)
+  --log-json           log as JSON
+  -v                   debug logging
+`
+
+type globals struct {
+	paths   config.Paths
+	logJSON bool
+	verbose bool
+}
+
+// Run executes the command line args (without the program name) and returns the exit code.
+func Run(ctx context.Context, args []string, env Env) int {
+	var g globals
+	fs := flag.NewFlagSet("raygent", flag.ContinueOnError)
+	fs.SetOutput(env.Stderr)
+	fs.Usage = func() { fmt.Fprint(env.Stderr, usage) }
+	fs.StringVar(&g.paths.AgentDir, "agent-dir", "", "")
+	fs.StringVar(&g.paths.ConfigDir, "config-dir", "", "")
+	fs.StringVar(&g.paths.Secrets, "secrets", "", "")
+	fs.StringVar(&g.paths.Node, "node", "", "")
+	fs.BoolVar(&g.logJSON, "log-json", false, "")
+	fs.BoolVar(&g.verbose, "v", false, "")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return exitOK
+		}
+		return exitUsage
+	}
+	rest := fs.Args()
+	if len(rest) == 0 {
+		fmt.Fprint(env.Stderr, usage)
+		return exitUsage
+	}
+	cmd, cmdArgs := rest[0], rest[1:]
+	switch cmd {
+	case "version":
+		fmt.Fprintln(env.Stdout, "raygent", version.Version)
+		return exitOK
+	case "help", "-h", "--help":
+		fmt.Fprint(env.Stdout, usage)
+		return exitOK
+	case "init":
+		return report(env, cmdInit(g, env))
+	case "ask":
+		return report(env, cmdAsk(ctx, g, cmdArgs, env))
+	default:
+		fmt.Fprintf(env.Stderr, "raygent: unknown command %q\n\n%s", cmd, usage)
+		return exitUsage
+	}
+}
+
+type usageError struct{ msg string }
+
+func (e usageError) Error() string { return e.msg }
+
+func report(env Env, err error) int {
+	if err == nil {
+		return exitOK
+	}
+	fmt.Fprintln(env.Stderr, "raygent:", err)
+	var ue usageError
+	if errors.As(err, &ue) {
+		return exitUsage
+	}
+	return exitFail
+}
+
+func cmdInit(g globals, env Env) error {
+	p, err := config.ResolvePaths(g.paths)
+	if err != nil {
+		return err
+	}
+	created, err := agentdir.Init(p.AgentDir)
+	if err != nil {
+		return err
+	}
+	for _, c := range created {
+		fmt.Fprintln(env.Stdout, "created", c)
+	}
+	made, err := agentdir.InitSecrets(p.Secrets)
+	if err != nil {
+		return err
+	}
+	if made {
+		fmt.Fprintln(env.Stdout, "created", p.Secrets, "(mode 600)")
+	}
+	fmt.Fprintf(env.Stdout, "\nnode %s, agent directory %s\n", p.Node, p.AgentDir)
+	fmt.Fprintf(env.Stdout, "next: add a [models.main] endpoint to %s and its key to %s\n", p.ConfigFile(), p.Secrets)
+	return nil
+}
+
+// loaded is everything a command that talks to a model needs.
+type loaded struct {
+	paths   config.Paths
+	cfg     *config.Config
+	secrets *secrets.Secrets
+	red     *redact.Redactor
+	log     *slog.Logger
+}
+
+func load(g globals, env Env) (*loaded, error) {
+	p, err := config.ResolvePaths(g.paths)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := config.Load(p.ConfigFile())
+	if err != nil {
+		return nil, err
+	}
+	sec, err := secrets.Load(p.Secrets)
+	if errors.Is(err, secrets.ErrNotFound) {
+		sec, err = secrets.Empty(), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	red := redact.New(sec.Values()...)
+	level := slog.LevelInfo
+	if g.verbose {
+		level = slog.LevelDebug
+	}
+	return &loaded{paths: p, cfg: cfg, secrets: sec, red: red, log: logx.New(env.Stderr, level, g.logJSON, red)}, nil
+}
+
+// client builds the model client for role.
+func (l *loaded) client(role string) (*openai.Client, config.ModelConfig, error) {
+	m, err := l.cfg.Model(role)
+	if err != nil {
+		return nil, m, err
+	}
+	var key string
+	if m.Key != "" {
+		if key, err = l.secrets.Key(m.Key); err != nil {
+			return nil, m, err
+		}
+	}
+	return &openai.Client{BaseURL: m.BaseURL, APIKey: key, StreamUsage: m.WantsStreamUsage()}, m, nil
+}
+
+func cmdAsk(ctx context.Context, g globals, args []string, env Env) error {
+	prompt := strings.TrimSpace(strings.Join(args, " "))
+	if prompt == "-" || (prompt == "" && env.Stdin != nil && !isTerminal(env.Stdin)) {
+		b, err := io.ReadAll(io.LimitReader(env.Stdin, 1<<20))
+		if err != nil {
+			return err
+		}
+		prompt = strings.TrimSpace(string(b))
+	}
+	if prompt == "" {
+		return usageError{"ask needs a prompt: raygent ask \"...\" (or - to read stdin)"}
+	}
+	l, err := load(g, env)
+	if err != nil {
+		return err
+	}
+	c, m, err := l.client(config.RoleMain)
+	if err != nil {
+		return err
+	}
+	l.log.Debug("model call", "base_url", m.BaseURL, "model", m.Model)
+	resp, err := c.Stream(ctx, llm.Request{
+		Model:     m.Model,
+		MaxTokens: m.MaxTokens,
+		Messages:  []llm.Message{{Role: llm.RoleUser, Content: prompt}},
+	}, func(e llm.Event) {
+		if e.Kind == llm.EventText {
+			io.WriteString(env.Stdout, e.Text)
+		}
+	})
+	if err != nil {
+		return errors.New(l.red.String(err.Error()))
+	}
+	fmt.Fprintln(env.Stdout)
+	fmt.Fprintln(env.Stderr, usageLine(l.cfg, m.Model, resp.Usage))
+	return nil
+}
+
+// usageLine summarises tokens and cost; cached tokens the provider did not report show as unknown.
+func usageLine(cfg *config.Config, model string, u *llm.Usage) string {
+	if u == nil {
+		return "tokens: not reported by the provider"
+	}
+	cached := "unknown"
+	if u.Cached != nil {
+		cached = fmt.Sprint(*u.Cached)
+	}
+	line := fmt.Sprintf("tokens: %d in (%s cached), %d out", u.Input, cached, u.Output)
+	if p, ok := cfg.Price(model); ok {
+		line += fmt.Sprintf(", about $%.4f", Cost(p, *u))
+	}
+	return line
+}
+
+// Cost estimates USD for u at price p. Cached input uses its own price when both
+// the price and the cached count are known.
+func Cost(p config.Price, u llm.Usage) float64 {
+	in := float64(u.Input)
+	cost := 0.0
+	if u.Cached != nil && p.CachedInput != nil {
+		cached := float64(min(*u.Cached, u.Input))
+		in -= cached
+		cost += cached * *p.CachedInput
+	}
+	cost += in*p.Input + float64(u.Output)*p.Output
+	return cost / 1e6
+}
+
+func isTerminal(r io.Reader) bool {
+	f, ok := r.(*os.File)
+	if !ok {
+		return false
+	}
+	st, err := f.Stat()
+	return err == nil && st.Mode()&os.ModeCharDevice != 0
+}

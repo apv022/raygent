@@ -1,0 +1,201 @@
+// Package config loads agent/config.toml (synced, no secrets, no permissions) and
+// resolves the node-local paths.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/BurntSushi/toml"
+)
+
+// Model roles. cheap and compaction fall back to main when not configured.
+const (
+	RoleMain       = "main"
+	RoleCheap      = "cheap"
+	RoleCompaction = "compaction"
+)
+
+var knownRoles = map[string]bool{RoleMain: true, RoleCheap: true, RoleCompaction: true}
+
+// Config is the parsed agent/config.toml.
+type Config struct {
+	// DefaultTarget is the suggested node for "run this while I'm away" and new schedules.
+	DefaultTarget string                 `toml:"default_target"`
+	Models        map[string]ModelConfig `toml:"models"`
+	Limits        Limits                 `toml:"limits"`
+	// Prices are USD per million tokens, keyed by model name.
+	Prices map[string]Price `toml:"prices"`
+	// Hand maps a handed-over folder's name to its path (spec section 5).
+	Hand map[string]string `toml:"hand"`
+}
+
+// ModelConfig is one role's OpenAI-compatible endpoint.
+type ModelConfig struct {
+	BaseURL string `toml:"base_url"`
+	Model   string `toml:"model"`
+	// Key names an entry in [keys] of the secrets file. Empty means no auth header.
+	Key       string `toml:"key"`
+	MaxTokens int    `toml:"max_tokens"`
+	// StreamUsage asks the server for token usage in the stream. Default true;
+	// turn off for servers that reject stream_options.
+	StreamUsage *bool `toml:"stream_usage"`
+	// InsecureHTTP allows plain http to a host other than loopback.
+	InsecureHTTP bool `toml:"insecure_http"`
+}
+
+// WantsStreamUsage reports whether to request usage in the stream.
+func (m ModelConfig) WantsStreamUsage() bool { return m.StreamUsage == nil || *m.StreamUsage }
+
+// Limits are hard caps per task and per day (spec section 4).
+type Limits struct {
+	MaxIterations  int `toml:"max_iterations"`
+	MaxTaskTokens  int `toml:"max_task_tokens"`
+	MaxTaskSeconds int `toml:"max_task_seconds"`
+	DailyTokens    int `toml:"daily_tokens"`
+}
+
+// Price is USD per million tokens.
+type Price struct {
+	Input       float64  `toml:"input"`
+	CachedInput *float64 `toml:"cached_input"`
+	Output      float64  `toml:"output"`
+}
+
+// DefaultLimits are used for any limit left at zero.
+var DefaultLimits = Limits{
+	MaxIterations:  50,
+	MaxTaskTokens:  1_000_000,
+	MaxTaskSeconds: 1800,
+	DailyTokens:    10_000_000,
+}
+
+// Load reads and validates config.toml at path. Unknown keys are errors, so a
+// typo never silently falls back to a default.
+func Load(path string) (*Config, error) {
+	var c Config
+	md, err := toml.DecodeFile(path, &c)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("no config at %s (run `raygent init` first)", path)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if und := md.Undecoded(); len(und) > 0 {
+		keys := make([]string, len(und))
+		for i, k := range und {
+			keys[i] = k.String()
+		}
+		return nil, fmt.Errorf("%s: unknown keys: %s", path, strings.Join(keys, ", "))
+	}
+	c.applyDefaults()
+	if err := c.Validate(); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return &c, nil
+}
+
+func (c *Config) applyDefaults() {
+	d := DefaultLimits
+	if c.Limits.MaxIterations == 0 {
+		c.Limits.MaxIterations = d.MaxIterations
+	}
+	if c.Limits.MaxTaskTokens == 0 {
+		c.Limits.MaxTaskTokens = d.MaxTaskTokens
+	}
+	if c.Limits.MaxTaskSeconds == 0 {
+		c.Limits.MaxTaskSeconds = d.MaxTaskSeconds
+	}
+	if c.Limits.DailyTokens == 0 {
+		c.Limits.DailyTokens = d.DailyTokens
+	}
+}
+
+// Validate checks the parts of the config that can be checked without the network.
+func (c *Config) Validate() error {
+	roles := make([]string, 0, len(c.Models))
+	for r := range c.Models {
+		roles = append(roles, r)
+	}
+	sort.Strings(roles)
+	for _, role := range roles {
+		if !knownRoles[role] {
+			return fmt.Errorf("[models.%s]: unknown role (want main, cheap or compaction)", role)
+		}
+		if err := c.Models[role].validate(); err != nil {
+			return fmt.Errorf("[models.%s]: %w", role, err)
+		}
+	}
+	l := c.Limits
+	if l.MaxIterations < 0 || l.MaxTaskTokens < 0 || l.MaxTaskSeconds < 0 || l.DailyTokens < 0 {
+		return errors.New("[limits]: values must not be negative")
+	}
+	for name, p := range c.Prices {
+		if p.Input < 0 || p.Output < 0 || (p.CachedInput != nil && *p.CachedInput < 0) {
+			return fmt.Errorf("[prices.%q]: prices must not be negative", name)
+		}
+	}
+	for name, p := range c.Hand {
+		if !filepath.IsAbs(p) {
+			return fmt.Errorf("[hand] %s: path %q must be absolute", name, p)
+		}
+	}
+	return nil
+}
+
+func (m ModelConfig) validate() error {
+	if m.Model == "" {
+		return errors.New("model is required")
+	}
+	if m.BaseURL == "" {
+		return errors.New("base_url is required")
+	}
+	u, err := url.Parse(m.BaseURL)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("base_url %q is not a URL", m.BaseURL)
+	}
+	switch u.Scheme {
+	case "https":
+	case "http":
+		if !m.InsecureHTTP && !isLoopback(u.Hostname()) {
+			return fmt.Errorf("base_url %q uses plain http to a non-loopback host; use https or set insecure_http = true", m.BaseURL)
+		}
+	default:
+		return fmt.Errorf("base_url %q: scheme must be https or http", m.BaseURL)
+	}
+	if m.MaxTokens < 0 {
+		return errors.New("max_tokens must not be negative")
+	}
+	return nil
+}
+
+func isLoopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// Model returns the endpoint for role, falling back to main.
+func (c *Config) Model(role string) (ModelConfig, error) {
+	if m, ok := c.Models[role]; ok {
+		return m, nil
+	}
+	if m, ok := c.Models[RoleMain]; ok {
+		return m, nil
+	}
+	return ModelConfig{}, errors.New("no [models.main] in config.toml")
+}
+
+// Price returns the price for model, if one is configured.
+func (c *Config) Price(model string) (Price, bool) {
+	p, ok := c.Prices[model]
+	return p, ok
+}

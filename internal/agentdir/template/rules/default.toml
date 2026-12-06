@@ -1,0 +1,71 @@
+# Raygent ruleset. Default deny: anything no rule allows is refused.
+# The most restrictive matching rule wins (deny > confirm > allow).
+# Check with `raygent rules check`; explain a decision with `raygent rules explain`.
+
+[[rule]]
+name   = "sol-read-status"
+tool   = "sol"
+match  = { cmd = ["status"] }
+action = "allow"
+idempotent = true
+
+[[rule]]
+name   = "sol-read-people"
+tool   = "sol"
+match  = { cmd = ["people"] }
+action = "allow"
+idempotent = true
+
+[[rule]]
+name   = "sol-read-apps"
+tool   = "sol"
+match  = { cmd = ["apps"] }
+action = "allow"
+idempotent = true
+
+[[rule]]
+name   = "sol-do"
+tool   = "sol"
+match  = { cmd = ["do"] }
+action = "confirm"
+reason = "Running a Sol action. Sol also applies its own approvals."
+
+[[rule]]
+name   = "read-agent-dir"
+tool   = "read"
+match  = { path = ["{agent}/**"] }
+action = "allow"
+idempotent = true
+taints = false
+
+[[rule]]
+name   = "write-workspace"
+tool   = ["write", "edit"]
+match  = { path = ["{agent}/workspace/**"] }
+action = "allow"
+
+[[rule]]
+name   = "write-memory"
+tool   = ["write", "edit"]
+match  = { path = ["{agent}/memory/**"] }
+action = "allow"
+
+[[rule]]
+name   = "write-memory-tainted"
+tool   = ["write", "edit"]
+match  = { path = ["{agent}/memory/**"] }
+when   = { tainted = true }
+action = "confirm"
+reason = "Saving memory after reading untrusted content."
+
+[[rule]]
+name   = "shell"
+tool   = "shell"
+action = "allow"
+
+[[rule]]
+name   = "shell-scheduled"
+tool   = "shell"
+when   = { origin = "schedule" }
+action = "confirm"
+reason = "Nobody is watching scheduled sessions."

@@ -1,0 +1,93 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func load(t *testing.T, body string) (*Config, error) {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return Load(p)
+}
+
+func TestLoadAndFallback(t *testing.T) {
+	c, err := load(t, `
+[models.main]
+base_url = "https://api.example.com/v1"
+model = "big"
+key = "example"
+
+[prices.big]
+input = 1.0
+output = 4.0
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := c.Model(RoleCompaction)
+	if err != nil || m.Model != "big" {
+		t.Fatalf("compaction should fall back to main, got %+v, %v", m, err)
+	}
+	if !m.WantsStreamUsage() {
+		t.Fatal("stream usage should default to on")
+	}
+	if c.Limits.MaxIterations != DefaultLimits.MaxIterations {
+		t.Fatal("default limits not applied")
+	}
+	if p, ok := c.Price("big"); !ok || p.Output != 4.0 {
+		t.Fatalf("price = %+v, %v", p, ok)
+	}
+}
+
+func TestRejects(t *testing.T) {
+	cases := map[string]string{
+		"unknown key":   "[models.main]\nbase_url = \"https://x/v1\"\nmodel = \"m\"\nmodle = \"typo\"\n",
+		"unknown role":  "[models.fancy]\nbase_url = \"https://x/v1\"\nmodel = \"m\"\n",
+		"plain http":    "[models.main]\nbase_url = \"http://example.com/v1\"\nmodel = \"m\"\n",
+		"no model":      "[models.main]\nbase_url = \"https://x/v1\"\n",
+		"relative hand": "[hand]\nsol = \"code/sol\"\n",
+	}
+	for name, body := range cases {
+		if _, err := load(t, body); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+}
+
+func TestLoopbackHTTPAllowed(t *testing.T) {
+	if _, err := load(t, "[models.main]\nbase_url = \"http://127.0.0.1:8080/v1\"\nmodel = \"m\"\n"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMissingFileMentionsInit(t *testing.T) {
+	_, err := Load(filepath.Join(t.TempDir(), "config.toml"))
+	if err == nil || !strings.Contains(err.Error(), "raygent init") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestResolvePaths(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("RAYGENT_AGENT_DIR", filepath.Join(dir, "agent"))
+	t.Setenv("RAYGENT_CONFIG_DIR", filepath.Join(dir, "cfg"))
+	t.Setenv("RAYGENT_SECRETS", "")
+	t.Setenv("RAYGENT_NODE", "desktop")
+	p, err := ResolvePaths(Paths{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Secrets != filepath.Join(dir, "cfg", "secrets.toml") || p.Node != "desktop" {
+		t.Fatalf("got %+v", p)
+	}
+	t.Setenv("RAYGENT_NODE", "Bad Name")
+	if _, err := ResolvePaths(Paths{}); err == nil {
+		t.Fatal("expected an invalid node name error")
+	}
+}
