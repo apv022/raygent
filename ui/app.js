@@ -30,6 +30,7 @@ const state = {
   explainOut: '',
   sending: false,
   q: '',
+  renaming: null,
 };
 
 const fail = (e) => toast(e?.message || String(e), { kind: 'error' });
@@ -46,19 +47,103 @@ function renderSessions() {
     render($sessions, html`<p class="side-empty">${q ? 'No chats match.' : 'Your chats show up here.'}</p>`);
   } else {
     render($sessions, html`${list.map((s) => html`
-      <button type="button" class="sess st-${s.state}" role="listitem" data-id="${s.id}" aria-current="${s.id === state.cur ? 'page' : 'false'}" title="${listTime(s.updated)}">
-        <span class="sess-title">${s.title || 'Untitled'}</span>
-        ${s.state === 'running' || s.state === 'confirming' ? html`<span class="sess-dot" aria-label="${s.state === 'running' ? 'Working' : 'Waiting for you'}"></span>` : ''}
-      </button>`)}`);
+      <div class="sess st-${s.state}" role="listitem" aria-current="${s.id === state.cur ? 'page' : 'false'}">
+        ${state.renaming === s.id
+          ? html`<input class="rename" data-rename="${s.id}" value="${s.title || ''}" aria-label="Chat title">`
+          : html`<button type="button" class="sess-open" data-id="${s.id}" title="${listTime(s.updated)}"><span class="sess-title">${s.title || 'Untitled'}</span>
+            ${s.state === 'running' || s.state === 'confirming' ? html`<span class="sess-dot" aria-label="${s.state === 'running' ? 'Working' : 'Waiting for you'}"></span>` : ''}</button>
+            <button type="button" class="sess-more" data-menu="${s.id}" aria-label="More for ${s.title || 'this chat'}"><sol-icon name="more"></sol-icon></button>`}
+      </div>`)}`);
+    const r = $sessions.querySelector('[data-rename]');
+    if (r) { r.focus(); r.select(); }
   }
   const waiting = state.sessions.filter((s) => s.state === 'confirming').length;
   document.title = waiting ? `(${waiting}) Raygent` : 'Raygent';
 }
 
 $sessions.addEventListener('click', (e) => {
+  const m = e.target.closest('[data-menu]');
+  if (m) { e.stopPropagation(); showMenu(m, m.dataset.menu); return; }
   const b = e.target.closest('[data-id]');
   if (b) open(b.dataset.id);
 });
+
+// ---------- rename, delete: the ⋯ menu ----------
+
+const $menu = $('menu');
+let menuFor = null;
+function showMenu(anchor, id) {
+  menuFor = id;
+  render($menu, html`<button type="button" role="menuitem" data-act="rename"><sol-icon name="edit"></sol-icon>Rename</button>
+    <button type="button" role="menuitem" data-act="delete" class="danger-item"><sol-icon name="trash"></sol-icon>Delete</button>`);
+  const r = anchor.getBoundingClientRect();
+  $menu.hidden = false;
+  const mw = $menu.offsetWidth;
+  $menu.style.left = Math.min(r.left, innerWidth - mw - 8) + 'px';
+  $menu.style.top = (r.bottom + 4) + 'px';
+}
+function hideMenu() { $menu.hidden = true; menuFor = null; }
+document.addEventListener('click', (e) => { if (!$menu.hidden && !e.target.closest('#menu')) hideMenu(); }, true);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideMenu(); });
+$menu.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-act]');
+  if (!b || !menuFor) return;
+  const id = menuFor;
+  hideMenu();
+  if (b.dataset.act === 'rename') { state.renaming = id; $app.dataset.side = 'open'; renderSessions(); }
+  if (b.dataset.act === 'delete') askDelete(id);
+});
+
+async function saveRename(input) {
+  const id = input.dataset.rename, title = input.value.trim();
+  state.renaming = null;
+  const s = state.sessions.find((x) => x.id === id);
+  if (title && s && title !== s.title) {
+    s.title = title;
+    if (id === state.cur) state.tl.title = title;
+    try { await call('raygent.rename', { session: id, title }); } catch (err) { fail(err); }
+  }
+  renderSessions();
+  renderHead();
+}
+$sessions.addEventListener('keydown', (e) => {
+  const r = e.target.closest('[data-rename]');
+  if (!r) return;
+  if (e.key === 'Enter') { e.preventDefault(); saveRename(r); }
+  if (e.key === 'Escape') { state.renaming = null; renderSessions(); }
+});
+$sessions.addEventListener('focusout', (e) => { const r = e.target.closest('[data-rename]'); if (r && state.renaming) saveRename(r); });
+
+let deleting = null;
+function askDelete(id) {
+  deleting = id;
+  const s = state.sessions.find((x) => x.id === id);
+  $('del-text').textContent = `“${s?.title || 'This chat'}” and its history will be deleted for good.`;
+  $('del-dialog').show();
+}
+$('del-cancel').addEventListener('click', () => { deleting = null; $('del-dialog').close?.(); $('del-dialog').removeAttribute('open'); });
+$('del-ok').addEventListener('click', async () => {
+  const id = deleting;
+  deleting = null;
+  $('del-dialog').close?.();
+  $('del-dialog').removeAttribute('open');
+  if (!id) return;
+  try {
+    await call('raygent.delete', { session: id });
+    state.sessions = state.sessions.filter((x) => x.id !== id);
+    if (state.cur === id) open(null);
+    renderSessions();
+    toast('Chat deleted.');
+  } catch (err) { fail(err); }
+});
+
+// ---------- sidebar ----------
+
+$app.dataset.side = localStorage.getItem('raygent.side') || 'open';
+function setSide(v) { $app.dataset.side = v; localStorage.setItem('raygent.side', v); }
+$('side-close').addEventListener('click', () => setSide('closed'));
+$('side-open').addEventListener('click', () => setSide('open'));
+$('side-new').addEventListener('click', () => { open(null); $text.focus(); });
 $('search').addEventListener('input', (e) => { state.q = e.target.value; renderSessions(); });
 
 function listStream() {
@@ -158,7 +243,7 @@ function renderHead() {
   $('send').hidden = running && !$text.value.trim();
   $('draft').hidden = !state.cur || running || state.tl.lastSeq === 0;
   $app.dataset.state = state.cur ? c.state : 'new';
-  render($who, state.cur ? html`<span class="who-title">${c.title}</span>${state.online ? '' : html`<span class="offline">Reconnecting…</span>`}` : html``);
+  render($who, state.cur ? html`<button type="button" class="who-btn" data-menu-cur><span class="who-title">${c.title}</span><sol-icon name="chevron"></sol-icon></button>${state.online ? '' : html`<span class="offline">Reconnecting…</span>`}` : html``);
   $text.placeholder = !state.cur ? 'How can Raygent help?' : running ? 'Add to the task; it reads this at its next step' : 'Reply to Raygent…';
   const s = state.status;
   render($('model-chip'), html`${s?.model_configured ? s.model : 'Set up a model'}`);
@@ -362,6 +447,7 @@ $cancel.addEventListener('click', async () => {
   try { await call('raygent.cancel', { session: state.cur }); } catch (e) { fail(e); }
 });
 $('model-chip').addEventListener('click', () => openSettings());
+$who.addEventListener('click', (e) => { const b = e.target.closest('[data-menu-cur]'); if (b && state.cur) { e.stopPropagation(); showMenu(b, state.cur); } });
 
 // ---------- composer ----------
 

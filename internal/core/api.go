@@ -175,4 +175,8 @@ type Core interface {
 	Events(ctx context.Context, id SessionID, after int64) (<-chan Event, error)
 	// Wait blocks until the session's current task ends and returns its final answer.
 	Wait(ctx context.Context, id SessionID) (string, error)
+	// Rename gives a session a new title.
+	Rename(ctx context.Context, id SessionID, title string) error
+	// Delete stops a session's task and removes the session and its logs for good.
+	Delete(ctx context.Context, id SessionID) error
 }

@@ -448,3 +448,27 @@ func (c *Core) seed() {
 		core.Event{Type: core.EvUser, Text: "Nightly backup check"},
 		core.Event{Type: core.EvDone, Text: "Last backup finished 02:10, 4.2 GB."})
 }
+
+// Rename implements core.Core.
+func (c *Core) Rename(_ context.Context, id core.SessionID, title string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s, ok := c.sessions[id]
+	if !ok {
+		return ErrNotFound
+	}
+	s.info.Title = title
+	c.emit(s, core.Event{Type: core.EvSessionTitle, Text: title})
+	return nil
+}
+
+// Delete implements core.Core.
+func (c *Core) Delete(_ context.Context, id core.SessionID) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, ok := c.sessions[id]; !ok {
+		return ErrNotFound
+	}
+	delete(c.sessions, id)
+	return nil
+}

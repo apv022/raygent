@@ -35,6 +35,7 @@ const (
 	entCompacted = "compacted" // Text: the summary (empty when only outputs were stubbed), Kept
 	entDone      = "done"      // Text: final answer, Usage: task totals
 	entError     = "error"     // Text
+	entTitle     = "title"     // Text: a new title the owner gave the session
 )
 
 // entry is one log line. Only the fields of its Type are set.

@@ -33,6 +33,8 @@ type Options struct {
 	Learned func() string
 	// Prompt starts the first session with this prompt.
 	Prompt string
+	// WorkDir is shown in the status line.
+	WorkDir string
 }
 
 // Run takes over the terminal until the person quits.
@@ -149,6 +151,7 @@ type ui struct {
 	tools    map[string]*block
 	state    core.State
 	tainted  bool
+	title    string
 	ctxTok   int // last prompt size: what the model is holding
 	inTok    int
 	outTok   int
@@ -186,7 +189,7 @@ func (t *ui) reset(id core.SessionID) {
 		t.follow()
 	}
 	t.cur, t.blocks, t.tools = id, nil, map[string]*block{}
-	t.state, t.tainted, t.scroll = core.StateIdle, false, 0
+	t.state, t.tainted, t.scroll, t.title = core.StateIdle, false, 0, ""
 	t.ctxTok, t.inTok, t.outTok, t.cost, t.costKnow = 0, 0, 0, 0, true
 	if id == "" {
 		return
@@ -218,6 +221,12 @@ func (t *ui) apply(e core.Event) {
 	switch e.Type {
 	case core.EvUser:
 		push(&block{kind: bUser, text: e.Text})
+		t.tools = map[string]*block{} // call ids are only unique within a turn
+		if t.title == "" {
+			t.title = e.Text
+		}
+	case core.EvSessionTitle:
+		t.title = e.Text
 	case core.EvText:
 		if last != nil && last.kind == bText {
 			last.text += e.Text

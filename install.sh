@@ -66,6 +66,6 @@ if [ -z "$on_path" ] && [ -z "${RAYGENT_NO_PATH:-}" ]; then
 fi
 
 say ""
-say "Next:"
-say "  raygent web        open the web UI (it asks for a model and key the first time)"
-say "  raygent run        or work in this terminal"
+say "Next, in a project folder:"
+say "  raygent            the terminal UI (it asks for a model and key the first time)"
+say "  raygent web        or the web UI in your browser"

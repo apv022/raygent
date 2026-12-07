@@ -310,3 +310,43 @@ sol-icon { width: 18px; height: 18px; }
 #side .side-item, #side .sess, #side .side-foot { justify-content: flex-start; font-size: .9375rem; min-height: 0; }
 #side .side-search, #side .side-search input { font-size: .9375rem; }
 .act-sum code { margin-left: .3em; }
+
+/* ---------- chat rows, the ⋯ menu, rename ---------- */
+#side .sess { display: flex; align-items: center; gap: 0; padding: 0; }
+.sess-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 7px 4px 7px 10px; border: 0; background: none; color: inherit; text-align: start; cursor: pointer; font-size: .9375rem; }
+.sess-more { display: grid; place-items: center; width: 28px; height: 28px; margin-right: 4px; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--ink-2); cursor: pointer; opacity: 0; }
+.sess:hover .sess-more, .sess[aria-current="page"] .sess-more, .sess-more:focus-visible { opacity: 1; }
+.sess-more:hover { background: color-mix(in srgb, var(--ink) 10%, transparent); color: var(--ink); }
+.sess-more sol-icon { width: 16px; height: 16px; }
+@media (hover: none) { .sess-more { opacity: 1; } }
+.rename { flex: 1; margin: 2px 4px; padding: 5px 8px; border: 1px solid var(--beam); border-radius: 8px; background: var(--card); color: var(--ink); font: inherit; font-size: .9375rem; box-shadow: none; }
+.menu { position: fixed; z-index: 50; min-width: 168px; padding: 5px; border: 1px solid var(--rule); border-radius: 12px; background: var(--card); box-shadow: 0 12px 32px -10px color-mix(in srgb, var(--ink) 35%, transparent); }
+.menu[hidden] { display: none; }
+.menu button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: none; color: var(--ink); text-align: start; cursor: pointer; font-size: .9375rem; }
+.menu button:hover { background: var(--paper); }
+.menu sol-icon { width: 16px; height: 16px; color: var(--ink-2); }
+.menu .danger-item, .menu .danger-item sol-icon { color: var(--stop); }
+.mini-danger { border-color: var(--stop); background: var(--stop); color: #fff; }
+.del-actions { justify-content: flex-end; margin-top: 18px; }
+
+/* the chat title opens the same menu */
+.who-btn { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; padding: 5px 8px; margin-left: -8px; border: 0; border-radius: 8px; background: none; color: var(--ink); cursor: pointer; }
+.who-btn:hover { background: var(--paper); }
+.who-btn sol-icon { flex: none; width: 14px; height: 14px; color: var(--ink-2); }
+
+/* the sidebar folds away */
+#side-close { margin-left: auto; }
+#side-open, #side-new { display: none; }
+.raygent[data-side="closed"] { grid-template-columns: 0 minmax(0, 1fr); }
+.raygent[data-side="closed"] #side { visibility: hidden; padding: 0; overflow: hidden; }
+.raygent[data-side="closed"] #side-open, .raygent[data-side="closed"] #side-new { display: inline-grid; }
+.raygent[data-side="closed"][data-state="new"] .chat-head { position: absolute; }
+@media (max-width: 760px) {
+  #side-close { display: none; }
+  .raygent[data-side="closed"] { grid-template-columns: 1fr; }
+  .raygent[data-side="closed"] #side { visibility: visible; padding: var(--safe-top) 10px 0; }
+  .raygent[data-side="closed"] #side-open, .raygent[data-side="closed"] #side-new { display: none; }
+  .raygent[data-view="chat"] #side { visibility: hidden; }
+}
+#main { position: relative; }
+.raygent[data-state="new"] .chat-head { top: 0; left: 0; right: 0; }

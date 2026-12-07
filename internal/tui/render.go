@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"unicode/utf8"
 )
@@ -22,20 +23,70 @@ const (
 
 var spinner = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 
-// draw paints the whole screen: conversation, input box, status line.
+// Panel backgrounds.
+const (
+	userBg  = "\x1b[48;2;30;38;52m"
+	toolBg  = "\x1b[48;2;24;30;40m"
+	inputBg = "\x1b[48;2;30;38;52m"
+	gateBg  = "\x1b[48;2;48;40;18m"
+	ink     = "\x1b[38;2;231;236;242m"
+)
+
+// logo is RAYGENT in half-block letters; RAY in the accent, GENT in ink.
+var logo = func() [3]string {
+	letters := map[rune][3]string{
+		'R': {"█▀▀▄", "█▀▀▄", "▀  ▀"}, 'A': {"▄▀▀▄", "█▀▀█", "▀  ▀"}, 'Y': {"█  █", "▀▄▄▀", " ▀▀ "},
+		'G': {"█▀▀▀", "█ ▀█", "▀▀▀▀"}, 'E': {"█▀▀▀", "█▀▀ ", "▀▀▀▀"}, 'N': {"█▄ █", "█ ▀█", "▀  ▀"}, 'T': {"▀██▀", " ██ ", " ▀▀ "},
+	}
+	var out [3]string
+	for i, r := range "RAYGENT" {
+		c := ink
+		if i < 3 {
+			c = accent
+		}
+		for row := 0; row < 3; row++ {
+			out[row] += c + letters[r][row] + " " + reset
+		}
+	}
+	return out
+}()
+
+// draw paints the whole screen: header, conversation, input panel, status line.
 func (t *ui) draw() {
+	if len(t.blocks) == 0 && !t.picker {
+		t.drawHome()
+		return
+	}
 	var b strings.Builder
 	b.WriteString("\x1b[H")
 	w := t.w
-	inner := min(w-4, 110) // a readable column, like a chat
+	inner := min(w-4, 120)
 	left := (w - inner) / 2
+	pad := strings.Repeat(" ", left)
 
-	inLines := wrapInput(t.input, inner-4)
+	// Header: the session's title, its context and cost.
+	title := t.title
+	if title == "" {
+		title = "New session"
+	}
+	right := muted
+	if t.ctxTok > 0 {
+		right += short(t.ctxTok) + " context"
+	}
+	if t.costKnow && t.cost > 0 {
+		right += fmt.Sprintf("  $%.4f", t.cost)
+	}
+	right += reset
+	head := accent + "▌" + reset + " " + bold + trunc(title, inner-visLen(right)-6) + reset
+	b.WriteString("\x1b[2K" + pad + head + strings.Repeat(" ", max(1, inner-visLen(head)-visLen(right))) + right + "\r\n")
+	b.WriteString("\x1b[2K" + pad + muted + strings.Repeat("─", inner) + reset + "\r\n")
+
+	inLines := wrapInput(t.input, inner-6)
 	if len(inLines) > 8 {
 		inLines = inLines[len(inLines)-8:]
 	}
 	boxH := len(inLines) + 2
-	bodyH := t.h - boxH - 2 // status line and a gap
+	bodyH := t.h - 2 - boxH - 2 // header, input panel, gap, status line
 
 	var body []string
 	if t.picker {
@@ -43,91 +94,124 @@ func (t *ui) draw() {
 	} else {
 		body = t.convLines(inner)
 	}
-	maxScroll := max(0, len(body)-bodyH)
-	t.scroll = min(t.scroll, maxScroll)
+	t.scroll = min(t.scroll, max(0, len(body)-bodyH))
 	start := max(0, len(body)-bodyH-t.scroll)
 	view := body[start:min(len(body), start+bodyH)]
-	pad := strings.Repeat(" ", left)
 	for i := 0; i < bodyH; i++ {
 		line := ""
-		if top := bodyH - len(view); i >= top {
-			line = view[i-top]
+		if i < len(view) {
+			line = view[i]
 		}
 		b.WriteString("\x1b[2K" + pad + line + reset + "\r\n")
 	}
-
-	// Input box.
-	border := muted
-	if t.pending() != nil {
-		border = gold
-	} else if t.running() {
-		border = accent
-	}
-	b.WriteString("\x1b[2K" + pad + border + "╭" + strings.Repeat("─", inner-2) + "╮" + reset + "\r\n")
-	for i, l := range inLines {
-		prompt := "  "
-		if i == 0 {
-			prompt = accent + "› " + reset
-		}
-		text := l
-		if len(t.input) == 0 && i == 0 {
-			text = muted + t.placeholder() + reset
-		}
-		b.WriteString("\x1b[2K" + pad + border + "│" + reset + " " + prompt + padRight(text, inner-5) + border + "│" + reset + "\r\n")
-	}
-	b.WriteString("\x1b[2K" + pad + border + "╰" + strings.Repeat("─", inner-2) + "╯" + reset + "\r\n")
+	b.WriteString("\x1b[2K\r\n")
+	t.drawInput(&b, pad, inner, inLines)
 	b.WriteString("\x1b[2K" + pad + t.statusLine(inner) + reset)
+	t.placeCursor(&b, 2+bodyH+1, left, inner)
+	_, _ = t.out.Write([]byte(b.String()))
+}
 
-	// The cursor, in the input box.
-	row, col := cursorPos(t.input, t.cursor, inner-4)
-	if lines := len(wrapInput(t.input, inner-4)); lines > 8 {
-		row -= lines - 8
+// drawHome is the empty screen: the logo, the input panel and the keys, centred.
+func (t *ui) drawHome() {
+	var b strings.Builder
+	b.WriteString("\x1b[H")
+	inner := min(t.w-4, 76)
+	left := (t.w - inner) / 2
+	pad := strings.Repeat(" ", left)
+	inLines := wrapInput(t.input, inner-6)
+	if len(inLines) > 8 {
+		inLines = inLines[len(inLines)-8:]
 	}
-	fmt.Fprintf(&b, "\x1b[%d;%dH", bodyH+2+row, left+5+col)
-	if t.picker {
+	block := 3 + 2 + len(inLines) + 2 + 2
+	top := max(0, (t.h-block)/2-1)
+	for i := 0; i < top; i++ {
+		b.WriteString("\x1b[2K\r\n")
+	}
+	logoW := visLen(logo[0])
+	lpad := strings.Repeat(" ", max(0, (t.w-logoW)/2))
+	for _, l := range logo {
+		b.WriteString("\x1b[2K" + lpad + l + "\r\n")
+	}
+	b.WriteString("\x1b[2K\r\n\x1b[2K\r\n")
+	t.drawInput(&b, pad, inner, inLines)
+	b.WriteString("\x1b[2K\r\n")
+	keys := muted + "enter " + reset + ink + "send" + reset + muted + "   /help " + reset + ink + "commands" + reset + muted + "   ctrl+p " + reset + ink + "sessions" + reset + muted + "   ctrl+c " + reset + ink + "quit" + reset
+	b.WriteString("\x1b[2K" + strings.Repeat(" ", max(0, (t.w-visLen(keys))/2)) + keys + "\r\n")
+	for i := top + block; i < t.h-1; i++ {
+		b.WriteString("\x1b[2K\r\n")
+	}
+	b.WriteString("\x1b[2K" + strings.Repeat(" ", max(0, (t.w-min(t.w-4, 120))/2)) + t.statusLine(min(t.w-4, 120)) + reset)
+	t.placeCursor(&b, top+5, left, inner)
+	_, _ = t.out.Write([]byte(b.String()))
+}
+
+// drawInput is the input panel: a shaded box with the accent bar down its left side.
+func (t *ui) drawInput(b *strings.Builder, pad string, inner int, lines []string) {
+	bar := accent
+	if t.pending() != nil {
+		bar = gold
+	} else if t.running() {
+		bar = muted
+	}
+	blank := inputBg + strings.Repeat(" ", inner-1) + reset
+	b.WriteString("\x1b[2K" + pad + bar + "▌" + reset + blank + "\r\n")
+	for i, l := range lines {
+		text := ink + l
+		if len(t.input) == 0 && i == 0 {
+			text = muted + t.placeholder()
+		}
+		b.WriteString("\x1b[2K" + pad + bar + "▌" + reset + inputBg + "  " + padRight(text, inner-3) + reset + "\r\n")
+	}
+	model := muted + t.o.Model + reset + inputBg
+	if t.o.Auto {
+		model += muted + "  auto" + reset + inputBg
+	}
+	b.WriteString("\x1b[2K" + pad + bar + "▌" + reset + inputBg + "  " + padRight(model, inner-3) + reset + "\r\n")
+}
+
+// placeCursor puts the terminal cursor where the next typed character goes.
+func (t *ui) placeCursor(b *strings.Builder, topRow, left, inner int) {
+	row, col := cursorPos(t.input, t.cursor, inner-6)
+	if n := len(wrapInput(t.input, inner-6)); n > 8 {
+		row -= n - 8
+	}
+	fmt.Fprintf(b, "\x1b[%d;%dH", topRow+2+row, left+4+col)
+	if t.picker || len(t.input) == 0 && t.pending() != nil {
 		b.WriteString("\x1b[?25l")
 	} else {
 		b.WriteString("\x1b[?25h")
 	}
-	_, _ = t.out.Write([]byte(b.String()))
 }
 
 func (t *ui) placeholder() string {
 	switch {
 	case t.pending() != nil:
-		return "Allow? o once · t this task · a always · d deny"
+		return "Allow?  o once   t this task   a always   d deny"
 	case t.running():
-		return "Add to the task (esc to stop)"
+		return "Add to the task, or esc to stop"
 	case t.cur == "":
-		return "What should we work on?  (/help)"
+		return "Ask anything… fix the tests, explain this repo"
 	}
 	return "Reply…"
 }
 
 func (t *ui) statusLine(w int) string {
-	l := accent + bold + "raygent" + reset + muted + "  " + t.o.Model
-	if t.ctxTok > 0 {
-		l += "  " + short(t.ctxTok) + " ctx"
+	dir := t.o.WorkDir
+	if home, err := os.UserHomeDir(); err == nil && strings.HasPrefix(dir, home) {
+		dir = "~" + dir[len(home):]
 	}
-	if t.costKnow && t.cost > 0 {
-		l += fmt.Sprintf("  $%.4f", t.cost)
-	}
-	if t.o.Auto {
-		l += "  auto"
-	}
-	if !t.o.Shell {
-		l += "  no shell"
-	}
-	l += reset
-	r := muted + "esc stop  ctrl+p sessions  ctrl+n new  /help" + reset
+	l := muted + dir + reset
+	r := muted + "ctrl+p sessions  ctrl+n new  /help" + reset
 	if t.flash != "" {
 		r = gold + t.flash + reset
 	} else if t.running() {
-		r = accent + spinner[t.spin%len(spinner)] + " working" + reset + muted + "   esc to stop" + reset
+		r = accent + spinner[t.spin%len(spinner)] + " working" + reset + muted + "   esc stop" + reset
+	} else if !t.o.Shell {
+		r = muted + "no shell  " + reset + r
 	}
 	gap := w - visLen(l) - visLen(r)
 	if gap < 1 {
-		return l
+		return r
 	}
 	return l + strings.Repeat(" ", gap) + r
 }
@@ -139,14 +223,13 @@ func (t *ui) pickerLines(w int) []string {
 		if title == "" {
 			title = "Untitled"
 		}
-		mark := "  "
-		style := ""
+		when := muted + s.Updated.Local().Format("Jan 2 15:04") + reset
 		if i == t.pickSel {
-			mark, style = accent+"› "+reset, bold
+			line := accent + "▌" + reset + userBg + " " + bold + trunc(title, w-20) + reset + userBg
+			out = append(out, padRight(line, w-14)+when+reset)
+			continue
 		}
-		when := s.Updated.Local().Format("Jan 2 15:04")
-		line := mark + style + trunc(title, w-20) + reset
-		out = append(out, padRight(line, w-14)+muted+when+reset)
+		out = append(out, padRight("  "+trunc(title, w-20), w-14)+when)
 	}
 	if len(t.pickList) == 0 {
 		out = append(out, muted+"No sessions yet."+reset)
@@ -154,99 +237,115 @@ func (t *ui) pickerLines(w int) []string {
 	return out
 }
 
+// panel is one line of a shaded panel the full width of the column.
+func panel(bg, bar, text string, w int) string {
+	return bar + "▌" + reset + bg + " " + padRight(text+reset+bg, w-2) + reset
+}
+
 func (t *ui) convLines(w int) []string {
 	var out []string
 	add := func(ls ...string) { out = append(out, ls...) }
-	if len(t.blocks) == 0 {
-		add("", "", accent+"┃"+reset+bold+" Raygent"+reset, accent+"┃"+reset+muted+" "+t.o.Node+" · "+t.o.Model+reset, "")
-		add(muted + "Ask for anything: fix the failing tests, explain this repo, clean up a folder." + reset)
-		add(muted + "Type /help for commands." + reset)
-		return out
-	}
-	for _, b := range t.blocks {
+	for i, b := range t.blocks {
 		switch b.kind {
 		case bUser:
-			add("")
-			for _, l := range wrap(b.text, w-2) {
-				add(accent + "┃ " + reset + l)
+			if i > 0 {
+				add("")
 			}
-			add("")
+			add(panel(userBg, accent, "", w))
+			for _, l := range wrap(b.text, w-4) {
+				add(panel(userBg, accent, ink+l, w))
+			}
+			add(panel(userBg, accent, "", w), "")
 		case bText:
 			add(markdownLines(b.text, w)...)
+			add("")
 		case bThink:
-			ls := wrap(strings.TrimSpace(b.text), w-2)
+			ls := wrap(strings.TrimSpace(b.text), w-12)
 			if len(ls) > 3 {
 				ls = append(ls[:3], "…")
 			}
-			for _, l := range ls {
-				add(muted + italic + "  " + l + reset)
+			for j, l := range ls {
+				label := "          "
+				if j == 0 {
+					label = "Thinking  "
+				}
+				add(muted + label + italic + l + reset)
 			}
+			add("")
 		case bTool:
 			add(t.toolLines(b, w)...)
+			add("")
 		case bConfirm:
 			if b.status == "answered" {
-				add(muted + "  " + b.conf.Call.Tool + " · " + b.text + reset)
+				add(muted+"  "+b.conf.Call.Tool+" · "+b.text+reset, "")
 				continue
 			}
-			add("", gold+"┃ "+bold+"Allow this?"+reset)
+			add(panel(gateBg, gold, bold+"Allow this?"+reset, w))
 			for _, l := range wrap(b.conf.Call.Tool+" "+argSummary(b.conf.Call.Arguments, 300), w-4) {
-				add(gold + "┃ " + reset + l)
+				add(panel(gateBg, gold, ink+l, w))
 			}
 			if b.conf.Reason != "" {
-				add(gold + "┃ " + reset + muted + b.conf.Reason + reset)
+				add(panel(gateBg, gold, muted+b.conf.Reason, w))
 			}
-			add(gold+"┃ "+reset+bold+"o"+reset+" once   "+bold+"t"+reset+" this task   "+bold+"a"+reset+" always   "+bold+"d"+reset+" deny", "")
+			add(panel(gateBg, gold, bold+"o"+reset+gateBg+" once   "+bold+"t"+reset+gateBg+" this task   "+bold+"a"+reset+gateBg+" always   "+bold+"d"+reset+gateBg+" deny", w), "")
 		case bNotice:
 			c := muted
-			switch b.tone {
-			case "err":
+			if b.tone == "err" {
 				c = red
-			case "warn":
-				c = gold
 			}
 			for _, l := range wrap(b.text, w-2) {
-				add(c + "  " + l + reset)
+				add(c + l + reset)
 			}
+			add("")
 		case bUsage:
-			add(muted+"  "+b.text+reset, "")
+			add(muted+b.text+reset, "")
 		}
-	}
-	if t.running() && t.pending() == nil {
-		add(accent + spinner[t.spin%len(spinner)] + reset + muted + " working…" + reset)
 	}
 	return out
 }
 
+var toolNames = map[string]string{"shell": "Shell", "read": "Read", "list": "List", "write": "Write", "edit": "Edit", "fetch": "Fetch", "sol": "Sol", "delegate": "Delegate"}
+
 func (t *ui) toolLines(b *block, w int) []string {
-	icon := accent + spinner[t.spin%len(spinner)] + reset
+	icon := accent + spinner[t.spin%len(spinner)] + reset + toolBg
+	bar := muted
 	switch b.status {
 	case "ok":
-		icon = green + "✓" + reset
+		icon = green + "✓" + reset + toolBg
 	case "error":
-		icon = red + "✗" + reset
+		icon, bar = red+"✗"+reset+toolBg, red
 	case "denied":
-		icon = red + "⊘" + reset
+		icon, bar = red+"⊘"+reset+toolBg, red
+	}
+	name := toolNames[b.call.Tool]
+	if name == "" {
+		name = b.call.Tool
+	}
+	arg := argSummary(b.call.Arguments, w)
+	if b.call.Tool == "shell" {
+		arg = "$ " + arg
 	}
 	end := ""
 	if b.result != nil {
-		end = muted + "  " + ms(b.result.Millis) + reset
+		end = muted + ms(b.result.Millis) + reset + toolBg
 	}
-	head := fmt.Sprintf("  %s %s%s%s %s%s", icon, bold, b.call.Tool, reset, muted+trunc(argSummary(b.call.Arguments, w), w-len(b.call.Tool)-14)+reset, end)
-	out := []string{head}
+	headText := icon + " " + bold + ink + name + reset + toolBg + "  " + muted + trunc(arg, w-len(name)-16) + reset + toolBg
+	head := headText + strings.Repeat(" ", max(1, w-3-visLen(headText)-visLen(end))) + end
+	out := []string{panel(toolBg, bar, head, w)}
 	if b.status == "denied" && b.reason != "" {
-		out = append(out, red+"    "+trunc(b.reason, w-6)+reset)
+		out = append(out, panel(toolBg, bar, red+trunc(b.reason, w-6), w))
 	}
 	if b.result != nil && strings.TrimSpace(b.result.Output) != "" {
 		ls := strings.Split(strings.TrimRight(b.result.Output, "\n"), "\n")
 		show := ls
-		if len(ls) > 6 {
-			show = append(append([]string{}, ls[:3]...), ls[len(ls)-2:]...)
+		if len(ls) > 8 {
+			show = append(append([]string{}, ls[:5]...), ls[len(ls)-2:]...)
 		}
 		for i, l := range show {
-			if len(ls) > 6 && i == 3 {
-				out = append(out, muted+"    │ … "+fmt.Sprint(len(ls)-5)+" more lines"+reset)
+			if len(ls) > 8 && i == 5 {
+				out = append(out, panel(toolBg, bar, muted+fmt.Sprintf("  … %d more lines", len(ls)-7), w))
 			}
-			out = append(out, muted+"    │ "+trunc(strings.ReplaceAll(l, "\t", "  "), w-8)+reset)
+			out = append(out, panel(toolBg, bar, muted+"  "+trunc(strings.ReplaceAll(l, "\t", "  "), w-8), w))
 		}
 	}
 	return out

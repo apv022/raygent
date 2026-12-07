@@ -494,3 +494,34 @@ func TestCompactionSummarises(t *testing.T) {
 		t.Fatal("no compaction")
 	}
 }
+
+func TestRenameAndDelete(t *testing.T) {
+	sc := &script{steps: []func(llm.Request) llm.Response{say("hello")}}
+	a := newAgent(t, sc, allowAll)
+	info, _, err := run(t, a, "hi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Rename(context.Background(), info.ID, "  My chat \n"); err != nil {
+		t.Fatal(err)
+	}
+	// The title survives a reload from the log.
+	b, err := New(Options{Node: "desk", AgentDir: a.dir, Decider: decider(allowAll),
+		Models: func(string) (Model, error) { return Model{Client: sc, Name: "m"}, nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, err := b.Session(context.Background(), info.ID); err != nil || s.Title != "My chat" {
+		t.Fatalf("after reload: %+v %v", s, err)
+	}
+	b.Close()
+	if err := a.Delete(context.Background(), info.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Session(context.Background(), info.ID); !errors.Is(err, ErrNoSession) {
+		t.Fatalf("still there: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(a.dir, "sessions", string(info.ID))); !os.IsNotExist(err) {
+		t.Fatalf("logs left: %v", err)
+	}
+}

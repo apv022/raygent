@@ -31,6 +31,8 @@ func (a *App) registerActions(act *sol.Actions) {
 	act.Handle("raygent.confirm", a.actConfirm)
 	act.Handle("raygent.status", a.actStatus)
 	act.Handle("raygent.setup", a.actSetup)
+	act.Handle("raygent.rename", a.actRename)
+	act.Handle("raygent.delete", a.actDelete)
 	act.Handle("raygent.settings", a.actSettings)
 	act.Handle("raygent.save_settings", a.actSaveSettings)
 	act.Handle("raygent.explain", a.actExplain)
@@ -427,4 +429,34 @@ func (a *App) actExplain(ctx context.Context, c sol.Call) (any, error) {
 		return nil, sol.Errorf("bad_request", err.Error())
 	}
 	return map[string]any{"text": text}, nil
+}
+
+func (a *App) actRename(ctx context.Context, c sol.Call) (any, error) {
+	var in struct{ Session, Title string }
+	if err := c.Decode(&in); err != nil {
+		return nil, sol.Errorf("bad_request", "bad arguments")
+	}
+	id, err := sessionArg(in.Session)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.cfg.Core.Rename(ctx, id, in.Title); err != nil {
+		return nil, sol.Errorf("bad_request", err.Error())
+	}
+	return map[string]any{"ok": true}, nil
+}
+
+func (a *App) actDelete(ctx context.Context, c sol.Call) (any, error) {
+	var in struct{ Session string }
+	if err := c.Decode(&in); err != nil {
+		return nil, sol.Errorf("bad_request", "bad arguments")
+	}
+	id, err := sessionArg(in.Session)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.cfg.Core.Delete(ctx, id); err != nil {
+		return nil, sol.Errorf("bad_request", err.Error())
+	}
+	return map[string]any{"ok": true}, nil
 }

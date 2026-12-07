@@ -207,6 +207,12 @@ func (h *hotCore) Session(ctx context.Context, id core.SessionID) (core.SessionI
 func (h *hotCore) Events(ctx context.Context, id core.SessionID, after int64) (<-chan core.Event, error) {
 	return h.cur().Events(ctx, id, after)
 }
+func (h *hotCore) Rename(ctx context.Context, id core.SessionID, title string) error {
+	return h.cur().Rename(ctx, id, title)
+}
+func (h *hotCore) Delete(ctx context.Context, id core.SessionID) error {
+	return h.cur().Delete(ctx, id)
+}
 func (h *hotCore) Wait(ctx context.Context, id core.SessionID) (string, error) {
 	return h.cur().Wait(ctx, id)
 }

@@ -46,6 +46,7 @@ type BuiltCore struct {
 	Sandbox sandbox.Status
 	Shell   bool
 	Auto    bool
+	WorkDir string
 	Learner *learn.Learner
 }
 
@@ -128,7 +129,7 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 	var dec rules.Decider = eng
 	if o.Auto {
 		dec = autoDecider{eng}
-		l.log.Warn("auto mode: confirmations are allowed without asking")
+		l.log.Debug("auto mode: confirmations are allowed without asking")
 	}
 	opts := core.Options{
 		Node:     l.paths.Node,
@@ -147,6 +148,7 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 		},
 	}
 	opts.Tools.WorkDir = ResolveWorkDir(o.Paths, o.WorkDir)
+	b.WorkDir = opts.Tools.WorkDir
 	if o.Unsandboxed {
 		ws := filepath.Join(l.paths.AgentDir, "workspace")
 		h := &sandbox.Host{Workspace: ws, DefaultTimeout: 2 * time.Minute}
@@ -176,7 +178,7 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 		}
 		b.Sandbox = h.Status()
 		b.Shell = true
-		l.log.Warn("shell is UNSANDBOXED: commands run directly on this machine")
+		l.log.Debug("shell on, running as this user")
 	} else {
 		b.Sandbox = sandbox.Status{Reason: "no sandbox yet; start with --dev-unsandboxed to enable shell"}
 	}
@@ -193,14 +195,16 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 func cmdRun(ctx context.Context, g globals, args []string, env Env) error {
 	o := CoreOptions{Paths: g.paths, Log: env.Stderr, Verbose: g.verbose}
 	rest := o.ParseFlags(args)
+	if len(rest) == 0 && env.Stdin != nil && isTerminal(env.Stdin) {
+		// Interactive with no task: the full-screen UI is the better way to talk.
+		return cmdTUI(ctx, g, args, env)
+	}
 	b, err := BuildCore(o)
 	if err != nil {
 		return err
 	}
 	defer b.Agent.Close()
-	if !b.Shell {
-		fmt.Fprintln(env.Stderr, "note: shell tool is off (pass --dev-unsandboxed to enable it)")
-	}
+
 	t := newTerm(env)
 	prompt := joinArgs(rest)
 	var id core.SessionID

@@ -160,6 +160,9 @@ func (r *replay) entry(e entry) {
 		}
 		s.system, r.toolNames = e.System, e.Tools
 		return
+	case entTitle:
+		s.info.Title = e.Text
+		ev.Type, ev.Text = EvSessionTitle, e.Text
 	case entUser:
 		r.flushOutstanding()
 		s.history = append(s.history, llm.Message{Role: llm.RoleUser, Content: e.Text})

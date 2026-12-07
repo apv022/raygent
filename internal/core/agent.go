@@ -34,6 +34,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -448,6 +449,65 @@ func (a *Agent) Wait(ctx context.Context, id SessionID) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.lastAnswer, s.lastErr
+}
+
+// Rename gives a session a new title, kept in its log.
+func (a *Agent) Rename(ctx context.Context, id SessionID, title string) error {
+	s, err := a.get(id)
+	if err != nil {
+		return err
+	}
+	title = strings.TrimSpace(strings.ReplaceAll(title, "\n", " "))
+	if title == "" {
+		return errors.New("the title is empty")
+	}
+	if r := []rune(title); len(r) > 200 {
+		title = string(r[:200])
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.info.Title = title
+	a.logEntry(s, entry{Type: entTitle, Text: title})
+	s.emitLocked(Event{Type: EvSessionTitle, Text: title})
+	return nil
+}
+
+// Delete stops a session's task, ends its event streams and removes its logs.
+func (a *Agent) Delete(ctx context.Context, id SessionID) error {
+	s, err := a.get(id)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	t := s.task
+	s.mu.Unlock()
+	if t != nil {
+		t.cancel(ErrCanceled)
+		select {
+		case <-t.done:
+		case <-time.After(10 * time.Second):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	a.mu.Lock()
+	delete(a.sessions, id)
+	a.mu.Unlock()
+	s.mu.Lock()
+	for sub := range s.subs {
+		delete(s.subs, sub)
+		close(sub.gone)
+		close(sub.ch)
+	}
+	if s.log != nil {
+		_ = s.log.close()
+	}
+	s.mu.Unlock()
+	dir := filepath.Join(a.dir, "sessions", string(id))
+	if filepath.Dir(dir) != filepath.Join(a.dir, "sessions") {
+		return errors.New("bad session id")
+	}
+	return os.RemoveAll(dir)
 }
 
 func (a *Agent) get(id SessionID) (*session, error) {
