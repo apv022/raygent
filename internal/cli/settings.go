@@ -31,6 +31,10 @@ type Settings struct {
 	WorkDir string `toml:"workdir,omitempty" json:"workdir"`
 	// Notify posts to the Sol inbox when a task needs the owner, fails or ends after a while.
 	Notify bool `toml:"notify" json:"notify"`
+	// Host is the Sol device id whose agent this device uses instead of its own (the phone
+	// using the desktop); HostName names it. Empty: this device runs its own agent.
+	Host     string `toml:"host,omitempty" json:"host"`
+	HostName string `toml:"host_name,omitempty" json:"host_name"`
 }
 
 func settingsFile(p config.Paths) string { return filepath.Join(p.ConfigDir, "settings.toml") }

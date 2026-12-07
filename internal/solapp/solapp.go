@@ -43,10 +43,14 @@ type Status struct {
 
 // SettingsChange is one save from the settings panel; nil fields are left alone.
 type SettingsChange struct {
-	Shell    *bool   `json:"shell"`
-	Auto     *bool   `json:"auto"`
-	AgentMD  *string `json:"agent_md"`
-	WorkDir  *string `json:"workdir"`
+	Shell   *bool   `json:"shell"`
+	Auto    *bool   `json:"auto"`
+	AgentMD *string `json:"agent_md"`
+	WorkDir *string `json:"workdir"`
+	Host    *struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	} `json:"host"`
 	RuleFile *struct {
 		Name string `json:"name"`
 		Text string `json:"text"`
@@ -82,6 +86,8 @@ type Config struct {
 	// Setup saves a new main model and restarts the agent on it; nil means the UI cannot set
 	// the model (raygent.setup answers not_implemented).
 	Setup func(ctx context.Context, s Setup) error
+	// Remote serves this agent to the person's other devices (remote.Path); nil serves nothing.
+	Remote http.Handler
 	// Settings backs the settings panel; nil hides it.
 	Settings SettingsPanel
 	// Learning is the agent's memory and skills; nil hides them.
@@ -165,6 +171,9 @@ func (a *App) buildHandler() http.Handler {
 		b, _ := js.FS.ReadFile("sol.js")
 		_, _ = w.Write(b)
 	})
+	if a.cfg.Remote != nil {
+		mux.Handle("/_raygent/remote", a.cfg.Remote) // a dialed sol-stream from my own device
+	}
 	var ui fs.FS = raygent.UI()
 	mux.Handle("GET /", http.FileServerFS(ui))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

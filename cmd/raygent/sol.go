@@ -12,6 +12,7 @@ import (
 
 	"github.com/apv022/raygent"
 	"github.com/apv022/raygent/internal/config"
+	"github.com/apv022/raygent/internal/remote"
 	"github.com/apv022/raygent/internal/solapp"
 	"github.com/apv022/raygent/internal/sollink"
 	"github.com/apv022/sol/sdk/go/sol"
@@ -69,7 +70,8 @@ func serveSol(ctx context.Context) int {
 			}
 		}()
 	}
-	app := solapp.New(api, solapp.Config{Core: c, Status: status, Setup: c.Setup, Learning: c, Settings: c, Logf: log.Printf})
+	app := solapp.New(api, solapp.Config{Core: c, Status: status, Setup: c.Setup, Learning: c, Settings: c,
+		Remote: remote.Handler(c), Logf: log.Printf})
 	if secret == "" {
 		return report(app.Run(ctx), ctx)
 	}

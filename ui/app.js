@@ -675,6 +675,14 @@ function renderSettings() {
     </section>
 
 
+    ${st.sol ? html`<section class="sec"><h2>Run tasks on</h2>
+      <p class="why">Use the agent of another of your devices from here: it works with that device's shell, files and keys, and this screen follows along. Needs Raygent installed as a Sol app there.</p>
+      <select class="select" data-host>
+        <option value="" ${!st.host ? raw('selected') : ''}>This device</option>
+        ${(st.devices || []).map((d) => html`<option value="${d.id}" data-name="${d.name}" ${d.id === st.host ? raw('selected') : ''}>${d.name}${d.online ? '' : ' (offline)'}</option>`)}
+      </select>
+    </section>` : ''}
+
     <section class="sec"><h2>Shell and approvals</h2>
       <label class="switch"><input type="checkbox" data-setting="shell" ${st.shell ? raw('checked') : ''} ${st.shell_locked ? raw('disabled') : ''}>
         <span><strong>Shell</strong>
@@ -720,6 +728,15 @@ $('settings-back').addEventListener('click', closeSettings);
 
 $('settings-body').addEventListener('change', async (e) => {
   const t = e.target;
+  if (t.dataset.host !== undefined) {
+    const opt = t.selectedOptions[0];
+    try {
+      state.settings = await call('raygent.save_settings', { host: { id: t.value, name: opt?.dataset.name || '' } });
+      toast(t.value ? `Using the agent on ${opt.dataset.name}.` : 'Using this device\'s agent.');
+      setTimeout(() => location.reload(), 500);
+    } catch (err) { fail(err); }
+    return;
+  }
   if (t.dataset.provider !== undefined) {
     const url = t.closest('form').querySelector('[name=base_url]');
     if (t.value !== 'custom') url.value = t.value;

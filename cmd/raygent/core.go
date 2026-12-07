@@ -8,12 +8,14 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/apv022/raygent/internal/cli"
 	"github.com/apv022/raygent/internal/config"
 	"github.com/apv022/raygent/internal/core"
 	"github.com/apv022/raygent/internal/fakecore"
 	"github.com/apv022/raygent/internal/learn"
+	"github.com/apv022/raygent/internal/remote"
 	"github.com/apv022/raygent/internal/solapp"
 	"github.com/apv022/raygent/internal/sollink"
 )
@@ -26,10 +28,11 @@ type hotCore struct {
 	args  []string
 	sol   *sollink.Link // nil without Sol
 
-	mu    sync.RWMutex
-	c     core.Core
-	built *cli.BuiltCore
-	err   error
+	mu       sync.RWMutex
+	remoteOn string // the device whose agent this one uses; "" runs its own
+	c        core.Core
+	built    *cli.BuiltCore
+	err      error
 }
 
 // newCore builds the app's agent. Flags come from the environment (RAYGENT_DEV_UNSANDBOXED=1,
@@ -41,6 +44,26 @@ func newCore(_ context.Context, paths config.Paths, link *sollink.Link, extraArg
 }
 
 func (h *hotCore) rebuild() error {
+	// Another of my devices runs the agent for this one (the phone using the desktop).
+	if st := cli.LoadSettings(h.paths); st.Host != "" && h.sol != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		me, err := h.sol.API().WhoAmI(ctx)
+		cancel()
+		if err == nil {
+			client := remote.NewClient(remote.Dialer(h.sol.API(), me.Person.ID, st.Host), st.HostName)
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			if h.built != nil {
+				_ = h.built.Agent.Close()
+			}
+			h.c, h.built, h.err, h.remoteOn = client, nil, nil, st.HostName
+			return nil
+		}
+		log.Printf("cannot use the agent on %s: %v; running here", st.HostName, err)
+	}
+	h.mu.Lock()
+	h.remoteOn = ""
+	h.mu.Unlock()
 	o := cli.CoreOptions{Paths: h.paths, Log: os.Stderr, Sol: h.sol}
 	o.ParseFlags(h.args)
 	b, err := cli.BuildCore(o)
@@ -117,6 +140,7 @@ func (h *hotCore) Settings(context.Context) (map[string]any, error) {
 		"agent_md": cli.AgentMD(h.paths), "rules": files,
 		"workdir": st.WorkDir, "workdir_now": cli.ResolveWorkDir(h.paths, ""),
 		"soldrive": config.SolDrive() != "", "brain": h.brainDir(),
+		"sol": h.sol != nil, "host": st.Host, "host_name": st.HostName, "devices": h.devices(),
 	}
 	if b != nil {
 		out["sandbox"] = b.Sandbox
@@ -135,8 +159,11 @@ func (h *hotCore) SaveSettings(_ context.Context, c solapp.SettingsChange) error
 			return err
 		}
 	}
-	if c.Shell != nil || c.Auto != nil || c.WorkDir != nil {
+	if c.Shell != nil || c.Auto != nil || c.WorkDir != nil || c.Host != nil {
 		st := cli.LoadSettings(h.paths)
+		if c.Host != nil {
+			st.Host, st.HostName = c.Host.ID, c.Host.Name
+		}
 		if c.WorkDir != nil {
 			d := strings.TrimSpace(*c.WorkDir)
 			if d != "" {
@@ -158,7 +185,7 @@ func (h *hotCore) SaveSettings(_ context.Context, c solapp.SettingsChange) error
 	}
 	// New rules or switches take effect in a fresh agent; sessions stay on disk. AGENT.md
 	// needs no restart: each new session reads it.
-	if c.Shell != nil || c.Auto != nil || c.RuleFile != nil || c.WorkDir != nil {
+	if c.Shell != nil || c.Auto != nil || c.RuleFile != nil || c.WorkDir != nil || c.Host != nil {
 		_ = h.rebuild()
 	}
 	return nil
@@ -193,6 +220,9 @@ func (h *hotCore) Status(context.Context) solapp.Status {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	b := h.built
+	if h.remoteOn != "" {
+		return solapp.Status{ModelConfigured: true, Model: "agent on " + h.remoteOn}
+	}
 	if b == nil {
 		note := "No model set up yet. Until there is one, this is a scripted demo."
 		if h.err != nil && !strings.Contains(h.err.Error(), "[models.main]") {
@@ -296,4 +326,29 @@ func (h *hotCore) brainDir() string {
 		return ""
 	}
 	return p.AgentDir
+}
+
+// devices lists the person's other devices, for "Run tasks on".
+func (h *hotCore) devices() []map[string]any {
+	if h.sol == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	me, err := h.sol.API().WhoAmI(ctx)
+	if err != nil {
+		return nil
+	}
+	list, err := h.sol.Devices(ctx)
+	if err != nil {
+		return nil
+	}
+	var out []map[string]any
+	for _, d := range list {
+		if d.ID == me.Device.ID {
+			continue
+		}
+		out = append(out, map[string]any{"id": d.ID, "name": d.Name, "online": d.Online})
+	}
+	return out
 }

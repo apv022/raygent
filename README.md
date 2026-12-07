@@ -111,5 +111,17 @@ android/build.sh    # android/build/raygent.apk (no Gradle)
 Standard library Go plus two modules: a TOML parser and Sol's SDK. The UI is plain HTML, CSS and
 JavaScript with no build step. Fonts: Instrument Sans and Martian Mono (SIL OFL).
 
-Raygent is built to run on [Sol](https://github.com/apv022/sol) nodes too, where sessions move
-between your machines; see [docs/SPEC.md](docs/SPEC.md) for the design and what's next.
+## On Sol
+
+Raygent is a Sol-native agent. With [Sol](https://github.com/apv022/sol):
+
+- **One brain on every device.** Memory, skills, rules and settings live in `~/SolDrive/Raygent`
+  and sync. The API key can live in Raypass, encrypted, so no device stores it in the clear.
+- **Your Sol apps are its tools.** Messages, files, notes, tasks, calendar, passwords: the agent
+  finds the action and calls it. In auto mode it acts as you; otherwise Sol asks in your inbox.
+- **It tells you.** A task that needs you, fails, or finishes after a while lands in your Sol inbox.
+- **The phone drives the desktop.** Connect the app to Sol, pick "Run tasks on: desktop", and your
+  phone shows the desktop's sessions while the desktop does the work.
+
+`make package && sol app install build/raygent-app` installs it as a Sol app on a computer.
+See [docs/SPEC.md](docs/SPEC.md) for the design.

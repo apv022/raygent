@@ -1,0 +1,264 @@
+// Package remote lets one device run its agent for another, over Sol (the "one brain, many
+// screens" of Sol's agent design): the phone shows the desktop's sessions and sends it prompts,
+// and the desktop does the work, with its shell, files and keys.
+//
+// The host serves Handler at Path inside its Sol app; Sol delivers a Dial from one of the
+// person's own devices there as a sol-stream. Each stream carries one request as a JSON line
+// and its answer; an "events" request instead streams the session's events, one per line, until
+// the caller hangs up. The client (Client) implements core.Core, so the UI does not change.
+package remote
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"time"
+
+	"github.com/apv022/raygent/internal/core"
+	"github.com/apv022/sol/sdk/go/sol"
+)
+
+// Path is where a host listens for dials.
+const Path = "/_raygent/remote"
+
+type request struct {
+	M        string           `json:"m"`
+	ID       core.SessionID   `json:"id,omitempty"`
+	Text     string           `json:"text,omitempty"`
+	After    int64            `json:"after,omitempty"`
+	New      *core.NewSession `json:"new,omitempty"`
+	ConfirmA core.Answer      `json:"answer,omitempty"`
+	ConfirmI string           `json:"confirm,omitempty"`
+}
+
+type answer struct {
+	R json.RawMessage `json:"r,omitempty"`
+	E string          `json:"e,omitempty"`
+}
+
+// Handler serves the agent c to the person's own devices, at Path in the Sol app.
+func Handler(c core.Core) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		conn, caller, err := sol.AcceptStream(w, r)
+		if err != nil {
+			return
+		}
+		ServeConn(r.Context(), c, conn, caller)
+	}
+}
+
+// ServeConn answers one request on a dialed stream and closes it.
+func ServeConn(ctx context.Context, c core.Core, conn net.Conn, caller sol.Caller) {
+	defer conn.Close()
+	br := bufio.NewReader(conn)
+	line, err := br.ReadBytes('\n') // read first: a refusal written over an unread request can stall
+	if err != nil {
+		return
+	}
+	if !caller.Self || caller.IsAgent() {
+		writeLine(conn, answer{E: "only your own devices can use this agent"})
+		return
+	}
+	var req request
+	if err := json.Unmarshal(line, &req); err != nil {
+		writeLine(conn, answer{E: "bad request"})
+		return
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() { _, _ = io.Copy(io.Discard, br); cancel() }() // the caller hung up
+	if req.M == "events" {
+		ch, err := c.Events(ctx, req.ID, req.After)
+		if err != nil {
+			writeLine(conn, answer{E: err.Error()})
+			return
+		}
+		for e := range ch {
+			if writeLine(conn, e) != nil {
+				return
+			}
+		}
+		return
+	}
+	res, err := serve(ctx, c, req)
+	if err != nil {
+		writeLine(conn, answer{E: err.Error()})
+		return
+	}
+	b, _ := json.Marshal(res)
+	writeLine(conn, answer{R: b})
+}
+
+func serve(ctx context.Context, c core.Core, q request) (any, error) {
+	switch q.M {
+	case "node":
+		return c.Node(), nil
+	case "sessions":
+		return c.Sessions(ctx)
+	case "session":
+		return c.Session(ctx, q.ID)
+	case "start":
+		if q.New == nil {
+			return nil, errors.New("start needs a session")
+		}
+		return c.Start(ctx, *q.New)
+	case "prompt":
+		return nil, c.Prompt(ctx, q.ID, q.Text)
+	case "cancel":
+		return nil, c.Cancel(ctx, q.ID)
+	case "confirm":
+		return nil, c.Confirm(ctx, q.ID, q.ConfirmI, q.ConfirmA)
+	case "wait":
+		return c.Wait(ctx, q.ID)
+	case "rename":
+		return nil, c.Rename(ctx, q.ID, q.Text)
+	case "delete":
+		return nil, c.Delete(ctx, q.ID)
+	}
+	return nil, fmt.Errorf("unknown request %q", q.M)
+}
+
+func writeLine(w io.Writer, v any) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	_, err = w.Write(append(b, '\n'))
+	return err
+}
+
+// DialFunc opens a stream to the host's agent.
+type DialFunc func(ctx context.Context) (net.Conn, error)
+
+// Dialer is how a Client reaches a host: by Sol's Dial to the person's own device.
+func Dialer(api sol.API, person, device string) DialFunc {
+	return func(ctx context.Context) (net.Conn, error) {
+		return api.Dial(ctx, sol.DialRequest{Person: person, App: "raygent", Device: device, Path: Path})
+	}
+}
+
+// Client is a core.Core whose agent runs on another device.
+type Client struct {
+	dial DialFunc
+	node string
+}
+
+var _ core.Core = (*Client)(nil)
+
+// NewClient returns the agent on the host reached by dial; node names it until the host says.
+func NewClient(dial DialFunc, node string) *Client { return &Client{dial: dial, node: node} }
+
+func (c *Client) call(ctx context.Context, q request, out any) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if q.M == "wait" {
+		cancel = func() {}
+	}
+	conn, err := c.dial(ctx)
+	if err != nil {
+		return fmt.Errorf("the agent on %s is not reachable: %w", c.node, err)
+	}
+	defer conn.Close()
+	if dl, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(dl)
+	}
+	if err := writeLine(conn, q); err != nil {
+		return err
+	}
+	line, err := bufio.NewReader(conn).ReadBytes('\n')
+	if err != nil {
+		return fmt.Errorf("the agent on %s did not answer: %w", c.node, err)
+	}
+	var a answer
+	if err := json.Unmarshal(line, &a); err != nil {
+		return err
+	}
+	if a.E != "" {
+		return errors.New(a.E)
+	}
+	if out != nil && len(a.R) > 0 {
+		return json.Unmarshal(a.R, out)
+	}
+	return nil
+}
+
+func (c *Client) Node() string { return c.node }
+
+func (c *Client) Start(ctx context.Context, s core.NewSession) (info core.SessionInfo, err error) {
+	err = c.call(ctx, request{M: "start", New: &s}, &info)
+	return
+}
+
+func (c *Client) Prompt(ctx context.Context, id core.SessionID, text string) error {
+	return c.call(ctx, request{M: "prompt", ID: id, Text: text}, nil)
+}
+
+func (c *Client) Cancel(ctx context.Context, id core.SessionID) error {
+	return c.call(ctx, request{M: "cancel", ID: id}, nil)
+}
+
+func (c *Client) Confirm(ctx context.Context, id core.SessionID, confirmID string, a core.Answer) error {
+	return c.call(ctx, request{M: "confirm", ID: id, ConfirmI: confirmID, ConfirmA: a}, nil)
+}
+
+func (c *Client) Sessions(ctx context.Context) (list []core.SessionInfo, err error) {
+	err = c.call(ctx, request{M: "sessions"}, &list)
+	return
+}
+
+func (c *Client) Session(ctx context.Context, id core.SessionID) (info core.SessionInfo, err error) {
+	err = c.call(ctx, request{M: "session", ID: id}, &info)
+	return
+}
+
+func (c *Client) Wait(ctx context.Context, id core.SessionID) (answer string, err error) {
+	err = c.call(ctx, request{M: "wait", ID: id}, &answer)
+	return
+}
+
+func (c *Client) Rename(ctx context.Context, id core.SessionID, title string) error {
+	return c.call(ctx, request{M: "rename", ID: id, Text: title}, nil)
+}
+
+func (c *Client) Delete(ctx context.Context, id core.SessionID) error {
+	return c.call(ctx, request{M: "delete", ID: id}, nil)
+}
+
+// Events streams the session's events from the host until ctx ends.
+func (c *Client) Events(ctx context.Context, id core.SessionID, after int64) (<-chan core.Event, error) {
+	conn, err := c.dial(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("the agent on %s is not reachable: %w", c.node, err)
+	}
+	if err := writeLine(conn, request{M: "events", ID: id, After: after}); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	ch := make(chan core.Event, 64)
+	go func() {
+		<-ctx.Done()
+		conn.Close()
+	}()
+	go func() {
+		defer close(ch)
+		sc := bufio.NewScanner(conn)
+		sc.Buffer(make([]byte, 64<<10), 8<<20)
+		for sc.Scan() {
+			var e core.Event
+			if json.Unmarshal(sc.Bytes(), &e) != nil || e.Seq == 0 {
+				continue // an error line, or noise
+			}
+			select {
+			case ch <- e:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return ch, nil
+}
