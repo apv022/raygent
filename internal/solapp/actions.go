@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/apv022/raygent/internal/core"
+	"github.com/apv022/raygent/internal/learn"
 	"github.com/apv022/sol/sdk/go/sol"
 )
 
@@ -30,6 +31,82 @@ func (a *App) registerActions(act *sol.Actions) {
 	act.Handle("raygent.confirm", a.actConfirm)
 	act.Handle("raygent.status", a.actStatus)
 	act.Handle("raygent.setup", a.actSetup)
+	act.Handle("raygent.learned", a.actLearned)
+	act.Handle("raygent.skill", a.actSkill)
+	act.Handle("raygent.forget", a.actForget)
+	act.Handle("raygent.draft_skill", a.actDraftSkill)
+}
+
+func (a *App) learning() (Learning, error) {
+	if a.cfg.Learning == nil {
+		return nil, sol.Errorf("not_implemented", "memory and skills start once a model is set up")
+	}
+	return a.cfg.Learning, nil
+}
+
+func (a *App) actLearned(ctx context.Context, _ sol.Call) (any, error) {
+	l, err := a.learning()
+	if err != nil {
+		return map[string]any{"skills": []learn.Skill{}, "memories": []learn.Memory{}}, nil
+	}
+	sk, mem := l.List()
+	if sk == nil {
+		sk = []learn.Skill{}
+	}
+	if mem == nil {
+		mem = []learn.Memory{}
+	}
+	return map[string]any{"skills": sk, "memories": mem}, nil
+}
+
+func (a *App) actSkill(ctx context.Context, c sol.Call) (any, error) {
+	l, err := a.learning()
+	if err != nil {
+		return nil, err
+	}
+	var in struct{ Name, Action string }
+	if err := c.Decode(&in); err != nil {
+		return nil, sol.Errorf("bad_request", "bad arguments")
+	}
+	if err := l.Act(in.Name, in.Action); err != nil {
+		return nil, sol.Errorf("bad_request", err.Error())
+	}
+	return a.actLearned(ctx, c)
+}
+
+func (a *App) actForget(ctx context.Context, c sol.Call) (any, error) {
+	l, err := a.learning()
+	if err != nil {
+		return nil, err
+	}
+	var in struct{ Name string }
+	if err := c.Decode(&in); err != nil {
+		return nil, sol.Errorf("bad_request", "bad arguments")
+	}
+	if err := l.Forget(in.Name); err != nil {
+		return nil, sol.Errorf("bad_request", err.Error())
+	}
+	return a.actLearned(ctx, c)
+}
+
+func (a *App) actDraftSkill(ctx context.Context, c sol.Call) (any, error) {
+	l, err := a.learning()
+	if err != nil {
+		return nil, err
+	}
+	var in struct{ Session string }
+	if err := c.Decode(&in); err != nil {
+		return nil, sol.Errorf("bad_request", "bad arguments")
+	}
+	id, err := sessionArg(in.Session)
+	if err != nil {
+		return nil, err
+	}
+	name, err := l.Draft(ctx, id)
+	if err != nil {
+		return nil, sol.Errorf("bad_request", err.Error())
+	}
+	return map[string]any{"skill": name}, nil
 }
 
 // Setup is a new main model: an OpenAI-compatible endpoint, a model name and, when not empty,

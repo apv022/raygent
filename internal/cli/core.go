@@ -15,6 +15,7 @@ import (
 
 	"github.com/apv022/raygent/internal/config"
 	"github.com/apv022/raygent/internal/core"
+	"github.com/apv022/raygent/internal/learn"
 	"github.com/apv022/raygent/internal/logx"
 	"github.com/apv022/raygent/internal/rules"
 	"github.com/apv022/raygent/internal/sandbox"
@@ -42,6 +43,7 @@ type BuiltCore struct {
 	Sandbox sandbox.Status
 	Shell   bool
 	Auto    bool
+	Learner *learn.Learner
 }
 
 // autoDecider turns confirms into allows: for people who would answer yes anyway.
@@ -112,6 +114,10 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 	}
 
 	b := &BuiltCore{Rules: eng, Config: l.cfg, Model: mainModel.Model, Auto: o.Auto}
+	b.Learner = &learn.Learner{Dir: l.paths.AgentDir, AutoApprove: o.Auto, Log: l.log, Model: func() (learn.Model, error) {
+		m, err := models(config.RoleCheap)
+		return learn.Model{Client: m.Client, Name: m.Name}, err
+	}}
 	var dec rules.Decider = eng
 	if o.Auto {
 		dec = autoDecider{eng}
@@ -125,6 +131,10 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 		Decider:  dec,
 		Redactor: l.red,
 		Logger:   l.log,
+		AfterTask: func(ctx context.Context, d core.TaskDone) {
+			b.Learner.AfterTask(ctx, d.Transcript, d.Tainted, d.Failed)
+		},
+		OnRead: b.Learner.Read,
 		SaveApproval: func(ap core.Approval) error {
 			return eng.SaveApproval(ap.Call.Tool, rules.ExactMatch(ap.Call))
 		},

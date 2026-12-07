@@ -264,3 +264,25 @@ button { font: inherit; color: inherit; }
 .call-facts { display: grid; grid-template-columns: auto 1fr; gap: 2px 16px; margin: 6px 0 2px; padding: 10px 12px; border-radius: 10px; background: var(--paper); font-size: var(--t-small); }
 .call-facts dt { color: var(--ink-2); }
 .call-facts dd { margin: 0; }
+
+/* ---------- memory & skills ---------- */
+.side-link { display: flex; align-items: center; justify-content: space-between; margin: 0 16px 12px; padding: 8px 14px; border: 0; border-radius: 10px; background: none; color: var(--ink-2); cursor: pointer; font-weight: 550; }
+.side-link:hover { background: var(--surface); color: var(--ink); }
+.count:not(:empty) { min-width: 20px; padding: 1px 7px; border-radius: 999px; background: var(--gate); color: var(--ink); font-size: .75rem; text-align: center; }
+.ghost-btn { padding: 7px 14px; border: 0; border-radius: 999px; background: none; color: var(--ink-2); cursor: pointer; font-weight: 550; }
+.ghost-btn:hover { background: var(--paper); color: var(--ink); }
+.ghost-btn[hidden] { display: none; }
+.group { margin-top: 18px; }
+.group h3 { margin: 0 0 6px; font-size: var(--t-body); }
+.item { border-top: 1px solid var(--rule); }
+.item > summary { display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto; gap: 10px; align-items: baseline; padding: 9px 0; cursor: pointer; list-style: none; }
+.item > summary::-webkit-details-marker { display: none; }
+.item-name { font-family: var(--mono); font-size: .8125rem; font-stretch: 87.5%; font-weight: 600; }
+.item-desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); font-size: var(--t-small); }
+.item-meta { color: var(--ink-3); font-size: var(--t-small); }
+.item-body { margin: 0 0 8px; padding: 10px 12px; border-radius: 10px; background: var(--paper); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 280px; overflow-y: auto; font-size: .75rem; }
+.item-actions { display: flex; gap: 8px; padding-bottom: 10px; }
+.mini { padding: 5px 12px; border: 1px solid var(--rule); border-radius: 8px; background: var(--surface); cursor: pointer; font-size: var(--t-small); font-weight: 550; }
+.mini:hover { border-color: var(--ink-2); }
+.mini-go { border-color: var(--ink); background: var(--ink); color: var(--surface); }
+.mini-no { color: var(--stop); }

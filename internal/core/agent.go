@@ -117,6 +117,10 @@ type Options struct {
 	// SaveApproval stores an "always" answer; nil means "always" acts as
 	// "for this task" and a warning is logged.
 	SaveApproval func(Approval) error
+	// AfterTask is called in the background when a task ends (memory and skill learning).
+	AfterTask func(ctx context.Context, d TaskDone)
+	// OnRead is called with the path of every read the rules allowed (skill use tracking).
+	OnRead func(path string)
 	// Limits override the config's limits; zero fields fall back.
 	Limits Limits
 	// Tools configures the tool set. AgentDir, Sandbox and Delegate are taken
@@ -135,6 +139,8 @@ type Agent struct {
 	log      *slog.Logger
 	now      func() time.Time
 	save     func(Approval) error
+	after    func(context.Context, TaskDone)
+	onRead   func(string)
 	limits   Limits
 	tools    *tools.Set
 	toolCfg  tools.Config
@@ -179,6 +185,8 @@ func New(o Options) (*Agent, error) {
 		log:      o.Logger,
 		now:      o.Now,
 		save:     o.SaveApproval,
+		after:    o.AfterTask,
+		onRead:   o.OnRead,
 		limits:   resolveLimits(o.Limits, o.Config),
 		sessions: map[SessionID]*session{},
 	}

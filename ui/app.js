@@ -23,6 +23,7 @@ const state = {
   open: new Set(), // keys of expanded cards
   busy: new Set(), // confirmation ids being answered
   status: null,
+  learned: null,
   sending: false,
 };
 
@@ -154,6 +155,7 @@ function renderHead() {
   const c = current();
   const running = !!state.cur && (c.state === 'running' || c.state === 'confirming');
   $cancel.hidden = !running;
+  $('draft').hidden = !state.cur || running || state.tl.lastSeq === 0;
   $app.dataset.state = state.cur ? c.state : 'new';
   render($who, state.cur ? html`<span class="who-title">${c.title}</span>
     <span class="who-sub">${stateWord({ state: c.state, tainted: c.tainted, owner: c.owner })}
@@ -381,8 +383,83 @@ $('status-body').addEventListener('submit', async (e) => {
   } catch (err) { fail(err); btn.disabled = false; }
 });
 
+// ---------- memory & skills ----------
+
+const SKILL_GROUPS = [
+  { state: 'pending', title: 'Waiting for your review', empty: '' },
+  { state: 'active', title: 'Skills', empty: 'No skills yet. Raygent drafts one when it does the same kind of work twice, or use “Make a skill” on a finished task.' },
+  { state: 'candidate', title: 'Seen once', empty: '' },
+  { state: 'archived', title: 'Archived', empty: '' },
+];
+
+async function loadLearned() {
+  try { state.learned = await call('raygent.learned', {}); } catch (e) { fail(e); return; }
+  const pending = state.learned.skills.filter((s) => s.state === 'pending').length;
+  render($('learned-count'), pending ? html`${pending}` : html``);
+  renderLearned();
+}
+
+function renderLearned() {
+  const L = state.learned;
+  if (!L) return;
+  const skill = (s) => html`<details class="item" data-key="sk-${s.name}" ${state.open.has('sk-' + s.name) ? raw('open') : ''}>
+    <summary><span class="item-name">${s.name}</span><span class="item-desc">${s.description || ''}</span>
+      <span class="item-meta">${s.pinned ? 'pinned' : ''}${s.uses ? html` ${s.uses} use${s.uses === 1 ? '' : 's'}` : ''}</span></summary>
+    <pre class="item-body">${s.body}</pre>
+    <div class="item-actions">${{
+      pending: [['approve', 'Approve'], ['reject', 'Reject']],
+      candidate: [['approve', 'Make it a skill'], ['reject', 'Dismiss']],
+      active: [[s.pinned ? 'unpin' : 'pin', s.pinned ? 'Unpin' : 'Pin'], ['archive', 'Archive']],
+      archived: [['restore', 'Restore']],
+    }[s.state].map(([a, label]) => html`<button type="button" class="mini ${a === 'approve' ? 'mini-go' : ''}" data-skill="${s.name}" data-act="${a}">${label}</button>`)}</div>
+  </details>`;
+  render($('learned-body'), html`
+    <p class="why">Raygent learns after each task, on its own, with your cheap model. Nothing is learned from a task that read untrusted content.</p>
+    ${SKILL_GROUPS.map((g) => {
+      const list = L.skills.filter((s) => s.state === g.state);
+      if (!list.length && !g.empty) return '';
+      return html`<section class="group"><h3>${g.title}</h3>${list.length ? list.map(skill) : html`<p class="why">${g.empty}</p>`}</section>`;
+    })}
+    <section class="group"><h3>Memory</h3>
+      ${L.memories.length ? L.memories.map((m) => html`<details class="item" data-key="mem-${m.name}" ${state.open.has('mem-' + m.name) ? raw('open') : ''}>
+        <summary><span class="item-name">${m.name}</span><span class="item-desc">${m.text.replace(/^#.*\n+/, '').split('\n')[0]}</span></summary>
+        <pre class="item-body">${m.text}</pre>
+        <div class="item-actions"><button type="button" class="mini mini-no" data-forget="${m.name}">Forget</button></div>
+      </details>`) : html`<p class="why">Nothing remembered yet. Facts about you and your projects show up here as Raygent learns them.</p>`}
+    </section>`);
+}
+
+$('learned-btn').addEventListener('click', async () => { await loadLearned(); $('learned').show(); });
+$('learned-body').addEventListener('toggle', (e) => {
+  const d = e.target;
+  if (d instanceof HTMLDetailsElement && d.dataset.key) { if (d.open) state.open.add(d.dataset.key); else state.open.delete(d.dataset.key); }
+}, true);
+$('learned-body').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-skill],[data-forget]');
+  if (!b) return;
+  try {
+    state.learned = b.dataset.forget
+      ? await call('raygent.forget', { name: b.dataset.forget })
+      : await call('raygent.skill', { name: b.dataset.skill, action: b.dataset.act });
+    renderLearned();
+    loadLearned();
+  } catch (err) { fail(err); }
+});
+$('draft').addEventListener('click', async () => {
+  if (!state.cur) return;
+  const b = $('draft');
+  b.disabled = true;
+  b.textContent = 'Drafting…';
+  try {
+    const out = await call('raygent.draft_skill', { session: state.cur });
+    toast(`Drafted the skill “${out.skill}”. Review it in Memory & skills.`);
+    loadLearned();
+  } catch (err) { fail(err); } finally { b.disabled = false; b.textContent = 'Make a skill'; }
+});
+
 // ---------- start ----------
 
 listStream();
+loadLearned();
 loadStatus().then((s) => { if (s && !s.model_configured) showStatus(); });
 if (state.cur) open(state.cur); else { renderAll(true); renderSessions(); }

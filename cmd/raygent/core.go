@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"os"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/apv022/raygent/internal/config"
 	"github.com/apv022/raygent/internal/core"
 	"github.com/apv022/raygent/internal/fakecore"
+	"github.com/apv022/raygent/internal/learn"
 	"github.com/apv022/raygent/internal/solapp"
 )
 
@@ -122,3 +124,46 @@ func (h *hotCore) Events(ctx context.Context, id core.SessionID, after int64) (<
 func (h *hotCore) Wait(ctx context.Context, id core.SessionID) (string, error) {
 	return h.cur().Wait(ctx, id)
 }
+
+// Learning: memory and skills of the real agent (nil-safe until a model is set up).
+
+func (h *hotCore) learner() *cli.BuiltCore {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.built
+}
+
+func (h *hotCore) List() ([]learn.Skill, []learn.Memory) {
+	if b := h.learner(); b != nil {
+		return b.Learner.List()
+	}
+	return nil, nil
+}
+
+func (h *hotCore) Act(name, action string) error {
+	if b := h.learner(); b != nil {
+		return b.Learner.Act(name, action)
+	}
+	return errNoModel
+}
+
+func (h *hotCore) Forget(name string) error {
+	if b := h.learner(); b != nil {
+		return b.Learner.Forget(name)
+	}
+	return errNoModel
+}
+
+func (h *hotCore) Draft(ctx context.Context, id core.SessionID) (string, error) {
+	b := h.learner()
+	if b == nil {
+		return "", errNoModel
+	}
+	t, err := b.Agent.Transcript(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	return b.Learner.Draft(ctx, t)
+}
+
+var errNoModel = errors.New("set up a model first")

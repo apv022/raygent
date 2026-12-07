@@ -20,6 +20,7 @@ import (
 
 	"github.com/apv022/raygent"
 	"github.com/apv022/raygent/internal/core"
+	"github.com/apv022/raygent/internal/learn"
 	"github.com/apv022/raygent/internal/sandbox"
 	"github.com/apv022/raygent/internal/version"
 	"github.com/apv022/sol/sdk/go/sol"
@@ -40,6 +41,15 @@ type Status struct {
 	Note string
 }
 
+// Learning is what the UI does with memory and skills.
+type Learning interface {
+	List() ([]learn.Skill, []learn.Memory)
+	Act(name, action string) error
+	Forget(name string) error
+	// Draft makes a skill from a session now; it returns the skill's name.
+	Draft(ctx context.Context, session core.SessionID) (string, error)
+}
+
 // Config is how an App is set up.
 type Config struct {
 	// Core is the agent. Required.
@@ -49,6 +59,8 @@ type Config struct {
 	// Setup saves a new main model and restarts the agent on it; nil means the UI cannot set
 	// the model (raygent.setup answers not_implemented).
 	Setup func(ctx context.Context, s Setup) error
+	// Learning is the agent's memory and skills; nil hides them.
+	Learning Learning
 	// Logf receives diagnostics; nil discards them. Never given session content.
 	Logf func(format string, args ...any)
 }

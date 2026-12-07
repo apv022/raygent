@@ -20,6 +20,7 @@
       <button id="status-btn" class="icon-btn quiet" type="button" aria-label="Status"><sol-icon name="info"></sol-icon></button>
     </header>
     <button id="new" class="new-task" type="button"><sol-icon name="plus"></sol-icon><span>New task</span></button>
+    <button id="learned-btn" class="side-link" type="button"><span>Memory &amp; skills</span><span id="learned-count" class="count"></span></button>
     <div id="notes" class="side-notes"></div>
     <nav id="sessions" class="sessions" role="list"></nav>
   </aside>
@@ -28,6 +29,7 @@
       <header class="chat-head">
         <button id="back" class="icon-btn quiet" type="button" aria-label="Back to sessions"><sol-icon name="back"></sol-icon></button>
         <div id="who" class="who"></div>
+        <button id="draft" class="ghost-btn" type="button" hidden>Make a skill</button>
         <button id="cancel" class="stop" type="button" hidden>Stop</button>
       </header>
       <div id="scroll" class="scroll">
@@ -43,6 +45,7 @@
   </main>
 </div>
 <sol-dialog id="status" heading="This node"><div id="status-body"></div></sol-dialog>
+<sol-dialog id="learned" heading="Memory &amp; skills"><div id="learned-body"></div></sol-dialog>
 <script type="module" src="/app.js"></script>
 </body>
 </html>

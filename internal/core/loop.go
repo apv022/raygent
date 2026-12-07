@@ -291,6 +291,9 @@ func (a *Agent) runCall(ctx context.Context, s *session, t *task, c llm.ToolCall
 		}
 		di.Action = string(rules.Allow)
 	}
+	if a.onRead != nil && prep.Rule.Tool == "read" && prep.Rule.Path != "" {
+		a.onRead(prep.Rule.Path)
+	}
 	return a.execute(ctx, s, t, info, di, d, prep.Run)
 }
 
@@ -475,6 +478,12 @@ func (a *Agent) finishTask(s *session, t *task, answer string, err error) {
 		s.setStateLocked(StateIdle)
 	}
 	close(t.done)
+	if a.after != nil && a.ctx.Err() == nil {
+		td := TaskDone{Session: s.info.ID, Origin: s.info.Origin, Tainted: s.info.Tainted, Failed: err != nil,
+			Transcript: a.transcriptLocked(s, transcriptLimit)}
+		a.wg.Add(1)
+		go func() { defer a.wg.Done(); a.after(a.ctx, td) }()
+	}
 	// A prompt that arrived after the task's end was decided, but before s.task
 	// was cleared here, waits in the queue: run it now.
 	if len(s.queue) > 0 && a.ctx.Err() == nil {
