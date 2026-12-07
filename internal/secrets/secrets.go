@@ -8,9 +8,11 @@
 package secrets
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 
 	"github.com/BurntSushi/toml"
@@ -93,4 +95,46 @@ func (s *Secrets) Values() []string {
 		out = append(out, v)
 	}
 	return out
+}
+
+// SetKey sets [keys].name in the secrets file at path, creating the file (mode 600)
+// if needed. The file is rewritten atomically; comments in it are not kept.
+func SetKey(path, name, value string) error {
+	s, err := Load(path)
+	if errors.Is(err, ErrNotFound) {
+		s, err = Empty(), nil
+	}
+	if err != nil {
+		return err
+	}
+	s.keys[name] = value
+	var buf bytes.Buffer
+	buf.WriteString("# Node-local secrets. Never synced, never mounted into the sandbox.\n# Keep this file mode 600.\n\n")
+	if err := toml.NewEncoder(&buf).Encode(file{Keys: s.keys}); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".secrets-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(buf.Bytes()); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }

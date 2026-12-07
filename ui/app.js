@@ -319,13 +319,13 @@ async function loadStatus() {
   try { state.status = await call('raygent.status', {}); } catch (e) { fail(e); return null; }
   const s = state.status;
   const notes = [];
-  if (s.note) notes.push(html`<p class="note">${s.note}</p>`);
+  if (s.note) notes.push(html`<p class="note">${s.note}${s.model_configured ? '' : html` <button type="button" class="linkish" data-open-setup>Set up a model</button>`}</p>`);
   if (!s.model_configured && !s.note) notes.push(html`<p class="note">No model is set up, so tasks can't run. Add <code>[models.main]</code> to the agent's config.toml and its key to secrets.toml.</p>`);
   render($notes, html`${notes}`);
   return s;
 }
 
-$('status-btn').addEventListener('click', async () => {
+async function showStatus() {
   const s = (await loadStatus()) || state.status;
   if (!s) return;
   const sb = s.sandbox || {};
@@ -335,15 +335,35 @@ $('status-btn').addEventListener('click', async () => {
     <dt>Model</dt><dd>${s.model_configured ? (s.model || 'set up') : 'not set up'}</dd>
     <dt>Shell</dt><dd>${sb.available ? (sb.landlock ? 'sandboxed' : 'on, no sandbox') : 'off'}</dd>
   </dl>
-  ${sb.available
-    ? html`<p class="muted status-note">Landlock ABI ${sb.landlock}${sb.netns ? ', own network namespace' : ''}${sb.rootfs ? html`, root filesystem <code>${sb.rootfs}</code>` : ''}.</p>`
-    : html`<p class="muted status-note">${sb.reason || 'The sandbox is not set up. Without it the shell tool is off.'}</p>`}
-  ${s.note ? html`<p class="status-note">${s.note}</p>` : ''}`);
+  <form id="setup" class="setup" autocomplete="off">
+    <h3>${s.model_configured ? 'Change the model' : 'Set up a model'}</h3>
+    <p class="why">Any OpenAI-compatible endpoint. The key is stored on this device only and never shown again.</p>
+    <label>Endpoint<input name="base_url" type="url" required value="https://openrouter.ai/api/v1"></label>
+    <label>Model<input name="model" required placeholder="e.g. qwen/qwen3-coder:free" value="${s.model || ''}"></label>
+    <label>API key<input name="key" type="password" placeholder="${s.model_configured ? 'Leave empty to keep the current key' : 'sk-or-…'}"></label>
+    <button type="submit" class="save">Save and restart the agent</button>
+  </form>`);
   $('status').show();
+}
+
+$('status-btn').addEventListener('click', showStatus);
+$notes.addEventListener('click', (e) => { if (e.target.closest('[data-open-setup]')) showStatus(); });
+
+$('status-body').addEventListener('submit', async (e) => {
+  if (e.target.id !== 'setup') return;
+  e.preventDefault();
+  const f = new FormData(e.target);
+  const btn = e.target.querySelector('.save');
+  btn.disabled = true;
+  try {
+    await call('raygent.setup', { base_url: f.get('base_url'), model: f.get('model'), key: f.get('key') });
+    toast('Model saved. Restarting…');
+    setTimeout(() => location.reload(), 600);
+  } catch (err) { fail(err); btn.disabled = false; }
 });
 
 // ---------- start ----------
 
 listStream();
-loadStatus();
+loadStatus().then((s) => { if (s && !s.model_configured) showStatus(); });
 if (state.cur) open(state.cur); else { renderAll(true); renderSessions(); }

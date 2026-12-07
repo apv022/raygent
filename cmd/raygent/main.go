@@ -19,7 +19,10 @@ import (
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	var code int
-	if args := os.Args[1:]; runsAsSolApp(args) {
+	if secret := os.Getenv("RAYGENT_UI_SECRET"); secret != "" && os.Getenv("SOL_API") == "" && len(os.Args) == 1 {
+		_ = os.Unsetenv("RAYGENT_UI_SECRET")
+		code = serveAndroid(ctx, secret)
+	} else if args := os.Args[1:]; runsAsSolApp(args) {
 		code = serveSol(ctx)
 	} else {
 		code = cli.Run(ctx, args, cli.Env{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr,

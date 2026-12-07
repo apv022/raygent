@@ -46,6 +46,9 @@ type Config struct {
 	Core core.Core
 	// Status reports sandbox and model facts; nil means all unknown (not configured).
 	Status func(ctx context.Context) Status
+	// Setup saves a new main model and restarts the agent on it; nil means the UI cannot set
+	// the model (raygent.setup answers not_implemented).
+	Setup func(ctx context.Context, s Setup) error
 	// Logf receives diagnostics; nil discards them. Never given session content.
 	Logf func(format string, args ...any)
 }

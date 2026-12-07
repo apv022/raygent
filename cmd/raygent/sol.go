@@ -42,7 +42,8 @@ func serveSol(ctx context.Context) int {
 		return exitFail
 	}
 	// Logs carry no session content: the app never passes prompts or tool output to Logf.
-	app := solapp.New(api, solapp.Config{Core: c, Status: status, Logf: log.Printf})
+	defer c.Close()
+	app := solapp.New(api, solapp.Config{Core: c, Status: status, Setup: c.Setup, Logf: log.Printf})
 	if secret == "" {
 		return report(app.Run(ctx), ctx)
 	}

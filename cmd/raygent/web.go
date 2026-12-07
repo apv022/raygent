@@ -58,13 +58,24 @@ func cmdWeb(ctx context.Context, g cli.Globals, args []string, env cli.Env) erro
 		return err
 	}
 
-	c, status, err := newCore(ctx, paths, pass...)
+	ln, err := net.Listen("tcp", *listen)
 	if err != nil {
 		return err
 	}
-	if cl, ok := c.(interface{ Close() error }); ok {
-		defer cl.Close()
+	return serveStandalone(ctx, paths, ln, pub, token, pass, func() {
+		fmt.Fprintf(env.Stdout, "Raygent is running. Open:\n\n  http://%s/auth?t=%s\n\n(the link signs this browser in; Ctrl-C to stop)\n", pub, token)
+	})
+}
+
+// serveStandalone serves the agent and its UI on ln with an in-memory Sol standing in for the
+// daemon. pub is the host:port browsers use; token is the UI cookie's value. ready is called
+// once the listener is serving.
+func serveStandalone(ctx context.Context, paths config.Paths, ln net.Listener, pub, token string, args []string, ready func()) error {
+	c, status, err := newCore(ctx, paths, args...)
+	if err != nil {
+		return err
 	}
+	defer c.Close()
 	n := memsol.New()
 	me := n.AddPerson("me")
 	m, err := sol.ParseManifest(raygent.ManifestJSON)
@@ -72,7 +83,7 @@ func cmdWeb(ctx context.Context, g cli.Globals, args []string, env cli.Env) erro
 		return err
 	}
 	api := me.Devices[0].Client(raygent.AppID)
-	app := solapp.New(api, solapp.Config{Core: c, Status: status, Logf: log.Printf})
+	app := solapp.New(api, solapp.Config{Core: c, Status: status, Setup: c.Setup, Logf: log.Printf})
 	me.Install(m, app.Handler())
 	if err := app.Start(ctx); err != nil {
 		return err
@@ -92,18 +103,38 @@ func cmdWeb(ctx context.Context, g cli.Globals, args []string, env cli.Env) erro
 		}
 		inner.ServeHTTP(w, r)
 	})
-
-	ln, err := net.Listen("tcp", *listen)
-	if err != nil {
-		return err
-	}
 	srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
-	fmt.Fprintf(env.Stdout, "Raygent is running. Open:\n\n  http://%s/auth?t=%s\n\n(the link signs this browser in; Ctrl-C to stop)\n", pub, token)
+	ready()
 	go func() { <-ctx.Done(); _ = srv.Close() }()
 	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	return nil
+}
+
+// serveAndroid is the APK's mode: started with RAYGENT_UI_SECRET and no Sol, it listens on a
+// free loopback port, prints "RAYGENT_LISTEN 127.0.0.1:<port>" and serves the UI to the app's
+// WebView, which holds the secret as its cookie.
+func serveAndroid(ctx context.Context, secret string) int {
+	log.SetFlags(0)
+	log.SetPrefix("raygent: ")
+	paths, err := config.ResolvePaths(config.Paths{})
+	if err != nil {
+		log.Print(err)
+		return exitFail
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		log.Print(err)
+		return exitFail
+	}
+	addr := ln.Addr().String()
+	err = serveStandalone(ctx, paths, ln, addr, secret, nil, func() { fmt.Println("RAYGENT_LISTEN " + addr) })
+	if err != nil && ctx.Err() == nil {
+		log.Print(err)
+		return exitFail
+	}
+	return 0
 }
 
 // webToken returns the UI token kept in dir/web-token, creating it on first use.

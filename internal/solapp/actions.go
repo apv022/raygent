@@ -29,6 +29,29 @@ func (a *App) registerActions(act *sol.Actions) {
 	act.Handle("raygent.cancel", a.actCancel)
 	act.Handle("raygent.confirm", a.actConfirm)
 	act.Handle("raygent.status", a.actStatus)
+	act.Handle("raygent.setup", a.actSetup)
+}
+
+// Setup is a new main model: an OpenAI-compatible endpoint, a model name and, when not empty,
+// its key (written to the node-local secrets file, never shown again).
+type Setup struct {
+	BaseURL string `json:"base_url"`
+	Model   string `json:"model"`
+	Key     string `json:"key"`
+}
+
+func (a *App) actSetup(ctx context.Context, c sol.Call) (any, error) {
+	if a.cfg.Setup == nil {
+		return nil, sol.Errorf("not_implemented", "set the model in config.toml on this node")
+	}
+	var in Setup
+	if err := c.Decode(&in); err != nil {
+		return nil, sol.Errorf("bad_request", "bad arguments")
+	}
+	if err := a.cfg.Setup(ctx, in); err != nil {
+		return nil, sol.Errorf("bad_request", err.Error())
+	}
+	return a.actStatus(ctx, c)
 }
 
 func promptArg(s string) (string, error) {
