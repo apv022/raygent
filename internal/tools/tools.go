@@ -120,6 +120,9 @@ type Config struct {
 	Sandbox sandbox.Runner
 	// ShellDir is the starting working directory inside the sandbox. Default /workspace.
 	ShellDir string
+	// ShellUID and ShellGID, when ShellUID > 0, are the user shell commands run as. File tools
+	// then act as that user inside the workspace, the part of the disk that user can change.
+	ShellUID, ShellGID int
 	// ShellTimeout is the per-call shell timeout. Default 2 minutes.
 	ShellTimeout time.Duration
 

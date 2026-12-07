@@ -22,6 +22,28 @@ const maxReadBytes = 8 << 20
 // workspace is where relative paths point.
 func (c Config) workspace() string { return filepath.Join(c.AgentDir, "workspace") }
 
+// fsAs runs f as the shell user when p is in the workspace (the part the shell can change);
+// see asUser. Elsewhere, and with no shell user configured, f runs as the core.
+func (c Config) fsAs(p string, f func() error) error {
+	ws := c.workspace() + string(filepath.Separator)
+	if c.ShellUID > 0 && (strings.HasPrefix(p+string(filepath.Separator), ws)) {
+		return asUser(c.ShellUID, c.ShellGID, f)
+	}
+	return f()
+}
+
+// AsShellUser runs f as the shell user when p is in the workspace; for the core's own writes
+// there (saved outputs).
+func (c Config) AsShellUser(p string, f func() error) error { return c.fsAs(p, f) }
+
+func (c Config) run(p string, f func() Result) Result {
+	var r Result
+	if err := c.fsAs(p, func() error { r = f(); return nil }); err != nil {
+		return errorf("%v", err)
+	}
+	return r
+}
+
 // readTool reads a text file, optionally a range of lines.
 type readTool struct{ cfg Config }
 
@@ -58,7 +80,9 @@ func (t *readTool) Prepare(_ *Session, args string) (*Prepared, error) {
 	}
 	return &Prepared{
 		Rule: rules.Call{Tool: "read", Path: p},
-		Run:  func(context.Context) Result { return readLines(p, a.Offset, a.Limit) },
+		Run: func(context.Context) Result {
+			return t.cfg.run(p, func() Result { return readLines(p, a.Offset, a.Limit) })
+		},
 	}, nil
 }
 
@@ -136,13 +160,15 @@ func (t *writeTool) Prepare(_ *Session, args string) (*Prepared, error) {
 	return &Prepared{
 		Rule: rules.Call{Tool: "write", Path: p},
 		Run: func(context.Context) Result {
-			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-				return errorf("%v", err)
-			}
-			if err := writeFile(p, []byte(*a.Content), 0o644); err != nil {
-				return errorf("%v", err)
-			}
-			return Result{Output: fmt.Sprintf("wrote %d bytes to %s", len(*a.Content), p)}
+			return t.cfg.run(p, func() Result {
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					return errorf("%v", err)
+				}
+				if err := writeFile(p, []byte(*a.Content), 0o644); err != nil {
+					return errorf("%v", err)
+				}
+				return Result{Output: fmt.Sprintf("wrote %d bytes to %s", len(*a.Content), p)}
+			})
 		},
 	}, nil
 }
@@ -205,7 +231,7 @@ func (t *editTool) Prepare(_ *Session, args string) (*Prepared, error) {
 	}
 	return &Prepared{
 		Rule: rules.Call{Tool: "edit", Path: p},
-		Run:  func(context.Context) Result { return editFile(p, a.Old, *a.New) },
+		Run:  func(context.Context) Result { return t.cfg.run(p, func() Result { return editFile(p, a.Old, *a.New) }) },
 	}, nil
 }
 

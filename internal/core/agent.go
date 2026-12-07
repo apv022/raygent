@@ -137,6 +137,7 @@ type Agent struct {
 	save     func(Approval) error
 	limits   Limits
 	tools    *tools.Set
+	toolCfg  tools.Config
 	metrics  *metrics
 	ctx      context.Context // ends at Close; parent of every task
 	stop     context.CancelFunc
@@ -194,6 +195,7 @@ func New(o Options) (*Agent, error) {
 	tc.AgentDir, tc.Sandbox, tc.Delegate = dir, o.Sandbox, o.Delegate
 	tc.Fetch.DenyHosts = append(append([]string(nil), tc.Fetch.DenyHosts...), modelHosts(o.Config)...)
 	a.tools = tools.NewSet(tc)
+	a.toolCfg = tc
 	a.metrics = newMetrics(filepath.Join(dir, "metrics"), a.now)
 	a.ctx, a.stop = context.WithCancel(context.Background())
 	if err := a.loadSessions(); err != nil {

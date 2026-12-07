@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -131,6 +132,23 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 	if o.Unsandboxed {
 		ws := filepath.Join(l.paths.AgentDir, "workspace")
 		h := &sandbox.Host{Workspace: ws, DefaultTimeout: 2 * time.Minute}
+		if uid, gid, ok := shellUser(); ok {
+			// The box: the core is root, the shell its own user (scripts/raygent-box.sh).
+			if err := handOver(l.paths.AgentDir, uid, gid); err != nil {
+				return nil, err
+			}
+			h.UID, h.GID = uid, gid
+			opts.Tools.ShellUID, opts.Tools.ShellGID = uid, gid
+			home := os.Getenv("RAYGENT_SHELL_HOME")
+			if home == "" {
+				home = "/home/agent"
+			}
+			path := os.Getenv("PATH")
+			if path == "" {
+				path = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+			}
+			h.Env = []string{"PATH=" + path, "HOME=" + home, "LANG=C.UTF-8", "TERM=dumb", "USER=agent"}
+		}
 		opts.Sandbox = h
 		opts.Tools.ShellDir = ws
 		// RAYGENT_SHELL_DIR starts the shell in a subfolder, such as a mounted project.
@@ -218,4 +236,56 @@ func (o *CoreOptions) ParseFlags(args []string) []string {
 		}
 	}
 	return rest
+}
+
+// shellUser reads RAYGENT_SHELL_UID and RAYGENT_SHELL_GID, which the box sets when the core
+// runs as root.
+func shellUser() (uid, gid int, ok bool) {
+	u, g := os.Getenv("RAYGENT_SHELL_UID"), os.Getenv("RAYGENT_SHELL_GID")
+	if u == "" || os.Geteuid() != 0 {
+		return 0, 0, false
+	}
+	uid, err1 := strconv.Atoi(u)
+	gid, err2 := strconv.Atoi(g)
+	if err1 != nil || err2 != nil || uid <= 0 || gid <= 0 {
+		return 0, 0, false
+	}
+	return uid, gid, true
+}
+
+// handOver makes the workspace the shell user's and the rest of the agent directory the
+// core's alone: the shell can pass through agent/ to reach workspace/, but cannot list it or
+// read rules, sessions, memory or metrics.
+func handOver(agentDir string, uid, gid int) error {
+	if err := os.Chmod(agentDir, 0o711); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(agentDir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		p := filepath.Join(agentDir, e.Name())
+		if e.Name() == "workspace" {
+			continue
+		}
+		if e.IsDir() {
+			if err := os.Chmod(p, 0o700); err != nil {
+				return err
+			}
+		} else if err := os.Chmod(p, 0o600); err != nil && !errors.Is(err, os.ErrPermission) {
+			// config.toml may be a read-only mount; its mode is the host's business.
+			continue
+		}
+	}
+	ws := filepath.Join(agentDir, "workspace")
+	for _, p := range []string{ws, filepath.Join(ws, ".outputs")} {
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			return err
+		}
+		if err := os.Lchown(p, uid, gid); err != nil {
+			return err
+		}
+	}
+	return nil
 }

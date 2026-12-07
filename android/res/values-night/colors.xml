@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="paper">#FF131A24</color>
+    <color name="surface">#FF1B2431</color>
+    <color name="ink">#FFE7ECF2</color>
+    <color name="ink2">#FF9AA6B6</color>
+    <color name="beam">#FF7092FF</color>
+</resources>

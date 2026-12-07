@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/apv022/raygent/internal/config"
 	"github.com/apv022/raygent/internal/llm"
@@ -28,7 +29,19 @@ func (a *Agent) capOutput(callID, out string) (text string, truncated bool, save
 		return out, false, ""
 	}
 	saved = filepath.Join(a.dir, "workspace", ".outputs", safeName(callID))
-	if err := os.WriteFile(saved, []byte(a.red.String(out)), 0o644); err != nil {
+	body := []byte(a.red.String(out))
+	err := a.toolCfg.AsShellUser(saved, func() error {
+		f, err := os.OpenFile(saved, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, 0o644)
+		if err != nil {
+			return err
+		}
+		if _, err := f.Write(body); err != nil {
+			f.Close()
+			return err
+		}
+		return f.Close()
+	})
+	if err != nil {
 		a.log.Error("could not save full tool output", "err", err)
 		saved = ""
 	}

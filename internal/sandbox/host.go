@@ -22,6 +22,9 @@ type Host struct {
 	DefaultTimeout time.Duration
 	// MaxOutput caps captured output in bytes. Default 4 MiB.
 	MaxOutput int
+	// UID and GID, when UID > 0, are the user commands run as (the core runs as root in the
+	// box and drops to this user for every command, with no capabilities).
+	UID, GID int
 	// Env is the environment for commands; nil means a minimal one
 	// (PATH, HOME, LANG, TERM) so the core's own secrets are not inherited.
 	Env []string
@@ -30,6 +33,9 @@ type Host struct {
 var _ Runner = (*Host)(nil)
 
 func (h *Host) Status() Status {
+	if h.UID > 0 {
+		return Status{Available: true, Reason: "shell runs as its own user, without access to keys, rules or sessions"}
+	}
 	return Status{Available: true, Reason: "UNSANDBOXED: shell runs directly on the host (--dev-unsandboxed)"}
 }
 
@@ -71,6 +77,9 @@ func (h *Host) Run(ctx context.Context, r Request) (Result, error) {
 	cmd.Stdout, cmd.Stderr = out, out
 	// Own process group, so a timeout kills the whole tree.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if h.UID > 0 {
+		cmd.SysProcAttr.Credential = &syscall.Credential{Uid: uint32(h.UID), Gid: uint32(h.GID), Groups: []uint32{}}
+	}
 
 	start := time.Now()
 	if err := cmd.Start(); err != nil {
