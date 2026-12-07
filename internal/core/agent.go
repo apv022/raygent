@@ -120,6 +120,11 @@ type Options struct {
 	// SaveApproval stores an "always" answer; nil means "always" acts as
 	// "for this task" and a warning is logged.
 	SaveApproval func(Approval) error
+	// SolIndex summarises the owner's Sol apps for the prompt; nil or "" leaves Sol out.
+	SolIndex func(ctx context.Context) string
+	// Notify tells the owner, away from the screen, that a session needs them or finished.
+	// kind is "confirm", "done" or "failed". nil sends nothing.
+	Notify func(kind, title, text string)
 	// AfterTask is called in the background when a task ends (memory and skill learning).
 	AfterTask func(ctx context.Context, d TaskDone)
 	// OnRead is called with the path of every read the rules allowed (skill use tracking).
@@ -144,6 +149,8 @@ type Agent struct {
 	now      func() time.Time
 	save     func(Approval) error
 	after    func(context.Context, TaskDone)
+	solIndex func(context.Context) string
+	notify   func(kind, title, text string)
 	onRead   func(string)
 	limits   Limits
 	tools    *tools.Set
@@ -198,6 +205,8 @@ func New(o Options) (*Agent, error) {
 		now:      o.Now,
 		save:     o.SaveApproval,
 		after:    o.AfterTask,
+		solIndex: o.SolIndex,
+		notify:   o.Notify,
 		onRead:   o.OnRead,
 		limits:   resolveLimits(o.Limits, o.Config),
 		sessions: map[SessionID]*session{},

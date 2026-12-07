@@ -358,6 +358,9 @@ func (a *Agent) confirm(ctx context.Context, s *session, t *task, info ToolCallI
 	s.setStateLocked(StateConfirming)
 	a.logEntry(s, entry{Type: entConfirm, Confirm: ci})
 	s.emitLocked(Event{Type: EvConfirm, Confirm: ci})
+	if a.notify != nil {
+		go a.notify("confirm", s.info.Title, ci.Call.Tool+" "+oneLine(ci.Call.Arguments, 160))
+	}
 	s.mu.Unlock()
 
 	var ans Answer
@@ -478,6 +481,15 @@ func (a *Agent) finishTask(s *session, t *task, answer string, err error) {
 		s.setStateLocked(StateIdle)
 	}
 	close(t.done)
+	if a.notify != nil && !errors.Is(err, ErrCanceled) {
+		title, took := s.info.Title, time.Since(t.started)
+		switch {
+		case err != nil:
+			go a.notify("failed", title, a.red.String(err.Error()))
+		case took > 45*time.Second:
+			go a.notify("done", title, oneLine(a.red.String(answer), 200))
+		}
+	}
 	if a.after != nil && a.ctx.Err() == nil {
 		td := TaskDone{Session: s.info.ID, Origin: s.info.Origin, Tainted: s.info.Tainted, Failed: err != nil,
 			Transcript: a.transcriptLocked(s, transcriptLimit)}

@@ -16,6 +16,7 @@ import (
 // cmdTUI opens the full-screen terminal UI in the working directory.
 func cmdTUI(ctx context.Context, g globals, args []string, env Env) error {
 	o := CoreOptions{Paths: g.paths, Verbose: g.verbose} // no log: it would scribble over the screen
+	o.Sol = SolLink(ctx, g.paths)
 	rest := o.ParseFlags(args)
 	b, err := BuildCore(o)
 	if err != nil && strings.Contains(err.Error(), "[models.main]") {

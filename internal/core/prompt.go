@@ -60,6 +60,12 @@ func (a *Agent) buildSystem(ts []tools.Tool) string {
 		b.WriteString(md)
 		b.WriteString("\n")
 	}
+	if a.solIndex != nil {
+		if idx := a.solIndex(a.ctx); idx != "" {
+			b.WriteString("\n## Sol\n\nYou run inside the owner's Sol, which connects their devices and apps. Their apps (actions): " + idx + ".\n")
+			b.WriteString("For messages, files, passwords, notes and anything else these apps do, use sol_actions to find the action and sol_call to run it, rather than the shell. To tell the owner something when they are away, send it with their messaging app or post it to them.\n")
+		}
+	}
 	if mem := a.memorySnapshot(); mem != "" {
 		b.WriteString("\n## Memory snapshot (taken at session start)\n\n")
 		b.WriteString(mem)

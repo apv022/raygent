@@ -20,6 +20,7 @@ import (
 	"github.com/apv022/raygent/internal/cli"
 	"github.com/apv022/raygent/internal/config"
 	"github.com/apv022/raygent/internal/solapp"
+	"github.com/apv022/raygent/internal/sollink"
 	"github.com/apv022/sol/sdk/go/sol"
 	"github.com/apv022/sol/sdk/go/sol/memsol"
 )
@@ -62,7 +63,11 @@ func cmdWeb(ctx context.Context, g cli.Globals, args []string, env cli.Env) erro
 	if err != nil {
 		return err
 	}
-	return serveStandalone(ctx, paths, ln, pub, token, pass, func() {
+	link := cli.SolLink(ctx, paths)
+	if link != nil {
+		fmt.Fprintln(env.Stdout, "Connected to Sol: your Sol apps are the agent's tools.")
+	}
+	return serveStandalone(ctx, paths, ln, pub, token, pass, link, func() {
 		fmt.Fprintf(env.Stdout, "Raygent is running. Open:\n\n  http://%s/auth?t=%s\n\n(the link signs this browser in; Ctrl-C to stop)\n", pub, token)
 	})
 }
@@ -70,8 +75,8 @@ func cmdWeb(ctx context.Context, g cli.Globals, args []string, env cli.Env) erro
 // serveStandalone serves the agent and its UI on ln with an in-memory Sol standing in for the
 // daemon. pub is the host:port browsers use; token is the UI cookie's value. ready is called
 // once the listener is serving.
-func serveStandalone(ctx context.Context, paths config.Paths, ln net.Listener, pub, token string, args []string, ready func()) error {
-	c, status, err := newCore(ctx, paths, args...)
+func serveStandalone(ctx context.Context, paths config.Paths, ln net.Listener, pub, token string, args []string, link *sollink.Link, ready func()) error {
+	c, status, err := newCore(ctx, paths, link, args...)
 	if err != nil {
 		return err
 	}
@@ -129,7 +134,7 @@ func serveAndroid(ctx context.Context, secret string) int {
 		return exitFail
 	}
 	addr := ln.Addr().String()
-	err = serveStandalone(ctx, paths, ln, addr, secret, nil, func() { fmt.Println("RAYGENT_LISTEN " + addr) })
+	err = serveStandalone(ctx, paths, ln, addr, secret, nil, nil, func() { fmt.Println("RAYGENT_LISTEN " + addr) })
 	if err != nil && ctx.Err() == nil {
 		log.Print(err)
 		return exitFail

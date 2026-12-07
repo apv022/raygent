@@ -2,17 +2,20 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/BurntSushi/toml"
 
 	"github.com/apv022/raygent/internal/config"
 	"github.com/apv022/raygent/internal/rules"
+	"github.com/apv022/raygent/internal/sollink"
 )
 
 // Settings are node-local switches the UI can flip; command-line flags can only turn them on.
@@ -26,13 +29,15 @@ type Settings struct {
 	// WorkDir is where the agent works; empty means the directory Raygent started in
 	// (~/SolDrive when Sol starts it).
 	WorkDir string `toml:"workdir,omitempty" json:"workdir"`
+	// Notify posts to the Sol inbox when a task needs the owner, fails or ends after a while.
+	Notify bool `toml:"notify" json:"notify"`
 }
 
 func settingsFile(p config.Paths) string { return filepath.Join(p.ConfigDir, "settings.toml") }
 
 // LoadSettings reads ConfigDir/settings.toml; a missing file means shell and auto on.
 func LoadSettings(p config.Paths) Settings {
-	s := Settings{Shell: true, Auto: true}
+	s := Settings{Shell: true, Auto: true, Notify: true}
 	if p, err := config.ResolvePaths(p); err == nil {
 		_, _ = toml.DecodeFile(settingsFile(p), &s)
 	}
@@ -166,4 +171,23 @@ func ModelOf(p config.Paths, role string) (config.ModelConfig, bool) {
 	}
 	m, ok := cfg.Models[role]
 	return m, ok
+}
+
+// SolLink connects a program Sol did not start to the owner's Sol, quietly giving up (nil) when
+// Sol is not installed or not running, or RAYGENT_SOL=off.
+func SolLink(ctx context.Context, p config.Paths) *sollink.Link {
+	if os.Getenv("RAYGENT_SOL") == "off" {
+		return nil
+	}
+	p, err := config.ResolvePaths(p)
+	if err != nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	l, err := sollink.Connect(ctx, p.ConfigDir)
+	if err != nil {
+		return nil
+	}
+	return l
 }

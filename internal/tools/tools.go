@@ -141,6 +141,9 @@ type Config struct {
 
 	// Delegate starts child sessions; nil means no delegate tool.
 	Delegate DelegateFunc
+
+	// Sol is the owner's Sol, for the sol_actions and sol_call tools; nil leaves them out.
+	Sol SolActions
 }
 
 // FetchConfig configures fetch.
@@ -190,6 +193,9 @@ func NewSet(cfg Config) *Set {
 		newFetchTool(cfg.Fetch),
 		&solTool{cfg: cfg},
 	)
+	if cfg.Sol != nil {
+		s.tools = append(s.tools, &solActionsTool{cfg: cfg}, &solCallTool{cfg: cfg})
+	}
 	if cfg.Delegate != nil {
 		s.tools = append(s.tools, &delegateTool{fn: cfg.Delegate})
 	}

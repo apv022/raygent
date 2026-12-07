@@ -8,8 +8,10 @@ import (
 	"net"
 	"os"
 
+	"github.com/apv022/raygent"
 	"github.com/apv022/raygent/internal/config"
 	"github.com/apv022/raygent/internal/solapp"
+	"github.com/apv022/raygent/internal/sollink"
 	"github.com/apv022/sol/sdk/go/sol"
 )
 
@@ -36,7 +38,7 @@ func serveSol(ctx context.Context) int {
 		log.Print(err)
 		return exitFail
 	}
-	c, status, err := newCore(ctx, paths)
+	c, status, err := newCore(ctx, paths, sollink.FromAPI(api, raygent.AppID))
 	if err != nil {
 		log.Print(err)
 		return exitFail

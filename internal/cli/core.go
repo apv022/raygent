@@ -23,6 +23,7 @@ import (
 	"github.com/apv022/raygent/internal/logx"
 	"github.com/apv022/raygent/internal/rules"
 	"github.com/apv022/raygent/internal/sandbox"
+	"github.com/apv022/raygent/internal/sollink"
 )
 
 // CoreOptions say how to build the real agent.
@@ -35,6 +36,8 @@ type CoreOptions struct {
 	Auto bool
 	// WorkDir is where the agent works; empty: see ResolveWorkDir.
 	WorkDir string
+	// Sol is the connection to the owner's Sol; nil means none (no Sol tools or notices).
+	Sol *sollink.Link
 	// Log receives the process log; nil discards.
 	Log     io.Writer
 	Verbose bool
@@ -51,6 +54,7 @@ type BuiltCore struct {
 	Auto    bool
 	WorkDir string
 	Learner *learn.Learner
+	Sol     *sollink.Link // nil without Sol
 
 	switchModel func(string) error
 	listModels  func(context.Context) ([]string, error)
@@ -198,6 +202,26 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 		},
 	}
 	opts.Tools.WorkDir = ResolveWorkDir(o.Paths, o.WorkDir)
+	if o.Sol != nil {
+		link := o.Sol
+		opts.Tools.Sol = link
+		opts.SolIndex = func(ctx context.Context) string {
+			ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			return link.Index(ctx)
+		}
+		if LoadSettings(o.Paths).Notify {
+			opts.Notify = func(kind, title, text string) {
+				head := map[string]string{"confirm": "Raygent needs you", "done": "Raygent finished", "failed": "Raygent stopped"}[kind]
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				if err := link.Notify(ctx, head+": "+title, text); err != nil {
+					l.log.Debug("sol notice not sent", "err", err)
+				}
+			}
+		}
+		b.Sol = link
+	}
 	b.WorkDir = opts.Tools.WorkDir
 	if o.Unsandboxed {
 		ws := filepath.Join(l.paths.StateDir, "workspace")
@@ -245,6 +269,7 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 func cmdRun(ctx context.Context, g globals, args []string, env Env) error {
 	o := CoreOptions{Paths: g.paths, Log: env.Stderr, Verbose: g.verbose}
 	rest := o.ParseFlags(args)
+	o.Sol = SolLink(ctx, g.paths)
 	if len(rest) == 0 && env.Stdin != nil && isTerminal(env.Stdin) {
 		// Interactive with no task: the full-screen UI is the better way to talk.
 		return cmdTUI(ctx, g, args, env)

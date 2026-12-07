@@ -15,6 +15,7 @@ import (
 	"github.com/apv022/raygent/internal/fakecore"
 	"github.com/apv022/raygent/internal/learn"
 	"github.com/apv022/raygent/internal/solapp"
+	"github.com/apv022/raygent/internal/sollink"
 )
 
 // hotCore is the agent the app serves. Until a model is set up it is a scripted demo with a
@@ -23,6 +24,7 @@ import (
 type hotCore struct {
 	paths config.Paths
 	args  []string
+	sol   *sollink.Link // nil without Sol
 
 	mu    sync.RWMutex
 	c     core.Core
@@ -32,14 +34,14 @@ type hotCore struct {
 
 // newCore builds the app's agent. Flags come from the environment (RAYGENT_DEV_UNSANDBOXED=1,
 // RAYGENT_AUTO=1) or extraArgs.
-func newCore(_ context.Context, paths config.Paths, extraArgs ...string) (*hotCore, func(context.Context) solapp.Status, error) {
-	h := &hotCore{paths: paths, args: extraArgs}
+func newCore(_ context.Context, paths config.Paths, link *sollink.Link, extraArgs ...string) (*hotCore, func(context.Context) solapp.Status, error) {
+	h := &hotCore{paths: paths, args: extraArgs, sol: link}
 	h.rebuild()
 	return h, h.Status, nil
 }
 
 func (h *hotCore) rebuild() error {
-	o := cli.CoreOptions{Paths: h.paths, Log: os.Stderr}
+	o := cli.CoreOptions{Paths: h.paths, Log: os.Stderr, Sol: h.sol}
 	o.ParseFlags(h.args)
 	b, err := cli.BuildCore(o)
 	h.mu.Lock()
