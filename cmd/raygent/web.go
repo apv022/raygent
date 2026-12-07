@@ -83,7 +83,7 @@ func serveStandalone(ctx context.Context, paths config.Paths, ln net.Listener, p
 		return err
 	}
 	api := me.Devices[0].Client(raygent.AppID)
-	app := solapp.New(api, solapp.Config{Core: c, Status: status, Setup: c.Setup, Learning: c, Logf: log.Printf})
+	app := solapp.New(api, solapp.Config{Core: c, Status: status, Setup: c.Setup, Learning: c, Settings: c, Logf: log.Printf})
 	me.Install(m, app.Handler())
 	if err := app.Start(ctx); err != nil {
 		return err

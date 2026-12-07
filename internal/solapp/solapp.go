@@ -41,6 +41,25 @@ type Status struct {
 	Note string
 }
 
+// SettingsChange is one save from the settings panel; nil fields are left alone.
+type SettingsChange struct {
+	Shell    *bool   `json:"shell"`
+	Auto     *bool   `json:"auto"`
+	AgentMD  *string `json:"agent_md"`
+	RuleFile *struct {
+		Name string `json:"name"`
+		Text string `json:"text"`
+	} `json:"rule_file"`
+}
+
+// SettingsPanel is everything the command line can set, for the UI's settings panel.
+type SettingsPanel interface {
+	Settings(ctx context.Context) (map[string]any, error)
+	SaveSettings(ctx context.Context, c SettingsChange) error
+	// Explain answers `raygent rules explain <line>`.
+	Explain(ctx context.Context, line string) (string, error)
+}
+
 // Learning is what the UI does with memory and skills.
 type Learning interface {
 	List() ([]learn.Skill, []learn.Memory)
@@ -59,6 +78,8 @@ type Config struct {
 	// Setup saves a new main model and restarts the agent on it; nil means the UI cannot set
 	// the model (raygent.setup answers not_implemented).
 	Setup func(ctx context.Context, s Setup) error
+	// Settings backs the settings panel; nil hides it.
+	Settings SettingsPanel
 	// Learning is the agent's memory and skills; nil hides them.
 	Learning Learning
 	// Logf receives diagnostics; nil discards them. Never given session content.

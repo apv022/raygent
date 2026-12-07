@@ -59,10 +59,93 @@ func (h *hotCore) rebuild() error {
 }
 
 func (h *hotCore) Setup(_ context.Context, s solapp.Setup) error {
-	if err := cli.SetupModel(h.paths, s.BaseURL, s.Model, s.Key); err != nil {
+	role := s.Role
+	if role == "" {
+		role = config.RoleMain
+	}
+	if role != config.RoleMain && role != config.RoleCheap {
+		return errors.New("role is main or cheap")
+	}
+	if err := cli.SetupRole(h.paths, role, s.BaseURL, s.Model, s.Key); err != nil {
 		return err
 	}
 	return h.rebuild()
+}
+
+// forced reports which switches the command line or environment turned on (the box does);
+// the panel shows them on and locked.
+func (h *hotCore) forced() (shell, auto bool) {
+	shell = os.Getenv("RAYGENT_DEV_UNSANDBOXED") == "1"
+	auto = os.Getenv("RAYGENT_AUTO") == "1"
+	for _, a := range h.args {
+		shell = shell || a == "--dev-unsandboxed"
+		auto = auto || a == "--auto"
+	}
+	return shell, auto
+}
+
+func (h *hotCore) Settings(context.Context) (map[string]any, error) {
+	st := cli.LoadSettings(h.paths)
+	fs, fa := h.forced()
+	files, err := cli.RuleFiles(h.paths)
+	if err != nil {
+		return nil, err
+	}
+	model := func(role string) map[string]any {
+		m, ok := cli.ModelOf(h.paths, role)
+		if !ok {
+			return nil
+		}
+		return map[string]any{"base_url": m.BaseURL, "model": m.Model}
+	}
+	h.mu.RLock()
+	b := h.built
+	h.mu.RUnlock()
+	out := map[string]any{
+		"shell": st.Shell || fs, "shell_locked": fs, "auto": st.Auto || fa, "auto_locked": fa,
+		"boxed": os.Getenv("RAYGENT_SHELL_UID") != "",
+		"main":  model(config.RoleMain), "cheap": model(config.RoleCheap),
+		"agent_md": cli.AgentMD(h.paths), "rules": files,
+	}
+	if b != nil {
+		out["sandbox"] = b.Sandbox
+	}
+	return out, nil
+}
+
+func (h *hotCore) SaveSettings(_ context.Context, c solapp.SettingsChange) error {
+	if c.AgentMD != nil {
+		if err := cli.SaveAgentMD(h.paths, *c.AgentMD); err != nil {
+			return err
+		}
+	}
+	if c.RuleFile != nil {
+		if err := cli.SaveRuleFile(h.paths, c.RuleFile.Name, c.RuleFile.Text); err != nil {
+			return err
+		}
+	}
+	if c.Shell != nil || c.Auto != nil {
+		st := cli.LoadSettings(h.paths)
+		if c.Shell != nil {
+			st.Shell = *c.Shell
+		}
+		if c.Auto != nil {
+			st.Auto = *c.Auto
+		}
+		if err := cli.SaveSettings(h.paths, st); err != nil {
+			return err
+		}
+	}
+	// New rules or switches take effect in a fresh agent; sessions stay on disk. AGENT.md
+	// needs no restart: each new session reads it.
+	if c.Shell != nil || c.Auto != nil || c.RuleFile != nil {
+		_ = h.rebuild()
+	}
+	return nil
+}
+
+func (h *hotCore) Explain(_ context.Context, line string) (string, error) {
+	return cli.Explain(h.paths, strings.Fields(line))
 }
 
 func (h *hotCore) Status(context.Context) solapp.Status {

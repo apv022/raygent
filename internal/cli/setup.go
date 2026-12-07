@@ -15,11 +15,21 @@ import (
 // not empty) as [keys].main in the secrets file. Other tables in config.toml are kept; the
 // file is checked after the edit and restored if it no longer loads.
 func SetupModel(p config.Paths, baseURL, model, key string) error {
+	return SetupRole(p, config.RoleMain, baseURL, model, key)
+}
+
+// SetupRole is SetupModel for any role; the key is stored as [keys].<role>, except that a
+// role given no key of its own reuses main's. An empty model for a role other than main
+// removes the role (it then falls back to main).
+func SetupRole(p config.Paths, role, baseURL, model, key string) error {
 	p, err := config.ResolvePaths(p)
 	if err != nil {
 		return err
 	}
 	baseURL, model = strings.TrimSpace(baseURL), strings.TrimSpace(model)
+	if role != config.RoleMain && model == "" {
+		return dropRole(p, role)
+	}
 	u, err := url.Parse(baseURL)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
 		return errors.New("the endpoint must be an http(s) URL, such as https://openrouter.ai/api/v1")
@@ -42,17 +52,20 @@ func SetupModel(p config.Paths, baseURL, model, key string) error {
 	for _, line := range strings.Split(string(old), "\n") {
 		t := strings.TrimSpace(line)
 		if strings.HasPrefix(t, "[") && !strings.HasPrefix(t, "#") {
-			skip = t == "[models.main]"
+			skip = t == "[models."+role+"]"
 		}
 		if !skip {
 			out = append(out, line)
 		}
 	}
-	body := strings.TrimRight(strings.Join(out, "\n"), "\n") + "\n\n[models.main]\n" +
+	body := strings.TrimRight(strings.Join(out, "\n"), "\n") + "\n\n[models." + role + "]\n" +
 		fmt.Sprintf("base_url = %q\nmodel = %q\n", baseURL, model)
-	keyed := key != "" || hasMainKey(p.Secrets)
-	if keyed {
-		body += "key = \"main\"\n"
+	keyName := role
+	if key == "" && !hasKey(p.Secrets, role) {
+		keyName = config.RoleMain
+	}
+	if key != "" || hasKey(p.Secrets, keyName) {
+		body += fmt.Sprintf("key = %q\n", keyName)
 	}
 	if err := os.WriteFile(p.ConfigFile(), []byte(body), 0o644); err != nil {
 		return err
@@ -62,17 +75,37 @@ func SetupModel(p config.Paths, baseURL, model, key string) error {
 		return fmt.Errorf("config.toml would not load after the change, so it was left as it was: %w", err)
 	}
 	if key != "" {
-		return secrets.SetKey(p.Secrets, "main", strings.TrimSpace(key))
+		return secrets.SetKey(p.Secrets, keyName, strings.TrimSpace(key))
 	}
 	return nil
 }
 
-func hasMainKey(path string) bool {
+// dropRole removes [models.<role>] from config.toml.
+func dropRole(p config.Paths, role string) error {
+	old, err := os.ReadFile(p.ConfigFile())
+	if err != nil {
+		return err
+	}
+	var out []string
+	skip := false
+	for _, line := range strings.Split(string(old), "\n") {
+		t := strings.TrimSpace(line)
+		if strings.HasPrefix(t, "[") {
+			skip = t == "[models."+role+"]"
+		}
+		if !skip {
+			out = append(out, line)
+		}
+	}
+	return os.WriteFile(p.ConfigFile(), []byte(strings.Join(out, "\n")), 0o644)
+}
+
+func hasKey(path, name string) bool {
 	s, err := secrets.Load(path)
 	if err != nil {
 		return false
 	}
-	_, err = s.Key("main")
+	_, err = s.Key(name)
 	return err == nil
 }
 

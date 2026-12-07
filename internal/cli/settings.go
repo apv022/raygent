@@ -1,0 +1,164 @@
+package cli
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/BurntSushi/toml"
+
+	"github.com/apv022/raygent/internal/config"
+	"github.com/apv022/raygent/internal/rules"
+)
+
+// Settings are node-local switches the UI can flip; command-line flags can only turn them on.
+type Settings struct {
+	// Shell enables the shell tool with no sandbox (--dev-unsandboxed).
+	Shell bool `toml:"shell" json:"shell"`
+	// Auto allows everything the rules would ask about (--auto).
+	Auto bool `toml:"auto" json:"auto"`
+}
+
+func settingsFile(p config.Paths) string { return filepath.Join(p.ConfigDir, "settings.toml") }
+
+// LoadSettings reads ConfigDir/settings.toml; a missing file is all off.
+func LoadSettings(p config.Paths) Settings {
+	var s Settings
+	if p, err := config.ResolvePaths(p); err == nil {
+		_, _ = toml.DecodeFile(settingsFile(p), &s)
+	}
+	return s
+}
+
+// SaveSettings writes ConfigDir/settings.toml.
+func SaveSettings(p config.Paths, s Settings) error {
+	p, err := config.ResolvePaths(p)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(p.ConfigDir, 0o700); err != nil {
+		return err
+	}
+	var b bytes.Buffer
+	b.WriteString("# Set from Raygent's settings panel.\n")
+	if err := toml.NewEncoder(&b).Encode(s); err != nil {
+		return err
+	}
+	return os.WriteFile(settingsFile(p), b.Bytes(), 0o600)
+}
+
+// Explain answers `rules explain` for args (as on the command line) and returns its text.
+func Explain(p config.Paths, args []string) (string, error) {
+	p, err := config.ResolvePaths(p)
+	if err != nil {
+		return "", err
+	}
+	cfg, err := rulesConfig(p)
+	if err != nil {
+		return "", err
+	}
+	home, _ := os.UserHomeDir()
+	for i, a := range args {
+		if home != "" && (a == "~" || strings.HasPrefix(a, "~/")) {
+			args[i] = home + a[1:]
+		}
+	}
+	var out bytes.Buffer
+	err = cmdRulesExplain(cfg, p.Node, args, Env{Stdout: &out, Stderr: &out})
+	return strings.TrimSpace(out.String()), err
+}
+
+// RuleFile is one editable file of the ruleset.
+type RuleFile struct {
+	Name string `json:"name"`
+	Text string `json:"text"`
+}
+
+// RuleFiles lists agent/rules/*.toml.
+func RuleFiles(p config.Paths) ([]RuleFile, error) {
+	p, err := config.ResolvePaths(p)
+	if err != nil {
+		return nil, err
+	}
+	ms, _ := filepath.Glob(filepath.Join(p.AgentDir, "rules", "*.toml"))
+	sort.Strings(ms)
+	var out []RuleFile
+	for _, m := range ms {
+		b, err := os.ReadFile(m)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, RuleFile{Name: filepath.Base(m), Text: string(b)})
+	}
+	return out, nil
+}
+
+// SaveRuleFile replaces one rules file, then checks the whole ruleset (parse, lint and
+// tests.toml); if it fails, the old file is put back and the error returned.
+func SaveRuleFile(p config.Paths, name, text string) error {
+	p, err := config.ResolvePaths(p)
+	if err != nil {
+		return err
+	}
+	if name != filepath.Base(name) || !strings.HasSuffix(name, ".toml") || strings.HasPrefix(name, ".") {
+		return errors.New("a rules file is a name ending in .toml")
+	}
+	f := filepath.Join(p.AgentDir, "rules", name)
+	old, oldErr := os.ReadFile(f)
+	if err := os.WriteFile(f, []byte(text), 0o644); err != nil {
+		return err
+	}
+	cfg, err := rulesConfig(p)
+	if err == nil {
+		err = rules.New(cfg).Reload()
+	}
+	if err != nil {
+		if oldErr == nil {
+			_ = os.WriteFile(f, old, 0o644)
+		} else {
+			_ = os.Remove(f)
+		}
+		return fmt.Errorf("not saved, the ruleset would not load: %w", err)
+	}
+	return nil
+}
+
+// AgentMD returns agent/AGENT.md.
+func AgentMD(p config.Paths) string {
+	p, err := config.ResolvePaths(p)
+	if err != nil {
+		return ""
+	}
+	b, _ := os.ReadFile(filepath.Join(p.AgentDir, "AGENT.md"))
+	return string(b)
+}
+
+// SaveAgentMD replaces agent/AGENT.md.
+func SaveAgentMD(p config.Paths, text string) error {
+	p, err := config.ResolvePaths(p)
+	if err != nil {
+		return err
+	}
+	if len(text) > 64<<10 {
+		return errors.New("AGENT.md is limited to 64 KiB")
+	}
+	return os.WriteFile(filepath.Join(p.AgentDir, "AGENT.md"), []byte(text), 0o644)
+}
+
+// ModelOf returns the configured model for role, without falling back to main.
+func ModelOf(p config.Paths, role string) (config.ModelConfig, bool) {
+	p, err := config.ResolvePaths(p)
+	if err != nil {
+		return config.ModelConfig{}, false
+	}
+	cfg, err := config.Load(p.ConfigFile())
+	if err != nil {
+		return config.ModelConfig{}, false
+	}
+	m, ok := cfg.Models[role]
+	return m, ok
+}

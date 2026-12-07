@@ -232,8 +232,9 @@ func cmdRun(ctx context.Context, g globals, args []string, env Env) error {
 // ParseFlags takes --dev-unsandboxed and --auto out of args (also from the
 // environment: RAYGENT_DEV_UNSANDBOXED=1, RAYGENT_AUTO=1) and returns the rest.
 func (o *CoreOptions) ParseFlags(args []string) []string {
-	o.Unsandboxed = o.Unsandboxed || os.Getenv("RAYGENT_DEV_UNSANDBOXED") == "1"
-	o.Auto = o.Auto || os.Getenv("RAYGENT_AUTO") == "1"
+	st := LoadSettings(o.Paths)
+	o.Unsandboxed = o.Unsandboxed || st.Shell || os.Getenv("RAYGENT_DEV_UNSANDBOXED") == "1"
+	o.Auto = o.Auto || st.Auto || os.Getenv("RAYGENT_AUTO") == "1"
 	var rest []string
 	for _, a := range args {
 		switch a {

@@ -24,6 +24,10 @@ const state = {
   busy: new Set(), // confirmation ids being answered
   status: null,
   learned: null,
+  settings: null,
+  ruleSel: '',
+  explainCall: '',
+  explainOut: '',
   sending: false,
 };
 
@@ -72,6 +76,7 @@ function listStream() {
 // ---------- one session ----------
 
 function open(id) {
+  if (!$('settings').hidden) { $('settings').hidden = true; $('chat').hidden = false; }
   state.cur = id;
   history.replaceState(null, '', id ? '#' + enc(id) : location.pathname);
   $app.dataset.view = 'chat';
@@ -346,42 +351,143 @@ async function loadStatus() {
   return s;
 }
 
-async function showStatus() {
-  const s = (await loadStatus()) || state.status;
-  if (!s) return;
-  const sb = s.sandbox || {};
-  render($('status-body'), html`<dl class="facts">
-    <dt>Node</dt><dd>${s.node}</dd>
-    <dt>Version</dt><dd>${s.version}</dd>
-    <dt>Model</dt><dd>${s.model_configured ? (s.model || 'set up') : 'not set up'}</dd>
-    <dt>Shell</dt><dd>${sb.available ? (sb.landlock ? 'sandboxed' : 'on, no sandbox') : 'off'}</dd>
-  </dl>
-  <form id="setup" class="setup" autocomplete="off">
-    <h3>${s.model_configured ? 'Change the model' : 'Set up a model'}</h3>
-    <p class="why">Any OpenAI-compatible endpoint. The key is stored on this device only and never shown again.</p>
-    <label>Endpoint<input name="base_url" type="url" required value="https://openrouter.ai/api/v1"></label>
-    <label>Model<input name="model" required placeholder="e.g. qwen/qwen3-coder:free" value="${s.model || ''}"></label>
-    <label>API key<input name="key" type="password" placeholder="${s.model_configured ? 'Leave empty to keep the current key' : 'sk-or-…'}"></label>
-    <button type="submit" class="save">Save and restart the agent</button>
-  </form>`);
-  $('status').show();
+// ---------- settings ----------
+
+function showStatus() { openSettings(); }
+
+async function openSettings() {
+  $('chat').hidden = true;
+  $('settings').hidden = false;
+  $app.dataset.view = 'chat';
+  await Promise.all([loadStatus(), loadSettings()]);
 }
 
-$('status-btn').addEventListener('click', showStatus);
-$notes.addEventListener('click', (e) => { if (e.target.closest('[data-open-setup]')) showStatus(); });
+function closeSettings() {
+  $('settings').hidden = true;
+  $('chat').hidden = false;
+  if (getComputedStyle($('back')).display !== 'none') $app.dataset.view = 'list';
+}
 
-$('status-body').addEventListener('submit', async (e) => {
-  if (e.target.id !== 'setup') return;
-  e.preventDefault();
-  const f = new FormData(e.target);
-  const btn = e.target.querySelector('.save');
-  btn.disabled = true;
+async function loadSettings() {
+  try { state.settings = await call('raygent.settings', {}); } catch (e) { state.settings = null; }
+  renderSettings();
+}
+
+function modelForm(role, m, s) {
+  const main = role === 'main';
+  return html`<form class="setup" data-role="${role}" autocomplete="off">
+    <label>Endpoint<input name="base_url" type="url" ${main ? raw('required') : ''} value="${m?.base_url || 'https://openrouter.ai/api/v1'}"></label>
+    <label>Model<input name="model" ${main ? raw('required') : ''} placeholder="${main ? 'e.g. gpt-4.1-mini or qwen/qwen3-coder' : 'Empty: use the main model'}" value="${m?.model || ''}"></label>
+    <label>API key<input name="key" type="password" placeholder="${m ? 'Leave empty to keep the current key' : main ? 'sk-…' : 'Empty: use the main key'}"></label>
+    <div class="row-actions"><button type="submit" class="save">Save${main ? ' and restart the agent' : ''}</button>
+    ${!main && m ? html`<button type="button" class="mini" data-drop-cheap>Use the main model</button>` : ''}</div>
+  </form>`;
+}
+
+function renderSettings() {
+  const s = state.status || {}, st = state.settings;
+  const sb = s.sandbox || {};
+  if (!st) {
+    render($('settings-body'), html`<h2>Model</h2>${modelForm('main', null, s)}`);
+    return;
+  }
+  const sel = state.ruleSel && st.rules.find((r) => r.name === state.ruleSel) ? state.ruleSel : (st.rules[0]?.name || '');
+  const rf = st.rules.find((r) => r.name === sel);
+  render($('settings-body'), html`
+    <section class="sec"><h2>Model</h2>
+      <p class="why">Any OpenAI-compatible endpoint: OpenAI is <code>https://api.openai.com/v1</code>, OpenRouter <code>https://openrouter.ai/api/v1</code>. Keys stay on this device.</p>
+      ${modelForm('main', st.main, s)}
+      <h3>Cheap model</h3>
+      <p class="why">Used for learning memory and skills and for summaries. Optional.</p>
+      ${modelForm('cheap', st.cheap, s)}
+    </section>
+
+    <section class="sec"><h2>Shell and approvals</h2>
+      <label class="switch"><input type="checkbox" data-setting="shell" ${st.shell ? raw('checked') : ''} ${st.shell_locked ? raw('disabled') : ''}>
+        <span><strong>Shell</strong>
+        <span class="why">${st.boxed
+          ? 'On, inside the box: commands run as their own user and can change only your project, not your keys, rules or memory.'
+          : st.shell_locked ? 'Turned on when Raygent was started.'
+          : 'Lets the agent run commands. Here they run as you, with no sandbox. For real work, start Raygent with scripts/raygent-box.sh instead.'}</span></span></label>
+      <label class="switch"><input type="checkbox" data-setting="auto" ${st.auto ? raw('checked') : ''} ${st.auto_locked ? raw('disabled') : ''}>
+        <span><strong>Auto mode</strong>
+        <span class="why">Don't stop to ask about steps your rules mark for review. Denied steps stay denied.${st.auto_locked ? ' Turned on when Raygent was started.' : ''}</span></span></label>
+    </section>
+
+    <section class="sec"><h2>Instructions</h2>
+      <p class="why">AGENT.md: standing instructions read at the start of every session.</p>
+      <form id="agentmd" class="editor"><textarea name="text" rows="10" spellcheck="false">${st.agent_md}</textarea>
+        <div class="row-actions"><button type="submit" class="save">Save instructions</button></div></form>
+    </section>
+
+    <section class="sec"><h2>Rules</h2>
+      <p class="why">What the agent may do. A save is checked first, against the rule tests too; a broken ruleset is never kept.</p>
+      <div class="tabs" role="tablist">${st.rules.map((r) => html`<button type="button" role="tab" class="tab" aria-selected="${r.name === sel ? 'true' : 'false'}" data-rulefile="${r.name}">${r.name}</button>`)}</div>
+      ${rf ? html`<form id="rulefile" class="editor" data-name="${rf.name}"><textarea name="text" rows="16" spellcheck="false" class="code">${rf.text}</textarea>
+        <div class="row-actions"><button type="submit" class="save">Save ${rf.name}</button></div></form>` : ''}
+      <h3>Why is a call allowed?</h3>
+      <form id="explain" class="explain"><input name="call" placeholder="e.g. write ~/.ssh/config, shell, fetch example.com" value="${state.explainCall || ''}"><button type="submit" class="mini mini-go">Explain</button></form>
+      ${state.explainOut ? html`<pre class="item-body">${state.explainOut}</pre>` : ''}
+    </section>
+
+    <section class="sec"><h2>About</h2>
+      <dl class="facts">
+        <dt>Node</dt><dd>${s.node || ''}</dd>
+        <dt>Version</dt><dd>${s.version || ''}</dd>
+        <dt>Model</dt><dd>${s.model_configured ? (s.model || 'set up') : 'not set up'}</dd>
+        <dt>Shell</dt><dd>${sb.available ? (sb.reason || 'on') : 'off'}</dd>
+      </dl>
+    </section>`);
+}
+
+$('status-btn').addEventListener('click', openSettings);
+$('settings-back').addEventListener('click', closeSettings);
+
+$('settings-body').addEventListener('change', async (e) => {
+  const t = e.target;
+  if (!t.dataset.setting) return;
   try {
-    await call('raygent.setup', { base_url: f.get('base_url'), model: f.get('model'), key: f.get('key') });
-    toast('Model saved. Restarting…');
-    setTimeout(() => location.reload(), 600);
-  } catch (err) { fail(err); btn.disabled = false; }
+    state.settings = await call('raygent.save_settings', { [t.dataset.setting]: t.checked });
+    toast(t.checked ? `${t.dataset.setting === 'shell' ? 'Shell' : 'Auto mode'} on. The agent restarted.` : `${t.dataset.setting === 'shell' ? 'Shell' : 'Auto mode'} off. The agent restarted.`);
+    await loadStatus();
+    renderSettings();
+  } catch (err) { fail(err); t.checked = !t.checked; }
 });
+
+$('settings-body').addEventListener('click', async (e) => {
+  const tab = e.target.closest('[data-rulefile]');
+  if (tab) { state.ruleSel = tab.dataset.rulefile; renderSettings(); return; }
+  if (e.target.closest('[data-drop-cheap]')) {
+    try { await call('raygent.setup', { role: 'cheap', base_url: '', model: '' }); toast('The cheap model now uses the main model.'); await loadSettings(); } catch (err) { fail(err); }
+  }
+});
+
+$('settings-body').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target, data = new FormData(f);
+  const btn = f.querySelector('button[type=submit]');
+  if (btn) btn.disabled = true;
+  try {
+    if (f.classList.contains('setup')) {
+      await call('raygent.setup', { role: f.dataset.role, base_url: data.get('base_url'), model: data.get('model'), key: data.get('key') });
+      toast('Model saved. The agent restarted.');
+      await Promise.all([loadStatus(), loadSettings()]);
+    } else if (f.id === 'agentmd') {
+      state.settings = await call('raygent.save_settings', { agent_md: data.get('text') });
+      toast('Instructions saved. New sessions use them.');
+    } else if (f.id === 'rulefile') {
+      state.settings = await call('raygent.save_settings', { rule_file: { name: f.dataset.name, text: data.get('text') } });
+      toast(`${f.dataset.name} saved. The agent restarted with the new rules.`);
+      renderSettings();
+    } else if (f.id === 'explain') {
+      state.explainCall = data.get('call');
+      state.explainOut = (await call('raygent.explain', { call: state.explainCall })).text;
+      renderSettings();
+    }
+  } catch (err) { fail(err); } finally { if (btn) btn.disabled = false; }
+});
+
+$notes.addEventListener('click', (e) => { if (e.target.closest('[data-open-setup]')) showStatus(); });
 
 // ---------- memory & skills ----------
 

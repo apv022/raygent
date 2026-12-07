@@ -31,6 +31,9 @@ func (a *App) registerActions(act *sol.Actions) {
 	act.Handle("raygent.confirm", a.actConfirm)
 	act.Handle("raygent.status", a.actStatus)
 	act.Handle("raygent.setup", a.actSetup)
+	act.Handle("raygent.settings", a.actSettings)
+	act.Handle("raygent.save_settings", a.actSaveSettings)
+	act.Handle("raygent.explain", a.actExplain)
 	act.Handle("raygent.learned", a.actLearned)
 	act.Handle("raygent.skill", a.actSkill)
 	act.Handle("raygent.forget", a.actForget)
@@ -112,6 +115,8 @@ func (a *App) actDraftSkill(ctx context.Context, c sol.Call) (any, error) {
 // Setup is a new main model: an OpenAI-compatible endpoint, a model name and, when not empty,
 // its key (written to the node-local secrets file, never shown again).
 type Setup struct {
+	// Role is main (default) or cheap; an empty model for cheap removes it.
+	Role    string `json:"role"`
 	BaseURL string `json:"base_url"`
 	Model   string `json:"model"`
 	Key     string `json:"key"`
@@ -372,4 +377,54 @@ func (a *App) actStatus(ctx context.Context, _ sol.Call) (any, error) {
 		"sandbox":          sandboxInfo{Available: sb.Available, Reason: sb.Reason, Landlock: sb.Landlock, NetNS: sb.NetNS, RootFS: sb.RootFS},
 		"note":             st.Note,
 	}, nil
+}
+
+func (a *App) settings() (SettingsPanel, error) {
+	if a.cfg.Settings == nil {
+		return nil, sol.Errorf("not_implemented", "settings are not available here")
+	}
+	return a.cfg.Settings, nil
+}
+
+func (a *App) actSettings(ctx context.Context, _ sol.Call) (any, error) {
+	s, err := a.settings()
+	if err != nil {
+		return nil, err
+	}
+	out, err := s.Settings(ctx)
+	if err != nil {
+		return nil, sol.Errorf("internal", err.Error())
+	}
+	return out, nil
+}
+
+func (a *App) actSaveSettings(ctx context.Context, c sol.Call) (any, error) {
+	s, err := a.settings()
+	if err != nil {
+		return nil, err
+	}
+	var in SettingsChange
+	if err := c.Decode(&in); err != nil {
+		return nil, sol.Errorf("bad_request", "bad arguments")
+	}
+	if err := s.SaveSettings(ctx, in); err != nil {
+		return nil, sol.Errorf("bad_request", err.Error())
+	}
+	return a.actSettings(ctx, c)
+}
+
+func (a *App) actExplain(ctx context.Context, c sol.Call) (any, error) {
+	s, err := a.settings()
+	if err != nil {
+		return nil, err
+	}
+	var in struct{ Call string }
+	if err := c.Decode(&in); err != nil || strings.TrimSpace(in.Call) == "" {
+		return nil, sol.Errorf("bad_request", "give a call, such as: write ~/.ssh/config")
+	}
+	text, err := s.Explain(ctx, in.Call)
+	if text == "" && err != nil {
+		return nil, sol.Errorf("bad_request", err.Error())
+	}
+	return map[string]any{"text": text}, nil
 }

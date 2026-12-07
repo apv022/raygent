@@ -396,7 +396,7 @@ func TestManifestMatchesHandlers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.ID != "raygent" || len(m.Actions) != 13 {
+	if m.ID != "raygent" || len(m.Actions) != 16 {
 		t.Fatalf("manifest: %s, %d actions", m.ID, len(m.Actions))
 	}
 	for _, a := range m.Actions {

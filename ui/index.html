@@ -17,7 +17,7 @@
     <header class="side-head">
       <sol-nav></sol-nav>
       <h1 class="mark"><span class="mark-beam" aria-hidden="true"></span>Raygent</h1>
-      <button id="status-btn" class="icon-btn quiet" type="button" aria-label="Status"><sol-icon name="info"></sol-icon></button>
+      <button id="status-btn" class="icon-btn quiet" type="button" aria-label="Settings"><sol-icon name="settings"></sol-icon></button>
     </header>
     <button id="new" class="new-task" type="button"><sol-icon name="plus"></sol-icon><span>New task</span></button>
     <button id="learned-btn" class="side-link" type="button"><span>Memory &amp; skills</span><span id="learned-count" class="count"></span></button>
@@ -42,9 +42,15 @@
         </div>
       </form>
     </section>
+    <section id="settings" hidden>
+      <header class="chat-head">
+        <button id="settings-back" class="icon-btn quiet" type="button" aria-label="Back"><sol-icon name="back"></sol-icon></button>
+        <div class="who"><span class="who-title">Settings</span></div>
+      </header>
+      <div class="scroll"><div id="settings-body" class="settings"></div></div>
+    </section>
   </main>
 </div>
-<sol-dialog id="status" heading="This node"><div id="status-body"></div></sol-dialog>
 <sol-dialog id="learned" heading="Memory &amp; skills"><div id="learned-body"></div></sol-dialog>
 <script type="module" src="/app.js"></script>
 </body>
