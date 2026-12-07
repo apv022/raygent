@@ -50,6 +50,18 @@ final class Backend {
 
     static synchronized boolean alive() { return running != null && running.exit == Integer.MIN_VALUE; }
 
+    /** Exit status of the binary when Sol refused the token. */
+    static final int EXIT_UNAUTHORIZED = 3;
+
+    static android.content.SharedPreferences prefs(Context c) {
+        return c.getApplicationContext().getSharedPreferences("sol", Context.MODE_PRIVATE);
+    }
+
+    /** Whether Raygent is connected to Sol on this phone. */
+    static boolean connected(Context c) {
+        return prefs(c).getString("api", null) != null && prefs(c).getString("token", null) != null;
+    }
+
     /** Starts the binary unless it is already running. */
     static synchronized void start(Context c) {
         if (alive()) return;
@@ -66,6 +78,13 @@ final class Backend {
         env.put("RAYGENT_CONFIG_DIR", config.getPath());
         env.put("RAYGENT_NODE", "phone");
         env.put("RAYGENT_DNS", dnsServers(app));
+        // Connected to Sol: the same binary runs as an external Sol app (Sol tools, notices,
+        // the brain and the Raypass key from SolDrive). The token goes by environment only.
+        String api = prefs(app).getString("api", null), token = prefs(app).getString("token", null);
+        if (api != null && token != null) {
+            env.put("SOL_API", api);
+            env.put("SOL_APP_TOKEN", token);
+        }
         env.put("ANDROID_ROOT", "/system");
         env.put("HOME", app.getFilesDir().getPath());
         env.put("TMPDIR", app.getCacheDir().getPath());

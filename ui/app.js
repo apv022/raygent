@@ -659,6 +659,13 @@ function renderSettings() {
   const rf = st.rules.find((r) => r.name === sel);
   render($('settings-body'), html`
     <datalist id="models-dl">${(models.list || []).map((m) => html`<option value="${m}"></option>`)}</datalist>
+    ${globalThis.RaygentAndroid ? html`<section class="sec"><h2>Sol on this phone</h2>
+      ${RaygentAndroid.solConnected()
+        ? html`<p class="why">Connected. Raygent uses your Sol apps, reads its memory, skills and settings from SolDrive, and gets its key from Raypass.</p>
+          <div class="row-actions"><button type="button" class="mini" data-sol="off">Disconnect</button></div>`
+        : html`<p class="why">Connect to Sol to share your computers' memory, skills and key, use your Sol apps as tools, and get notices in Sol.</p>
+          <div class="row-actions"><button type="button" class="save" data-sol="on">Connect to Sol</button></div>`}
+    </section>` : ''}
     <section class="sec"><h2>Model</h2>
       <p class="why">Any OpenAI-compatible endpoint: OpenAI is <code>https://api.openai.com/v1</code>, OpenRouter <code>https://openrouter.ai/api/v1</code>. Keys stay on this device.</p>
       ${modelForm('main', st.main, s)}
@@ -666,6 +673,7 @@ function renderSettings() {
       <p class="why">Used for learning memory and skills and for summaries. Optional.</p>
       ${modelForm('cheap', st.cheap, s)}
     </section>
+
 
     <section class="sec"><h2>Shell and approvals</h2>
       <label class="switch"><input type="checkbox" data-setting="shell" ${st.shell ? raw('checked') : ''} ${st.shell_locked ? raw('disabled') : ''}>
@@ -727,7 +735,14 @@ $('settings-body').addEventListener('change', async (e) => {
   } catch (err) { fail(err); t.checked = !t.checked; }
 });
 
+globalThis.raygentSolResult = (msg) => toast(msg, { kind: 'error' });
+
 $('settings-body').addEventListener('click', async (e) => {
+  const sb = e.target.closest('[data-sol]');
+  if (sb && globalThis.RaygentAndroid) {
+    if (sb.dataset.sol === 'on') RaygentAndroid.connectSol(); else RaygentAndroid.disconnectSol();
+    return;
+  }
   const tab = e.target.closest('[data-rulefile]');
   if (tab) { state.ruleSel = tab.dataset.rulefile; renderSettings(); return; }
   if (e.target.closest('[data-drop-cheap]')) {

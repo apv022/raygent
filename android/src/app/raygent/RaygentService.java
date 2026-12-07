@@ -64,6 +64,11 @@ public class RaygentService extends Service implements Backend.Listener {
 
     @Override
     public void stopped(int code) {
+        if (code == Backend.EXIT_UNAUTHORIZED) {
+            // Sol no longer accepts the token (removed in Sol): carry on without Sol.
+            Backend.prefs(this).edit().remove("api").remove("token").apply();
+            backoff = 1000;
+        }
         handler.removeCallbacks(retry);
         handler.postDelayed(retry, backoff);
         backoff = Math.min(backoff * 2, 60_000);
