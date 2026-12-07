@@ -113,6 +113,8 @@ type Config struct {
 	// AgentDir is the resolved agent directory. Relative file paths are taken
 	// relative to AgentDir/workspace.
 	AgentDir string
+	// StateDir holds node-local state (sessions, workspace); empty means AgentDir.
+	StateDir string
 	// SecretsPath is the secrets file, which read refuses (a hard floor).
 	SecretsPath string
 

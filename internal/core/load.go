@@ -30,7 +30,7 @@ type logFile struct {
 // loadSessions rebuilds every session in agent/sessions. A session is idle
 // after a restart whatever it was doing.
 func (a *Agent) loadSessions() error {
-	dirs, err := os.ReadDir(filepath.Join(a.dir, "sessions"))
+	dirs, err := os.ReadDir(filepath.Join(a.state, "sessions"))
 	if err != nil {
 		return err
 	}
@@ -53,7 +53,7 @@ func (a *Agent) loadSessions() error {
 
 // loadSession replays a session's log files in term order.
 func (a *Agent) loadSession(id SessionID) (*session, error) {
-	files, err := logFiles(filepath.Join(a.dir, "sessions", string(id)))
+	files, err := logFiles(filepath.Join(a.state, "sessions", string(id)))
 	if err != nil || len(files) == 0 {
 		return nil, err
 	}
@@ -75,7 +75,7 @@ func (a *Agent) loadSession(id SessionID) (*session, error) {
 	s.defs = tools.Defs(s.tools)
 	s.tsess = a.tools.NewSession(string(s.info.ID), s.tainted)
 	if s.info.Owner == a.node {
-		if s.log, err = openLog(a.dir, s.info.ID, a.node, s.term, a.red); err != nil {
+		if s.log, err = openLog(a.state, s.info.ID, a.node, s.term, a.red); err != nil {
 			return nil, err
 		}
 	}

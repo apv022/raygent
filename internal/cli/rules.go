@@ -46,6 +46,7 @@ func cmdRules(g globals, args []string, env Env) error {
 func rulesConfig(p config.Paths) (rules.Config, error) {
 	rc := rules.Config{
 		AgentDir:    p.AgentDir,
+		StateDir:    p.StateDir,
 		LocalRules:  filepath.Join(p.ConfigDir, "rules.toml"),
 		SecretsFile: p.Secrets,
 	}

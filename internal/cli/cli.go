@@ -169,8 +169,16 @@ func cmdInit(g globals, env Env) error {
 	if err != nil {
 		return err
 	}
+	if moved, err := agentdir.CopyBrain(p.StateDir, p.AgentDir); err != nil {
+		return err
+	} else if moved {
+		fmt.Fprintln(env.Stdout, "copied memory, skills, rules and config to", p.AgentDir, "(synced by SolDrive)")
+	}
 	created, err := agentdir.Init(p.AgentDir)
 	if err != nil {
+		return err
+	}
+	if err := agentdir.InitState(p.StateDir); err != nil {
 		return err
 	}
 	for _, c := range created {

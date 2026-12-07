@@ -29,7 +29,7 @@ func (a *Agent) capOutput(callID, out string) (text string, truncated bool, save
 	if len(out) <= maxOutputBytes && lines <= maxOutputLines {
 		return out, false, ""
 	}
-	saved = filepath.Join(a.dir, "workspace", ".outputs", safeName(callID))
+	saved = filepath.Join(a.state, "workspace", ".outputs", safeName(callID))
 	body := []byte(a.red.String(out))
 	err := a.toolCfg.AsShellUser(saved, func() error {
 		f, err := os.OpenFile(saved, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, 0o644)

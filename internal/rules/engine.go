@@ -12,6 +12,8 @@ type Config struct {
 	// and the write floors protect its rules/, skills/, schedules/, sessions/,
 	// AGENT.md and config.toml.
 	AgentDir string
+	// StateDir is the node-local state directory (sessions); the same floors protect it.
+	StateDir string
 	// RulesDir holds the synced rule files, tests.toml and approvals.toml.
 	// Default AgentDir/rules.
 	RulesDir string

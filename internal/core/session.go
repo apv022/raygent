@@ -214,7 +214,7 @@ func (a *Agent) newSession(ns NewSession) (*session, error) {
 	s.system = a.buildSystem(s.tools)
 	s.tsess = a.tools.NewSession(string(s.info.ID), s.tainted)
 	var err error
-	if s.log, err = openLog(a.dir, s.info.ID, a.node, s.term, a.red); err != nil {
+	if s.log, err = openLog(a.state, s.info.ID, a.node, s.term, a.red); err != nil {
 		return nil, err
 	}
 	names := make([]string, len(s.tools))

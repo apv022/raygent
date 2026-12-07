@@ -20,7 +20,14 @@ import (
 const maxReadBytes = 8 << 20
 
 // workspace is where relative paths point.
-func (c Config) workspace() string { return filepath.Join(c.AgentDir, "workspace") }
+func (c Config) workspace() string { return filepath.Join(c.stateDir(), "workspace") }
+
+func (c Config) stateDir() string {
+	if c.StateDir != "" {
+		return c.StateDir
+	}
+	return c.AgentDir
+}
 
 // base is where relative paths resolve: the working directory, else the workspace.
 func (c Config) base() string {
@@ -187,8 +194,10 @@ func (c Config) writablePath(p string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := checkWritable(c.AgentDir, r); err != nil {
-		return "", err
+	for _, d := range []string{c.AgentDir, c.stateDir()} {
+		if err := checkWritable(d, r); err != nil {
+			return "", err
+		}
 	}
 	return r, nil
 }

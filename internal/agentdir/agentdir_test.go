@@ -18,7 +18,10 @@ func TestInitIsIdempotentAndValid(t *testing.T) {
 	if len(created) == 0 {
 		t.Fatal("nothing created")
 	}
-	for _, p := range []string{"AGENT.md", "config.toml", "rules/default.toml", "rules/tests.toml", "workspace/.outputs"} {
+	if err := InitState(dir); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"AGENT.md", "config.toml", "rules/default.toml", "rules/tests.toml", "workspace/.outputs", "sessions"} {
 		if _, err := os.Stat(filepath.Join(dir, p)); err != nil {
 			t.Errorf("missing %s: %v", p, err)
 		}
@@ -52,5 +55,35 @@ func TestInitSecrets(t *testing.T) {
 	}
 	if made, _ := InitSecrets(p); made {
 		t.Fatal("second InitSecrets should not create the file again")
+	}
+}
+
+func TestCopyBrainOnce(t *testing.T) {
+	d := t.TempDir()
+	old, brain := filepath.Join(d, "old"), filepath.Join(d, "SolDrive", "Raygent")
+	if _, err := Init(old); err != nil {
+		t.Fatal(err)
+	}
+	if err := InitState(old); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(old, "memory", "me.md"), []byte("likes go"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	moved, err := CopyBrain(old, brain)
+	if err != nil || !moved {
+		t.Fatalf("%v %v", moved, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(brain, "memory", "me.md")); err != nil || string(b) != "likes go" {
+		t.Fatalf("memory not copied: %q %v", b, err)
+	}
+	if _, err := os.Stat(filepath.Join(brain, "sessions")); !os.IsNotExist(err) {
+		t.Fatal("sessions must stay on the device")
+	}
+	if _, err := os.Stat(filepath.Join(old, "memory", "me.md")); err != nil {
+		t.Fatal("the old copy must stay")
+	}
+	if again, _ := CopyBrain(old, brain); again {
+		t.Fatal("copied twice")
 	}
 }

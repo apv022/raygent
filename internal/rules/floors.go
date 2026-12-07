@@ -39,6 +39,9 @@ type env struct {
 func newEnv(cfg Config) *env {
 	e := &env{forbiddenHosts: map[string]bool{}}
 	e.agentDirs = pathForms(cfg.AgentDir)
+	if cfg.StateDir != "" && cfg.StateDir != cfg.AgentDir {
+		e.agentDirs = append(e.agentDirs, pathForms(cfg.StateDir)...) // after the brain: [0] stays the brain
+	}
 	e.secretFiles = pathForms(cfg.SecretsFile)
 	e.localRules = pathForms(cfg.LocalRules)
 	for _, h := range cfg.ForbiddenHosts {

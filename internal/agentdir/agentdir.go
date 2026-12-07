@@ -14,19 +14,34 @@ import (
 //go:embed all:template
 var templates embed.FS
 
-// Dirs are the subdirectories of agent/, created by Init.
+// Dirs are the subdirectories of agent/ (the brain, which may sync), created by Init.
 var Dirs = []string{
 	"memory",
 	"rules",
 	"schedules",
-	"sessions",
 	"skills",
 	"skills-candidates",
 	"skills-pending",
 	"skills-archive",
+}
+
+// StateDirs are the node-local subdirectories, created by InitState.
+var StateDirs = []string{
+	"sessions",
 	"metrics",
 	"workspace",
 	filepath.Join("workspace", ".outputs"),
+}
+
+// InitState creates the node-local state directory.
+func InitState(dir string) error {
+	var created []string
+	for _, d := range append([]string{""}, StateDirs...) {
+		if err := mkdir(filepath.Join(dir, d), &created); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Init creates dir with its subdirectories and starter files. It never overwrites
@@ -138,5 +153,56 @@ func UpgradeRules(dir string) (bool, error) {
 			return false, err
 		}
 	}
+	return true, nil
+}
+
+// brainEntries are what CopyBrain carries over: everything of agent/ that is not node state.
+var brainEntries = []string{"AGENT.md", "config.toml", "memory", "rules", "schedules", "skills", "skills-candidates", "skills-pending", "skills-archive"}
+
+// CopyBrain copies the brain from an old single agent directory into a new brain directory
+// (the move to SolDrive), when the new one has no config.toml yet and the old one has. It never
+// deletes; it leaves BRAIN-MOVED.txt in the old directory. It reports whether it copied.
+func CopyBrain(from, to string) (bool, error) {
+	if from == to {
+		return false, nil
+	}
+	if _, err := os.Stat(filepath.Join(to, "config.toml")); err == nil {
+		return false, nil
+	}
+	if _, err := os.Stat(filepath.Join(from, "config.toml")); err != nil {
+		return false, nil
+	}
+	for _, e := range brainEntries {
+		src := filepath.Join(from, e)
+		if _, err := os.Stat(src); err != nil {
+			continue
+		}
+		err := filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			rel, _ := filepath.Rel(from, p)
+			dst := filepath.Join(to, rel)
+			if d.IsDir() {
+				return os.MkdirAll(dst, 0o755)
+			}
+			if !d.Type().IsRegular() {
+				return nil
+			}
+			b, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+				return err
+			}
+			return os.WriteFile(dst, b, 0o644)
+		})
+		if err != nil {
+			return false, err
+		}
+	}
+	note := "Raygent's brain (AGENT.md, config.toml, memory, skills, rules) now lives in\n" + to + "\nso it syncs to your other devices. The copies here are no longer read.\nSessions and metrics stay here, on this device.\n"
+	_ = os.WriteFile(filepath.Join(from, "BRAIN-MOVED.txt"), []byte(note), 0o644)
 	return true, nil
 }

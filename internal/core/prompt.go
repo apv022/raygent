@@ -152,7 +152,8 @@ func mdFiles(dir string) []string {
 	}
 	var out []string
 	for _, e := range ents {
-		if !e.IsDir() && strings.HasSuffix(e.Name(), ".md") {
+		// SolDrive's conflict copies ("x (conflict from laptop …).md") are not skills or memories.
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".md") && !strings.Contains(e.Name(), " (conflict from ") {
 			out = append(out, filepath.Join(dir, e.Name()))
 		}
 	}

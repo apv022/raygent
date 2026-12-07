@@ -47,7 +47,9 @@ type Model struct {
 
 // Learner learns from finished tasks in an agent directory.
 type Learner struct {
-	Dir string // the agent directory
+	Dir string // the agent directory (the brain; synced)
+	// StateDir holds node-local bookkeeping (skill use counts); empty means Dir.
+	StateDir string
 	// Model returns the model to learn with (the cheap role); nil disables learning.
 	Model func() (Model, error)
 	// AutoApprove moves drafted skills straight into skills/.
@@ -364,7 +366,7 @@ type skillUse struct {
 
 func (l *Learner) usage() usageFile {
 	u := usageFile{Skills: map[string]skillUse{}}
-	b, err := os.ReadFile(l.path("metrics", "skills.json"))
+	b, err := os.ReadFile(l.usageFile())
 	if err == nil {
 		_ = json.Unmarshal(b, &u)
 	}
@@ -379,7 +381,7 @@ func (l *Learner) saveUsage(u usageFile) error {
 	if err != nil {
 		return err
 	}
-	return writeFile(l.path("metrics", "skills.json"), string(b)+"\n")
+	return writeFile(l.usageFile(), string(b)+"\n")
 }
 
 // Read records that the agent read path; reads of skills/<name>.md count as uses.
@@ -428,7 +430,19 @@ func (l *Learner) Maintain() {
 	}
 }
 
-// names lists the .md file stems in dir, sorted.
+func (l *Learner) usageFile() string {
+	d := l.StateDir
+	if d == "" {
+		d = l.Dir
+	}
+	return filepath.Join(d, "metrics", "skills.json")
+}
+
+// IsConflictCopy reports whether name is a copy SolDrive made when two devices edited the
+// same file ("ideas (conflict from laptop 2026-11-19 2103).md"): never a skill or a memory.
+func IsConflictCopy(name string) bool { return strings.Contains(name, " (conflict from ") }
+
+// names lists the .md file stems in dir, sorted, without conflict copies.
 func names(dir string) []string {
 	ents, err := os.ReadDir(dir)
 	if err != nil {
@@ -436,7 +450,7 @@ func names(dir string) []string {
 	}
 	var out []string
 	for _, e := range ents {
-		if !e.IsDir() && strings.HasSuffix(e.Name(), ".md") {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".md") && !IsConflictCopy(e.Name()) {
 			out = append(out, strings.TrimSuffix(e.Name(), ".md"))
 		}
 	}

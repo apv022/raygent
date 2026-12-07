@@ -96,8 +96,10 @@ type Approval struct {
 type Options struct {
 	// Node is this node's name.
 	Node string
-	// AgentDir is the agent/ directory.
+	// AgentDir is the agent/ directory: the brain (AGENT.md, memory, skills, rules).
 	AgentDir string
+	// StateDir holds node-local state: sessions, metrics, workspace. Empty means AgentDir.
+	StateDir string
 	// Config supplies limits, prices and the model endpoints fetch must never
 	// reach. May be nil.
 	Config *config.Config
@@ -132,7 +134,8 @@ type Options struct {
 // Agent implements Core.
 type Agent struct {
 	node     string
-	dir      string
+	dir      string // the brain
+	state    string // node-local: sessions, metrics, workspace
 	cfg      *config.Config
 	models   ModelFunc
 	decider  rules.Decider
@@ -172,13 +175,21 @@ func New(o Options) (*Agent, error) {
 	if o.Node == "" || o.AgentDir == "" || o.Models == nil || o.Decider == nil {
 		return nil, errors.New("core: Node, AgentDir, Models and Decider are required")
 	}
-	dir, err := prepareDir(o.AgentDir)
+	dir, err := filepath.Abs(o.AgentDir)
+	if err != nil {
+		return nil, err
+	}
+	if o.StateDir == "" {
+		o.StateDir = o.AgentDir
+	}
+	state, err := prepareDir(o.StateDir)
 	if err != nil {
 		return nil, err
 	}
 	a := &Agent{
 		node:     o.Node,
 		dir:      dir,
+		state:    state,
 		cfg:      o.Config,
 		models:   o.Models,
 		decider:  o.Decider,
@@ -201,11 +212,11 @@ func New(o Options) (*Agent, error) {
 		a.now = time.Now
 	}
 	tc := o.Tools
-	tc.AgentDir, tc.Sandbox, tc.Delegate = dir, o.Sandbox, o.Delegate
+	tc.AgentDir, tc.StateDir, tc.Sandbox, tc.Delegate = dir, state, o.Sandbox, o.Delegate
 	tc.Fetch.DenyHosts = append(append([]string(nil), tc.Fetch.DenyHosts...), modelHosts(o.Config)...)
 	a.tools = tools.NewSet(tc)
 	a.toolCfg = tc
-	a.metrics = newMetrics(filepath.Join(dir, "metrics"), a.now)
+	a.metrics = newMetrics(filepath.Join(state, "metrics"), a.now)
 	a.ctx, a.stop = context.WithCancel(context.Background())
 	if err := a.loadSessions(); err != nil {
 		return nil, err
@@ -503,8 +514,8 @@ func (a *Agent) Delete(ctx context.Context, id SessionID) error {
 		_ = s.log.close()
 	}
 	s.mu.Unlock()
-	dir := filepath.Join(a.dir, "sessions", string(id))
-	if filepath.Dir(dir) != filepath.Join(a.dir, "sessions") {
+	dir := filepath.Join(a.state, "sessions", string(id))
+	if filepath.Dir(dir) != filepath.Join(a.state, "sessions") {
 		return errors.New("bad session id")
 	}
 	return os.RemoveAll(dir)

@@ -175,7 +175,7 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 		}
 		return listModels(ctx, mc.BaseURL, key)
 	}
-	b.Learner = &learn.Learner{Dir: l.paths.AgentDir, AutoApprove: o.Auto, Log: l.log, Model: func() (learn.Model, error) {
+	b.Learner = &learn.Learner{Dir: l.paths.AgentDir, StateDir: l.paths.StateDir, AutoApprove: o.Auto, Log: l.log, Model: func() (learn.Model, error) {
 		m, err := models(config.RoleCheap)
 		return learn.Model{Client: m.Client, Name: m.Name}, err
 	}}
@@ -187,6 +187,7 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 	opts := core.Options{
 		Node:     l.paths.Node,
 		AgentDir: l.paths.AgentDir,
+		StateDir: l.paths.StateDir,
 		Config:   l.cfg,
 		Models:   models,
 		Decider:  dec,
@@ -203,11 +204,11 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 	opts.Tools.WorkDir = ResolveWorkDir(o.Paths, o.WorkDir)
 	b.WorkDir = opts.Tools.WorkDir
 	if o.Unsandboxed {
-		ws := filepath.Join(l.paths.AgentDir, "workspace")
+		ws := filepath.Join(l.paths.StateDir, "workspace")
 		h := &sandbox.Host{Workspace: ws, DefaultTimeout: 2 * time.Minute}
 		if uid, gid, ok := shellUser(); ok {
 			// The box: the core is root, the shell its own user (scripts/raygent-box.sh).
-			if err := handOver(l.paths.AgentDir, uid, gid); err != nil {
+			if err := handOver(l.paths.StateDir, uid, gid); err != nil {
 				return nil, err
 			}
 			h.UID, h.GID = uid, gid

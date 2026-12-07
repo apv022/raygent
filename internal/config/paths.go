@@ -21,6 +21,10 @@ type Paths struct {
 	Secrets string
 	// Node is this node's name. Env RAYGENT_NODE, default the hostname.
 	Node string
+	// StateDir holds what stays on this node: session logs, metrics, saved outputs. Env
+	// RAYGENT_STATE_DIR; default AgentDir when that was given, else the data directory.
+	// AgentDir (the brain) then defaults to ~/SolDrive/Raygent when there is a SolDrive.
+	StateDir string
 }
 
 // ConfigFile is agent/config.toml.
@@ -33,12 +37,18 @@ func ResolvePaths(p Paths) (Paths, error) {
 	if p.AgentDir == "" {
 		p.AgentDir = os.Getenv("RAYGENT_AGENT_DIR")
 	}
-	if p.AgentDir == "" {
+	if p.StateDir == "" {
+		p.StateDir = os.Getenv("RAYGENT_STATE_DIR")
+	}
+	if p.StateDir == "" && p.AgentDir != "" {
+		p.StateDir = p.AgentDir // one directory, as configured
+	}
+	if p.StateDir == "" {
 		if d := os.Getenv("SOL_APP_DATA"); d != "" {
-			p.AgentDir = filepath.Join(d, "agent")
+			p.StateDir = filepath.Join(d, "agent")
 		}
 	}
-	if p.AgentDir == "" {
+	if p.StateDir == "" {
 		base := os.Getenv("XDG_DATA_HOME")
 		if base == "" {
 			home, err := os.UserHomeDir()
@@ -47,7 +57,14 @@ func ResolvePaths(p Paths) (Paths, error) {
 			}
 			base = filepath.Join(home, ".local", "share")
 		}
-		p.AgentDir = filepath.Join(base, "raygent", "agent")
+		p.StateDir = filepath.Join(base, "raygent", "agent")
+	}
+	if p.AgentDir == "" {
+		if d := SolDrive(); d != "" {
+			p.AgentDir = filepath.Join(d, "Raygent") // the brain syncs to every device
+		} else {
+			p.AgentDir = p.StateDir
+		}
 	}
 	if p.ConfigDir == "" {
 		p.ConfigDir = os.Getenv("RAYGENT_CONFIG_DIR")
@@ -85,4 +102,24 @@ func ResolvePaths(p Paths) (Paths, error) {
 		}
 	}
 	return p, nil
+}
+
+// SolDrive is Sol's synced folder (env RAYGENT_SOLDRIVE, else ~/SolDrive) when it exists.
+// RAYGENT_SOLDRIVE=off ignores it.
+func SolDrive() string {
+	d := os.Getenv("RAYGENT_SOLDRIVE")
+	if d == "off" {
+		return ""
+	}
+	if d == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return ""
+		}
+		d = filepath.Join(home, "SolDrive")
+	}
+	if st, err := os.Stat(d); err == nil && st.IsDir() {
+		return d
+	}
+	return ""
 }
