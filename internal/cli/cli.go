@@ -40,6 +40,10 @@ const usage = `usage: raygent [global flags] <command> [args]
 commands:
   init                 create the agent directory and a secrets file
   ask <prompt>         send one prompt to the main model and stream the answer
+  run [--dev-unsandboxed] [prompt]
+                       run the agent in this terminal: tools, rules, confirmations.
+                       With no prompt, read prompts interactively. --dev-unsandboxed
+                       enables shell with NO isolation (use inside a container)
   rules check          parse and lint the ruleset and run rules/tests.toml
   rules explain [flags] <tool> <args...>
                        show the decision for one call and every rule that matched:
@@ -109,6 +113,8 @@ func Run(ctx context.Context, args []string, env Env) int {
 		return report(env, cmdAsk(ctx, g, cmdArgs, env))
 	case "rules":
 		return report(env, cmdRules(g, cmdArgs, env))
+	case "run":
+		return report(env, cmdRun(ctx, g, cmdArgs, env))
 	default:
 		fmt.Fprintf(env.Stderr, "raygent: unknown command %q\n\n%s", cmd, usage)
 		return exitUsage

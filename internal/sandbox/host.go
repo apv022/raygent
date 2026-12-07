@@ -1,0 +1,144 @@
+package sandbox
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"syscall"
+	"time"
+)
+
+// Host runs commands directly on this machine with /bin/sh: no isolation at all.
+// It is the `--dev-unsandboxed` mode of milestone M1. Commands can touch every
+// file the process can, so run Raygent inside a throwaway container or VM when
+// using it (see scripts/raygent-box.sh).
+type Host struct {
+	// Workspace replaces the sandbox path /workspace in Request.Dir, so the
+	// tools' default working directory lands in the agent's workspace.
+	Workspace string
+	// DefaultTimeout applies when a request has none. Default 2 minutes.
+	DefaultTimeout time.Duration
+	// MaxOutput caps captured output in bytes. Default 4 MiB.
+	MaxOutput int
+	// Env is the environment for commands; nil means a minimal one
+	// (PATH, HOME, LANG, TERM) so the core's own secrets are not inherited.
+	Env []string
+}
+
+var _ Runner = (*Host)(nil)
+
+func (h *Host) Status() Status {
+	return Status{Available: true, Reason: "UNSANDBOXED: shell runs directly on the host (--dev-unsandboxed)"}
+}
+
+func (h *Host) Run(ctx context.Context, r Request) (Result, error) {
+	timeout := r.Timeout
+	if timeout == 0 {
+		timeout = h.DefaultTimeout
+	}
+	if timeout == 0 {
+		timeout = 2 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	dir := r.Dir
+	if h.Workspace != "" {
+		if dir == "" || dir == "/workspace" {
+			dir = h.Workspace
+		} else if len(dir) > len("/workspace/") && dir[:len("/workspace/")] == "/workspace/" {
+			dir = h.Workspace + dir[len("/workspace"):]
+		}
+	}
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		dir = h.Workspace
+	}
+
+	cmd := exec.Command("/bin/sh", "-c", r.Command)
+	cmd.Dir = dir
+	cmd.Env = h.Env
+	if cmd.Env == nil {
+		cmd.Env = minimalEnv()
+	}
+	cmd.Stdin = nil
+	limit := h.MaxOutput
+	if limit == 0 {
+		limit = 4 << 20
+	}
+	out := &capped{max: limit}
+	cmd.Stdout, cmd.Stderr = out, out
+	// Own process group, so a timeout kills the whole tree.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+
+	start := time.Now()
+	if err := cmd.Start(); err != nil {
+		return Result{}, err
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	var err error
+	select {
+	case err = <-done:
+	case <-ctx.Done():
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		err = <-done
+	}
+	res := Result{Output: out.Bytes(), Duration: time.Since(start), TimedOut: errors.Is(ctx.Err(), context.DeadlineExceeded)}
+	var ee *exec.ExitError
+	switch {
+	case err == nil:
+	case errors.As(err, &ee):
+		res.ExitCode = ee.ExitCode()
+		if res.ExitCode < 0 {
+			res.ExitCode = 128 + int(syscall.SIGKILL)
+		}
+	default:
+		return res, err
+	}
+	return res, nil
+}
+
+func minimalEnv() []string {
+	env := []string{"PATH=" + firstNonEmpty(os.Getenv("PATH"), "/usr/local/bin:/usr/bin:/bin"), "LANG=C.UTF-8", "TERM=dumb"}
+	if h := os.Getenv("HOME"); h != "" {
+		env = append(env, "HOME="+h)
+	}
+	return env
+}
+
+func firstNonEmpty(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+// capped is a buffer that keeps the first max bytes and notes the rest was cut.
+type capped struct {
+	buf bytes.Buffer
+	max int
+	cut bool
+}
+
+func (c *capped) Write(p []byte) (int, error) {
+	if room := c.max - c.buf.Len(); room > 0 {
+		if len(p) > room {
+			c.buf.Write(p[:room])
+			c.cut = true
+		} else {
+			c.buf.Write(p)
+		}
+	} else if len(p) > 0 {
+		c.cut = true
+	}
+	return len(p), nil
+}
+
+func (c *capped) Bytes() []byte {
+	if c.cut {
+		return append(c.buf.Bytes(), []byte("\n[output cut at the runner's limit]\n")...)
+	}
+	return c.buf.Bytes()
+}

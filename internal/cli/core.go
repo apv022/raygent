@@ -1,0 +1,178 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/apv022/raygent/internal/config"
+	"github.com/apv022/raygent/internal/core"
+	"github.com/apv022/raygent/internal/logx"
+	"github.com/apv022/raygent/internal/rules"
+	"github.com/apv022/raygent/internal/sandbox"
+)
+
+// CoreOptions say how to build the real agent.
+type CoreOptions struct {
+	Paths config.Paths
+	// Unsandboxed enables the shell tool with no isolation (--dev-unsandboxed).
+	// Without it the shell tool is off until the sandbox lands (milestone M3).
+	Unsandboxed bool
+	// Log receives the process log; nil discards.
+	Log     io.Writer
+	Verbose bool
+}
+
+// BuiltCore is a running agent and what was used to build it.
+type BuiltCore struct {
+	Agent   *core.Agent
+	Rules   *rules.Engine
+	Config  *config.Config
+	Model   string // the main model, for status
+	Sandbox sandbox.Status
+	Shell   bool
+}
+
+// BuildCore loads config, secrets and rules and starts the agent. Close the
+// agent when done.
+func BuildCore(o CoreOptions) (*BuiltCore, error) {
+	w := o.Log
+	if w == nil {
+		w = io.Discard
+	}
+	l, err := load(globals{paths: o.Paths, verbose: o.Verbose}, Env{Stderr: w})
+	if err != nil {
+		return nil, err
+	}
+	if o.Log == nil {
+		l.log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	} else {
+		l.log = logx.New(w, slog.LevelInfo, false, l.red)
+	}
+	mainModel, err := l.cfg.Model(config.RoleMain)
+	if err != nil {
+		return nil, fmt.Errorf("%w (set [models.main] in %s)", err, l.paths.ConfigFile())
+	}
+
+	rc, err := rulesConfig(l.paths)
+	if err != nil {
+		return nil, err
+	}
+	eng := rules.New(rc)
+	if err := eng.Reload(); err != nil {
+		return nil, fmt.Errorf("rules: %w (run `raygent rules check`)", err)
+	}
+
+	var mu sync.Mutex
+	cache := map[string]core.Model{}
+	models := func(role string) (core.Model, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if m, ok := cache[role]; ok {
+			return m, nil
+		}
+		c, mc, err := l.client(role)
+		if err != nil {
+			return core.Model{}, err
+		}
+		m := core.Model{Client: c, Name: mc.Model, MaxTokens: mc.MaxTokens}
+		cache[role] = m
+		return m, nil
+	}
+
+	b := &BuiltCore{Rules: eng, Config: l.cfg, Model: mainModel.Model}
+	opts := core.Options{
+		Node:     l.paths.Node,
+		AgentDir: l.paths.AgentDir,
+		Config:   l.cfg,
+		Models:   models,
+		Decider:  eng,
+		Redactor: l.red,
+		Logger:   l.log,
+	}
+	if o.Unsandboxed {
+		ws := filepath.Join(l.paths.AgentDir, "workspace")
+		h := &sandbox.Host{Workspace: ws, DefaultTimeout: 2 * time.Minute}
+		opts.Sandbox = h
+		opts.Tools.ShellDir = ws
+		// RAYGENT_SHELL_DIR starts the shell in a subfolder, such as a mounted project.
+		if d := os.Getenv("RAYGENT_SHELL_DIR"); d != "" && strings.HasPrefix(filepath.Clean(d)+"/", ws+"/") {
+			opts.Tools.ShellDir = filepath.Clean(d)
+			h.Workspace = ws
+		}
+		b.Sandbox = h.Status()
+		b.Shell = true
+		l.log.Warn("shell is UNSANDBOXED: commands run directly on this machine")
+	} else {
+		b.Sandbox = sandbox.Status{Reason: "no sandbox yet; start with --dev-unsandboxed to enable shell"}
+	}
+	a, err := core.New(opts)
+	if err != nil {
+		return nil, err
+	}
+	b.Agent = a
+	return b, nil
+}
+
+// cmdRun starts a session in the terminal, streams it, and answers
+// confirmations on stdin. With no prompt it reads prompts interactively.
+func cmdRun(ctx context.Context, g globals, args []string, env Env) error {
+	unsandboxed := false
+	var rest []string
+	for _, a := range args {
+		if a == "--dev-unsandboxed" {
+			unsandboxed = true
+			continue
+		}
+		rest = append(rest, a)
+	}
+	b, err := BuildCore(CoreOptions{Paths: g.paths, Unsandboxed: unsandboxed, Log: env.Stderr, Verbose: g.verbose})
+	if err != nil {
+		return err
+	}
+	defer b.Agent.Close()
+	if !b.Shell {
+		fmt.Fprintln(env.Stderr, "note: shell tool is off (pass --dev-unsandboxed to enable it)")
+	}
+	t := newTerm(env)
+	prompt := joinArgs(rest)
+	var id core.SessionID
+	for {
+		if prompt == "" {
+			p, ok := t.ask("\n> ")
+			if !ok {
+				return nil
+			}
+			if prompt = p; prompt == "" {
+				continue
+			}
+		}
+		if id == "" {
+			info, err := b.Agent.Start(ctx, core.NewSession{Prompt: prompt, Origin: core.OriginClient})
+			if err != nil {
+				return err
+			}
+			id = info.ID
+			fmt.Fprintf(env.Stderr, "session %s\n", id)
+		} else if err := b.Agent.Prompt(ctx, id, prompt); err != nil {
+			return err
+		}
+		if err := t.follow(ctx, b.Agent, id); err != nil {
+			if errors.Is(err, context.Canceled) {
+				return nil
+			}
+			fmt.Fprintln(env.Stderr, "task:", err)
+		}
+		prompt = ""
+		if !t.interactive {
+			return nil
+		}
+	}
+}
