@@ -62,7 +62,7 @@ func (h *Host) Run(ctx context.Context, r Request) (Result, error) {
 		dir = h.Workspace
 	}
 
-	cmd := exec.Command("/bin/sh", "-c", r.Command)
+	cmd := exec.Command(shellPath(), "-c", r.Command)
 	cmd.Dir = dir
 	cmd.Env = h.Env
 	if cmd.Env == nil {
@@ -110,7 +110,7 @@ func (h *Host) Run(ctx context.Context, r Request) (Result, error) {
 }
 
 func minimalEnv() []string {
-	env := []string{"PATH=" + firstNonEmpty(os.Getenv("PATH"), "/usr/local/bin:/usr/bin:/bin"), "LANG=C.UTF-8", "TERM=dumb"}
+	env := []string{"PATH=" + firstNonEmpty(os.Getenv("PATH"), "/usr/local/bin:/usr/bin:/bin:/system/bin"), "LANG=C.UTF-8", "TERM=dumb"}
 	if h := os.Getenv("HOME"); h != "" {
 		env = append(env, "HOME="+h)
 	}
@@ -150,4 +150,14 @@ func (c *capped) Bytes() []byte {
 		return append(c.buf.Bytes(), []byte("\n[output cut at the runner's limit]\n")...)
 	}
 	return c.buf.Bytes()
+}
+
+// shellPath is /bin/sh, or Android's /system/bin/sh where there is no /bin/sh.
+func shellPath() string {
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		if _, err := os.Stat("/system/bin/sh"); err == nil {
+			return "/system/bin/sh"
+		}
+	}
+	return "/bin/sh"
 }

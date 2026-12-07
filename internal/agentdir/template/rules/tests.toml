@@ -1,7 +1,15 @@
 # Expected decisions. A ruleset that fails any case is rejected.
 
 [[case]]
-call   = { tool = "sol", cmd = ["status"] }
+call   = { tool = "shell" }
+expect = "allow"
+
+[[case]]
+call   = { tool = "write", path = "/home/someone/code/app/main.go" }
+expect = "allow"
+
+[[case]]
+call   = { tool = "fetch", host = "example.com", scheme = "https", method = "GET" }
 expect = "allow"
 
 [[case]]
@@ -9,10 +17,9 @@ call   = { tool = "sol", cmd = ["reset", "--confirm", "me"] }
 expect = "deny"
 
 [[case]]
-call   = { tool = "write", path = "{agent}/memory/prefs.md" }
-when   = { tainted = true }
-expect = "confirm"
+call   = { tool = "write", path = "{agent}/AGENT.md" }
+expect = "deny"
 
 [[case]]
-call   = { tool = "write", path = "{agent}/AGENT.md" }
+call   = { tool = "write", path = "{agent}/rules/default.toml" }
 expect = "deny"

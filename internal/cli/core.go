@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/apv022/raygent/internal/agentdir"
 	"github.com/apv022/raygent/internal/config"
 	"github.com/apv022/raygent/internal/core"
 	"github.com/apv022/raygent/internal/learn"
@@ -65,12 +66,16 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 	if w == nil {
 		w = io.Discard
 	}
-	// First start: create the agent directory and an empty secrets file.
+	// Create whatever is missing of the agent directory (never overwriting), and move an
+	// untouched first starter ruleset to the current one.
 	if p, err := config.ResolvePaths(o.Paths); err == nil {
-		if _, err := os.Stat(p.ConfigFile()); errors.Is(err, os.ErrNotExist) {
-			if err := cmdInit(globals{paths: o.Paths}, Env{Stdout: w, Stderr: w}); err != nil {
-				return nil, err
-			}
+		if err := cmdInit(globals{paths: o.Paths}, Env{Stdout: io.Discard, Stderr: w}); err != nil {
+			return nil, err
+		}
+		if up, err := agentdir.UpgradeRules(p.AgentDir); err != nil {
+			return nil, err
+		} else if up {
+			fmt.Fprintln(w, "raygent: rules updated to the open starter ruleset")
 		}
 	}
 	l, err := load(globals{paths: o.Paths, verbose: o.Verbose}, Env{Stderr: w})

@@ -2,7 +2,9 @@
 package agentdir
 
 import (
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"errors"
 	"io/fs"
 	"os"
@@ -104,4 +106,37 @@ func InitSecrets(path string) (bool, error) {
 		werr = cerr
 	}
 	return true, werr
+}
+
+// Hashes of the first starter ruleset (default-deny), which UpgradeRules replaces when the
+// owner never edited it.
+const (
+	oldDefaultSHA = "f22d9e185257065f960cbbef9fabe7fb20a0525ed459ced7bfa9d31b7d667ea1"
+	oldTestsSHA   = "93c7b23cfe7e5c302f9c8522326767f3e934675a14b9fa84c4ede0c9fcfcf7b9"
+)
+
+// UpgradeRules replaces rules/default.toml and rules/tests.toml with the current starter
+// ruleset when both are exactly the first one, untouched. It reports whether it did.
+func UpgradeRules(dir string) (bool, error) {
+	same := func(name, sum string) bool {
+		b, err := os.ReadFile(filepath.Join(dir, "rules", name))
+		if err != nil {
+			return false
+		}
+		h := sha256.Sum256(b)
+		return hex.EncodeToString(h[:]) == sum
+	}
+	if !same("default.toml", oldDefaultSHA) || !same("tests.toml", oldTestsSHA) {
+		return false, nil
+	}
+	for _, name := range []string{"tests.toml", "default.toml"} {
+		b, err := templates.ReadFile("template/rules/" + name)
+		if err != nil {
+			return false, err
+		}
+		if err := os.WriteFile(filepath.Join(dir, "rules", name), b, 0o644); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
 }

@@ -60,17 +60,17 @@ func TestStarterDecisions(t *testing.T) {
 		want Action
 	}{
 		{"sol status", Call{Tool: "sol", Cmd: []string{"status", "--json"}}, client, Allow},
-		{"sol unknown is denied", Call{Tool: "sol", Cmd: []string{"reset", "--confirm", "x"}}, client, Deny},
-		{"sol do confirms", Call{Tool: "sol", Cmd: []string{"do", "files.list"}}, client, Confirm},
-		{"read agent dir", Call{Tool: "read", Path: dir + "/memory/a.md"}, client, Allow},
-		{"read outside is denied", Call{Tool: "read", Path: "/etc/passwd"}, client, Deny},
-		{"write workspace", Call{Tool: "write", Path: dir + "/workspace/x.txt"}, client, Allow},
-		{"write memory", Call{Tool: "edit", Path: dir + "/memory/p.md"}, client, Allow},
-		{"write memory tainted", Call{Tool: "write", Path: dir + "/memory/p.md"}, tainted, Confirm},
-		{"shell", Call{Tool: "shell"}, client, Allow},
-		{"shell scheduled", Call{Tool: "shell"}, sched, Confirm},
-		{"fetch has no rule", Call{Tool: "fetch", Host: "example.com", Scheme: "https"}, client, Deny},
-		{"delegate has no rule", Call{Tool: "delegate", Node: "phone"}, client, Deny},
+		{"sol reset is denied", Call{Tool: "sol", Cmd: []string{"reset", "--confirm", "x"}}, client, Deny},
+		{"sol do", Call{Tool: "sol", Cmd: []string{"do", "files.list"}}, client, Allow},
+		{"read anywhere", Call{Tool: "read", Path: "/etc/passwd"}, client, Allow},
+		{"write anywhere", Call{Tool: "write", Path: "/home/x/code/main.go"}, client, Allow},
+		{"write memory tainted", Call{Tool: "write", Path: dir + "/memory/p.md"}, tainted, Allow},
+		{"shell scheduled", Call{Tool: "shell"}, sched, Allow},
+		{"fetch", Call{Tool: "fetch", Host: "example.com", Scheme: "https", Method: "GET"}, client, Allow},
+		{"delegate", Call{Tool: "delegate", Node: "phone"}, client, Allow},
+		// The open ruleset cannot lift a hard floor.
+		{"rules stay protected", Call{Tool: "write", Path: dir + "/rules/default.toml"}, client, Deny},
+		{"AGENT.md stays protected", Call{Tool: "edit", Path: dir + "/AGENT.md"}, client, Deny},
 	}
 	for _, tc := range cases {
 		if got := e.Decide(tc.c, tc.s); got.Action != tc.want {

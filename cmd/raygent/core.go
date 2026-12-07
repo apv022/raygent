@@ -160,14 +160,6 @@ func (h *hotCore) Status(context.Context) solapp.Status {
 		return solapp.Status{Note: note}
 	}
 	st := solapp.Status{ModelConfigured: true, Model: b.Model, Sandbox: b.Sandbox}
-	switch {
-	case b.Shell && b.Auto:
-		st.Note = "Auto mode, shell without a sandbox: keep Raygent in its container."
-	case b.Shell:
-		st.Note = "Shell runs without a sandbox: keep Raygent in its container."
-	case b.Auto:
-		st.Note = "Auto mode: confirmations are allowed without asking."
-	}
 	return st
 }
 

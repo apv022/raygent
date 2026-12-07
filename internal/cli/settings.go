@@ -16,6 +16,8 @@ import (
 )
 
 // Settings are node-local switches the UI can flip; command-line flags can only turn them on.
+// Both are on until switched off: Raygent is meant to get on with the work, and the
+// container is the sandbox.
 type Settings struct {
 	// Shell enables the shell tool with no sandbox (--dev-unsandboxed).
 	Shell bool `toml:"shell" json:"shell"`
@@ -25,9 +27,9 @@ type Settings struct {
 
 func settingsFile(p config.Paths) string { return filepath.Join(p.ConfigDir, "settings.toml") }
 
-// LoadSettings reads ConfigDir/settings.toml; a missing file is all off.
+// LoadSettings reads ConfigDir/settings.toml; a missing file means shell and auto on.
 func LoadSettings(p config.Paths) Settings {
-	var s Settings
+	s := Settings{Shell: true, Auto: true}
 	if p, err := config.ResolvePaths(p); err == nil {
 		_, _ = toml.DecodeFile(settingsFile(p), &s)
 	}
