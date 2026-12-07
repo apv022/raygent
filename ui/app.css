@@ -254,3 +254,13 @@ button { font: inherit; color: inherit; }
 .save { align-self: flex-start; margin-top: 4px; padding: 9px 16px; border: 0; border-radius: 10px; background: var(--ink); color: var(--surface); font-weight: 600; cursor: pointer; }
 .save:hover { background: var(--beam); }
 .save:disabled { opacity: .5; }
+
+/* ---------- one model call ---------- */
+.k-call::after { width: 6px; left: calc(var(--beam-x) - 3px); opacity: .5; }
+.call > summary { color: var(--ink-3); font-size: var(--t-small); cursor: pointer; list-style: none; }
+.call > summary::-webkit-details-marker { display: none; }
+.call > summary:hover { color: var(--ink-2); }
+.call-model { font-family: var(--mono); font-size: .75rem; font-stretch: 87.5%; }
+.call-facts { display: grid; grid-template-columns: auto 1fr; gap: 2px 16px; margin: 6px 0 2px; padding: 10px 12px; border-radius: 10px; background: var(--paper); font-size: var(--t-small); }
+.call-facts dt { color: var(--ink-2); }
+.call-facts dd { margin: 0; }

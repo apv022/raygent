@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/apv022/raygent/internal/config"
 	"github.com/apv022/raygent/internal/llm"
@@ -194,6 +195,7 @@ func (a *Agent) maybeCompact(ctx context.Context, s *session, t *task, m Model) 
 	}
 	msgs := append([]llm.Message{{Role: llm.RoleSystem, Content: system}}, flatten(old)...)
 	msgs = append(msgs, llm.Message{Role: llm.RoleUser, Content: summaryTemplate})
+	start := time.Now()
 	resp, err := cm.Client.Stream(ctx, llm.Request{Model: cm.Name, Messages: msgs, MaxTokens: cm.MaxTokens}, nil)
 	if err != nil {
 		if c := context.Cause(ctx); c != nil {
@@ -204,7 +206,7 @@ func (a *Agent) maybeCompact(ctx context.Context, s *session, t *task, m Model) 
 		a.log.Warn("compaction summary failed", "err", a.red.String(err.Error()))
 		return nil
 	}
-	a.recordUsage(s, t, config.RoleCompaction, cm.Name, resp.Usage)
+	a.recordUsage(s, t, config.RoleCompaction, cm.Name, resp.Usage, time.Since(start), 0)
 	summary := strings.TrimSpace(resp.Message.Content)
 	if summary == "" {
 		return nil

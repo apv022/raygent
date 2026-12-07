@@ -211,8 +211,27 @@ function itemHTML(it) {
     case 'confirm': return confirmHTML(it);
     case 'notice': return html`<p class="notice">${it.text}</p>`;
     case 'usage': return html`<p class="usage">${usageLine(it)}</p>`;
+    case 'call': return callHTML(it);
     default: return html``;
   }
+}
+
+const num = (n) => (n || 0).toLocaleString();
+
+// One model call: a quiet line that opens to what it cost and how fast it was.
+function callHTML(it) {
+  const u = it.usage;
+  const secs = u.millis ? (u.millis / 1000).toFixed(u.millis < 10000 ? 1 : 0) + ' s' : '';
+  const rate = u.millis && u.output ? Math.round(u.output / (u.millis / 1000)) : 0;
+  return html`<details class="call" data-key="${it.key}" ${state.open.has(it.key) ? raw('open') : ''}>
+    <summary>${u.role === 'compaction' ? 'Summarised with' : 'Thought with'} <span class="call-model">${u.model}</span>${secs ? html` for ${secs}` : ''}</summary>
+    <dl class="call-facts">
+      <dt>Prompt</dt><dd>${num(u.input)} tokens${u.cached != null ? html`, ${num(u.cached)} from cache` : ''}</dd>
+      <dt>Reply</dt><dd>${num(u.output)} tokens${rate ? html`, ${num(rate)} per second` : ''}</dd>
+      ${u.first_millis ? html`<dt>First token</dt><dd>${(u.first_millis / 1000).toFixed(1)} s</dd>` : ''}
+      <dt>Cost</dt><dd>${u.cost_usd != null ? '$' + u.cost_usd.toFixed(5) : 'unknown (no price set for this model)'}</dd>
+    </dl>
+  </details>`;
 }
 
 function rulesHTML(d) {

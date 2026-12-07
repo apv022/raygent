@@ -161,7 +161,7 @@ function inline(s) {
  *
  * Item kinds: user, assistant ({text}), reasoning ({text}), tool ({call, decision, result,
  * status: running|ok|error|denied}), confirm ({confirm, answer, status: pending|answered}),
- * notice ({text, tone}), usage ({calls, input, cached, cachedKnown, output, cost, costKnown}).
+ * notice ({text, tone}), call ({usage}: one model call), usage ({calls, input, cached, cachedKnown, output, cost, costKnown}).
  */
 export class Timeline {
   constructor() {
@@ -237,6 +237,7 @@ export class Timeline {
         break;
       case 'usage':
         this._addUsage(e.usage);
+        if (e.usage) this._push({ kind: 'call', usage: e.usage, time: e.time });
         break;
       case 'error':
         this._push({ kind: 'notice', tone: 'err', text: e.text || 'Error' });

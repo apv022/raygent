@@ -283,7 +283,7 @@ func (c *Core) run(ctx context.Context, s *session, prompt string, turn int) {
 			return
 		}
 	}
-	c.say(s, core.Event{Type: core.EvUsage, Usage: &core.UsageInfo{Model: "demo-model", Input: 6120, Cached: ptr(4800), Output: 212, CostUSD: cost(0.0031)}})
+	c.say(s, core.Event{Type: core.EvUsage, Usage: &core.UsageInfo{Model: "demo-model", Role: "main", Input: 6120, Cached: ptr(4800), Output: 212, CostUSD: cost(0.0031), Millis: 3400, FirstMillis: 610}})
 	answer := "Notes read, the changelog fetched (page text was truncated), one write refused by a rule. " + map[bool]string{true: "Tests were skipped because you denied them.", false: "Tests pass."}[ans == core.AnswerDeny]
 	c.say(s, core.Event{Type: core.EvText, Text: "Summary: " + answer})
 	c.finish(s, answer, nil, core.StateIdle)
@@ -295,7 +295,7 @@ func (c *Core) followUp(ctx context.Context, s *session) {
 		c.finish(s, "", errors.New("cancelled"), core.StateIdle)
 		return
 	}
-	c.say(s, core.Event{Type: core.EvUsage, Usage: &core.UsageInfo{Model: "demo-model", Input: 900, Output: 40}})
+	c.say(s, core.Event{Type: core.EvUsage, Usage: &core.UsageInfo{Model: "demo-model", Role: "main", Input: 900, Output: 40, Millis: 800}})
 	c.finish(s, "Scripted reply.", nil, core.StateIdle)
 }
 

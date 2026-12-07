@@ -137,6 +137,11 @@ type UsageInfo struct {
 	Cached  *int     `json:"cached,omitempty"`
 	Output  int      `json:"output"`
 	CostUSD *float64 `json:"cost_usd,omitempty"`
+	// Role is the model role of the call (main, compaction); empty in a task's total.
+	Role string `json:"role,omitempty"`
+	// Millis is how long the call took; FirstMillis until its first streamed token.
+	Millis      int64 `json:"millis,omitempty"`
+	FirstMillis int64 `json:"first_millis,omitempty"`
 }
 
 // NewSession describes a session to start.

@@ -128,7 +128,12 @@ func (a *Agent) callModel(ctx context.Context, s *session, t *task, m Model) (ll
 	defs := s.defs
 	s.mu.Unlock()
 
+	start := time.Now()
+	var first time.Duration
 	resp, err := m.Client.Stream(ctx, llm.Request{Model: m.Name, Messages: msgs, Tools: defs, MaxTokens: m.MaxTokens}, func(e llm.Event) {
+		if first == 0 && (e.Kind == llm.EventText || e.Kind == llm.EventReasoning) {
+			first = time.Since(start)
+		}
 		switch e.Kind {
 		case llm.EventText:
 			s.emit(Event{Type: EvText, Text: a.red.String(e.Text)})
@@ -142,7 +147,7 @@ func (a *Agent) callModel(ctx context.Context, s *session, t *task, m Model) (ll
 		}
 		return llm.Message{}, fmt.Errorf("model call: %s", a.red.String(err.Error()))
 	}
-	a.recordUsage(s, t, config.RoleMain, m.Name, resp.Usage)
+	a.recordUsage(s, t, config.RoleMain, m.Name, resp.Usage, time.Since(start), first)
 	msg := resp.Message
 	msg.Role = llm.RoleAssistant
 	calls := make([]ToolCallInfo, len(msg.ToolCalls))
@@ -162,7 +167,7 @@ func (a *Agent) callModel(ctx context.Context, s *session, t *task, m Model) (ll
 
 // recordUsage counts one model call's tokens toward the task, the day and the
 // client view. A provider that reports nothing counts as zero tokens.
-func (a *Agent) recordUsage(s *session, t *task, role, model string, u *llm.Usage) {
+func (a *Agent) recordUsage(s *session, t *task, role, model string, u *llm.Usage, took, firstToken time.Duration) {
 	if u == nil {
 		return
 	}
@@ -178,7 +183,8 @@ func (a *Agent) recordUsage(s *session, t *task, role, model string, u *llm.Usag
 		t.cached = &c
 	}
 	a.metrics.addTokens(n)
-	info := &UsageInfo{Model: model, Input: u.Input, Cached: u.Cached, Output: u.Output}
+	info := &UsageInfo{Model: model, Role: role, Input: u.Input, Cached: u.Cached, Output: u.Output,
+		Millis: took.Milliseconds(), FirstMillis: firstToken.Milliseconds()}
 	if cost, ok := a.cost(model, *u); ok {
 		info.CostUSD = &cost
 		t.cost += cost
