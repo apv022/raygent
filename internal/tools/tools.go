@@ -176,6 +176,7 @@ func NewSet(cfg Config) *Set {
 	}
 	s.tools = append(s.tools,
 		&readTool{cfg: cfg},
+		&listTool{cfg: cfg},
 		&writeTool{cfg: cfg},
 		&editTool{cfg: cfg},
 		newFetchTool(cfg.Fetch),

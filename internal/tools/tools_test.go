@@ -207,14 +207,14 @@ func TestShellOfferedOnlyWhenAvailable(t *testing.T) {
 		}
 		return strings.Join(n, ",")
 	}
-	if got := names(NewSet(Config{AgentDir: "/a"})); got != "read,write,edit,fetch,sol" {
+	if got := names(NewSet(Config{AgentDir: "/a"})); got != "read,list,write,edit,fetch,sol" {
 		t.Fatalf("no sandbox: %s", got)
 	}
 	if got := names(NewSet(Config{AgentDir: "/a", Sandbox: downRunner{}})); strings.Contains(got, "shell") {
 		t.Fatalf("unavailable sandbox: %s", got)
 	}
 	del := func(context.Context, DelegateRequest) (DelegateResult, error) { return DelegateResult{}, nil }
-	if got := names(NewSet(Config{AgentDir: "/a", Sandbox: &hostRunner{}, Delegate: del})); got != "shell,read,write,edit,fetch,sol,delegate" {
+	if got := names(NewSet(Config{AgentDir: "/a", Sandbox: &hostRunner{}, Delegate: del})); got != "shell,read,list,write,edit,fetch,sol,delegate" {
 		t.Fatalf("full: %s", got)
 	}
 }
@@ -314,5 +314,26 @@ func TestDefsAreStable(t *testing.T) {
 	b, _ := json.Marshal(Defs(NewSet(Config{AgentDir: "/a"}).Available()))
 	if string(a) != string(b) {
 		t.Fatal("tool definitions differ between builds")
+	}
+}
+
+func TestList(t *testing.T) {
+	dir := t.TempDir()
+	ws := filepath.Join(dir, "workspace")
+	if err := os.MkdirAll(filepath.Join(ws, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "a.txt"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p, err := (&listTool{cfg: Config{AgentDir: dir}}).Prepare(&Session{}, `{}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Rule.Tool != "read" || p.Rule.Path != ws {
+		t.Fatalf("rule %+v", p.Rule)
+	}
+	if out := p.Run(context.Background()).Output; out != "a.txt  5\nsub/\n" {
+		t.Fatalf("%q", out)
 	}
 }

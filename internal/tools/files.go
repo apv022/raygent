@@ -266,3 +266,64 @@ func editFile(p, old, repl string) Result {
 	}
 	return Result{Output: "edited " + p}
 }
+
+// listTool lists a directory, so a node without a shell can still look around.
+type listTool struct{ cfg Config }
+
+func (t *listTool) Def() llm.Tool {
+	return llm.Tool{
+		Name:        "list",
+		Description: "List a directory: names, with / after folders and sizes for files. Relative paths are in agent/workspace.",
+		Parameters:  schema(map[string]any{"path": str("Directory path; default the workspace")}),
+	}
+}
+
+func (t *listTool) Prepare(_ *Session, args string) (*Prepared, error) {
+	var a struct {
+		Path string `json:"path"`
+	}
+	if err := decode(args, &a); err != nil {
+		return nil, err
+	}
+	if a.Path == "" {
+		a.Path = "."
+	}
+	p, err := ResolvePath(t.cfg.workspace(), a.Path)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkReadable(t.cfg.SecretsPath, p); err != nil {
+		return nil, err
+	}
+	return &Prepared{
+		// Listing is reading, as far as the rules are concerned.
+		Rule: rules.Call{Tool: "read", Path: p},
+		Run: func(context.Context) Result {
+			return t.cfg.run(p, func() Result {
+				ents, err := os.ReadDir(p)
+				if err != nil {
+					return errorf("%v", err)
+				}
+				var b strings.Builder
+				for i, e := range ents {
+					if i == 500 {
+						fmt.Fprintf(&b, "… and %d more\n", len(ents)-500)
+						break
+					}
+					switch info, err := e.Info(); {
+					case e.IsDir():
+						b.WriteString(e.Name() + "/\n")
+					case err == nil && info.Mode().IsRegular():
+						fmt.Fprintf(&b, "%s  %d\n", e.Name(), info.Size())
+					default:
+						b.WriteString(e.Name() + "\n")
+					}
+				}
+				if b.Len() == 0 {
+					return Result{Output: "(empty)"}
+				}
+				return Result{Output: b.String()}
+			})
+		},
+	}, nil
+}

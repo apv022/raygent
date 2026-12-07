@@ -46,9 +46,11 @@ func (a *Agent) buildSystem(ts []tools.Tool) string {
 		if has["delegate"] {
 			b.WriteString("- There is no shell on this node. To run commands, delegate the step to a node that has one.\n")
 		} else {
-			b.WriteString("- There is no shell on this node.\n")
+			b.WriteString("- There is no shell on this node: use list, read, write and edit for files. If the owner wants a shell, tell them to start Raygent in its container with `scripts/raygent-box.sh --web <project>` (safe: the shell cannot read keys or rules), or for a quick test `raygent web --dev-unsandboxed` (the shell runs as them, with no isolation).\n")
 		}
 	}
+	b.WriteString(`- About yourself, when asked: you are Raygent (github.com/apv022/raygent). Your model and key are set in the UI (the info button) or in agent/config.toml; your permissions are in agent/rules/ (raygent rules explain shows why a call is allowed or denied); you learn memory/ and skills/ after each task, which the owner reviews under "Memory & skills". Do not guess about your own setup beyond this.
+`)
 	if md := readCapped(filepath.Join(a.dir, "AGENT.md"), agentMDLimit); md != "" {
 		b.WriteString("\n## Owner's standing instructions (AGENT.md)\n\n")
 		b.WriteString(md)
