@@ -7,21 +7,22 @@
 @font-face { font-family: "Martian Mono"; src: url("/fonts/MartianMono.ttf") format("truetype"); font-weight: 100 800; font-stretch: 75% 112.5%; font-display: swap; }
 
 :root {
-  --paper: #edf0f3;
-  --card: #ffffff;
-  --ink: #18212c;
-  --ink-2: #5a6573;
-  --ink-3: #8a94a1;
-  --rule: #d6dce3;
+  --paper: #f3f1ea;
+  --card: #fbfaf6;
+  --ink: #2a2825;
+  --ink-2: #6e6a62;
+  --ink-3: #9a958b;
+  --rule: #e3dfd5;
   --beam: #2b59f3;
-  --beam-soft: #dbe4ff;
+  --beam-soft: #dfe6fb;
   --gate: #e9a400;
-  --gate-soft: #fff4d6;
+  --gate-soft: #fbf1d9;
   --stop: #d42f45;
-  --stop-soft: #fde6e9;
+  --stop-soft: #fbe5e3;
   --hatch: repeating-linear-gradient(180deg, var(--gate) 0 5px, color-mix(in srgb, var(--gate) 25%, transparent) 5px 8px);
 
   --sans: "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
+  --serif: ui-serif, "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Noto Serif", "DejaVu Serif", serif;
   --mono: "Martian Mono", ui-monospace, "SF Mono", monospace;
 
   /* type scale: 14 / 16 / 20 / 26 / 34 */
@@ -37,18 +38,18 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --paper: #131a24;
-    --card: #1b2431;
-    --ink: #e7ecf2;
-    --ink-2: #9aa6b6;
-    --ink-3: #6b7788;
-    --rule: #2a3545;
+    --paper: #1d1c1a;
+    --card: #262523;
+    --ink: #ecebe6;
+    --ink-2: #a8a49b;
+    --ink-3: #79756d;
+    --rule: #3a3835;
     --beam: #7092ff;
-    --beam-soft: #23315a;
+    --beam-soft: #2a3352;
     --gate: #f5b82e;
-    --gate-soft: #3a2f12;
+    --gate-soft: #3a3121;
     --stop: #ff6378;
-    --stop-soft: #3c1d24;
+    --stop-soft: #3e2424;
   }
 }
 
@@ -350,3 +351,21 @@ sol-icon { width: 18px; height: 18px; }
 }
 #main { position: relative; }
 .raygent[data-state="new"] .chat-head { top: 0; left: 0; right: 0; }
+
+
+/* ---------- chat-app finish: warm neutrals, serif replies ---------- */
+#main, body { background: var(--card); }
+.reply .md { font-family: var(--serif); font-size: 1.0625rem; line-height: 1.65; }
+.reply .md code, .reply .md pre { font-family: var(--mono); font-size: .8125rem; line-height: 1.55; }
+.bubble { background: color-mix(in srgb, var(--ink) 7%, var(--card)); border-radius: 16px; }
+.hello h2 { font-family: var(--serif); font-weight: 400; font-size: 2.25rem; letter-spacing: -.01em; }
+.field { border-radius: 20px; background: var(--card); }
+.attach { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 1px solid var(--rule); border-radius: 9px; background: none; color: var(--ink-2); cursor: pointer; }
+.attach:hover { color: var(--ink); background: var(--paper); }
+.attach sol-icon { width: 16px; height: 16px; }
+.chip::after { content: " ⌄"; }
+.files { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.files:empty { display: none; }
+.file-pill { display: inline-flex; align-items: center; gap: 6px; max-width: 220px; padding: 4px 6px 4px 10px; border: 1px solid var(--rule); border-radius: 10px; background: var(--paper); font-size: .8125rem; }
+.file-pill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-pill button { padding: 0 4px; border: 0; background: none; color: var(--ink-2); cursor: pointer; }

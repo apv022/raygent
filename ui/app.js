@@ -286,7 +286,7 @@ function renderTimeline(forceBottom) {
     render($timeline, state.cur
       ? html`<p class="quiet-line">Loading…</p>`
       : html`<div class="hello">
-          <h2><span class="hello-beam" aria-hidden="true"></span>What should we work on?</h2>
+          <h2><span class="hello-beam" aria-hidden="true"></span>${greeting()}</h2>
         </div>`);
     renderSuggestions();
     return;
@@ -311,6 +311,41 @@ function renderTimeline(forceBottom) {
     </section>`;
   })}`);
   if (forceBottom || near) $scroll.scrollTop = $scroll.scrollHeight;
+}
+
+function greeting() {
+  const h = new Date().getHours();
+  return h < 5 ? 'Up late?' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+}
+
+// ---------- attachments: text files go into the message ----------
+
+state.files = [];
+function renderFiles() {
+  render($('files'), html`${state.files.map((f, i) => html`<span class="file-pill"><span>${f.name}</span><button type="button" data-unattach="${i}" aria-label="Remove ${f.name}">×</button></span>`)}`);
+}
+$('attach').addEventListener('click', () => $('file-in').click());
+$('file-in').addEventListener('change', async (e) => {
+  for (const f of e.target.files) {
+    if (f.size > 512 * 1024) { toast(`${f.name} is over 512 KB; put it in the working folder instead`, { kind: 'error' }); continue; }
+    const text = await f.text();
+    if (text.includes('\u0000')) { toast(`${f.name} looks binary; only text files can be attached`, { kind: 'error' }); continue; }
+    state.files.push({ name: f.name, text });
+  }
+  e.target.value = '';
+  renderFiles();
+  renderHead();
+});
+$('files').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-unattach]');
+  if (b) { state.files.splice(+b.dataset.unattach, 1); renderFiles(); }
+});
+function withFiles(text) {
+  if (!state.files.length) return text;
+  const parts = state.files.map((f) => `File: ${f.name}\n\`\`\`\n${f.text}\n\`\`\``);
+  state.files = [];
+  renderFiles();
+  return parts.join('\n\n') + '\n\n' + text;
 }
 
 function renderSuggestions() {
@@ -460,8 +495,9 @@ $text.addEventListener('keydown', (e) => { if (sendsOnKey(e)) { e.preventDefault
 
 $('compose').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const text = $text.value;
-  if (!text.trim() || state.sending) return;
+  if (!$text.value.trim() && !state.files.length) return;
+  if (state.sending) return;
+  const text = withFiles($text.value.trim() || 'Have a look at the attached file.');
   state.sending = true;
   try {
     if (!state.cur) {

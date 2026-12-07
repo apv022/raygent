@@ -45,8 +45,11 @@
       </div>
       <form id="compose" class="compose" autocomplete="off">
         <div class="field">
+          <div id="files" class="files"></div>
           <textarea id="text" rows="1" placeholder="How can Raygent help?" aria-label="Message" enterkeyhint="send"></textarea>
           <div class="field-row">
+            <button id="attach" class="attach" type="button" aria-label="Attach a file"><sol-icon name="plus"></sol-icon></button>
+            <input id="file-in" type="file" multiple hidden>
             <span class="grow"></span>
             <button id="model-chip" class="chip" type="button" aria-label="Model"></button>
             <button id="cancel" class="send stop-btn" type="button" aria-label="Stop" hidden><span class="stop-square"></span></button>
