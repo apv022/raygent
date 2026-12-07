@@ -13,23 +13,23 @@ const (
 	bold   = "\x1b[1m"
 	dim    = "\x1b[2m"
 	italic = "\x1b[3m"
-	accent = "\x1b[38;2;112;146;255m" // the beam
-	gold   = "\x1b[38;2;245;184;46m"
-	red    = "\x1b[38;2;255;99;120m"
-	green  = "\x1b[38;2;94;201;140m"
-	muted  = "\x1b[38;2;139;151;168m"
-	codeBg = "\x1b[48;2;38;46;60m"
+	accent = "\x1b[38;2;255;214;10m" // SolarVim sun
+	gold   = "\x1b[38;2;255;122;0m"  // orange: waiting on you
+	red    = "\x1b[38;2;220;20;60m"  // crimson
+	green  = "\x1b[38;2;217;224;74m"
+	muted  = "\x1b[38;2;138;122;90m"
+	codeBg = "\x1b[48;2;22;22;22m"
 )
 
 var spinner = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 
 // Panel backgrounds.
 const (
-	userBg  = "\x1b[48;2;30;38;52m"
-	toolBg  = "\x1b[48;2;24;30;40m"
-	inputBg = "\x1b[48;2;30;38;52m"
-	gateBg  = "\x1b[48;2;48;40;18m"
-	ink     = "\x1b[38;2;231;236;242m"
+	userBg  = "\x1b[48;2;34;30;22m"
+	toolBg  = "\x1b[48;2;22;22;22m"
+	inputBg = "\x1b[48;2;34;30;22m"
+	gateBg  = "\x1b[48;2;42;26;8m"
+	ink     = "\x1b[38;2;255;233;176m"
 )
 
 // logo is RAYGENT in half-block letters; RAY in the accent, GENT in ink.
@@ -43,6 +43,8 @@ var logo = func() [3]string {
 		c := ink
 		if i < 3 {
 			c = accent
+		} else {
+			c = gold
 		}
 		for row := 0; row < 3; row++ {
 			out[row] += c + letters[r][row] + " " + reset

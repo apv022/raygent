@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="paper">#FF131A24</color>
-    <color name="surface">#FF1B2431</color>
-    <color name="ink">#FFE7ECF2</color>
-    <color name="ink2">#FF9AA6B6</color>
-    <color name="beam">#FF7092FF</color>
+    <!-- SolarVim "sunset" -->
+    <color name="paper">#FF161616</color>
+    <color name="surface">#FF0B0B0B</color>
+    <color name="ink">#FFFFE9B0</color>
+    <color name="ink2">#FFC4AD80</color>
+    <color name="beam">#FFFFD60A</color>
 </resources>

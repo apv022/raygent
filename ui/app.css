@@ -7,21 +7,22 @@
 @font-face { font-family: "Martian Mono"; src: url("/fonts/MartianMono.ttf") format("truetype"); font-weight: 100 800; font-stretch: 75% 112.5%; font-display: swap; }
 
 :root {
-  --paper: #f3f1ea;
-  --card: #fbfaf6;
-  --ink: #2a2825;
-  --ink-2: #6e6a62;
-  --ink-3: #9a958b;
-  --rule: #e3dfd5;
-  --beam: #2b59f3;
-  --beam-soft: #dfe6fb;
-  --gate: #e9a400;
-  --gate-soft: #fbf1d9;
-  --stop: #d42f45;
-  --stop-soft: #fbe5e3;
+  --paper: #fdecc0;
+  --card: #fff7e0;
+  --ink: #4b3a26;
+  --ink-2: #7d6a4c;
+  --ink-3: #a8946f;
+  --rule: #f6dfa0;
+  --beam: #d9631a;
+  --beam-soft: #f6dfa0;
+  --gate: #f2a900;
+  --gate-soft: #fdecc0;
+  --stop: #a50f2d;
+  --stop-soft: #f8dcd6;
   --hatch: repeating-linear-gradient(180deg, var(--gate) 0 5px, color-mix(in srgb, var(--gate) 25%, transparent) 5px 8px);
 
   --sans: "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
+  --on-beam: #fff7e0;
   --serif: ui-serif, "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Noto Serif", "DejaVu Serif", serif;
   --mono: "Martian Mono", ui-monospace, "SF Mono", monospace;
 
@@ -38,18 +39,19 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --paper: #1d1c1a;
-    --card: #262523;
-    --ink: #ecebe6;
-    --ink-2: #a8a49b;
-    --ink-3: #79756d;
-    --rule: #3a3835;
-    --beam: #7092ff;
-    --beam-soft: #2a3352;
-    --gate: #f5b82e;
-    --gate-soft: #3a3121;
-    --stop: #ff6378;
-    --stop-soft: #3e2424;
+    --paper: #161616;
+    --card: #0b0b0b;
+    --ink: #ffe9b0;
+    --ink-2: #c4ad80;
+    --ink-3: #8a7a5a;
+    --rule: #2a2a2a;
+    --beam: #ffd60a;
+    --beam-soft: #2a2410;
+    --gate: #ff7a00;
+    --gate-soft: #2a1a08;
+    --stop: #dc143c;
+    --on-beam: #0b0b0b;
+    --stop-soft: #2a0d12;
   }
 }
 
@@ -71,8 +73,8 @@ sol-icon { width: 18px; height: 18px; }
 .side-item:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
 .side-item sol-icon { color: var(--ink-2); }
 .new-chat { font-weight: 600; }
-.new-chat sol-icon { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--beam); color: #fff; padding: 2px; box-sizing: border-box; }
-.count:not(:empty) { margin-left: auto; min-width: 20px; padding: 1px 7px; border-radius: 999px; background: var(--gate); color: #18212c; font-size: .75rem; font-weight: 600; text-align: center; }
+.new-chat sol-icon { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--beam); color: var(--on-beam); padding: 2px; box-sizing: border-box; }
+.count:not(:empty) { margin-left: auto; min-width: 20px; padding: 1px 7px; border-radius: 999px; background: var(--gate); color: var(--card); font-size: .75rem; font-weight: 600; text-align: center; }
 .side-search { display: flex; align-items: center; gap: 10px; margin: 2px 0; padding: 7px 10px; border-radius: 10px; color: var(--ink-2); }
 .side-search:focus-within { background: var(--card); box-shadow: 0 0 0 1px var(--rule); }
 .side-search input { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; background: none; color: var(--ink); font: inherit; box-shadow: none; }
@@ -217,7 +219,7 @@ sol-icon { width: 18px; height: 18px; }
 .grow { flex: 1; }
 .chip { max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 5px 10px; border: 0; border-radius: 8px; background: none; color: var(--ink-2); cursor: pointer; font-size: var(--t-small); }
 .chip:hover { background: var(--paper); color: var(--ink); }
-.send { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 10px; background: var(--beam); color: #fff; cursor: pointer; }
+.send { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 10px; background: var(--beam); color: var(--on-beam); cursor: pointer; }
 .send:hover { filter: brightness(1.08); }
 .send[hidden] { display: none; }
 .send sol-icon { width: 17px; height: 17px; }
@@ -327,7 +329,7 @@ sol-icon { width: 18px; height: 18px; }
 .menu button:hover { background: var(--paper); }
 .menu sol-icon { width: 16px; height: 16px; color: var(--ink-2); }
 .menu .danger-item, .menu .danger-item sol-icon { color: var(--stop); }
-.mini-danger { border-color: var(--stop); background: var(--stop); color: #fff; }
+.mini-danger { border-color: var(--stop); background: var(--stop); color: #fff7e0; }
 .del-actions { justify-content: flex-end; margin-top: 18px; }
 
 /* the chat title opens the same menu */

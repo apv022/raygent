@@ -45,8 +45,8 @@ it doesn't stop to ask. Switch either off in Settings.
 | **Small context** | A stable prompt prefix for provider caching, outputs capped with the full text saved, and old turns compacted into a summary. |
 
 <p align="center">
-<img src="docs/img/memory-skills.png" alt="Memory and skills: a drafted skill waiting for review" width="49%">
 <img src="docs/img/session-dark.png" alt="Dark mode" width="49%">
+<img src="docs/img/tui.png" alt="The terminal UI" width="49%">
 </p>
 
 ## Terminal

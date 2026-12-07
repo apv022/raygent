@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="paper">#FFEDF0F3</color>
-    <color name="surface">#FFFFFFFF</color>
-    <color name="ink">#FF18212C</color>
-    <color name="ink2">#FF5A6573</color>
-    <color name="beam">#FF2B59F3</color>
-    <color name="icon_bg">#FF18212C</color>
+    <!-- SolarVim "sunny" -->
+    <color name="paper">#FFFDECC0</color>
+    <color name="surface">#FFFFF7E0</color>
+    <color name="ink">#FF4B3A26</color>
+    <color name="ink2">#FF7D6A4C</color>
+    <color name="beam">#FFD9631A</color>
+    <color name="icon_bg">#FF0B0B0B</color>
 </resources>
