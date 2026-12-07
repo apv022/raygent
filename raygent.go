@@ -16,7 +16,7 @@ const AppID = "raygent"
 //go:embed app.json
 var ManifestJSON []byte
 
-//go:embed ui/*.html ui/*.js ui/*.css ui/*.svg
+//go:embed ui/*.html ui/*.js ui/*.css ui/*.svg ui/fonts
 var uiFS embed.FS
 
 // UI returns the web UI files, rooted at ui/ (the test suites under ui/test are not embedded).

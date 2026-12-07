@@ -5,7 +5,7 @@ import { call, html, raw, render } from '/sol.js';
 import { toast } from '/kit/kit.js';
 import {
   Timeline, markdown, listTime, clock, fmtMillis, usageLine, prettyArgs, callSummary,
-  stateLabel, stateClass, ANSWERS, answerLabel, sendsOnKey,
+  stateLabel, answerLabel, sendsOnKey,
 } from '/lib.js';
 
 const $ = (id) => document.getElementById(id);
@@ -32,22 +32,25 @@ const info = () => state.sessions.find((s) => s.id === state.cur) || null;
 
 // ---------- session list ----------
 
+// Each session shows a short beam whose colour is its state: the same language as the timeline.
 function renderSessions() {
   if (!state.sessions.length) {
-    render($sessions, html`<div class="empty small"><p>No sessions yet. Start one with the + button.</p></div>`);
+    render($sessions, html`<p class="side-empty">Tasks you start show up here.</p>`);
   } else {
     render($sessions, html`${state.sessions.map((s) => html`
-      <button type="button" class="sess" role="listitem" data-id="${s.id}" aria-current="${s.id === state.cur ? 'page' : 'false'}">
-        <span class="sess-top"><strong class="sess-title">${s.title || 'Untitled'}</strong><small class="sess-time">${listTime(s.updated)}</small></span>
-        <span class="sess-sub">
-          <span class="badge ${stateClass(s.state)}">${stateLabel(s.state)}</span>
-          ${s.tainted ? html`<span class="badge warn" title="This session read untrusted content">Tainted</span>` : ''}
-          <small class="muted">${s.owner}</small>
-        </span>
+      <button type="button" class="sess st-${s.state} ${s.tainted ? 'is-tainted' : ''}" role="listitem" data-id="${s.id}" aria-current="${s.id === state.cur ? 'page' : 'false'}">
+        <span class="sess-beam" aria-hidden="true"></span>
+        <span class="sess-title">${s.title || 'Untitled'}</span>
+        <span class="sess-meta">${stateWord(s)}<span class="sess-time">${listTime(s.updated)}</span></span>
       </button>`)}`);
   }
   const waiting = state.sessions.filter((s) => s.state === 'confirming').length;
   document.title = waiting ? `(${waiting}) Raygent` : 'Raygent';
+}
+
+function stateWord(s) {
+  const w = { running: 'Working', confirming: 'Waiting for you', failed: 'Failed', idle: 'Done' }[s.state] || stateLabel(s.state);
+  return html`<span class="sess-state">${w}${s.tainted ? ', read untrusted content' : ''}</span>${s.owner ? html`<span class="sess-node">${s.owner}</span>` : ''}`;
 }
 
 $sessions.addEventListener('click', (e) => {
@@ -151,92 +154,117 @@ function renderHead() {
   const c = current();
   const running = !!state.cur && (c.state === 'running' || c.state === 'confirming');
   $cancel.hidden = !running;
-  render($who, html`<span class="who-main"><strong class="who-title">${c.title}</strong>
-    <small class="who-sub">${state.cur ? html`<span class="badge ${stateClass(c.state)}">${stateLabel(c.state)}</span>` : ''}
-    ${c.owner ? html`<span class="muted">${c.owner}</span>` : ''}
-    ${c.tainted ? html`<span class="badge warn" title="This session read untrusted content">Tainted</span>` : ''}
-    ${state.online ? '' : html`<span class="badge err">Reconnecting</span>`}</small></span>`);
-  $text.placeholder = !state.cur ? 'Ask Raygent to do something' : running ? 'Add a follow-up (queued for the next step)' : 'Follow up';
+  $app.dataset.state = state.cur ? c.state : 'new';
+  render($who, state.cur ? html`<span class="who-title">${c.title}</span>
+    <span class="who-sub">${stateWord({ state: c.state, tainted: c.tainted, owner: c.owner })}
+    ${state.online ? '' : html`<span class="offline">Reconnecting</span>`}</span>` : html`<span class="who-title">New task</span>`);
+  $text.placeholder = !state.cur ? 'What should Raygent do?' : running ? 'Add to the task; it reads this at its next step' : 'Follow up on this task';
 }
 
 // ---------- the timeline ----------
 
+const EXAMPLES = [
+  'Run the tests and fix whatever fails',
+  'Find every TODO in this repo and list them by file',
+  'Update the README to match the current CLI flags',
+];
+
 function renderTimeline(forceBottom) {
   const near = $scroll.scrollHeight - $scroll.scrollTop - $scroll.clientHeight < 80;
   const tl = state.tl;
-  const parts = tl.items.map(itemHTML);
-  if (tl.usage) parts.push(html`<div class="usage live">${usageLine(tl.usage)} so far</div>`);
-  if (!parts.length) {
-    parts.push(state.cur
-      ? html`<div class="empty small"><p>Nothing in this session yet.</p></div>`
-      : html`<div class="empty"><sol-icon name="agent"></sol-icon><h3>New session</h3><p>Describe a task. Raygent works in a sandbox and asks you before anything risky.</p></div>`);
+  if (!tl.items.length) {
+    render($timeline, state.cur
+      ? html`<p class="quiet-line">Loading this session…</p>`
+      : html`<div class="hello">
+          <h2>Hand off a task.</h2>
+          <p>Raygent works through it step by step. Each step is checked against your rules; anything they mark for review waits here for you.</p>
+          <div class="examples">${EXAMPLES.map((x) => html`<button type="button" class="example" data-example="${x}">${x}</button>`)}</div>
+        </div>`);
+    return;
   }
-  render($timeline, html`${parts}`);
+  // Group into runs: a prompt and the steps that answer it. Taint is sticky, so every step
+  // after the first taint notice is drawn on a hatched beam.
+  const runs = [];
+  let run = null, tainted = false;
+  for (const it of tl.items) {
+    if (it.kind === 'user' || !run) { run = { head: it.kind === 'user' ? it : null, steps: [] }; runs.push(run); if (it.kind === 'user') continue; }
+    if (it.kind === 'notice' && it.tone === 'warn' && /^Tainted/.test(it.text)) tainted = true;
+    run.steps.push({ it, tainted });
+  }
+  const live = tl.state === 'running' || tl.state === 'confirming';
+  render($timeline, html`${runs.map((r, i) => html`
+    <section class="run ${live && i === runs.length - 1 ? 'live' : ''}">
+      ${r.head ? html`<header class="task"><h2>${r.head.text}</h2><time>${clock(r.head.time)}</time></header>` : ''}
+      <ol class="beam">${r.steps.map(({ it, tainted }) => html`<li class="step k-${it.kind} ${it.status ? 's-' + it.status : ''} ${it.tone ? 't-' + it.tone : ''} ${tainted ? 'tainted' : ''}">${itemHTML(it)}</li>`)}
+        ${live && i === runs.length - 1 ? html`<li class="step k-head" aria-label="Working"><span class="head-dot"></span></li>` : ''}
+      </ol>
+    </section>`)}
+    ${tl.usage ? html`<p class="usage">${usageLine(tl.usage)} so far</p>` : ''}`);
   if (forceBottom || near) $scroll.scrollTop = $scroll.scrollHeight;
 }
 
 function itemHTML(it) {
   switch (it.kind) {
-    case 'user': return html`<div class="msg user"><div class="bubble"><span class="text">${it.text}</span><small class="meta">${clock(it.time)}</small></div></div>`;
-    case 'assistant': return html`<div class="msg assistant"><div class="md">${raw(markdown(it.text))}</div></div>`;
-    case 'reasoning': return html`<details class="reasoning" data-key="${it.key}" ${state.open.has(it.key) ? raw('open') : ''}><summary>Thinking</summary><div class="md">${raw(markdown(it.text))}</div></details>`;
+    case 'assistant': return html`<div class="md">${raw(markdown(it.text))}</div>`;
+    case 'reasoning': return html`<details class="thinking" data-key="${it.key}" ${state.open.has(it.key) ? raw('open') : ''}><summary>Thinking</summary><div class="md">${raw(markdown(it.text))}</div></details>`;
     case 'tool': return toolHTML(it);
     case 'confirm': return confirmHTML(it);
-    case 'notice': return html`<div class="notice ${it.tone}">${it.text}</div>`;
-    case 'usage': return html`<div class="usage">${usageLine(it)}</div>`;
+    case 'notice': return html`<p class="notice">${it.text}</p>`;
+    case 'usage': return html`<p class="usage">${usageLine(it)}</p>`;
     default: return html``;
   }
 }
 
-const decisionLabel = { allow: 'Allowed', confirm: 'Confirmed', deny: 'Denied' };
-const decisionClass = { allow: 'ok', confirm: 'warn', deny: 'err' };
-
 function rulesHTML(d) {
   if (!d) return html``;
-  return html`<div class="rules"><span class="muted">Rules</span>
-    ${(d.rules || []).length ? d.rules.map((r) => html`<code class="rule">${r}</code>`) : html`<span class="muted">none matched</span>`}
-    ${d.reason ? html`<div class="reason">${d.reason}</div>` : ''}</div>`;
+  const names = d.rules || [];
+  return html`<p class="why">${names.length ? html`Rule ${names.map((r, i) => html`${i ? ', ' : ''}<code>${r}</code>`)}` : 'No rule matched'}${d.reason ? html`: ${d.reason}` : ''}</p>`;
 }
 
 function toolHTML(it) {
   const d = it.decision, r = it.result;
-  const dl = d ? decisionLabel[d.action] || d.action : '';
   const denied = it.status === 'denied';
-  return html`<details class="tool ${it.status}" data-key="${it.key}" ${state.open.has(it.key) ? raw('open') : ''}>
+  const extra = d && d.action === 'confirm' ? 'you approved' : '';
+  return html`<details class="tool" data-key="${it.key}" ${state.open.has(it.key) ? raw('open') : ''}>
     <summary>
-      <span class="dot" aria-hidden="true"></span>
-      <strong class="tool-name">${it.call.tool}</strong>
+      <span class="tool-name">${it.call.tool}</span>
       <span class="tool-sum">${callSummary(it.call)}</span>
-      ${d ? html`<span class="badge ${decisionClass[d.action] || ''}">${denied ? 'Denied' : dl}</span>` : ''}
-      ${r ? html`<small class="muted">${fmtMillis(r.millis)}</small>` : it.status === 'running' ? html`<small class="muted">running</small>` : ''}
-      ${denied && d?.reason ? html`<span class="reason denied-reason">${d.reason}</span>` : ''}
+      <span class="tool-end">${denied ? 'refused' : r ? fmtMillis(r.millis) : it.status === 'running' ? 'running' : ''}${extra ? html` <em>${extra}</em>` : ''}</span>
     </summary>
+    ${denied && d?.reason ? html`<p class="refusal">${d.reason}</p>` : ''}
     <div class="tool-body">
-      <h4>Arguments</h4>
       <pre class="args">${prettyArgs(it.call.arguments)}</pre>
       ${rulesHTML(d)}
-      ${r ? html`<h4>${r.is_error ? 'Error' : 'Result'}</h4>
-        <pre class="out ${r.is_error ? 'err' : ''}">${r.output}</pre>
-        ${r.truncated ? html`<div class="truncated">Output truncated${r.saved_at ? html`. Full output saved at <code>${r.saved_at}</code>` : ''}.</div>` : ''}` : ''}
+      ${r ? html`<pre class="out ${r.is_error ? 'err' : ''}">${r.output || '(no output)'}</pre>
+        ${r.truncated ? html`<p class="why">Cut short for the model${r.saved_at ? html`; the full output is in <code>${r.saved_at}</code>` : ''}.</p>` : ''}` : ''}
     </div></details>`;
 }
+
+const ANSWER_COPY = { once: 'Allow once', task: 'Allow for this task', always: 'Always allow', deny: 'Refuse' };
 
 function confirmHTML(it) {
   const c = it.confirm;
   if (it.status === 'answered') {
-    return html`<div class="notice ${it.answer === 'deny' ? 'err' : 'ok'}">${answerLabel(it.answer)}: <strong>${c.call.tool}</strong> ${callSummary(c.call)}</div>`;
+    return html`<p class="answered ${it.answer === 'deny' ? 'no' : 'yes'}"><span class="tool-name">${c.call.tool}</span> ${answerLabel(it.answer)}</p>`;
   }
   const busy = state.busy.has(c.id);
-  return html`<section class="confirm" aria-label="Confirmation needed">
-    <h3><sol-icon name="alert"></sol-icon> Confirmation needed${c.node ? html`<small class="muted"> on ${c.node}</small>` : ''}</h3>
-    <div class="confirm-call"><strong>${c.call.tool}</strong> <span>${callSummary(c.call, 160)}</span></div>
-    <pre class="args">${prettyArgs(c.call.arguments)}</pre>
+  return html`<section class="gate" aria-label="Raygent is waiting for you">
+    <p class="gate-q">Allow this?${c.node ? html` <span class="gate-node">on ${c.node}</span>` : ''}</p>
+    <pre class="gate-call"><span class="tool-name">${c.call.tool}</span> ${callSummary(c.call, 400)}</pre>
     ${rulesHTML({ rules: c.rules, reason: c.reason })}
-    <div class="answers">${ANSWERS.map((a) => html`
-      <button type="button" class="${a.answer === 'deny' ? 'danger' : a.answer === 'once' ? 'primary' : ''}" data-confirm="${c.id}" data-answer="${a.answer}" ${busy ? raw('disabled') : ''}>${a.label}</button>`)}</div>
-    <p class="always-note">Always saves a rule for <code>${c.match}</code></p>
+    <div class="answers">${['once', 'task', 'always', 'deny'].map((a) => html`
+      <button type="button" class="ans ans-${a}" data-confirm="${c.id}" data-answer="${a}" ${busy ? raw('disabled') : ''}>${ANSWER_COPY[a]}</button>`)}</div>
+    ${c.match ? html`<p class="why">Always allow saves a rule for <code>${c.match}</code></p>` : ''}
   </section>`;
 }
+
+$timeline.addEventListener('click', (e) => {
+  const x = e.target.closest('[data-example]');
+  if (!x) return;
+  $text.value = x.dataset.example;
+  autosize();
+  $text.focus();
+});
 
 $timeline.addEventListener('toggle', (e) => {
   const d = e.target;
@@ -291,8 +319,8 @@ async function loadStatus() {
   try { state.status = await call('raygent.status', {}); } catch (e) { fail(e); return null; }
   const s = state.status;
   const notes = [];
-  if (s.note) notes.push(html`<div class="banner">${s.note}</div>`);
-  if (!s.model_configured && !s.note) notes.push(html`<div class="banner">No model is configured, so tasks cannot run. Run <code>raygent init</code> and fill in the endpoint and key.</div>`);
+  if (s.note) notes.push(html`<p class="note">${s.note}</p>`);
+  if (!s.model_configured && !s.note) notes.push(html`<p class="note">No model is set up, so tasks can't run. Add <code>[models.main]</code> to the agent's config.toml and its key to secrets.toml.</p>`);
   render($notes, html`${notes}`);
   return s;
 }
@@ -301,12 +329,12 @@ $('status-btn').addEventListener('click', async () => {
   const s = (await loadStatus()) || state.status;
   if (!s) return;
   const sb = s.sandbox || {};
-  render($('status-body'), html`<div class="list">
-    <div class="srow" data-item><span class="grow">Node</span><strong>${s.node}</strong></div>
-    <div class="srow" data-item><span class="grow">Version</span><span>${s.version}</span></div>
-    <div class="srow" data-item><span class="grow">Model</span>${s.model_configured ? html`<span class="badge ok">${s.model || 'configured'}</span>` : html`<span class="badge err">Not configured</span>`}</div>
-    <div class="srow" data-item><span class="grow">Sandbox</span>${sb.available ? html`<span class="badge ok">Available</span>` : html`<span class="badge err">Unavailable</span>`}</div>
-  </div>
+  render($('status-body'), html`<dl class="facts">
+    <dt>Node</dt><dd>${s.node}</dd>
+    <dt>Version</dt><dd>${s.version}</dd>
+    <dt>Model</dt><dd>${s.model_configured ? (s.model || 'set up') : 'not set up'}</dd>
+    <dt>Shell</dt><dd>${sb.available ? (sb.landlock ? 'sandboxed' : 'on, no sandbox') : 'off'}</dd>
+  </dl>
   ${sb.available
     ? html`<p class="muted status-note">Landlock ABI ${sb.landlock}${sb.netns ? ', own network namespace' : ''}${sb.rootfs ? html`, root filesystem <code>${sb.rootfs}</code>` : ''}.</p>`
     : html`<p class="muted status-note">${sb.reason || 'The sandbox is not set up. Without it the shell tool is off.'}</p>`}

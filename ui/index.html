@@ -3,43 +3,46 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
 <title>Raygent</title>
+<link rel="icon" href="/icon.svg">
+<link rel="preload" href="/fonts/InstrumentSans.ttf" as="font" type="font/ttf" crossorigin>
 <link rel="stylesheet" href="/kit/tokens.css">
 <link rel="stylesheet" href="/kit/kit.css">
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
 <div id="app" class="raygent" data-view="list">
-  <aside id="side" class="glass" aria-label="Sessions">
+  <aside id="side" aria-label="Sessions">
     <header class="side-head">
       <sol-nav></sol-nav>
-      <h1>Raygent</h1>
-      <button id="status-btn" class="ghost icon-btn" type="button" aria-label="Status"><sol-icon name="info"></sol-icon></button>
-      <button id="new" class="primary icon-btn" type="button" aria-label="New session"><sol-icon name="plus"></sol-icon></button>
+      <h1 class="mark"><span class="mark-beam" aria-hidden="true"></span>Raygent</h1>
+      <button id="status-btn" class="icon-btn quiet" type="button" aria-label="Status"><sol-icon name="info"></sol-icon></button>
     </header>
+    <button id="new" class="new-task" type="button"><sol-icon name="plus"></sol-icon><span>New task</span></button>
     <div id="notes" class="side-notes"></div>
-    <div id="sessions" class="sessions" role="list"></div>
+    <nav id="sessions" class="sessions" role="list"></nav>
   </aside>
   <main id="main" aria-label="Session">
     <section id="chat">
-      <header class="toolbar glass chat-head">
-        <button id="back" class="plain" type="button" aria-label="Back to sessions"><sol-icon name="back"></sol-icon></button>
-        <div id="who" class="who grow"></div>
-        <button id="cancel" class="danger" type="button" hidden>Cancel</button>
+      <header class="chat-head">
+        <button id="back" class="icon-btn quiet" type="button" aria-label="Back to sessions"><sol-icon name="back"></sol-icon></button>
+        <div id="who" class="who"></div>
+        <button id="cancel" class="stop" type="button" hidden>Stop</button>
       </header>
       <div id="scroll" class="scroll">
         <div id="timeline" class="timeline" role="log" aria-live="polite"></div>
       </div>
-      <form id="compose" class="compose glass" autocomplete="off">
-        <div class="row">
-          <textarea id="text" rows="1" placeholder="Ask Raygent to do something" aria-label="Prompt" enterkeyhint="send"></textarea>
-          <button id="send" class="primary icon-btn" type="submit" aria-label="Send"><sol-icon name="send"></sol-icon></button>
+      <form id="compose" class="compose" autocomplete="off">
+        <div class="field">
+          <textarea id="text" rows="1" placeholder="What should Raygent do?" aria-label="Task" enterkeyhint="send"></textarea>
+          <button id="send" class="send" type="submit" aria-label="Send"><sol-icon name="send"></sol-icon></button>
         </div>
       </form>
     </section>
   </main>
 </div>
-<sol-dialog id="status" heading="Status"><div id="status-body"></div></sol-dialog>
+<sol-dialog id="status" heading="This node"><div id="status-body"></div></sol-dialog>
 <script type="module" src="/app.js"></script>
 </body>
 </html>
