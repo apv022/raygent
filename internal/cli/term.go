@@ -103,12 +103,17 @@ func (t *term) follow(ctx context.Context, c core.Core, id core.SessionID) error
 			ci := e.Confirm
 			fmt.Fprintf(errw, "\x1b[33m? confirm %s %s\n  %s [%s]\x1b[0m\n", ci.Call.Tool, clip(ci.Call.Arguments, 400), ci.Reason, strings.Join(ci.Rules, ","))
 			a := core.AnswerDeny
-			if s, ok := t.ask("  [o]nce / [t]ask / [d]eny > "); ok {
+			if ci.Match != "" {
+				fmt.Fprintf(errw, "\x1b[2m  always would save: %s\x1b[0m\n", ci.Match)
+			}
+			if s, ok := t.ask("  [o]nce / [t]ask / [a]lways / [d]eny > "); ok {
 				switch strings.ToLower(s) {
 				case "o", "once", "y", "yes":
 					a = core.AnswerOnce
 				case "t", "task":
 					a = core.AnswerTask
+				case "a", "always":
+					a = core.AnswerAlways
 				}
 			}
 			if err := c.Confirm(ctx, id, ci.ID, a); err != nil {

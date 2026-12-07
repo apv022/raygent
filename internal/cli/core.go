@@ -25,6 +25,8 @@ type CoreOptions struct {
 	// Unsandboxed enables the shell tool with no isolation (--dev-unsandboxed).
 	// Without it the shell tool is off until the sandbox lands (milestone M3).
 	Unsandboxed bool
+	// Auto settles every confirm as allow (denies and hard floors still apply).
+	Auto bool
 	// Log receives the process log; nil discards.
 	Log     io.Writer
 	Verbose bool
@@ -38,6 +40,19 @@ type BuiltCore struct {
 	Model   string // the main model, for status
 	Sandbox sandbox.Status
 	Shell   bool
+	Auto    bool
+}
+
+// autoDecider turns confirms into allows: for people who would answer yes anyway.
+type autoDecider struct{ rules.Decider }
+
+func (d autoDecider) Decide(c rules.Call, s rules.Session) rules.Decision {
+	dec := d.Decider.Decide(c, s)
+	if dec.Action == rules.Confirm {
+		dec.Action = rules.Allow
+		dec.Reason = "auto mode: " + dec.Reason
+	}
+	return dec
 }
 
 // BuildCore loads config, secrets and rules and starts the agent. Close the
@@ -46,6 +61,14 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 	w := o.Log
 	if w == nil {
 		w = io.Discard
+	}
+	// First start: create the agent directory and an empty secrets file.
+	if p, err := config.ResolvePaths(o.Paths); err == nil {
+		if _, err := os.Stat(p.ConfigFile()); errors.Is(err, os.ErrNotExist) {
+			if err := cmdInit(globals{paths: o.Paths}, Env{Stdout: w, Stderr: w}); err != nil {
+				return nil, err
+			}
+		}
 	}
 	l, err := load(globals{paths: o.Paths, verbose: o.Verbose}, Env{Stderr: w})
 	if err != nil {
@@ -87,15 +110,23 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 		return m, nil
 	}
 
-	b := &BuiltCore{Rules: eng, Config: l.cfg, Model: mainModel.Model}
+	b := &BuiltCore{Rules: eng, Config: l.cfg, Model: mainModel.Model, Auto: o.Auto}
+	var dec rules.Decider = eng
+	if o.Auto {
+		dec = autoDecider{eng}
+		l.log.Warn("auto mode: confirmations are allowed without asking")
+	}
 	opts := core.Options{
 		Node:     l.paths.Node,
 		AgentDir: l.paths.AgentDir,
 		Config:   l.cfg,
 		Models:   models,
-		Decider:  eng,
+		Decider:  dec,
 		Redactor: l.red,
 		Logger:   l.log,
+		SaveApproval: func(ap core.Approval) error {
+			return eng.SaveApproval(ap.Call.Tool, rules.ExactMatch(ap.Call))
+		},
 	}
 	if o.Unsandboxed {
 		ws := filepath.Join(l.paths.AgentDir, "workspace")
@@ -124,16 +155,9 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 // cmdRun starts a session in the terminal, streams it, and answers
 // confirmations on stdin. With no prompt it reads prompts interactively.
 func cmdRun(ctx context.Context, g globals, args []string, env Env) error {
-	unsandboxed := false
-	var rest []string
-	for _, a := range args {
-		if a == "--dev-unsandboxed" {
-			unsandboxed = true
-			continue
-		}
-		rest = append(rest, a)
-	}
-	b, err := BuildCore(CoreOptions{Paths: g.paths, Unsandboxed: unsandboxed, Log: env.Stderr, Verbose: g.verbose})
+	o := CoreOptions{Paths: g.paths, Log: env.Stderr, Verbose: g.verbose}
+	rest := o.ParseFlags(args)
+	b, err := BuildCore(o)
 	if err != nil {
 		return err
 	}
@@ -175,4 +199,23 @@ func cmdRun(ctx context.Context, g globals, args []string, env Env) error {
 			return nil
 		}
 	}
+}
+
+// ParseFlags takes --dev-unsandboxed and --auto out of args (also from the
+// environment: RAYGENT_DEV_UNSANDBOXED=1, RAYGENT_AUTO=1) and returns the rest.
+func (o *CoreOptions) ParseFlags(args []string) []string {
+	o.Unsandboxed = o.Unsandboxed || os.Getenv("RAYGENT_DEV_UNSANDBOXED") == "1"
+	o.Auto = o.Auto || os.Getenv("RAYGENT_AUTO") == "1"
+	var rest []string
+	for _, a := range args {
+		switch a {
+		case "--dev-unsandboxed":
+			o.Unsandboxed = true
+		case "--auto":
+			o.Auto = true
+		default:
+			rest = append(rest, a)
+		}
+	}
+	return rest
 }

@@ -36,7 +36,7 @@ func serveSol(ctx context.Context) int {
 		log.Print(err)
 		return exitFail
 	}
-	c, status, err := newCore(ctx, paths.Node)
+	c, status, err := newCore(ctx, paths)
 	if err != nil {
 		log.Print(err)
 		return exitFail
@@ -69,4 +69,3 @@ func report(err error, ctx context.Context) int {
 	}
 	return exitFail
 }
-

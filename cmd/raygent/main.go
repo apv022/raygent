@@ -22,7 +22,8 @@ func main() {
 	if args := os.Args[1:]; runsAsSolApp(args) {
 		code = serveSol(ctx)
 	} else {
-		code = cli.Run(ctx, args, cli.Env{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr})
+		code = cli.Run(ctx, args, cli.Env{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr,
+			Commands: map[string]func(context.Context, cli.Globals, []string, cli.Env) error{"web": cmdWeb}})
 	}
 	stop()
 	os.Exit(code)

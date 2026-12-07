@@ -143,9 +143,7 @@ func TestActions(t *testing.T) {
 	}
 	e.act(t, "raygent.prompt", `{"session":"`+id+`","text":"and again"}`)
 	e.act(t, "raygent.cancel", `{"session":"`+id+`"}`)
-
-	ask := e.act(t, "raygent.ask", `{"prompt":"quick"}`+"")
-	_ = ask
+	// raygent.ask is covered by TestAskWaits: here nobody would answer its confirmation.
 }
 
 func itoa(n int64) string { b, _ := json.Marshal(n); return string(b) }

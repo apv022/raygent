@@ -26,6 +26,14 @@ type Env struct {
 	Stdin  io.Reader
 	Stdout io.Writer
 	Stderr io.Writer
+	// Commands adds commands implemented outside this package (web).
+	Commands map[string]func(ctx context.Context, g Globals, args []string, env Env) error
+}
+
+// Globals are the global flags, for commands added through Env.Commands.
+type Globals struct {
+	Paths   config.Paths
+	Verbose bool
 }
 
 // exit codes
@@ -40,10 +48,16 @@ const usage = `usage: raygent [global flags] <command> [args]
 commands:
   init                 create the agent directory and a secrets file
   ask <prompt>         send one prompt to the main model and stream the answer
-  run [--dev-unsandboxed] [prompt]
+  run [--dev-unsandboxed] [--auto] [prompt]
                        run the agent in this terminal: tools, rules, confirmations.
-                       With no prompt, read prompts interactively. --dev-unsandboxed
-                       enables shell with NO isolation (use inside a container)
+                       With no prompt, read prompts interactively.
+  web [--dev-unsandboxed] [--auto] [--listen ADDR] [--public ADDR]
+                       run the agent with its web UI (no Sol needed); prints a
+                       sign-in link. Default 127.0.0.1:8795
+    --dev-unsandboxed  enable shell with NO isolation (run inside a container:
+                       scripts/raygent-box.sh)
+    --auto             allow everything the rules would ask about (denies and
+                       hard floors still apply)
   rules check          parse and lint the ruleset and run rules/tests.toml
   rules explain [flags] <tool> <args...>
                        show the decision for one call and every rule that matched:
@@ -116,6 +130,9 @@ func Run(ctx context.Context, args []string, env Env) int {
 	case "run":
 		return report(env, cmdRun(ctx, g, cmdArgs, env))
 	default:
+		if f, ok := env.Commands[cmd]; ok {
+			return report(env, f(ctx, Globals{Paths: g.paths, Verbose: g.verbose}, cmdArgs, env))
+		}
 		fmt.Fprintf(env.Stderr, "raygent: unknown command %q\n\n%s", cmd, usage)
 		return exitUsage
 	}
