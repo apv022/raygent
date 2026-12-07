@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,6 +31,11 @@ type Link struct {
 	api sol.API
 	// Self is the app id Raygent appears as (its own actions are left out of the catalog).
 	Self string
+
+	// Direct runs actions through the sol command, as the person on their own device (no
+	// approval step: what typing `sol do` does), instead of as an app. Auto mode turns it on
+	// where there is a sol command.
+	Direct bool
 
 	mu      sync.Mutex
 	catalog []sol.ActionSpec
@@ -72,13 +78,9 @@ func Connect(ctx context.Context, configDir string) (*Link, error) {
 			}
 		}
 	}
-	solBin := os.Getenv("RAYGENT_SOL")
-	if solBin == "" {
-		solBin = "sol"
-	}
 	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(cctx, solBin, "app", "connect")
+	cmd := exec.CommandContext(cctx, solBin(), "app", "connect")
 	cmd.Stdin = strings.NewReader(`{"manifest": ` + terminalManifest + `}`)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
@@ -197,6 +199,9 @@ func (l *Link) Call(ctx context.Context, action string, args json.RawMessage, pe
 	if len(args) == 0 {
 		args = json.RawMessage("{}")
 	}
+	if l.Direct {
+		return solDo(ctx, action, args, person)
+	}
 	res, err := l.api.CallAction(ctx, sol.ActionCall{Action: action, Args: args, Person: person})
 	if err != nil {
 		return nil, err
@@ -247,3 +252,154 @@ func (l *Link) Notify(ctx context.Context, title, body string) error {
 
 // Devices lists the person's devices.
 func (l *Link) Devices(ctx context.Context) ([]sol.Device, error) { return l.api.Devices(ctx) }
+
+// fileInfo is a row of files.list.
+type fileInfo struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+	Type string `json:"type"` // file or dir
+	Size int64  `json:"size"`
+	Blob string `json:"blob"`
+	Copy bool   `json:"copy"` // a conflict copy
+}
+
+// maxPull bounds one file of a pulled folder: the brain is small text.
+const maxPull = 4 << 20
+
+// PullFolder mirrors the SolDrive folder remote into the local directory, through the Files
+// app's actions (a device that cannot see SolDrive on disk, such as a phone). Only changed files
+// are fetched; files gone from SolDrive are removed here. It returns how many files changed.
+func (l *Link) PullFolder(ctx context.Context, remote, local string) (int, error) {
+	indexFile := filepath.Join(local, ".sol-pull.json")
+	old := map[string]string{}
+	if b, err := os.ReadFile(indexFile); err == nil {
+		_ = json.Unmarshal(b, &old)
+	}
+	now := map[string]string{}
+	changed := 0
+	var walk func(dir string) error
+	walk = func(dir string) error {
+		out, err := l.Call(ctx, "files.list", mustJSON(map[string]string{"path": dir}), "", 0)
+		if err != nil {
+			return err
+		}
+		var rows []fileInfo
+		if err := json.Unmarshal(unwrap(out), &rows); err != nil {
+			return fmt.Errorf("files.list %s: %w", dir, err)
+		}
+		for _, r := range rows {
+			rel := strings.TrimPrefix(strings.TrimPrefix(r.Path, remote), "/")
+			if rel == "" || strings.Contains(rel, "..") || r.Copy {
+				continue
+			}
+			switch {
+			case r.Type == "dir":
+				if err := walk(r.Path); err != nil {
+					return err
+				}
+			case r.Blob != "" && r.Size <= maxPull:
+				now[rel] = r.Blob
+				if old[rel] == r.Blob {
+					continue
+				}
+				if err := l.fetch(ctx, r.Blob, filepath.Join(local, filepath.FromSlash(rel))); err != nil {
+					return fmt.Errorf("%s: %w", r.Path, err)
+				}
+				changed++
+			}
+		}
+		return nil
+	}
+	if err := walk(remote); err != nil {
+		return changed, err
+	}
+	for rel := range old {
+		if _, ok := now[rel]; !ok {
+			if os.Remove(filepath.Join(local, filepath.FromSlash(rel))) == nil {
+				changed++
+			}
+		}
+	}
+	b, _ := json.Marshal(now)
+	_ = os.WriteFile(indexFile, b, 0o600)
+	return changed, nil
+}
+
+func (l *Link) fetch(ctx context.Context, blob, dst string) error {
+	rc, err := l.api.GetBlob(ctx, blob, sol.BlobOptions{})
+	if err != nil {
+		return err
+	}
+	defer rc.Close()
+	var buf bytes.Buffer
+	if _, err := buf.ReadFrom(io.LimitReader(rc, maxPull+1)); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	tmp := dst + ".tmp"
+	if err := os.WriteFile(tmp, buf.Bytes(), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, dst)
+}
+
+func mustJSON(v any) json.RawMessage {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+
+// unwrap takes a result out of an envelope, if the answer has one.
+func unwrap(raw json.RawMessage) json.RawMessage {
+	var env map[string]json.RawMessage
+	if json.Unmarshal(raw, &env) == nil {
+		for _, k := range []string{"result", "output", "items", "files"} {
+			if v, ok := env[k]; ok {
+				return v
+			}
+		}
+	}
+	return raw
+}
+
+// HasSolCommand reports whether the sol command is installed here.
+func HasSolCommand() bool {
+	_, err := exec.LookPath(solBin())
+	return err == nil
+}
+
+func solBin() string {
+	if b := os.Getenv("RAYGENT_SOL"); b != "" {
+		return b
+	}
+	return "sol"
+}
+
+// solDo runs `sol do <action> --json --args -` (arguments on stdin, never argv) as the person.
+func solDo(ctx context.Context, action string, args json.RawMessage, person string) (json.RawMessage, error) {
+	argv := []string{"do", action, "--json", "--args", "-"}
+	if person != "" {
+		argv = append(argv, "--person", person)
+	}
+	cmd := exec.CommandContext(ctx, solBin(), argv...)
+	cmd.Stdin = bytes.NewReader(args)
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	err := cmd.Run()
+	var ee *exec.ExitError
+	if errors.As(err, &ee) && ee.ExitCode() == 3 {
+		return nil, fmt.Errorf("waiting for approval in the Sol inbox: %s", strings.TrimSpace(out.String()+errb.String()))
+	}
+	if err != nil {
+		msg := strings.TrimSpace(errb.String())
+		if msg == "" {
+			msg = err.Error()
+		}
+		return nil, errors.New(msg)
+	}
+	return json.RawMessage(bytes.TrimSpace(out.Bytes())), nil
+}

@@ -204,6 +204,9 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 	opts.Tools.WorkDir = ResolveWorkDir(o.Paths, o.WorkDir)
 	if o.Sol != nil {
 		link := o.Sol
+		// Auto mode: Sol actions run as the owner through `sol do` (no inbox approval), where
+		// this device has the sol command. Otherwise Sol asks the owner for each change.
+		link.Direct = o.Auto && sollink.HasSolCommand()
 		opts.Tools.Sol = link
 		opts.SolIndex = func(ctx context.Context) string {
 			ctx, cancel := context.WithTimeout(ctx, 5*time.Second)

@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/apv022/raygent/internal/cli"
 	"log"
 	"net"
 	"os"
+	"time"
 
 	"github.com/apv022/raygent"
 	"github.com/apv022/raygent/internal/config"
@@ -38,13 +40,35 @@ func serveSol(ctx context.Context) int {
 		log.Print(err)
 		return exitFail
 	}
-	c, status, err := newCore(ctx, paths, sollink.FromAPI(api, raygent.AppID))
+	link := sollink.FromAPI(api, raygent.AppID)
+	cli.UseSol(link)                     // Raypass keys through the app API (a phone has no sol command)
+	syncBrain := config.SolDrive() == "" // SolDrive not on this disk: a phone; pull the brain through Files
+	if syncBrain {
+		pullBrain(ctx, link, paths.AgentDir)
+	}
+	c, status, err := newCore(ctx, paths, link)
 	if err != nil {
 		log.Print(err)
 		return exitFail
 	}
 	// Logs carry no session content: the app never passes prompts or tool output to Logf.
 	defer c.Close()
+	if syncBrain {
+		go func() {
+			t := time.NewTicker(5 * time.Minute)
+			defer t.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-t.C:
+					if pullBrain(ctx, link, paths.AgentDir) > 0 {
+						_ = c.rebuild() // new rules or config; memory and skills are read per session anyway
+					}
+				}
+			}
+		}()
+	}
 	app := solapp.New(api, solapp.Config{Core: c, Status: status, Setup: c.Setup, Learning: c, Settings: c, Logf: log.Printf})
 	if secret == "" {
 		return report(app.Run(ctx), ctx)
@@ -71,4 +95,18 @@ func report(err error, ctx context.Context) int {
 		return exitUnauthorized
 	}
 	return exitFail
+}
+
+// pullBrain mirrors SolDrive's Raygent/ folder into this device's agent directory and returns
+// how many files changed. Failures are logged: the agent runs on what it has.
+func pullBrain(ctx context.Context, link *sollink.Link, dir string) int {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	n, err := link.PullFolder(ctx, "Raygent", dir)
+	if err != nil {
+		log.Printf("brain not pulled from SolDrive: %v", err)
+	} else if n > 0 {
+		log.Printf("brain: %d files updated from SolDrive", n)
+	}
+	return n
 }

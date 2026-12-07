@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/apv022/raygent/internal/sollink"
 )
 
 // Keys can live in Raypass, Sol's end-to-end encrypted password manager, so they sync to every
@@ -32,6 +34,21 @@ func solBin() string {
 		return b
 	}
 	return "sol"
+}
+
+// solCall runs a Sol action for the Raypass key lookup: through the sol command by default,
+// through the app API once UseSol gives one (on a phone there is no sol command).
+var solCall = solDo
+
+// UseSol makes Raypass lookups go through the app API of link.
+func UseSol(link *sollink.Link) {
+	solCall = func(ctx context.Context, action string, args any) (json.RawMessage, error) {
+		b, err := json.Marshal(args)
+		if err != nil {
+			return nil, err
+		}
+		return link.Call(ctx, action, b, "", 5*time.Minute)
+	}
 }
 
 // solDo runs `sol do <action> --json --args -` with args as JSON on stdin (never in argv).
@@ -79,7 +96,7 @@ func RaypassKey(ctx context.Context, name string) (string, error) {
 	if k, ok := raypassCache[name]; ok {
 		return k, nil
 	}
-	raw, err := solDo(ctx, "raypass.list", map[string]any{"query": name})
+	raw, err := solCall(ctx, "raypass.list", map[string]any{"query": name})
 	if err != nil {
 		return "", raypassHint(err)
 	}
@@ -100,7 +117,7 @@ func RaypassKey(ctx context.Context, name string) (string, error) {
 	if id == "" {
 		return "", fmt.Errorf("no Raypass item named %q", name)
 	}
-	raw, err = solDo(ctx, "raypass.get", map[string]any{"id": id})
+	raw, err = solCall(ctx, "raypass.get", map[string]any{"id": id})
 	if err != nil {
 		return "", raypassHint(err)
 	}
@@ -121,7 +138,7 @@ func SaveKeyInRaypass(ctx context.Context, name, url, key string) (string, error
 	if url != "" {
 		args["urls"] = []string{url}
 	}
-	if _, err := solDo(ctx, "raypass.add", args); err != nil {
+	if _, err := solCall(ctx, "raypass.add", args); err != nil {
 		return "", raypassHint(err)
 	}
 	raypassMu.Lock()

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -92,5 +93,24 @@ func TestDeniedApproval(t *testing.T) {
 	}()
 	if _, err := l.Call(context.Background(), "notes.add", json.RawMessage(`{"text":"x"}`), "", 10*time.Second); err != ErrDenied {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestDirectCallsRunAsTheOwner(t *testing.T) {
+	l, me := setup(t)
+	d := t.TempDir()
+	bin := d + "/sol"
+	script := "#!/bin/sh\nargs=$(cat)\n[ \"$1\" = do ] && [ \"$2\" = notes.add ] && [ \"$3\" = --json ] || { echo bad >&2; exit 2; }\necho \"{\\\"got\\\": $args}\"\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("RAYGENT_SOL", bin)
+	l.Direct = true
+	out, err := l.Call(context.Background(), "notes.add", json.RawMessage(`{"text":"x"}`), "", time.Second)
+	if err != nil || !strings.Contains(string(out), `"text":"x"`) {
+		t.Fatalf("%s %v", out, err)
+	}
+	if len(me.Inbox()) != 0 {
+		t.Fatal("a direct call must not file an approval")
 	}
 }
