@@ -43,3 +43,24 @@ func TestSetupModel(t *testing.T) {
 		t.Fatal("accepted a non-http endpoint")
 	}
 }
+
+func TestSetModelNameKeepsTheRest(t *testing.T) {
+	d := t.TempDir()
+	f := filepath.Join(d, "config.toml")
+	body := "[models.main]\nbase_url = \"https://api.openai.com/v1\"\nmodel = \"gpt-4.1-mini\"\nkey = \"openai\"\n\n[models.cheap]\nbase_url = \"https://x/v1\"\nmodel = \"small\"\n"
+	if err := os.WriteFile(f, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := setModelName(f, "main", "gpt-4.1"); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _ := cfg.Model("main")
+	c, _ := cfg.Model("cheap")
+	if m.Model != "gpt-4.1" || m.Key != "openai" || c.Model != "small" {
+		t.Fatalf("%+v %+v", m, c)
+	}
+}

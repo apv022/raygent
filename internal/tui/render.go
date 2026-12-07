@@ -203,7 +203,7 @@ func (t *ui) statusLine(w int) string {
 		dir = "~" + dir[len(home):]
 	}
 	l := muted + dir + reset
-	r := muted + "ctrl+p sessions  ctrl+n new  /help" + reset
+	r := muted + "/models  ctrl+p sessions  ctrl+n new  /help" + reset
 	if t.flash != "" {
 		r = gold + t.flash + reset
 	} else if t.running() {
@@ -219,6 +219,9 @@ func (t *ui) statusLine(w int) string {
 }
 
 func (t *ui) pickerLines(w int) []string {
+	if t.pickModels {
+		return t.modelLines(w)
+	}
 	out := []string{bold + "Sessions" + reset + muted + "   ↑↓ choose · enter open · esc close" + reset, ""}
 	for i, s := range t.pickList {
 		title := s.Title
@@ -235,6 +238,33 @@ func (t *ui) pickerLines(w int) []string {
 	}
 	if len(t.pickList) == 0 {
 		out = append(out, muted+"No sessions yet."+reset)
+	}
+	return out
+}
+
+func (t *ui) modelLines(w int) []string {
+	out := []string{bold + "Models" + reset + muted + "   type to filter · ↑↓ choose · enter switch · esc close" + reset,
+		accent + "› " + reset + ink + string(t.filter) + reset + muted + "▏" + reset, ""}
+	if t.modelList == nil {
+		return append(out, muted+"Fetching the list from your endpoint…"+reset)
+	}
+	vis := t.visibleModels()
+	if len(vis) == 0 {
+		return append(out, muted+"No match. Enter uses \""+string(t.filter)+"\" as typed."+reset)
+	}
+	// Keep the selection in view.
+	first := max(0, t.pickSel-(t.h-14))
+	for i := first; i < len(vis) && i < first+max(5, t.h-12); i++ {
+		m := vis[i]
+		cur := ""
+		if m == t.o.Model {
+			cur = muted + "  current" + reset
+		}
+		if i == t.pickSel {
+			out = append(out, accent+"▌"+reset+userBg+" "+bold+ink+padRight(trunc(m, w-14)+reset+userBg+cur, w-3)+reset)
+			continue
+		}
+		out = append(out, "  "+trunc(m, w-14)+cur)
 	}
 	return out
 }

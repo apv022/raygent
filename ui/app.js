@@ -481,7 +481,74 @@ $cancel.addEventListener('click', async () => {
   if (!state.cur) return;
   try { await call('raygent.cancel', { session: state.cur }); } catch (e) { fail(e); }
 });
-$('model-chip').addEventListener('click', () => openSettings());
+// ---------- the model dropdown ----------
+
+const $mm = $('model-menu');
+const models = { list: null, current: '', error: '', sel: 0 };
+
+async function openModelMenu() {
+  const r = $('model-chip').getBoundingClientRect();
+  $mm.hidden = false;
+  $mm.style.left = Math.max(8, Math.min(r.right - $mm.offsetWidth, innerWidth - $mm.offsetWidth - 8)) + 'px';
+  $mm.style.top = Math.max(8, r.top - $mm.offsetHeight - 6) + 'px';
+  $('model-filter').value = '';
+  $('model-filter').focus();
+  models.sel = 0;
+  renderModels();
+  try {
+    const out = await call('raygent.models', {});
+    Object.assign(models, { list: out.models, current: out.current, error: out.error || '' });
+  } catch (e) { models.error = e.message; models.list = []; }
+  renderModels();
+  $mm.style.top = Math.max(8, r.top - $mm.offsetHeight - 6) + 'px';
+}
+
+function visibleModels() {
+  const q = $('model-filter').value.trim().toLowerCase();
+  const l = models.list || [];
+  return q ? l.filter((m) => m.toLowerCase().includes(q)) : l;
+}
+
+function renderModels() {
+  const q = $('model-filter').value.trim();
+  const vis = visibleModels();
+  models.sel = Math.min(models.sel, Math.max(0, vis.length - 1));
+  render($('model-list'), models.list === null
+    ? html`<p class="why model-note">Asking your endpoint for its models…</p>`
+    : html`${models.error ? html`<p class="why model-note">${models.error}</p>` : ''}
+      ${vis.slice(0, 200).map((m, i) => html`<button type="button" role="option" class="model-opt ${i === models.sel ? 'is-sel' : ''}" aria-selected="${m === models.current ? 'true' : 'false'}" data-model="${m}"><span>${m}</span>${m === models.current ? html`<sol-icon name="check"></sol-icon>` : ''}</button>`)}
+      ${q && !vis.includes(q) ? html`<button type="button" class="model-opt" data-model="${q}"><span>Use “${q}”</span></button>` : ''}
+      ${!vis.length && !q && !models.error ? html`<p class="why model-note">Your endpoint listed no models.</p>` : ''}
+      <button type="button" class="model-foot" data-model-settings>Endpoint and keys…</button>`);
+}
+
+async function pickModel(name) {
+  $mm.hidden = true;
+  if (!name || name === models.current) return;
+  try {
+    state.status = await call('raygent.set_model', { model: name });
+    models.current = name;
+    toast(`Now using ${name}`);
+    $('foot-model').textContent = name;
+    renderHead();
+  } catch (e) { fail(e); }
+}
+
+$('model-chip').addEventListener('click', (e) => { e.stopPropagation(); if ($mm.hidden) openModelMenu(); else $mm.hidden = true; });
+$('model-filter').addEventListener('input', () => { models.sel = 0; renderModels(); });
+$('model-filter').addEventListener('keydown', (e) => {
+  const vis = visibleModels();
+  if (e.key === 'ArrowDown') { e.preventDefault(); models.sel = Math.min(vis.length - 1, models.sel + 1); renderModels(); }
+  if (e.key === 'ArrowUp') { e.preventDefault(); models.sel = Math.max(0, models.sel - 1); renderModels(); }
+  if (e.key === 'Enter') { e.preventDefault(); pickModel(vis[models.sel] || $('model-filter').value.trim()); }
+  if (e.key === 'Escape') { $mm.hidden = true; $text.focus(); }
+});
+$('model-list').addEventListener('click', (e) => {
+  if (e.target.closest('[data-model-settings]')) { $mm.hidden = true; openSettings(); return; }
+  const b = e.target.closest('[data-model]');
+  if (b) pickModel(b.dataset.model);
+});
+document.addEventListener('click', (e) => { if (!$mm.hidden && !e.target.closest('#model-menu') && !e.target.closest('#model-chip')) $mm.hidden = true; }, true);
 $who.addEventListener('click', (e) => { const b = e.target.closest('[data-menu-cur]'); if (b && state.cur) { e.stopPropagation(); showMenu(b, state.cur); } });
 
 // ---------- composer ----------
@@ -545,13 +612,33 @@ function closeSettings() {
 async function loadSettings() {
   try { state.settings = await call('raygent.settings', {}); } catch (e) { state.settings = null; }
   renderSettings();
+  if (models.list === null) {
+    call('raygent.models', {}).then((out) => { Object.assign(models, { list: out.models, current: out.current }); renderSettings(); }).catch(() => {});
+  }
 }
+
+const PROVIDERS = [
+  ['OpenAI', 'https://api.openai.com/v1'],
+  ['OpenRouter', 'https://openrouter.ai/api/v1'],
+  ['Groq', 'https://api.groq.com/openai/v1'],
+  ['DeepSeek', 'https://api.deepseek.com/v1'],
+  ['Mistral', 'https://api.mistral.ai/v1'],
+  ['Ollama (this machine)', 'http://127.0.0.1:11434/v1'],
+  ['LM Studio (this machine)', 'http://127.0.0.1:1234/v1'],
+];
 
 function modelForm(role, m, s) {
   const main = role === 'main';
+  const url = m?.base_url || (main ? 'https://api.openai.com/v1' : '');
+  const known = PROVIDERS.find((p) => p[1] === url);
   return html`<form class="setup" data-role="${role}" autocomplete="off">
-    <label>Endpoint<input name="base_url" type="url" ${main ? raw('required') : ''} value="${m?.base_url || 'https://openrouter.ai/api/v1'}"></label>
-    <label>Model<input name="model" ${main ? raw('required') : ''} placeholder="${main ? 'e.g. gpt-4.1-mini or qwen/qwen3-coder' : 'Empty: use the main model'}" value="${m?.model || ''}"></label>
+    <label>Provider<select name="provider" class="select" data-provider>
+      ${!main ? html`<option value="" ${!url ? raw('selected') : ''}>Same as the main model</option>` : ''}
+      ${PROVIDERS.map(([n, u]) => html`<option value="${u}" ${u === url ? raw('selected') : ''}>${n}</option>`)}
+      <option value="custom" ${url && !known ? raw('selected') : ''}>Other (OpenAI-compatible)</option>
+    </select></label>
+    <label>Endpoint<input name="base_url" type="url" ${main ? raw('required') : ''} value="${url}"></label>
+    <label>Model<input name="model" list="${main ? 'models-dl' : ''}" ${main ? raw('required') : ''} placeholder="${main ? 'Pick or type a model' : 'Empty: use the main model'}" value="${m?.model || ''}"></label>
     <label>API key<input name="key" type="password" placeholder="${m ? 'Leave empty to keep the current key' : main ? 'sk-…' : 'Empty: use the main key'}"></label>
     <div class="row-actions"><button type="submit" class="save">Save${main ? ' and restart the agent' : ''}</button>
     ${!main && m ? html`<button type="button" class="mini" data-drop-cheap>Use the main model</button>` : ''}</div>
@@ -568,6 +655,7 @@ function renderSettings() {
   const sel = state.ruleSel && st.rules.find((r) => r.name === state.ruleSel) ? state.ruleSel : (st.rules[0]?.name || '');
   const rf = st.rules.find((r) => r.name === sel);
   render($('settings-body'), html`
+    <datalist id="models-dl">${(models.list || []).map((m) => html`<option value="${m}"></option>`)}</datalist>
     <section class="sec"><h2>Model</h2>
       <p class="why">Any OpenAI-compatible endpoint: OpenAI is <code>https://api.openai.com/v1</code>, OpenRouter <code>https://openrouter.ai/api/v1</code>. Keys stay on this device.</p>
       ${modelForm('main', st.main, s)}
@@ -621,6 +709,12 @@ $('settings-back').addEventListener('click', closeSettings);
 
 $('settings-body').addEventListener('change', async (e) => {
   const t = e.target;
+  if (t.dataset.provider !== undefined) {
+    const url = t.closest('form').querySelector('[name=base_url]');
+    if (t.value !== 'custom') url.value = t.value;
+    if (t.value === 'custom') { url.value = ''; url.focus(); }
+    return;
+  }
   if (!t.dataset.setting) return;
   try {
     state.settings = await call('raygent.save_settings', { [t.dataset.setting]: t.checked });

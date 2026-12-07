@@ -2,12 +2,15 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -48,7 +51,22 @@ type BuiltCore struct {
 	Auto    bool
 	WorkDir string
 	Learner *learn.Learner
+
+	switchModel func(string) error
+	listModels  func(context.Context) ([]string, error)
 }
+
+// SwitchModel makes name the main model, at once and in config.toml.
+func (b *BuiltCore) SwitchModel(name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return errors.New("which model?")
+	}
+	return b.switchModel(name)
+}
+
+// Models lists the models the main endpoint offers (its /models), sorted.
+func (b *BuiltCore) Models(ctx context.Context) ([]string, error) { return b.listModels(ctx) }
 
 // autoDecider turns confirms into allows: for people who would answer yes anyway.
 type autoDecider struct{ rules.Decider }
@@ -122,6 +140,41 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 	}
 
 	b := &BuiltCore{Rules: eng, Config: l.cfg, Model: mainModel.Model, Auto: o.Auto}
+	// SwitchModel changes the main model in config.toml and in the running agent: the next
+	// model call of every session uses it.
+	b.switchModel = func(name string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		cur, err := l.cfg.Model(config.RoleMain)
+		if err != nil {
+			return err
+		}
+		_ = cur
+		if err := setModelName(l.paths.ConfigFile(), config.RoleMain, name); err != nil {
+			return err
+		}
+		cfg, err := config.Load(l.paths.ConfigFile())
+		if err != nil {
+			return err
+		}
+		l.cfg = cfg
+		cache = map[string]core.Model{}
+		b.Model = name
+		return nil
+	}
+	b.listModels = func(ctx context.Context) ([]string, error) {
+		mu.Lock()
+		mc, err := l.cfg.Model(config.RoleMain)
+		var key string
+		if err == nil && mc.Key != "" {
+			key, err = l.secrets.Key(mc.Key)
+		}
+		mu.Unlock()
+		if err != nil {
+			return nil, err
+		}
+		return listModels(ctx, mc.BaseURL, key)
+	}
 	b.Learner = &learn.Learner{Dir: l.paths.AgentDir, AutoApprove: o.Auto, Log: l.log, Model: func() (learn.Model, error) {
 		m, err := models(config.RoleCheap)
 		return learn.Model{Client: m.Client, Name: m.Name}, err
@@ -354,4 +407,45 @@ func ResolveWorkDir(p config.Paths, dir string) string {
 		dir = r
 	}
 	return dir
+}
+
+// listModels asks an OpenAI-compatible endpoint for its models (GET <base>/models).
+func listModels(ctx context.Context, base, key string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(base, "/")+"/models", nil)
+	if err != nil {
+		return nil, err
+	}
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("listing models: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("listing models: %s answered %s", req.URL.Host, resp.Status)
+	}
+	var out struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+		Models []struct {
+			Name string `json:"name"`
+		} `json:"models"` // Ollama's native shape, just in case
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&out); err != nil {
+		return nil, fmt.Errorf("listing models: %w", err)
+	}
+	var ids []string
+	for _, d := range out.Data {
+		ids = append(ids, d.ID)
+	}
+	for _, m := range out.Models {
+		ids = append(ids, m.Name)
+	}
+	sort.Strings(ids)
+	return ids, nil
 }

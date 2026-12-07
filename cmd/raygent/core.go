@@ -155,6 +155,27 @@ func (h *hotCore) SaveSettings(_ context.Context, c solapp.SettingsChange) error
 	return nil
 }
 
+func (h *hotCore) Models(ctx context.Context) (string, []string, error) {
+	h.mu.RLock()
+	b := h.built
+	h.mu.RUnlock()
+	if b == nil {
+		return "", nil, errNoModel
+	}
+	list, err := b.Models(ctx)
+	return b.Model, list, err
+}
+
+func (h *hotCore) SetModel(_ context.Context, name string) error {
+	h.mu.RLock()
+	b := h.built
+	h.mu.RUnlock()
+	if b == nil {
+		return errNoModel
+	}
+	return b.SwitchModel(name)
+}
+
 func (h *hotCore) Explain(_ context.Context, line string) (string, error) {
 	return cli.Explain(h.paths, strings.Fields(line))
 }

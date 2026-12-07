@@ -35,6 +35,10 @@ type Options struct {
 	Prompt string
 	// WorkDir is shown in the status line.
 	WorkDir string
+	// Models lists the endpoint's models (/models); nil hides the command.
+	Models func(ctx context.Context) ([]string, error)
+	// SwitchModel makes a model the main one, at once.
+	SwitchModel func(name string) error
 }
 
 // Run takes over the terminal until the person quits.
@@ -56,7 +60,7 @@ func Run(ctx context.Context, c core.Core, o Options) error {
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	t := &ui{c: c, o: o, out: out, keys: make(chan key, 64), evs: make(chan core.Event, 256), msgs: make(chan string, 8), ctx: ctx}
+	t := &ui{c: c, o: o, out: out, keys: make(chan key, 64), evs: make(chan core.Event, 256), msgs: make(chan string, 8), models: make(chan []string, 1), ctx: ctx}
 	t.resize()
 	go t.readKeys(in)
 	winch := make(chan os.Signal, 1)
@@ -85,6 +89,9 @@ func Run(ctx context.Context, c core.Core, o Options) error {
 			}
 		case m := <-t.msgs:
 			t.blocks = append(t.blocks, &block{kind: bNotice, text: m})
+			t.picker = t.picker && !t.pickModels
+		case l := <-t.models:
+			t.modelList, t.flash = l, ""
 		case <-tick.C:
 			if !t.running() && t.flash == "" {
 				continue
@@ -135,13 +142,14 @@ type block struct {
 }
 
 type ui struct {
-	c    core.Core
-	o    Options
-	out  io.Writer
-	ctx  context.Context
-	keys chan key
-	evs  chan core.Event
-	msgs chan string // results of background commands
+	c      core.Core
+	o      Options
+	out    io.Writer
+	ctx    context.Context
+	keys   chan key
+	evs    chan core.Event
+	msgs   chan string   // results of background commands
+	models chan []string // the model list, when it arrives
 
 	w, h int
 
@@ -162,9 +170,12 @@ type ui struct {
 	cursor int
 	scroll int // lines up from the bottom
 
-	picker   bool
-	pickList []core.SessionInfo
-	pickSel  int
+	picker     bool
+	pickModels bool // the picker lists models, not sessions
+	pickList   []core.SessionInfo
+	modelList  []string
+	filter     []rune
+	pickSel    int
 
 	quit       bool
 	flash      string
@@ -319,7 +330,7 @@ func (t *ui) send(text string) {
 	}
 }
 
-const help = "/new  /sessions  /skill  /memory  /help  /exit   ·   enter send · alt+enter newline · esc stop · ctrl+n new · ctrl+p sessions · pgup/pgdn scroll · ctrl+c quit"
+const help = "/new  /sessions  /models  /model <name>  /skill  /memory  /help  /exit   ·   enter send · alt+enter newline · esc stop · ctrl+n new · ctrl+p sessions · pgup/pgdn scroll · ctrl+c quit"
 
 func (t *ui) command(cmd string) bool {
 	switch strings.Fields(cmd)[0] {
@@ -345,6 +356,15 @@ func (t *ui) command(cmd string) bool {
 			}
 			t.msgs <- msg
 		}(t.cur)
+	case "/models":
+		t.openModels()
+	case "/model":
+		f := strings.Fields(cmd)
+		if len(f) < 2 {
+			t.openModels()
+			return true
+		}
+		t.switchModel(f[1])
 	case "/memory":
 		if t.o.Learned != nil {
 			t.blocks = append(t.blocks, &block{kind: bNotice, text: t.o.Learned()})
@@ -355,6 +375,50 @@ func (t *ui) command(cmd string) bool {
 	return true
 }
 
+func (t *ui) openModels() {
+	if t.o.Models == nil {
+		t.say("model switching is not available here")
+		return
+	}
+	t.picker, t.pickModels, t.modelList, t.filter, t.pickSel = true, true, nil, nil, 0
+	t.say("Fetching models…")
+	go func() {
+		list, err := t.o.Models(t.ctx)
+		if err != nil {
+			t.msgs <- "Could not list models: " + err.Error() + ". Use /model <name> instead."
+			return
+		}
+		t.models <- list
+	}()
+}
+
+func (t *ui) switchModel(name string) {
+	if t.o.SwitchModel == nil {
+		return
+	}
+	if err := t.o.SwitchModel(name); err != nil {
+		t.say(err.Error())
+		return
+	}
+	t.o.Model = name
+	t.say("Now using " + name)
+}
+
+// visibleModels is the model list narrowed by what has been typed.
+func (t *ui) visibleModels() []string {
+	f := strings.ToLower(string(t.filter))
+	if f == "" {
+		return t.modelList
+	}
+	var out []string
+	for _, m := range t.modelList {
+		if strings.Contains(strings.ToLower(m), f) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
 func (t *ui) openPicker() {
 	list, err := t.c.Sessions(t.ctx)
 	if err != nil {
@@ -362,7 +426,7 @@ func (t *ui) openPicker() {
 		return
 	}
 	sort.SliceStable(list, func(i, j int) bool { return list[i].Updated.After(list[j].Updated) })
-	t.picker, t.pickList, t.pickSel = true, list, 0
+	t.picker, t.pickModels, t.pickList, t.pickSel = true, false, list, 0
 }
 
 // ---------- keys ----------
@@ -528,6 +592,31 @@ func parseKey(b []byte) (key, int) {
 func (t *ui) key(k key) bool {
 	if k.kind == kQuit {
 		return true
+	}
+	if t.picker && t.pickModels {
+		vis := t.visibleModels()
+		switch k.kind {
+		case kUp:
+			t.pickSel = max(0, t.pickSel-1)
+		case kDown:
+			t.pickSel = min(len(vis)-1, t.pickSel+1)
+		case kEnter:
+			if t.pickSel >= 0 && t.pickSel < len(vis) {
+				t.switchModel(vis[t.pickSel])
+			} else if len(t.filter) > 0 {
+				t.switchModel(string(t.filter)) // a model the list does not show
+			}
+			t.picker = false
+		case kRune:
+			t.filter, t.pickSel = append(t.filter, k.r), 0
+		case kBack:
+			if len(t.filter) > 0 {
+				t.filter, t.pickSel = t.filter[:len(t.filter)-1], 0
+			}
+		case kEsc, kCtrlC:
+			t.picker = false
+		}
+		return false
 	}
 	if t.picker {
 		switch k.kind {

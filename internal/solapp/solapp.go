@@ -57,6 +57,9 @@ type SettingsChange struct {
 type SettingsPanel interface {
 	Settings(ctx context.Context) (map[string]any, error)
 	SaveSettings(ctx context.Context, c SettingsChange) error
+	// Models lists the main endpoint's models; SetModel switches the main model at once.
+	Models(ctx context.Context) (current string, models []string, err error)
+	SetModel(ctx context.Context, name string) error
 	// Explain answers `raygent rules explain <line>`.
 	Explain(ctx context.Context, line string) (string, error)
 }

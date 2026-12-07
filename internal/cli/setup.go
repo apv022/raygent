@@ -112,3 +112,40 @@ func hasKey(path, name string) bool {
 type discard struct{}
 
 func (discard) Write(b []byte) (int, error) { return len(b), nil }
+
+// setModelName rewrites only the model line of [models.<role>] in config.toml, keeping the
+// endpoint, the key name and everything else as it was. The file is checked after the edit
+// and restored if it no longer loads.
+func setModelName(file, role, name string) error {
+	if strings.ContainsAny(name, "\"\n\\") {
+		return errors.New("that is not a model name")
+	}
+	old, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	lines := strings.Split(string(old), "\n")
+	in, done := false, false
+	for i, line := range lines {
+		t := strings.TrimSpace(line)
+		if strings.HasPrefix(t, "[") {
+			in = t == "[models."+role+"]"
+			continue
+		}
+		if in && !done && (strings.HasPrefix(t, "model ") || strings.HasPrefix(t, "model=")) {
+			lines[i] = fmt.Sprintf("model = %q", name)
+			done = true
+		}
+	}
+	if !done {
+		return fmt.Errorf("no model line in [models.%s]", role)
+	}
+	if err := os.WriteFile(file, []byte(strings.Join(lines, "\n")), 0o644); err != nil {
+		return err
+	}
+	if _, err := config.Load(file); err != nil {
+		_ = os.WriteFile(file, old, 0o644)
+		return fmt.Errorf("config.toml would not load after the change: %w", err)
+	}
+	return nil
+}

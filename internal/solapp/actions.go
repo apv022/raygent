@@ -31,6 +31,8 @@ func (a *App) registerActions(act *sol.Actions) {
 	act.Handle("raygent.confirm", a.actConfirm)
 	act.Handle("raygent.status", a.actStatus)
 	act.Handle("raygent.setup", a.actSetup)
+	act.Handle("raygent.models", a.actModels)
+	act.Handle("raygent.set_model", a.actSetModel)
 	act.Handle("raygent.rename", a.actRename)
 	act.Handle("raygent.delete", a.actDelete)
 	act.Handle("raygent.settings", a.actSettings)
@@ -459,4 +461,35 @@ func (a *App) actDelete(ctx context.Context, c sol.Call) (any, error) {
 		return nil, sol.Errorf("bad_request", err.Error())
 	}
 	return map[string]any{"ok": true}, nil
+}
+
+func (a *App) actModels(ctx context.Context, _ sol.Call) (any, error) {
+	s, err := a.settings()
+	if err != nil {
+		return nil, err
+	}
+	cur, list, err := s.Models(ctx)
+	out := map[string]any{"current": cur, "models": list}
+	if list == nil {
+		out["models"] = []string{}
+	}
+	if err != nil {
+		out["error"] = err.Error()
+	}
+	return out, nil
+}
+
+func (a *App) actSetModel(ctx context.Context, c sol.Call) (any, error) {
+	s, err := a.settings()
+	if err != nil {
+		return nil, err
+	}
+	var in struct{ Model string }
+	if err := c.Decode(&in); err != nil {
+		return nil, sol.Errorf("bad_request", "bad arguments")
+	}
+	if err := s.SetModel(ctx, in.Model); err != nil {
+		return nil, sol.Errorf("bad_request", err.Error())
+	}
+	return a.actStatus(ctx, c)
 }

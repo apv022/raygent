@@ -31,6 +31,7 @@ func cmdTUI(ctx context.Context, g globals, args []string, env Env) error {
 	defer b.Agent.Close()
 	return tui.Run(ctx, b.Agent, tui.Options{
 		Model: b.Model, Node: b.Agent.Node(), Auto: b.Auto, Shell: b.Shell, WorkDir: b.WorkDir,
+		Models: b.Models, SwitchModel: b.SwitchModel,
 		Prompt: strings.TrimSpace(strings.Join(rest, " ")),
 		Draft: func(ctx context.Context, id core.SessionID) (string, error) {
 			t, err := b.Agent.Transcript(ctx, id)
