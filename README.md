@@ -18,39 +18,30 @@ repeats become **skills** you approve with one click. It runs on any OpenAI-comp
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/apv022/raygent/master/install.sh | sh
-raygent web
+cd ~/code/myproject
+raygent              # the terminal UI, working in this folder
+raygent web          # or the web UI (prints a sign-in link)
 ```
 
-`raygent web` prints a sign-in link. Open it, pick a model and paste its key, and start a task.
-One static binary, no runtime to install. Linux and macOS, x86-64 and ARM.
+The first run asks for a model: any OpenAI-compatible endpoint and its key (OpenAI,
+OpenRouter, a local server). One static binary, no runtime to install. Linux and macOS, x86-64
+and ARM. Like opencode, it works where you start it and gets out of your way: the shell is on and
+it doesn't stop to ask. Switch either off in Settings.
 
-**Android:** download `raygent.apk` from the [latest release](https://github.com/apv022/raygent/releases/latest).
-The phone runs its own agent, without a shell.
-
-## Work on a project (with a real shell)
-
-```sh
-scripts/raygent-box.sh ~/code/myproject            # in this terminal
-scripts/raygent-box.sh --web ~/code/myproject      # web UI on http://127.0.0.1:8795
-```
-
-The box is a rootless Podman container with Go, Node, Python, git and ripgrep. Inside it the agent
-and its shell are two different users. Shell commands can change your project and nothing else:
-they can't read your API key (a root-only Podman secret), the agent's memory or its session logs,
-and they can't rewrite its rules. Files come out owned by you. Auto mode is on, so the agent
-doesn't stop to ask; `RAYGENT_BOX_AUTO=0` makes it ask.
-
-The first run creates `~/.config/raygent-box/config.toml` and `secrets.toml` for the model and key.
+**Android:** `raygent.apk` from the [latest release](https://github.com/apv022/raygent/releases/latest).
+**Sol:** `make package && sol app install build/raygent-app`; under Sol it works in `~/SolDrive`.
 
 ## What it does
 
 | | |
 |---|---|
-| **Watch it work** | Every step is a tick on the task's beam: commands, file edits, fetches. Click one for its arguments and output. A refused step breaks the beam; after the agent reads untrusted web content the beam turns hatched. |
+| **Watch it work** | Commands, edits and fetches fold into one line per run of tool calls; click it for each call's arguments and output. Code blocks have a copy button; every reply has copy, retry and details. |
 | **See the inference** | Click a model call for its prompt and reply tokens, cache hits, speed, time to first token and cost. Reasoning models' thinking opens the same way. |
-| **Memory** | After each task a background pass with your cheap model saves durable facts to `memory/`, one subject per file. The next session starts with a digest of them. Nothing is learned from a task that read untrusted content. |
+| **Memory** | After each task a background pass with your cheap model saves durable facts to `memory/`, one subject per file. The next session starts with a digest of them. |
 | **Skills** | A procedure seen twice becomes a draft skill; approve it and it's in the next session's index. **Make a skill** turns any finished task into one now. Skills unused for 30 days are archived unless pinned. |
-| **Rules** | Every tool call is checked against `rules/`. Allow, ask or deny by tool, command, path or host, with hard floors no rule can lift. `raygent rules explain shell` shows why. |
+| **Terminal UI** | `raygent` opens a full-screen UI: the conversation, a bordered input, and a status line with model, context and cost. Esc stops, Ctrl+P switches sessions, `/skill`, `/memory`, `/help`. |
+| **Settings** | Model and cheap model, shell and auto mode, working folder, `AGENT.md` and the rules files, all from the web UI. |
+| **Rules** | Open by default. Add deny or ask rules by tool, command, path or host if you want them; the agent can never read its own key or rewrite its own rules. |
 | **Small context** | A stable prompt prefix for provider caching, outputs capped with the full text saved, and old turns compacted into a summary. |
 
 <p align="center">
@@ -61,10 +52,22 @@ The first run creates `~/.config/raygent-box/config.toml` and `secrets.toml` for
 ## Terminal
 
 ```sh
-raygent run "update the README to match the CLI flags"
-raygent run --auto --dev-unsandboxed      # interactive; shell on, no questions (use the box)
+raygent                                   # full-screen UI in this folder
+raygent --dir ~/code/app "fix the build"  # start with a task
+raygent run "update the README"           # plain output, for scripts
 raygent rules explain write ~/.ssh/config
 ```
+
+## In a container (optional)
+
+```sh
+scripts/raygent-box.sh ~/code/myproject           # terminal
+scripts/raygent-box.sh --web ~/code/myproject     # web UI on http://127.0.0.1:8795
+```
+
+A rootless Podman box with Go, Node, Python, git and ripgrep, for when the machine matters:
+only the project is mounted, and inside the box the shell can't read the API key or the agent's
+rules and memory.
 
 ## Configuration
 

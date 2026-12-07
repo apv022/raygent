@@ -46,6 +46,7 @@ type SettingsChange struct {
 	Shell    *bool   `json:"shell"`
 	Auto     *bool   `json:"auto"`
 	AgentMD  *string `json:"agent_md"`
+	WorkDir  *string `json:"workdir"`
 	RuleFile *struct {
 		Name string `json:"name"`
 		Text string `json:"text"`

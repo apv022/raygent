@@ -1,0 +1,630 @@
+// Package tui is Raygent's full-screen terminal interface: the conversation above, a bordered
+// input box below, and a status line with the model, context size and cost. Standard library
+// plus golang.org/x/term (raw mode and the terminal's size).
+package tui
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"sort"
+	"strings"
+	"syscall"
+	"time"
+	"unicode/utf8"
+
+	"golang.org/x/term"
+
+	"github.com/apv022/raygent/internal/core"
+)
+
+// Options describe what the status line shows and what the slash commands can do.
+type Options struct {
+	Model string
+	Node  string
+	Auto  bool
+	Shell bool
+	// Draft makes a skill from a session (/skill); nil hides the command.
+	Draft func(ctx context.Context, id core.SessionID) (string, error)
+	// Learned summarises memory and skills (/memory); nil hides the command.
+	Learned func() string
+	// Prompt starts the first session with this prompt.
+	Prompt string
+}
+
+// Run takes over the terminal until the person quits.
+func Run(ctx context.Context, c core.Core, o Options) error {
+	in, out := os.Stdin, os.Stdout
+	if !term.IsTerminal(int(in.Fd())) || !term.IsTerminal(int(out.Fd())) {
+		return errors.New("the TUI needs a terminal; use `raygent run` in scripts")
+	}
+	old, err := term.MakeRaw(int(in.Fd()))
+	if err != nil {
+		return err
+	}
+	// Alternate screen, hidden cursor, mouse wheel (SGR), bracketed paste.
+	io.WriteString(out, "\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h\x1b[?2004h")
+	defer func() {
+		io.WriteString(out, "\x1b[?2004l\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l")
+		_ = term.Restore(int(in.Fd()), old)
+	}()
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	t := &ui{c: c, o: o, out: out, keys: make(chan key, 64), evs: make(chan core.Event, 256), msgs: make(chan string, 8), ctx: ctx}
+	t.resize()
+	go t.readKeys(in)
+	winch := make(chan os.Signal, 1)
+	signal.Notify(winch, syscall.SIGWINCH)
+	defer signal.Stop(winch)
+	tick := time.NewTicker(120 * time.Millisecond)
+	defer tick.Stop()
+
+	if o.Prompt != "" {
+		t.send(o.Prompt)
+	}
+	t.draw()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-winch:
+			t.resize()
+		case k := <-t.keys:
+			if t.key(k) {
+				return nil
+			}
+		case e := <-t.evs:
+			if e.Session == t.cur {
+				t.apply(e)
+			}
+		case m := <-t.msgs:
+			t.blocks = append(t.blocks, &block{kind: bNotice, text: m})
+		case <-tick.C:
+			if !t.running() && t.flash == "" {
+				continue
+			}
+			t.spin++
+			if t.flash != "" && time.Now().After(t.flashUntil) {
+				t.flash = ""
+			}
+		}
+		// Apply whatever else is already queued before drawing once.
+		for drained := false; !drained; {
+			select {
+			case e := <-t.evs:
+				if e.Session == t.cur {
+					t.apply(e)
+				}
+			default:
+				drained = true
+			}
+		}
+		t.draw()
+	}
+}
+
+// ---------- state ----------
+
+type blockKind int
+
+const (
+	bUser blockKind = iota
+	bText
+	bThink
+	bTool
+	bConfirm
+	bNotice
+	bUsage
+)
+
+type block struct {
+	kind   blockKind
+	text   string
+	call   *core.ToolCallInfo
+	status string // tool: running ok error denied; confirm: pending answered
+	result *core.ToolResult
+	reason string
+	conf   *core.ConfirmInfo
+	tone   string // notice: warn err
+}
+
+type ui struct {
+	c    core.Core
+	o    Options
+	out  io.Writer
+	ctx  context.Context
+	keys chan key
+	evs  chan core.Event
+	msgs chan string // results of background commands
+
+	w, h int
+
+	cur      core.SessionID
+	follow   context.CancelFunc
+	blocks   []*block
+	tools    map[string]*block
+	state    core.State
+	tainted  bool
+	ctxTok   int // last prompt size: what the model is holding
+	inTok    int
+	outTok   int
+	cost     float64
+	costKnow bool
+
+	input  []rune
+	cursor int
+	scroll int // lines up from the bottom
+
+	picker   bool
+	pickList []core.SessionInfo
+	pickSel  int
+
+	quit       bool
+	flash      string
+	flashUntil time.Time
+	spin       int
+}
+
+func (t *ui) running() bool { return t.state == core.StateRunning || t.state == core.StateConfirming }
+
+func (t *ui) say(msg string) { t.flash, t.flashUntil = msg, time.Now().Add(4*time.Second) }
+
+func (t *ui) resize() {
+	w, h, err := term.GetSize(int(os.Stdout.Fd()))
+	if err != nil || w < 20 || h < 8 {
+		w, h = 80, 24
+	}
+	t.w, t.h = w, h
+}
+
+func (t *ui) reset(id core.SessionID) {
+	if t.follow != nil {
+		t.follow()
+	}
+	t.cur, t.blocks, t.tools = id, nil, map[string]*block{}
+	t.state, t.tainted, t.scroll = core.StateIdle, false, 0
+	t.ctxTok, t.inTok, t.outTok, t.cost, t.costKnow = 0, 0, 0, 0, true
+	if id == "" {
+		return
+	}
+	ctx, cancel := context.WithCancel(t.ctx)
+	t.follow = cancel
+	ch, err := t.c.Events(ctx, id, 0)
+	if err != nil {
+		t.say(err.Error())
+		return
+	}
+	go func() {
+		for e := range ch {
+			select {
+			case t.evs <- e:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+}
+
+func (t *ui) apply(e core.Event) {
+	last := (*block)(nil)
+	if n := len(t.blocks); n > 0 {
+		last = t.blocks[n-1]
+	}
+	push := func(b *block) *block { t.blocks = append(t.blocks, b); return b }
+	switch e.Type {
+	case core.EvUser:
+		push(&block{kind: bUser, text: e.Text})
+	case core.EvText:
+		if last != nil && last.kind == bText {
+			last.text += e.Text
+		} else {
+			push(&block{kind: bText, text: e.Text})
+		}
+	case core.EvReasoning:
+		if last != nil && last.kind == bThink {
+			last.text += e.Text
+		} else {
+			push(&block{kind: bThink, text: e.Text})
+		}
+	case core.EvToolStart, core.EvToolResult, core.EvToolDenied:
+		if e.Call == nil {
+			return
+		}
+		b := t.tools[e.Call.ID]
+		if b == nil {
+			b = push(&block{kind: bTool, call: e.Call, status: "running"})
+			t.tools[e.Call.ID] = b
+		}
+		switch e.Type {
+		case core.EvToolResult:
+			b.result, b.status = e.Result, "ok"
+			if e.Result != nil && e.Result.IsError {
+				b.status = "error"
+			}
+		case core.EvToolDenied:
+			b.status = "denied"
+			if e.Decision != nil {
+				b.reason = e.Decision.Reason
+			}
+		}
+	case core.EvConfirm:
+		push(&block{kind: bConfirm, conf: e.Confirm, status: "pending"})
+	case core.EvConfirmed:
+		for _, b := range t.blocks {
+			if b.kind == bConfirm && e.Confirm != nil && b.conf.ID == e.Confirm.ID {
+				b.status, b.text = "answered", string(e.Answer)
+			}
+		}
+	case core.EvTainted:
+		t.tainted = true // tracked, not shown
+	case core.EvError:
+		push(&block{kind: bNotice, tone: "err", text: e.Text})
+	case core.EvCompacted:
+		push(&block{kind: bNotice, text: "Earlier messages were summarised to save context."})
+	case core.EvState:
+		t.state = e.State
+	case core.EvUsage:
+		if u := e.Usage; u != nil {
+			if u.Role == "" || u.Role == "main" {
+				t.ctxTok = u.Input
+			}
+			t.inTok += u.Input
+			t.outTok += u.Output
+			if u.CostUSD != nil {
+				t.cost += *u.CostUSD
+			} else {
+				t.costKnow = false
+			}
+		}
+	case core.EvDone:
+		if e.Usage != nil {
+			push(&block{kind: bUsage, text: fmt.Sprintf("%s in, %s out", short(e.Usage.Input), short(e.Usage.Output))})
+		}
+	}
+}
+
+func (t *ui) send(text string) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return
+	}
+	if strings.HasPrefix(text, "/") && t.command(text) {
+		return
+	}
+	t.scroll = 0
+	if t.cur == "" {
+		info, err := t.c.Start(t.ctx, core.NewSession{Prompt: text, Origin: core.OriginClient})
+		if err != nil {
+			t.say(err.Error())
+			return
+		}
+		t.reset(info.ID)
+		return
+	}
+	if err := t.c.Prompt(t.ctx, t.cur, text); err != nil {
+		t.say(err.Error())
+	}
+}
+
+const help = "/new  /sessions  /skill  /memory  /help  /exit   ·   enter send · alt+enter newline · esc stop · ctrl+n new · ctrl+p sessions · pgup/pgdn scroll · ctrl+c quit"
+
+func (t *ui) command(cmd string) bool {
+	switch strings.Fields(cmd)[0] {
+	case "/new":
+		t.reset("")
+	case "/sessions":
+		t.openPicker()
+	case "/exit", "/quit":
+		t.quit = true
+	case "/help":
+		t.blocks = append(t.blocks, &block{kind: bNotice, text: help})
+	case "/skill":
+		if t.o.Draft == nil || t.cur == "" {
+			t.say("/skill works on a finished session")
+			return true
+		}
+		t.say("Drafting a skill…")
+		go func(id core.SessionID) {
+			name, err := t.o.Draft(t.ctx, id)
+			msg := "Drafted the skill " + name + "; review it under Memory & skills in the web UI."
+			if err != nil {
+				msg = err.Error()
+			}
+			t.msgs <- msg
+		}(t.cur)
+	case "/memory":
+		if t.o.Learned != nil {
+			t.blocks = append(t.blocks, &block{kind: bNotice, text: t.o.Learned()})
+		}
+	default:
+		return false
+	}
+	return true
+}
+
+func (t *ui) openPicker() {
+	list, err := t.c.Sessions(t.ctx)
+	if err != nil {
+		t.say(err.Error())
+		return
+	}
+	sort.SliceStable(list, func(i, j int) bool { return list[i].Updated.After(list[j].Updated) })
+	t.picker, t.pickList, t.pickSel = true, list, 0
+}
+
+// ---------- keys ----------
+
+type keyKind int
+
+const (
+	kRune keyKind = iota
+	kEnter
+	kNewline
+	kBack
+	kDel
+	kLeft
+	kRight
+	kUp
+	kDown
+	kHome
+	kEnd
+	kPgUp
+	kPgDn
+	kEsc
+	kCtrlC
+	kCtrlN
+	kCtrlP
+	kCtrlU
+	kCtrlW
+	kWheelUp
+	kWheelDown
+	kPaste
+	kQuit
+)
+
+type key struct {
+	kind keyKind
+	r    rune
+	text string
+}
+
+func (t *ui) readKeys(in io.Reader) {
+	buf := make([]byte, 4096)
+	var pasting bool
+	var paste strings.Builder
+	for {
+		n, err := in.Read(buf)
+		if err != nil {
+			return
+		}
+		b := buf[:n]
+		for len(b) > 0 {
+			if pasting {
+				if i := strings.Index(string(b), "\x1b[201~"); i >= 0 {
+					paste.Write(b[:i])
+					t.keys <- key{kind: kPaste, text: paste.String()}
+					paste.Reset()
+					pasting = false
+					b = b[i+6:]
+					continue
+				}
+				paste.Write(b)
+				break
+			}
+			k, used := parseKey(b)
+			b = b[used:]
+			if k.kind == kPaste {
+				pasting = true
+				continue
+			}
+			if k.kind >= 0 {
+				t.keys <- k
+			}
+		}
+	}
+}
+
+// parseKey reads one key from b; kind -1 means bytes to ignore.
+func parseKey(b []byte) (key, int) {
+	switch c := b[0]; {
+	case c == 0x1b:
+		if len(b) == 1 {
+			return key{kind: kEsc}, 1
+		}
+		if b[1] == '\r' || b[1] == '\n' {
+			return key{kind: kNewline}, 2
+		}
+		if b[1] != '[' && b[1] != 'O' {
+			return key{kind: -1}, 2 // alt+key: ignored
+		}
+		// CSI: parameters then a final byte in 0x40..0x7e.
+		i := 2
+		for i < len(b) && (b[i] < 0x40 || b[i] > 0x7e) {
+			i++
+		}
+		if i >= len(b) {
+			return key{kind: -1}, len(b)
+		}
+		seq, fin := string(b[2:i]), b[i]
+		used := i + 1
+		switch {
+		case fin == 'A':
+			return key{kind: kUp}, used
+		case fin == 'B':
+			return key{kind: kDown}, used
+		case fin == 'C':
+			return key{kind: kRight}, used
+		case fin == 'D':
+			return key{kind: kLeft}, used
+		case fin == 'H':
+			return key{kind: kHome}, used
+		case fin == 'F':
+			return key{kind: kEnd}, used
+		case fin == '~' && seq == "200":
+			return key{kind: kPaste}, used
+		case fin == '~' && seq == "3":
+			return key{kind: kDel}, used
+		case fin == '~' && seq == "5":
+			return key{kind: kPgUp}, used
+		case fin == '~' && seq == "6":
+			return key{kind: kPgDn}, used
+		case fin == '~' && (seq == "1" || seq == "7"):
+			return key{kind: kHome}, used
+		case fin == '~' && (seq == "4" || seq == "8"):
+			return key{kind: kEnd}, used
+		case (fin == 'M' || fin == 'm') && strings.HasPrefix(seq, "<"):
+			switch strings.SplitN(seq[1:], ";", 2)[0] {
+			case "64":
+				return key{kind: kWheelUp}, used
+			case "65":
+				return key{kind: kWheelDown}, used
+			}
+			return key{kind: -1}, used
+		case fin == 'u' && strings.HasPrefix(seq, "13;"): // kitty: modified enter
+			return key{kind: kNewline}, used
+		}
+		return key{kind: -1}, used
+	case c == '\r':
+		return key{kind: kEnter}, 1
+	case c == '\n':
+		return key{kind: kNewline}, 1 // ctrl+j
+	case c == 0x7f || c == 0x08:
+		return key{kind: kBack}, 1
+	case c == 0x03:
+		return key{kind: kCtrlC}, 1
+	case c == 0x0e:
+		return key{kind: kCtrlN}, 1
+	case c == 0x10:
+		return key{kind: kCtrlP}, 1
+	case c == 0x15:
+		return key{kind: kCtrlU}, 1
+	case c == 0x17:
+		return key{kind: kCtrlW}, 1
+	case c == 0x01:
+		return key{kind: kHome}, 1
+	case c == 0x05:
+		return key{kind: kEnd}, 1
+	case c < 0x20:
+		return key{kind: -1}, 1
+	}
+	r, n := utf8.DecodeRune(b)
+	return key{kind: kRune, r: r}, n
+}
+
+// key handles one key and reports whether to quit.
+func (t *ui) key(k key) bool {
+	if k.kind == kQuit {
+		return true
+	}
+	if t.picker {
+		switch k.kind {
+		case kUp:
+			t.pickSel = max(0, t.pickSel-1)
+		case kDown:
+			t.pickSel = min(len(t.pickList)-1, t.pickSel+1)
+		case kEnter:
+			if t.pickSel >= 0 && t.pickSel < len(t.pickList) {
+				t.reset(t.pickList[t.pickSel].ID)
+			}
+			t.picker = false
+		case kEsc, kCtrlC, kCtrlP:
+			t.picker = false
+		}
+		return false
+	}
+	// A pending confirmation answers to single keys while the input is empty.
+	if p := t.pending(); p != nil && len(t.input) == 0 && k.kind == kRune {
+		ans := map[rune]core.Answer{'o': core.AnswerOnce, 'y': core.AnswerOnce, 't': core.AnswerTask, 'a': core.AnswerAlways, 'd': core.AnswerDeny, 'n': core.AnswerDeny}[k.r]
+		if ans != "" {
+			if err := t.c.Confirm(t.ctx, t.cur, p.conf.ID, ans); err != nil {
+				t.say(err.Error())
+			}
+			return false
+		}
+	}
+	switch k.kind {
+	case kRune:
+		t.insert(string(k.r))
+	case kPaste:
+		t.insert(strings.ReplaceAll(k.text, "\r\n", "\n"))
+	case kNewline:
+		t.insert("\n")
+	case kEnter:
+		text := string(t.input)
+		t.input, t.cursor = nil, 0
+		t.send(text)
+		return t.quit
+	case kBack:
+		if t.cursor > 0 {
+			t.input = append(t.input[:t.cursor-1], t.input[t.cursor:]...)
+			t.cursor--
+		}
+	case kDel:
+		if t.cursor < len(t.input) {
+			t.input = append(t.input[:t.cursor], t.input[t.cursor+1:]...)
+		}
+	case kLeft:
+		t.cursor = max(0, t.cursor-1)
+	case kRight:
+		t.cursor = min(len(t.input), t.cursor+1)
+	case kHome:
+		t.cursor = 0
+	case kEnd:
+		t.cursor = len(t.input)
+	case kCtrlU:
+		t.input, t.cursor = t.input[t.cursor:], 0
+	case kCtrlW:
+		i := t.cursor
+		for i > 0 && t.input[i-1] == ' ' {
+			i--
+		}
+		for i > 0 && t.input[i-1] != ' ' {
+			i--
+		}
+		t.input = append(t.input[:i], t.input[t.cursor:]...)
+		t.cursor = i
+	case kUp, kWheelUp:
+		t.scroll += 3
+	case kDown, kWheelDown:
+		t.scroll = max(0, t.scroll-3)
+	case kPgUp:
+		t.scroll += t.h / 2
+	case kPgDn:
+		t.scroll = max(0, t.scroll-t.h/2)
+	case kEsc:
+		if t.running() {
+			_ = t.c.Cancel(t.ctx, t.cur)
+			t.say("Stopped.")
+		}
+	case kCtrlN:
+		t.reset("")
+	case kCtrlP:
+		t.openPicker()
+	case kCtrlC:
+		if len(t.input) > 0 {
+			t.input, t.cursor = nil, 0
+			return false
+		}
+		return true
+	}
+	return false
+}
+
+func (t *ui) insert(s string) {
+	rs := []rune(s)
+	t.input = append(t.input[:t.cursor], append(rs, t.input[t.cursor:]...)...)
+	t.cursor += len(rs)
+}
+
+func (t *ui) pending() *block {
+	for i := len(t.blocks) - 1; i >= 0; i-- {
+		if b := t.blocks[i]; b.kind == bConfirm && b.status == "pending" {
+			return b
+		}
+	}
+	return nil
+}

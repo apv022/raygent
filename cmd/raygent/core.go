@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"strings"
@@ -106,6 +107,7 @@ func (h *hotCore) Settings(context.Context) (map[string]any, error) {
 		"boxed": os.Getenv("RAYGENT_SHELL_UID") != "",
 		"main":  model(config.RoleMain), "cheap": model(config.RoleCheap),
 		"agent_md": cli.AgentMD(h.paths), "rules": files,
+		"workdir": st.WorkDir, "workdir_now": cli.ResolveWorkDir(h.paths, ""),
 	}
 	if b != nil {
 		out["sandbox"] = b.Sandbox
@@ -124,8 +126,17 @@ func (h *hotCore) SaveSettings(_ context.Context, c solapp.SettingsChange) error
 			return err
 		}
 	}
-	if c.Shell != nil || c.Auto != nil {
+	if c.Shell != nil || c.Auto != nil || c.WorkDir != nil {
 		st := cli.LoadSettings(h.paths)
+		if c.WorkDir != nil {
+			d := strings.TrimSpace(*c.WorkDir)
+			if d != "" {
+				if fi, err := os.Stat(cli.ResolveWorkDir(h.paths, d)); err != nil || !fi.IsDir() {
+					return fmt.Errorf("%s is not a folder", d)
+				}
+			}
+			st.WorkDir = d
+		}
 		if c.Shell != nil {
 			st.Shell = *c.Shell
 		}
@@ -138,7 +149,7 @@ func (h *hotCore) SaveSettings(_ context.Context, c solapp.SettingsChange) error
 	}
 	// New rules or switches take effect in a fresh agent; sessions stay on disk. AGENT.md
 	// needs no restart: each new session reads it.
-	if c.Shell != nil || c.Auto != nil || c.RuleFile != nil {
+	if c.Shell != nil || c.Auto != nil || c.RuleFile != nil || c.WorkDir != nil {
 		_ = h.rebuild()
 	}
 	return nil

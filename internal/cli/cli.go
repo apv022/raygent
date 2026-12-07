@@ -43,11 +43,15 @@ const (
 	exitUsage = 2
 )
 
-const usage = `usage: raygent [global flags] <command> [args]
+const usage = `usage: raygent [global flags] [command] [args]
+
+  raygent              the terminal UI, working in this directory
 
 commands:
   init                 create the agent directory and a secrets file
   ask <prompt>         send one prompt to the main model and stream the answer
+  tui [--dir DIR] [prompt]
+                       the terminal UI (what plain raygent opens)
   run [--dev-unsandboxed] [--auto] [prompt]
                        run the agent in this terminal: tools, rules, confirmations.
                        With no prompt, read prompts interactively.
@@ -109,7 +113,11 @@ func Run(ctx context.Context, args []string, env Env) int {
 		return exitUsage
 	}
 	rest := fs.Args()
-	if len(rest) == 0 {
+	if len(rest) == 0 || strings.HasPrefix(rest[0], "--") {
+		// Plain `raygent` in a terminal: the TUI, working in this directory.
+		if env.Stdin != nil && isTerminal(env.Stdin) {
+			return report(env, cmdTUI(ctx, g, rest, env))
+		}
 		fmt.Fprint(env.Stderr, usage)
 		return exitUsage
 	}
@@ -129,6 +137,8 @@ func Run(ctx context.Context, args []string, env Env) int {
 		return report(env, cmdRules(g, cmdArgs, env))
 	case "run":
 		return report(env, cmdRun(ctx, g, cmdArgs, env))
+	case "tui":
+		return report(env, cmdTUI(ctx, g, cmdArgs, env))
 	default:
 		if f, ok := env.Commands[cmd]; ok {
 			return report(env, f(ctx, Globals{Paths: g.paths, Verbose: g.verbose}, cmdArgs, env))

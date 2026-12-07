@@ -28,7 +28,7 @@
     {"name": "raygent.settings", "description": "Everything the settings panel shows: models, shell and auto mode, AGENT.md and the rules files.",
      "input": {"type": "object"}, "effect": "read"},
     {"name": "raygent.save_settings", "description": "Change settings: shell, auto, agent_md, or one rules file (rule_file: name, text; checked before it is kept). The agent restarts on the new settings.",
-     "input": {"type": "object", "properties": {"shell": {"type": "boolean"}, "auto": {"type": "boolean"}, "agent_md": {"type": "string"}, "rule_file": {"type": "object"}}}, "effect": "write", "approval": "agents"},
+     "input": {"type": "object", "properties": {"shell": {"type": "boolean"}, "auto": {"type": "boolean"}, "workdir": {"type": "string"}, "agent_md": {"type": "string"}, "rule_file": {"type": "object"}}}, "effect": "write", "approval": "agents"},
     {"name": "raygent.explain", "description": "Explain how the rules decide one call, as `raygent rules explain` does: e.g. call = \"write ~/.ssh/config\" or \"shell\".",
      "input": {"type": "object", "required": ["call"], "properties": {"call": {"type": "string"}}}, "effect": "read"},
     {"name": "raygent.learned", "description": "The agent's memory files and its skills: active, pending review, candidates and archived, with use counts.",

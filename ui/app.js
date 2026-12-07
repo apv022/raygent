@@ -457,13 +457,15 @@ function renderSettings() {
     <section class="sec"><h2>Shell and approvals</h2>
       <label class="switch"><input type="checkbox" data-setting="shell" ${st.shell ? raw('checked') : ''} ${st.shell_locked ? raw('disabled') : ''}>
         <span><strong>Shell</strong>
-        <span class="why">${st.boxed
-          ? 'On, inside the box: commands run as their own user and can change only your project, not your keys, rules or memory.'
-          : st.shell_locked ? 'Turned on when Raygent was started.'
-          : 'Lets the agent run commands. Here they run as you, with no sandbox. For real work, start Raygent with scripts/raygent-box.sh instead.'}</span></span></label>
+        <span class="why">Lets the agent run commands, as you.${st.shell_locked ? ' Turned on when Raygent was started.' : ''}</span></span></label>
       <label class="switch"><input type="checkbox" data-setting="auto" ${st.auto ? raw('checked') : ''} ${st.auto_locked ? raw('disabled') : ''}>
         <span><strong>Auto mode</strong>
         <span class="why">Don't stop to ask about steps your rules mark for review. Denied steps stay denied.${st.auto_locked ? ' Turned on when Raygent was started.' : ''}</span></span></label>
+    </section>
+
+    <section class="sec"><h2>Working folder</h2>
+      <p class="why">Where the agent works: the shell starts here and relative paths resolve here. Empty means the folder Raygent was started in (~/SolDrive when Sol starts it). Now: <code>${st.workdir_now || ''}</code></p>
+      <form id="workdir" class="explain"><input name="dir" placeholder="e.g. ~/code/myproject" value="${st.workdir || ''}"><button type="submit" class="mini mini-go">Save</button></form>
     </section>
 
     <section class="sec"><h2>Instructions</h2>
@@ -524,6 +526,10 @@ $('settings-body').addEventListener('submit', async (e) => {
       await call('raygent.setup', { role: f.dataset.role, base_url: data.get('base_url'), model: data.get('model'), key: data.get('key') });
       toast('Model saved. The agent restarted.');
       await Promise.all([loadStatus(), loadSettings()]);
+    } else if (f.id === 'workdir') {
+      state.settings = await call('raygent.save_settings', { workdir: data.get('dir') });
+      toast('Working folder saved. The agent restarted there.');
+      renderSettings();
     } else if (f.id === 'agentmd') {
       state.settings = await call('raygent.save_settings', { agent_md: data.get('text') });
       toast('Instructions saved. New sessions use them.');

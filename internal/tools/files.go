@@ -22,6 +22,14 @@ const maxReadBytes = 8 << 20
 // workspace is where relative paths point.
 func (c Config) workspace() string { return filepath.Join(c.AgentDir, "workspace") }
 
+// base is where relative paths resolve: the working directory, else the workspace.
+func (c Config) base() string {
+	if c.WorkDir != "" {
+		return c.WorkDir
+	}
+	return c.workspace()
+}
+
 // fsAs runs f as the shell user when p is in the workspace (the part the shell can change);
 // see asUser. Elsewhere, and with no shell user configured, f runs as the core.
 func (c Config) fsAs(p string, f func() error) error {
@@ -50,7 +58,7 @@ type readTool struct{ cfg Config }
 func (t *readTool) Def() llm.Tool {
 	return llm.Tool{
 		Name:        "read",
-		Description: "Read a text file. Relative paths are in agent/workspace.",
+		Description: "Read a text file. Relative paths are in the working directory.",
 		Parameters: schema(map[string]any{
 			"path":   str("File path"),
 			"offset": integer("First line, from 1"),
@@ -71,7 +79,7 @@ func (t *readTool) Prepare(_ *Session, args string) (*Prepared, error) {
 	if a.Offset < 0 || a.Limit < 0 {
 		return nil, errors.New("offset and limit must not be negative")
 	}
-	p, err := ResolvePath(t.cfg.workspace(), a.Path)
+	p, err := ResolvePath(t.cfg.base(), a.Path)
 	if err != nil {
 		return nil, err
 	}
@@ -134,7 +142,7 @@ type writeTool struct{ cfg Config }
 func (t *writeTool) Def() llm.Tool {
 	return llm.Tool{
 		Name:        "write",
-		Description: "Create or replace a file. Relative paths are in agent/workspace.",
+		Description: "Create or replace a file. Relative paths are in the working directory.",
 		Parameters: schema(map[string]any{
 			"path":    str("File path"),
 			"content": str("Full file content"),
@@ -175,7 +183,7 @@ func (t *writeTool) Prepare(_ *Session, args string) (*Prepared, error) {
 
 // writablePath resolves p and applies the write hard floor.
 func (c Config) writablePath(p string) (string, error) {
-	r, err := ResolvePath(c.workspace(), p)
+	r, err := ResolvePath(c.base(), p)
 	if err != nil {
 		return "", err
 	}
@@ -273,7 +281,7 @@ type listTool struct{ cfg Config }
 func (t *listTool) Def() llm.Tool {
 	return llm.Tool{
 		Name:        "list",
-		Description: "List a directory: names, with / after folders and sizes for files. Relative paths are in agent/workspace.",
+		Description: "List a directory: names, with / after folders and sizes for files. Relative paths are in the working directory.",
 		Parameters:  schema(map[string]any{"path": str("Directory path; default the workspace")}),
 	}
 }
@@ -288,7 +296,7 @@ func (t *listTool) Prepare(_ *Session, args string) (*Prepared, error) {
 	if a.Path == "" {
 		a.Path = "."
 	}
-	p, err := ResolvePath(t.cfg.workspace(), a.Path)
+	p, err := ResolvePath(t.cfg.base(), a.Path)
 	if err != nil {
 		return nil, err
 	}

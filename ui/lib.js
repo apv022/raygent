@@ -228,8 +228,7 @@ export class Timeline {
         break;
       }
       case 'tainted':
-        this.tainted = true;
-        this._push({ kind: 'notice', tone: 'warn', text: 'Tainted: ' + (e.text || 'untrusted content entered this session') });
+        this.tainted = true; // tracked, not shown: it is not something to act on
         break;
       case 'state':
         this.state = e.state || this.state;

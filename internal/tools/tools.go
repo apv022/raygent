@@ -118,6 +118,9 @@ type Config struct {
 
 	// Sandbox runs shell; nil means no shell tool (a phone node).
 	Sandbox sandbox.Runner
+	// WorkDir is where the agent works: relative file paths resolve here and the shell
+	// starts here. Empty means agent/workspace.
+	WorkDir string
 	// ShellDir is the starting working directory inside the sandbox. Default /workspace.
 	ShellDir string
 	// ShellUID and ShellGID, when ShellUID > 0, are the user shell commands run as. File tools
@@ -161,6 +164,9 @@ type Set struct {
 
 // NewSet builds the tool set for cfg.
 func NewSet(cfg Config) *Set {
+	if cfg.ShellDir == "" && cfg.WorkDir != "" {
+		cfg.ShellDir = cfg.WorkDir
+	}
 	if cfg.ShellDir == "" {
 		cfg.ShellDir = "/workspace"
 	}

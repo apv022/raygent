@@ -23,6 +23,9 @@ type Settings struct {
 	Shell bool `toml:"shell" json:"shell"`
 	// Auto allows everything the rules would ask about (--auto).
 	Auto bool `toml:"auto" json:"auto"`
+	// WorkDir is where the agent works; empty means the directory Raygent started in
+	// (~/SolDrive when Sol starts it).
+	WorkDir string `toml:"workdir,omitempty" json:"workdir"`
 }
 
 func settingsFile(p config.Paths) string { return filepath.Join(p.ConfigDir, "settings.toml") }

@@ -30,6 +30,8 @@ type CoreOptions struct {
 	Unsandboxed bool
 	// Auto settles every confirm as allow (denies and hard floors still apply).
 	Auto bool
+	// WorkDir is where the agent works; empty: see ResolveWorkDir.
+	WorkDir string
 	// Log receives the process log; nil discards.
 	Log     io.Writer
 	Verbose bool
@@ -144,6 +146,7 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 			return eng.SaveApproval(ap.Call.Tool, rules.ExactMatch(ap.Call))
 		},
 	}
+	opts.Tools.WorkDir = ResolveWorkDir(o.Paths, o.WorkDir)
 	if o.Unsandboxed {
 		ws := filepath.Join(l.paths.AgentDir, "workspace")
 		h := &sandbox.Host{Workspace: ws, DefaultTimeout: 2 * time.Minute}
@@ -165,10 +168,10 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 			h.Env = []string{"PATH=" + path, "HOME=" + home, "LANG=C.UTF-8", "TERM=dumb", "USER=agent"}
 		}
 		opts.Sandbox = h
-		opts.Tools.ShellDir = ws
+		opts.Tools.ShellDir = opts.Tools.WorkDir
 		// RAYGENT_SHELL_DIR starts the shell in a subfolder, such as a mounted project.
 		if d := os.Getenv("RAYGENT_SHELL_DIR"); d != "" && strings.HasPrefix(filepath.Clean(d)+"/", ws+"/") {
-			opts.Tools.ShellDir = filepath.Clean(d)
+			opts.Tools.ShellDir, opts.Tools.WorkDir = filepath.Clean(d), filepath.Clean(d)
 			h.Workspace = ws
 		}
 		b.Sandbox = h.Status()
@@ -241,12 +244,23 @@ func (o *CoreOptions) ParseFlags(args []string) []string {
 	o.Unsandboxed = o.Unsandboxed || st.Shell || os.Getenv("RAYGENT_DEV_UNSANDBOXED") == "1"
 	o.Auto = o.Auto || st.Auto || os.Getenv("RAYGENT_AUTO") == "1"
 	var rest []string
+	want := ""
 	for _, a := range args {
+		if want == "dir" {
+			o.WorkDir, want = a, ""
+			continue
+		}
+		if v, ok := strings.CutPrefix(a, "--dir="); ok {
+			o.WorkDir = v
+			continue
+		}
 		switch a {
 		case "--dev-unsandboxed":
 			o.Unsandboxed = true
 		case "--auto":
 			o.Auto = true
+		case "--dir":
+			want = "dir"
 		default:
 			rest = append(rest, a)
 		}
@@ -304,4 +318,36 @@ func handOver(agentDir string, uid, gid int) error {
 		}
 	}
 	return nil
+}
+
+// ResolveWorkDir picks where the agent works: dir if given, else RAYGENT_WORKDIR, else the
+// workdir setting, else ~/SolDrive when Sol started Raygent (the home folder without one),
+// else the current directory.
+func ResolveWorkDir(p config.Paths, dir string) string {
+	if dir == "" {
+		dir = os.Getenv("RAYGENT_WORKDIR")
+	}
+	if dir == "" {
+		dir = LoadSettings(p).WorkDir
+	}
+	home, _ := os.UserHomeDir()
+	if dir == "" && os.Getenv("SOL_API") != "" && home != "" {
+		dir = home
+		if st, err := os.Stat(filepath.Join(home, "SolDrive")); err == nil && st.IsDir() {
+			dir = filepath.Join(home, "SolDrive")
+		}
+	}
+	if dir == "" {
+		dir, _ = os.Getwd()
+	}
+	if strings.HasPrefix(dir, "~/") && home != "" {
+		dir = filepath.Join(home, dir[2:])
+	}
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+	if r, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = r
+	}
+	return dir
 }
