@@ -27,15 +27,16 @@ import (
 func main() {
 	addr := flag.String("addr", "127.0.0.1:8795", "address of the UI")
 	delay := flag.Duration("delay", 150*time.Millisecond, "pause between streamed pieces of a task")
+	note := flag.String("note", "Demo core: scripted answers, not the real agent.", "banner text (empty for none, as in screenshots)")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	if err := run(ctx, *addr, *delay); err != nil {
+	if err := run(ctx, *addr, *delay, *note); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run(ctx context.Context, addr string, delay time.Duration) error {
+func run(ctx context.Context, addr string, delay time.Duration, note string) error {
 	n := memsol.New()
 	me := n.AddPerson("Alice")
 	m, err := sol.ParseManifest(raygent.ManifestJSON)
@@ -46,7 +47,7 @@ func run(ctx context.Context, addr string, delay time.Duration) error {
 	fc := fakecore.New("laptop", fakecore.Options{Delay: delay, Seed: true})
 	app := solapp.New(c, solapp.Config{Core: fc, Logf: log.Printf, Status: func(context.Context) solapp.Status {
 		return solapp.Status{ModelConfigured: true, Model: "demo-model", Sandbox: sandbox.Status{Available: true, Landlock: 4, NetNS: true, RootFS: "alpine-3.21"},
-			Note: "Demo core: scripted answers, not the real agent."}
+			Note: note}
 	}})
 	me.Install(m, app.Handler())
 	if err := app.Start(ctx); err != nil {

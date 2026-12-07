@@ -1,0 +1,59 @@
+# Tag v* to release: binaries for Linux and macOS, the Android APK, and SHA256SUMS, which
+# install.sh checks. Sign the APK with your own key by setting the repository secrets
+# RAYGENT_KEYSTORE_B64 (base64 of a .jks), RAYGENT_KEY_ALIAS and RAYGENT_KEYSTORE_PASS;
+# without them the APK is signed with a throwaway debug key (so updates need a reinstall).
+name: release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Test
+        run: make check
+      - name: Binaries
+        run: |
+          mkdir -p dist
+          for t in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            os=${t%/*}; arch=${t#*/}
+            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath \
+              -ldflags "-s -w -X github.com/apv022/raygent/internal/version.Version=${GITHUB_REF_NAME}" \
+              -o dist/raygent-$os-$arch ./cmd/raygent
+          done
+      - name: Android SDK pieces
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0" "platforms;android-35" >/dev/null
+      - name: APK
+        env:
+          RAYGENT_VERSION: ${{ github.ref_name }}
+          RAYGENT_KEYSTORE_B64: ${{ secrets.RAYGENT_KEYSTORE_B64 }}
+          RAYGENT_KEY_ALIAS: ${{ secrets.RAYGENT_KEY_ALIAS }}
+          RAYGENT_KEYSTORE_PASS: ${{ secrets.RAYGENT_KEYSTORE_PASS }}
+        run: |
+          export RAYGENT_VERSION_CODE=$GITHUB_RUN_NUMBER TC=/nonexistent
+          if [ -n "$RAYGENT_KEYSTORE_B64" ]; then
+            echo "$RAYGENT_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            RELEASE=1 RAYGENT_KEYSTORE="$RUNNER_TEMP/release.jks" android/build.sh
+            cp android/build/raygent-release.apk dist/raygent.apk
+          else
+            ABIS=arm64-v8a android/build.sh
+            cp android/build/raygent.apk dist/raygent.apk
+          fi
+      - name: Checksums
+        run: cd dist && sha256sum * > SHA256SUMS
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pre=; case "$GITHUB_REF_NAME" in *-*) pre=--prerelease ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* --title "Raygent ${GITHUB_REF_NAME#v}" --generate-notes $pre
