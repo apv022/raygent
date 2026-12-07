@@ -236,7 +236,19 @@ func (l *loaded) client(role string) (*openai.Client, config.ModelConfig, error)
 		return nil, m, err
 	}
 	var key string
-	if m.Key != "" {
+	switch {
+	case strings.HasPrefix(m.Key, RaypassPrefix):
+		// Synced, encrypted: the key lives in Raypass. A local key of the same role wins,
+		// so a device without Sol can still be given one by hand.
+		if k, err := l.secrets.Key(role); err == nil {
+			key = k
+			break
+		}
+		if key, err = RaypassKey(context.Background(), strings.TrimPrefix(m.Key, RaypassPrefix)); err != nil {
+			return nil, m, err
+		}
+		l.red.Add(key)
+	case m.Key != "":
 		if key, err = l.secrets.Key(m.Key); err != nil {
 			return nil, m, err
 		}

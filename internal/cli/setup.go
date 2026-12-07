@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/url"
@@ -22,6 +23,27 @@ func SetupModel(p config.Paths, baseURL, model, key string) error {
 // role given no key of its own reuses main's. An empty model for a role other than main
 // removes the role (it then falls back to main).
 func SetupRole(p config.Paths, role, baseURL, model, key string) error {
+	return setupRole(p, role, baseURL, model, key, "")
+}
+
+// SetupRoleRaypass is SetupRole with the key stored in Raypass (encrypted, synced to every
+// device) instead of this device's secrets file; config.toml then refers to it.
+func SetupRoleRaypass(ctx context.Context, p config.Paths, role, baseURL, model, key string) error {
+	if strings.TrimSpace(key) == "" {
+		return errors.New("give the key to keep in Raypass")
+	}
+	host := baseURL
+	if u, err := url.Parse(baseURL); err == nil && u.Host != "" {
+		host = u.Host
+	}
+	ref, err := SaveKeyInRaypass(ctx, "Raygent "+role+" key ("+host+")", baseURL, strings.TrimSpace(key))
+	if err != nil {
+		return err
+	}
+	return setupRole(p, role, baseURL, model, "", ref)
+}
+
+func setupRole(p config.Paths, role, baseURL, model, key, keyRef string) error {
 	p, err := config.ResolvePaths(p)
 	if err != nil {
 		return err
@@ -64,7 +86,10 @@ func SetupRole(p config.Paths, role, baseURL, model, key string) error {
 	if key == "" && !hasKey(p.Secrets, role) {
 		keyName = config.RoleMain
 	}
-	if key != "" || hasKey(p.Secrets, keyName) {
+	switch {
+	case keyRef != "":
+		body += fmt.Sprintf("key = %q\n", keyRef)
+	case key != "" || hasKey(p.Secrets, keyName):
 		body += fmt.Sprintf("key = %q\n", keyName)
 	}
 	if err := os.WriteFile(p.ConfigFile(), []byte(body), 0o644); err != nil {

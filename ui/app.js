@@ -640,6 +640,9 @@ function modelForm(role, m, s) {
     <label>Endpoint<input name="base_url" type="url" ${main ? raw('required') : ''} value="${url}"></label>
     <label>Model<input name="model" list="${main ? 'models-dl' : ''}" ${main ? raw('required') : ''} placeholder="${main ? 'Pick or type a model' : 'Empty: use the main model'}" value="${m?.model || ''}"></label>
     <label>API key<input name="key" type="password" placeholder="${m ? 'Leave empty to keep the current key' : main ? 'sk-…' : 'Empty: use the main key'}"></label>
+    ${m?.raypass ? html`<p class="why">The key is in Raypass, so every device uses it.</p>` : ''}
+    <label class="check"><input type="checkbox" name="raypass" ${m?.raypass || (!m && state.settings?.soldrive) ? raw('checked') : ''}>
+      <span>Keep the key in Raypass: encrypted, and on all your devices</span></label>
     <div class="row-actions"><button type="submit" class="save">Save${main ? ' and restart the agent' : ''}</button>
     ${!main && m ? html`<button type="button" class="mini" data-drop-cheap>Use the main model</button>` : ''}</div>
   </form>`;
@@ -739,7 +742,7 @@ $('settings-body').addEventListener('submit', async (e) => {
   if (btn) btn.disabled = true;
   try {
     if (f.classList.contains('setup')) {
-      await call('raygent.setup', { role: f.dataset.role, base_url: data.get('base_url'), model: data.get('model'), key: data.get('key') });
+      await call('raygent.setup', { role: f.dataset.role, base_url: data.get('base_url'), model: data.get('model'), key: data.get('key'), raypass: data.get('raypass') === 'on' });
       toast('Model saved. The agent restarted.');
       await Promise.all([loadStatus(), loadSettings()]);
     } else if (f.id === 'workdir') {

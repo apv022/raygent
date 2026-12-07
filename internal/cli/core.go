@@ -164,16 +164,12 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 	}
 	b.listModels = func(ctx context.Context) ([]string, error) {
 		mu.Lock()
-		mc, err := l.cfg.Model(config.RoleMain)
-		var key string
-		if err == nil && mc.Key != "" {
-			key, err = l.secrets.Key(mc.Key)
-		}
+		c, mc, err := l.client(config.RoleMain) // the same key lookup as model calls, Raypass included
 		mu.Unlock()
 		if err != nil {
 			return nil, err
 		}
-		return listModels(ctx, mc.BaseURL, key)
+		return listModels(ctx, mc.BaseURL, c.APIKey)
 	}
 	b.Learner = &learn.Learner{Dir: l.paths.AgentDir, StateDir: l.paths.StateDir, AutoApprove: o.Auto, Log: l.log, Model: func() (learn.Model, error) {
 		m, err := models(config.RoleCheap)

@@ -59,7 +59,7 @@ func (h *hotCore) rebuild() error {
 	return nil
 }
 
-func (h *hotCore) Setup(_ context.Context, s solapp.Setup) error {
+func (h *hotCore) Setup(ctx context.Context, s solapp.Setup) error {
 	role := s.Role
 	if role == "" {
 		role = config.RoleMain
@@ -67,7 +67,13 @@ func (h *hotCore) Setup(_ context.Context, s solapp.Setup) error {
 	if role != config.RoleMain && role != config.RoleCheap {
 		return errors.New("role is main or cheap")
 	}
-	if err := cli.SetupRole(h.paths, role, s.BaseURL, s.Model, s.Key); err != nil {
+	var err error
+	if s.Raypass && s.Key != "" {
+		err = cli.SetupRoleRaypass(context.Background(), h.paths, role, s.BaseURL, s.Model, s.Key)
+	} else {
+		err = cli.SetupRole(h.paths, role, s.BaseURL, s.Model, s.Key)
+	}
+	if err != nil {
 		return err
 	}
 	return h.rebuild()
@@ -97,7 +103,7 @@ func (h *hotCore) Settings(context.Context) (map[string]any, error) {
 		if !ok {
 			return nil
 		}
-		return map[string]any{"base_url": m.BaseURL, "model": m.Model}
+		return map[string]any{"base_url": m.BaseURL, "model": m.Model, "raypass": strings.HasPrefix(m.Key, cli.RaypassPrefix)}
 	}
 	h.mu.RLock()
 	b := h.built
@@ -108,6 +114,7 @@ func (h *hotCore) Settings(context.Context) (map[string]any, error) {
 		"main":  model(config.RoleMain), "cheap": model(config.RoleCheap),
 		"agent_md": cli.AgentMD(h.paths), "rules": files,
 		"workdir": st.WorkDir, "workdir_now": cli.ResolveWorkDir(h.paths, ""),
+		"soldrive": config.SolDrive() != "", "brain": h.brainDir(),
 	}
 	if b != nil {
 		out["sandbox"] = b.Sandbox
@@ -280,3 +287,11 @@ func (h *hotCore) Draft(ctx context.Context, id core.SessionID) (string, error) 
 }
 
 var errNoModel = errors.New("set up a model first")
+
+func (h *hotCore) brainDir() string {
+	p, err := config.ResolvePaths(h.paths)
+	if err != nil {
+		return ""
+	}
+	return p.AgentDir
+}
