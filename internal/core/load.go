@@ -1,0 +1,267 @@
+package core
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+
+	"github.com/apv022/raygent/internal/llm"
+	"github.com/apv022/raygent/internal/tools"
+)
+
+// interruptedText is what the model is told about a call that started but never
+// finished, because the process stopped. It is not re-run (spec section 3);
+// asking whether to re-run comes with replay after a forced move.
+const interruptedText = "interrupted: the process stopped while this call ran; it was not re-run and its effect is unknown"
+
+// notRunText is what the model is told about a call that never started.
+const notRunText = "not run: the process stopped before this call was decided"
+
+// logFile is one node's log for one term.
+type logFile struct {
+	path string
+	node string
+	term int
+}
+
+// loadSessions rebuilds every session in agent/sessions. A session is idle
+// after a restart whatever it was doing.
+func (a *Agent) loadSessions() error {
+	dirs, err := os.ReadDir(filepath.Join(a.dir, "sessions"))
+	if err != nil {
+		return err
+	}
+	for _, d := range dirs {
+		if !d.IsDir() {
+			continue
+		}
+		s, err := a.loadSession(SessionID(d.Name()))
+		if err != nil {
+			// One damaged session must not keep the node from starting.
+			a.log.Warn("skipping session that does not load", "session", d.Name(), "err", err)
+			continue
+		}
+		if s != nil {
+			a.sessions[s.info.ID] = s
+		}
+	}
+	return nil
+}
+
+// loadSession replays a session's log files in term order.
+func (a *Agent) loadSession(id SessionID) (*session, error) {
+	files, err := logFiles(filepath.Join(a.dir, "sessions", string(id)))
+	if err != nil || len(files) == 0 {
+		return nil, err
+	}
+	r := &replay{a: a, s: &session{a: a}, started: map[string]bool{}}
+	for _, f := range files {
+		if err := r.file(f); err != nil {
+			return nil, err
+		}
+	}
+	if r.s.info.ID == "" {
+		return nil, fmt.Errorf("no session entry")
+	}
+	r.flushOutstanding()
+	s := r.s
+	last := files[len(files)-1]
+	s.info.Owner, s.term = last.node, last.term
+	s.info.State = StateIdle
+	s.tools = a.toolsNamed(r.toolNames)
+	s.defs = tools.Defs(s.tools)
+	s.tsess = a.tools.NewSession(string(s.info.ID), s.tainted)
+	if s.info.Owner == a.node {
+		if s.log, err = openLog(a.dir, s.info.ID, a.node, s.term, a.red); err != nil {
+			return nil, err
+		}
+	}
+	return s, nil
+}
+
+// logFiles lists a session directory's logs, lowest term first.
+func logFiles(dir string) ([]logFile, error) {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var out []logFile
+	for _, e := range ents {
+		if node, term, ok := parseLogName(e.Name()); ok && !e.IsDir() {
+			out = append(out, logFile{path: filepath.Join(dir, e.Name()), node: node, term: term})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].term != out[j].term {
+			return out[i].term < out[j].term
+		}
+		return out[i].node < out[j].node
+	})
+	return out, nil
+}
+
+// toolsNamed returns the node's tools that the session was offered, in the
+// session's order. A tool this node no longer has is left out.
+func (a *Agent) toolsNamed(names []string) []tools.Tool {
+	all := a.tools.Available()
+	var out []tools.Tool
+	for _, n := range names {
+		for _, t := range all {
+			if t.Def().Name == n {
+				out = append(out, t)
+			}
+		}
+	}
+	return out
+}
+
+// replay rebuilds a session's history and events from log entries.
+type replay struct {
+	a         *Agent
+	s         *session
+	toolNames []string
+	// outstanding are the tool calls of the last assistant message without a
+	// result yet; started marks those that began running.
+	outstanding []ToolCallInfo
+	started     map[string]bool
+}
+
+func (r *replay) file(f logFile) error {
+	fh, err := os.Open(f.path)
+	if err != nil {
+		return err
+	}
+	defer fh.Close()
+	sc := bufio.NewScanner(fh)
+	sc.Buffer(make([]byte, 0, 64<<10), 64<<20)
+	for n := 1; sc.Scan(); n++ {
+		var e entry
+		if err := json.Unmarshal(sc.Bytes(), &e); err != nil {
+			// A torn last line after a crash is expected; skip it, keep the rest.
+			r.a.log.Warn("skipping bad session log line", "file", f.path, "line", n, "err", err)
+			continue
+		}
+		r.entry(e)
+	}
+	return sc.Err()
+}
+
+// entry applies one log entry.
+func (r *replay) entry(e entry) {
+	s := r.s
+	ev := Event{Time: e.Time}
+	switch e.Type {
+	case entSession:
+		if e.Session != nil {
+			s.info = *e.Session
+		}
+		s.system, r.toolNames = e.System, e.Tools
+		return
+	case entUser:
+		r.flushOutstanding()
+		s.history = append(s.history, llm.Message{Role: llm.RoleUser, Content: e.Text})
+		ev.Type, ev.Text = EvUser, e.Text
+	case entAssistant:
+		r.flushOutstanding()
+		s.history = append(s.history, assistantMessage(e))
+		r.outstanding = append([]ToolCallInfo(nil), e.ToolCalls...)
+		if e.Text == "" {
+			return
+		}
+		ev.Type, ev.Text = EvText, e.Text
+	case entStarted:
+		if e.Call != nil {
+			r.started[e.Call.ID] = true
+		}
+		ev.Type, ev.Call, ev.Decision = EvToolStart, e.Call, e.Decision
+	case entFinished:
+		out := ""
+		if e.Result != nil {
+			out = e.Result.Output
+		}
+		r.answer(e.Call, out)
+		ev.Type, ev.Call, ev.Result = EvToolResult, e.Call, e.Result
+	case entDenied, entRejected:
+		r.answer(e.Call, e.Text)
+		if e.Type == entRejected {
+			ev.Type, ev.Call, ev.Result = EvToolResult, e.Call, &ToolResult{Output: e.Text, IsError: true}
+		} else {
+			ev.Type, ev.Call, ev.Decision = EvToolDenied, e.Call, e.Decision
+		}
+	case entConfirm:
+		ev.Type, ev.Confirm = EvConfirm, e.Confirm
+	case entConfirmed:
+		ev.Type, ev.Confirm, ev.Answer = EvConfirmed, &ConfirmInfo{ID: e.ConfirmID}, e.Answer
+	case entTainted:
+		s.info.Tainted = true
+		ev.Type, ev.Text = EvTainted, e.Text
+	case entUsage:
+		ev.Type, ev.Usage = EvUsage, e.Usage
+	case entCompacted:
+		r.compacted(e)
+		ev.Type, ev.Text = EvCompacted, compactedText(e)
+	case entDone:
+		s.lastAnswer, s.lastErr = e.Text, nil
+		ev.Type, ev.Text, ev.Usage = EvDone, e.Text, e.Usage
+	case entError:
+		s.lastErr = fmt.Errorf("%s", e.Text)
+		ev.Type, ev.Text = EvError, e.Text
+	default:
+		return
+	}
+	s.emitLocked(ev)
+}
+
+// answer records a tool message for one of the outstanding calls.
+func (r *replay) answer(c *ToolCallInfo, out string) {
+	if c == nil {
+		return
+	}
+	for i, o := range r.outstanding {
+		if o.ID == c.ID {
+			r.s.history = append(r.s.history, llm.Message{Role: llm.RoleTool, ToolCallID: c.ID, Content: out})
+			r.outstanding = append(r.outstanding[:i], r.outstanding[i+1:]...)
+			return
+		}
+	}
+}
+
+// flushOutstanding gives every call still without a result a synthetic one, so
+// the history stays valid for the model: each tool call must be answered.
+// A call that had started is shown to clients as interrupted.
+func (r *replay) flushOutstanding() {
+	for _, c := range r.outstanding {
+		text := notRunText
+		if r.started[c.ID] {
+			text = interruptedText
+			call := c
+			r.s.emitLocked(Event{Type: EvToolResult, Call: &call, Result: &ToolResult{Output: text, IsError: true, Interrupted: true}})
+		}
+		r.s.history = append(r.s.history, llm.Message{Role: llm.RoleTool, ToolCallID: c.ID, Content: text})
+	}
+	r.outstanding = nil
+}
+
+// compacted replays a compaction: the summary replaces everything but the last
+// Kept messages. An entry without a summary only stubbed outputs, which replay
+// does not need to repeat.
+func (r *replay) compacted(e entry) {
+	if e.Text == "" {
+		return
+	}
+	r.flushOutstanding()
+	h := r.s.history
+	keep := min(e.Kept, len(h))
+	r.s.history = append([]llm.Message{summaryMessage(e.Text)}, h[len(h)-keep:]...)
+}
+
+func assistantMessage(e entry) llm.Message {
+	m := llm.Message{Role: llm.RoleAssistant, Content: e.Text}
+	for _, c := range e.ToolCalls {
+		m.ToolCalls = append(m.ToolCalls, llm.ToolCall{ID: c.ID, Name: c.Tool, Arguments: c.Arguments})
+	}
+	return m
+}

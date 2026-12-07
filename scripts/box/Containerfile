@@ -1,0 +1,9 @@
+# Dev box for running Raygent with --dev-unsandboxed: the container is the only
+# wall around the agent's shell until the real sandbox (milestone M3) lands.
+FROM docker.io/library/alpine:3.21
+RUN apk add --no-cache bash git curl ca-certificates build-base go python3 py3-pip nodejs npm ripgrep jq openssh-client
+RUN adduser -D -u 1000 agent
+USER agent
+ENV HOME=/home/agent RAYGENT_AGENT_DIR=/agent RAYGENT_CONFIG_DIR=/config RAYGENT_NODE=box
+WORKDIR /agent/workspace
+ENTRYPOINT ["/usr/local/bin/raygent"]

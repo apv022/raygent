@@ -1,0 +1,241 @@
+// Package tools implements the tools Raygent offers the model (spec section 4):
+// shell, read, write, edit, fetch, sol and delegate, with their JSON Schemas.
+//
+// A tool call goes through two steps, so the rules engine always sees a call
+// before anything happens:
+//
+//  1. Prepare parses the model's arguments and returns a Prepared call: the
+//     structured rules.Call the engine decides on (paths already resolved) and a
+//     Run function bound to exactly those resolved values.
+//  2. The core decides, and only then calls Run.
+//
+// Invariants:
+//   - Run acts on the values the rules engine saw, never on the raw arguments
+//     again (a path is resolved once, in Prepare).
+//   - Tools never read or send secrets. fetch adds no credentials, sol and
+//     shell get no secret environment from this package.
+//   - Tool descriptions are short: they sit in every prompt.
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/apv022/raygent/internal/llm"
+	"github.com/apv022/raygent/internal/rules"
+	"github.com/apv022/raygent/internal/sandbox"
+)
+
+// Result is the outcome of running a tool, before the core caps and redacts it.
+type Result struct {
+	Output  string
+	IsError bool
+	// Taints is set when the result taints the session whatever the rules say,
+	// such as the answer of a tainted child session.
+	Taints bool
+	// TaintReason says why, for the session's taint event.
+	TaintReason string
+}
+
+// errorf builds an error Result for the model.
+func errorf(format string, a ...any) Result {
+	return Result{Output: fmt.Sprintf(format, a...), IsError: true}
+}
+
+// Prepared is a parsed call: what the rules decide on, and how to run it.
+type Prepared struct {
+	// Rule is the call as the rules engine sees it.
+	Rule rules.Call
+	// Run performs the call. It must honour ctx cancellation.
+	Run func(ctx context.Context) Result
+}
+
+// Tool is one tool offered to the model.
+type Tool interface {
+	// Def is the tool's name, description and JSON Schema for the model.
+	Def() llm.Tool
+	// Prepare parses args (JSON text from the model) for session s.
+	Prepare(s *Session, args string) (*Prepared, error)
+}
+
+// Session is the per-session state tools see. It is safe for concurrent use,
+// because parallel tool calls of one session share it.
+type Session struct {
+	// ID is the session's id, used to label sandbox connections and delegations.
+	ID string
+	// Tainted reports the session's current taint, for delegate.
+	Tainted func() bool
+
+	mu       sync.Mutex
+	shellDir string
+}
+
+// ShellDir returns the shell working directory remembered for the session.
+func (s *Session) ShellDir() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.shellDir
+}
+
+// SetShellDir records the shell working directory for the next call.
+func (s *Session) SetShellDir(d string) {
+	s.mu.Lock()
+	s.shellDir = d
+	s.mu.Unlock()
+}
+
+func (s *Session) tainted() bool { return s != nil && s.Tainted != nil && s.Tainted() }
+
+// DelegateRequest asks another node to run a child session.
+type DelegateRequest struct {
+	Parent  string // the delegating session
+	Node    string // target node
+	Prompt  string
+	Tainted bool // the parent is tainted, so the child starts tainted
+}
+
+// DelegateResult is a child session's outcome.
+type DelegateResult struct {
+	Answer  string
+	Tainted bool // the child became tainted, so its answer taints the parent
+}
+
+// DelegateFunc starts a child session on another node and waits for its answer.
+// It must fail at once when the node is unreachable (spec section 3).
+type DelegateFunc func(ctx context.Context, r DelegateRequest) (DelegateResult, error)
+
+// Config configures the tool set of a node.
+type Config struct {
+	// AgentDir is the resolved agent directory. Relative file paths are taken
+	// relative to AgentDir/workspace.
+	AgentDir string
+	// SecretsPath is the secrets file, which read refuses (a hard floor).
+	SecretsPath string
+
+	// Sandbox runs shell; nil means no shell tool (a phone node).
+	Sandbox sandbox.Runner
+	// ShellDir is the starting working directory inside the sandbox. Default /workspace.
+	ShellDir string
+	// ShellTimeout is the per-call shell timeout. Default 2 minutes.
+	ShellTimeout time.Duration
+
+	// SolPath is the sol binary. Empty means look up "sol" in PATH at call time.
+	SolPath string
+	// SolTimeout caps one sol command. Default 60 seconds.
+	SolTimeout time.Duration
+
+	// Fetch configures the fetch tool.
+	Fetch FetchConfig
+
+	// Delegate starts child sessions; nil means no delegate tool.
+	Delegate DelegateFunc
+}
+
+// FetchConfig configures fetch.
+type FetchConfig struct {
+	// AllowHTTP permits plain http URLs. Off by default: https only.
+	AllowHTTP bool
+	// DenyHosts are never fetched, whatever the rules say: the model provider's
+	// endpoints (a hard floor, spec section 6).
+	DenyHosts []string
+	// MaxBody caps the response body read. Default 1 MiB.
+	MaxBody int64
+	// Timeout caps one request. Default 30 seconds.
+	Timeout time.Duration
+	// Client overrides the HTTP client, for tests. It must not follow redirects.
+	Client *http.Client
+}
+
+// Set is the tools of a node, in a fixed order so the prompt prefix is stable.
+type Set struct {
+	cfg   Config
+	tools []Tool
+}
+
+// NewSet builds the tool set for cfg.
+func NewSet(cfg Config) *Set {
+	if cfg.ShellDir == "" {
+		cfg.ShellDir = "/workspace"
+	}
+	if cfg.ShellTimeout == 0 {
+		cfg.ShellTimeout = 2 * time.Minute
+	}
+	if cfg.SolTimeout == 0 {
+		cfg.SolTimeout = 60 * time.Second
+	}
+	s := &Set{cfg: cfg}
+	if cfg.Sandbox != nil {
+		s.tools = append(s.tools, &shellTool{cfg: cfg})
+	}
+	s.tools = append(s.tools,
+		&readTool{cfg: cfg},
+		&writeTool{cfg: cfg},
+		&editTool{cfg: cfg},
+		newFetchTool(cfg.Fetch),
+		&solTool{cfg: cfg},
+	)
+	if cfg.Delegate != nil {
+		s.tools = append(s.tools, &delegateTool{fn: cfg.Delegate})
+	}
+	return s
+}
+
+// Available returns the tools to offer a session starting now. shell is left
+// out when the sandbox reports it is unavailable, so the model never tries it.
+func (s *Set) Available() []Tool {
+	out := make([]Tool, 0, len(s.tools))
+	for _, t := range s.tools {
+		if _, ok := t.(*shellTool); ok && !s.cfg.Sandbox.Status().Available {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+// NewSession returns fresh per-session tool state.
+func (s *Set) NewSession(id string, tainted func() bool) *Session {
+	return &Session{ID: id, Tainted: tainted, shellDir: s.cfg.ShellDir}
+}
+
+// Defs returns the definitions of tools, for the model request.
+func Defs(ts []Tool) []llm.Tool {
+	out := make([]llm.Tool, len(ts))
+	for i, t := range ts {
+		out[i] = t.Def()
+	}
+	return out
+}
+
+// decode parses the model's JSON arguments into v, with an error the model can act on.
+func decode(args string, v any) error {
+	if args == "" {
+		args = "{}"
+	}
+	if err := json.Unmarshal([]byte(args), v); err != nil {
+		return fmt.Errorf("arguments are not valid JSON for this tool: %v", err)
+	}
+	return nil
+}
+
+// schema builds a JSON Schema object from properties and required names.
+func schema(props map[string]any, required ...string) json.RawMessage {
+	s := map[string]any{"type": "object", "properties": props, "additionalProperties": false}
+	if len(required) > 0 {
+		s["required"] = required
+	}
+	b, err := json.Marshal(s)
+	if err != nil {
+		panic(err) // static input; cannot fail
+	}
+	return b
+}
+
+func str(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
+func integer(desc string) map[string]any {
+	return map[string]any{"type": "integer", "description": desc}
+}

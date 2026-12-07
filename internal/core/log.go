@@ -1,0 +1,198 @@
+package core
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/apv022/raygent/internal/redact"
+)
+
+// The session log (spec section 3): append-only JSON lines at
+// agent/sessions/<id>/<node>-<term>.log, one file per node and term, so two
+// nodes never append to the same file. Every string is redacted before it is
+// written. The log is the session's durable state: a restart rebuilds the
+// session from it (see load.go).
+
+// Entry types.
+const (
+	entSession   = "session"   // Session, System, Tools: the session and its fixed prefix
+	entUser      = "user"      // Text: a prompt as it reached the model
+	entAssistant = "assistant" // Text, ToolCalls: a model message
+	entStarted   = "started"   // Call, Decision: written before the tool runs
+	entFinished  = "finished"  // Call, Result: written after
+	entDenied    = "denied"    // Call, Decision, Text (what the model was told)
+	entRejected  = "rejected"  // Call, Text: unknown tool or bad arguments; never decided
+	entConfirm   = "confirm"   // Confirm
+	entConfirmed = "confirmed" // ConfirmID, Answer
+	entTainted   = "tainted"   // Text: why
+	entUsage     = "usage"     // Usage, Role
+	entCompacted = "compacted" // Text: the summary (empty when only outputs were stubbed), Kept
+	entDone      = "done"      // Text: final answer, Usage: task totals
+	entError     = "error"     // Text
+)
+
+// entry is one log line. Only the fields of its Type are set.
+type entry struct {
+	Type string    `json:"type"`
+	Term int       `json:"term"`
+	Time time.Time `json:"time"`
+
+	Session   *SessionInfo   `json:"session,omitempty"`
+	System    string         `json:"system,omitempty"`
+	Tools     []string       `json:"tools,omitempty"`
+	Text      string         `json:"text,omitempty"`
+	ToolCalls []ToolCallInfo `json:"tool_calls,omitempty"`
+	Call      *ToolCallInfo  `json:"call,omitempty"`
+	Decision  *DecisionInfo  `json:"decision,omitempty"`
+	Result    *ToolResult    `json:"result,omitempty"`
+	Confirm   *ConfirmInfo   `json:"confirm,omitempty"`
+	ConfirmID string         `json:"confirm_id,omitempty"`
+	Answer    Answer         `json:"answer,omitempty"`
+	Usage     *UsageInfo     `json:"usage,omitempty"`
+	Role      string         `json:"role,omitempty"`
+	Kept      int            `json:"kept,omitempty"`
+}
+
+// redacted returns a copy of e with every free-text field redacted. Fields are
+// redacted one by one, not as JSON text, so a pattern can never eat a quote.
+func (e entry) redacted(r *redact.Redactor) entry {
+	s := r.String
+	e.System, e.Text = s(e.System), s(e.Text)
+	if e.Session != nil {
+		c := *e.Session
+		c.Title = s(c.Title)
+		e.Session = &c
+	}
+	if len(e.ToolCalls) > 0 {
+		calls := make([]ToolCallInfo, len(e.ToolCalls))
+		for i, c := range e.ToolCalls {
+			c.Arguments = s(c.Arguments)
+			calls[i] = c
+		}
+		e.ToolCalls = calls
+	}
+	if e.Call != nil {
+		c := *e.Call
+		c.Arguments = s(c.Arguments)
+		e.Call = &c
+	}
+	if e.Decision != nil {
+		d := *e.Decision
+		d.Reason = s(d.Reason)
+		e.Decision = &d
+	}
+	if e.Result != nil {
+		res := *e.Result
+		res.Output = s(res.Output)
+		e.Result = &res
+	}
+	if e.Confirm != nil {
+		c := *e.Confirm
+		c.Call.Arguments, c.Reason, c.Match = s(c.Call.Arguments), s(c.Reason), s(c.Match)
+		e.Confirm = &c
+	}
+	return e
+}
+
+// sessionLog appends to one log file.
+type sessionLog struct {
+	mu  sync.Mutex
+	f   *os.File
+	red *redact.Redactor
+}
+
+// logPath is the file a node writes for a term.
+func logPath(agentDir string, id SessionID, node string, term int) string {
+	return filepath.Join(agentDir, "sessions", string(id), fmt.Sprintf("%s-%d.log", node, term))
+}
+
+func openLog(agentDir string, id SessionID, node string, term int, red *redact.Redactor) (*sessionLog, error) {
+	p := logPath(agentDir, id, node, term)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	return &sessionLog{f: f, red: red}, nil
+}
+
+// append redacts e and writes it as one line. A `started` entry is synced to
+// disk, because it is the record that a side effect may have happened.
+func (l *sessionLog) append(e entry) error {
+	if l == nil {
+		return nil
+	}
+	b, err := json.Marshal(e.redacted(l.red))
+	if err != nil {
+		return err
+	}
+	b = append(b, '\n')
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.f == nil {
+		return os.ErrClosed
+	}
+	if _, err := l.f.Write(b); err != nil {
+		return err
+	}
+	if e.Type == entStarted {
+		return l.f.Sync()
+	}
+	return nil
+}
+
+func (l *sessionLog) close() error {
+	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.f == nil {
+		return nil
+	}
+	err := l.f.Close()
+	l.f = nil
+	return err
+}
+
+// logEntry stamps and appends e, reporting failures to the process log. Used
+// for entries whose loss must not stop the task; `started` is checked instead.
+func (a *Agent) logEntry(s *session, e entry) {
+	if err := a.writeEntry(s, e); err != nil {
+		a.log.Error("session log write failed", "session", string(s.info.ID), "type", e.Type, "err", err)
+	}
+}
+
+func (a *Agent) writeEntry(s *session, e entry) error {
+	e.Term = s.term
+	if e.Time.IsZero() {
+		e.Time = a.now()
+	}
+	return s.log.append(e)
+}
+
+// parseLogName splits "<node>-<term>.log". Node names may contain hyphens, so
+// the term is after the last one.
+func parseLogName(name string) (node string, term int, ok bool) {
+	base, found := strings.CutSuffix(name, ".log")
+	if !found {
+		return "", 0, false
+	}
+	i := strings.LastIndexByte(base, '-')
+	if i <= 0 {
+		return "", 0, false
+	}
+	t, err := strconv.Atoi(base[i+1:])
+	if err != nil || t < 1 {
+		return "", 0, false
+	}
+	return base[:i], t, true
+}

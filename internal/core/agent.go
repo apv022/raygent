@@ -1,0 +1,474 @@
+package core
+
+// The implementation of Core.
+//
+// Invariants, which the rest of the package relies on:
+//   - A session's prompt prefix (system text and tool definitions) is built once,
+//     when the session starts, and never changes; only compaction rewrites the
+//     history after it (spec section 4).
+//   - Every tool call is decided by the rules.Decider before it runs. A confirm
+//     waits for an answer or for cancellation, never for a timeout.
+//   - The session log entry `started` is written before a tool runs and
+//     `finished` after; a denied call gets `denied` and never `started`.
+//   - Everything written to disk (logs, metrics, saved outputs) and every event
+//     shown to clients passes through the redactor first. Only the model sees
+//     unredacted tool output.
+//   - The loop never blocks on a client: event fan-out drops a subscriber that
+//     falls behind (see subscribe).
+//   - Taint is sticky: once a session is tainted it stays tainted, for every
+//     later task too, since the untrusted content stays in its history.
+//
+// Locking: session.mu guards a session's state; it may be held while appending
+// to that session's log (which has its own lock), never the other way round.
+// Model calls and tool runs happen without holding session.mu.
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/apv022/raygent/internal/config"
+	"github.com/apv022/raygent/internal/llm"
+	"github.com/apv022/raygent/internal/redact"
+	"github.com/apv022/raygent/internal/rules"
+	"github.com/apv022/raygent/internal/sandbox"
+	"github.com/apv022/raygent/internal/tools"
+)
+
+// Model is a model client for one role, with what the loop needs to know about it.
+type Model struct {
+	Client llm.Client
+	// Name is sent in requests and used to look up prices.
+	Name string
+	// MaxTokens caps one reply; zero means the provider's default.
+	MaxTokens int
+	// ContextWindow is the model's context size in tokens; zero means Limits.ContextWindow.
+	ContextWindow int
+}
+
+// ModelFunc returns the model for a role (config.RoleMain, RoleCheap, RoleCompaction).
+// It is called for every model call, so it should cache its clients.
+type ModelFunc func(role string) (Model, error)
+
+// Limits are the hard caps of a task (spec section 4).
+type Limits struct {
+	// MaxIterations caps model calls per task.
+	MaxIterations int
+	// MaxTaskTokens caps input plus output tokens per task.
+	MaxTaskTokens int
+	// MaxTaskTime caps a task's wall-clock time.
+	MaxTaskTime time.Duration
+	// DailyTokens caps tokens per day on this node, across sessions.
+	DailyTokens int
+	// ContextWindow is used for models that do not declare theirs.
+	ContextWindow int
+	// CompactAt is the fraction of the context window that triggers compaction.
+	CompactAt float64
+	// KeepMessages is how many recent messages compaction keeps verbatim.
+	KeepMessages int
+}
+
+// Defaults for Limits fields left at zero (after the config's values).
+const (
+	DefaultContextWindow = 128_000
+	DefaultCompactAt     = 0.5
+	DefaultKeepMessages  = 8
+)
+
+// Approval is what "always" asks to save: a saved approval (spec section 6).
+type Approval struct {
+	Call    rules.Call
+	Confirm ConfirmInfo
+}
+
+// Options configure an Agent.
+type Options struct {
+	// Node is this node's name.
+	Node string
+	// AgentDir is the agent/ directory.
+	AgentDir string
+	// Config supplies limits, prices and the model endpoints fetch must never
+	// reach. May be nil.
+	Config *config.Config
+	// Models returns the client for each role. Required.
+	Models ModelFunc
+	// Decider is the rules engine. Required.
+	Decider rules.Decider
+	// Sandbox runs shell; nil means no shell tool (a phone node).
+	Sandbox sandbox.Runner
+	// Redactor holds the secret values; nil redacts patterns only.
+	Redactor *redact.Redactor
+	// Logger is the process log; nil discards.
+	Logger *slog.Logger
+	// Now is the clock for timestamps; nil means time.Now.
+	Now func() time.Time
+	// Delegate starts child sessions on other nodes; nil means no delegate tool.
+	Delegate tools.DelegateFunc
+	// SaveApproval stores an "always" answer; nil means "always" acts as
+	// "for this task" and a warning is logged.
+	SaveApproval func(Approval) error
+	// Limits override the config's limits; zero fields fall back.
+	Limits Limits
+	// Tools configures the tool set. AgentDir, Sandbox and Delegate are taken
+	// from these Options; the model endpoints are added to Fetch.DenyHosts.
+	Tools tools.Config
+}
+
+// Agent implements Core.
+type Agent struct {
+	node     string
+	dir      string
+	cfg      *config.Config
+	models   ModelFunc
+	decider  rules.Decider
+	red      *redact.Redactor
+	log      *slog.Logger
+	now      func() time.Time
+	save     func(Approval) error
+	limits   Limits
+	tools    *tools.Set
+	metrics  *metrics
+	ctx      context.Context // ends at Close; parent of every task
+	stop     context.CancelFunc
+	wg       sync.WaitGroup // running tasks
+	mu       sync.Mutex
+	sessions map[SessionID]*session
+}
+
+var _ Core = (*Agent)(nil)
+
+// Errors returned by Core methods.
+var (
+	ErrNoSession   = errors.New("no such session")
+	ErrNotOwner    = errors.New("session is owned by another node")
+	ErrNoConfirm   = errors.New("no such pending confirmation")
+	ErrCanceled    = errors.New("canceled")
+	ErrLimit       = errors.New("limit reached")
+	errTimeLimit   = fmt.Errorf("%w: task wall-clock time", ErrLimit)
+	errClosed      = errors.New("agent closed")
+	errEmptyPrompt = errors.New("prompt is empty")
+)
+
+// New creates an Agent and loads the sessions already on disk.
+func New(o Options) (*Agent, error) {
+	if o.Node == "" || o.AgentDir == "" || o.Models == nil || o.Decider == nil {
+		return nil, errors.New("core: Node, AgentDir, Models and Decider are required")
+	}
+	dir, err := prepareDir(o.AgentDir)
+	if err != nil {
+		return nil, err
+	}
+	a := &Agent{
+		node:     o.Node,
+		dir:      dir,
+		cfg:      o.Config,
+		models:   o.Models,
+		decider:  o.Decider,
+		red:      o.Redactor,
+		log:      o.Logger,
+		now:      o.Now,
+		save:     o.SaveApproval,
+		limits:   resolveLimits(o.Limits, o.Config),
+		sessions: map[SessionID]*session{},
+	}
+	if a.red == nil {
+		a.red = redact.New()
+	}
+	if a.log == nil {
+		a.log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	if a.now == nil {
+		a.now = time.Now
+	}
+	tc := o.Tools
+	tc.AgentDir, tc.Sandbox, tc.Delegate = dir, o.Sandbox, o.Delegate
+	tc.Fetch.DenyHosts = append(append([]string(nil), tc.Fetch.DenyHosts...), modelHosts(o.Config)...)
+	a.tools = tools.NewSet(tc)
+	a.metrics = newMetrics(filepath.Join(dir, "metrics"), a.now)
+	a.ctx, a.stop = context.WithCancel(context.Background())
+	if err := a.loadSessions(); err != nil {
+		return nil, err
+	}
+	return a, nil
+}
+
+// prepareDir resolves the agent directory (so rule paths and tool paths agree on
+// one spelling) and creates the parts the core writes.
+func prepareDir(d string) (string, error) {
+	abs, err := filepath.Abs(d)
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(abs, 0o755); err != nil {
+		return "", err
+	}
+	if abs, err = filepath.EvalSymlinks(abs); err != nil {
+		return "", err
+	}
+	for _, sub := range []string{"sessions", "metrics", filepath.Join("workspace", ".outputs")} {
+		if err := os.MkdirAll(filepath.Join(abs, sub), 0o755); err != nil {
+			return "", err
+		}
+	}
+	return abs, nil
+}
+
+// resolveLimits fills zero fields from the config, then from the defaults.
+func resolveLimits(l Limits, c *config.Config) Limits {
+	cl := config.DefaultLimits
+	if c != nil {
+		cl = c.Limits
+	}
+	pick := func(v *int, fallback, def int) {
+		if *v == 0 {
+			*v = fallback
+		}
+		if *v == 0 {
+			*v = def
+		}
+	}
+	d := config.DefaultLimits
+	pick(&l.MaxIterations, cl.MaxIterations, d.MaxIterations)
+	pick(&l.MaxTaskTokens, cl.MaxTaskTokens, d.MaxTaskTokens)
+	pick(&l.DailyTokens, cl.DailyTokens, d.DailyTokens)
+	if l.MaxTaskTime == 0 {
+		secs := cl.MaxTaskSeconds
+		if secs == 0 {
+			secs = d.MaxTaskSeconds
+		}
+		l.MaxTaskTime = time.Duration(secs) * time.Second
+	}
+	pick(&l.ContextWindow, 0, DefaultContextWindow)
+	pick(&l.KeepMessages, 0, DefaultKeepMessages)
+	if l.CompactAt == 0 {
+		l.CompactAt = DefaultCompactAt
+	}
+	return l
+}
+
+// modelHosts are the model endpoints' hosts, which fetch must never reach.
+func modelHosts(c *config.Config) []string {
+	if c == nil {
+		return nil
+	}
+	var out []string
+	for _, m := range c.Models {
+		if u, err := url.Parse(m.BaseURL); err == nil && u.Hostname() != "" {
+			out = append(out, u.Hostname())
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// Close cancels every running task and waits for them to end.
+func (a *Agent) Close() error {
+	a.stop()
+	a.wg.Wait()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var errs []error
+	for _, s := range a.sessions {
+		errs = append(errs, s.log.close())
+	}
+	return errors.Join(errs...)
+}
+
+// Node is this node's name.
+func (a *Agent) Node() string { return a.node }
+
+// AgentDir is the resolved agent directory.
+func (a *Agent) AgentDir() string { return a.dir }
+
+// Start creates a session and runs its first prompt in the background.
+func (a *Agent) Start(ctx context.Context, ns NewSession) (SessionInfo, error) {
+	if err := ctx.Err(); err != nil {
+		return SessionInfo{}, err
+	}
+	if a.ctx.Err() != nil {
+		return SessionInfo{}, errClosed
+	}
+	if ns.Prompt == "" {
+		return SessionInfo{}, errEmptyPrompt
+	}
+	s, err := a.newSession(ns)
+	if err != nil {
+		return SessionInfo{}, err
+	}
+	a.mu.Lock()
+	a.sessions[s.info.ID] = s
+	a.mu.Unlock()
+	s.mu.Lock()
+	a.startTaskLocked(s, ns.Prompt)
+	info := s.info
+	s.mu.Unlock()
+	return info, nil
+}
+
+// Prompt sends a follow-up prompt, queued if a task is running.
+func (a *Agent) Prompt(ctx context.Context, id SessionID, text string) error {
+	if text == "" {
+		return errEmptyPrompt
+	}
+	s, err := a.owned(id)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.task != nil {
+		s.queue = append(s.queue, text)
+		return nil
+	}
+	if a.ctx.Err() != nil {
+		return errClosed
+	}
+	a.startTaskLocked(s, text)
+	return nil
+}
+
+// Cancel stops the running task of a session.
+func (a *Agent) Cancel(ctx context.Context, id SessionID) error {
+	s, err := a.get(id)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.task != nil {
+		s.task.cancel(ErrCanceled)
+	}
+	return nil
+}
+
+// Confirm answers a pending confirmation.
+func (a *Agent) Confirm(ctx context.Context, id SessionID, confirmID string, ans Answer) error {
+	switch ans {
+	case AnswerOnce, AnswerTask, AnswerDeny, AnswerAlways:
+	default:
+		return fmt.Errorf("unknown answer %q", ans)
+	}
+	s, err := a.get(id)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	var ch chan Answer
+	if s.task != nil {
+		ch = s.task.pending[confirmID]
+		delete(s.task.pending, confirmID)
+	}
+	s.mu.Unlock()
+	if ch == nil {
+		return ErrNoConfirm
+	}
+	ch <- ans // buffered, and only one sender: the entry was removed above
+	return nil
+}
+
+// Sessions lists sessions, newest first.
+func (a *Agent) Sessions(ctx context.Context) ([]SessionInfo, error) {
+	a.mu.Lock()
+	list := make([]*session, 0, len(a.sessions))
+	for _, s := range a.sessions {
+		list = append(list, s)
+	}
+	a.mu.Unlock()
+	out := make([]SessionInfo, len(list))
+	for i, s := range list {
+		out[i] = s.snapshot()
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].Created.Equal(out[j].Created) {
+			return out[i].Created.After(out[j].Created)
+		}
+		return out[i].ID > out[j].ID
+	})
+	return out, nil
+}
+
+// Session returns one session.
+func (a *Agent) Session(ctx context.Context, id SessionID) (SessionInfo, error) {
+	s, err := a.get(id)
+	if err != nil {
+		return SessionInfo{}, err
+	}
+	return s.snapshot(), nil
+}
+
+// Events returns the session's events with Seq > after, then follows new ones.
+// A subscriber that falls more than subscriberBuffer events behind has its
+// channel closed; it should reconnect with the last Seq it saw.
+func (a *Agent) Events(ctx context.Context, id SessionID, after int64) (<-chan Event, error) {
+	s, err := a.get(id)
+	if err != nil {
+		return nil, err
+	}
+	return s.subscribe(ctx, after), nil
+}
+
+// Wait blocks until the session's current task ends and returns its final answer.
+func (a *Agent) Wait(ctx context.Context, id SessionID) (string, error) {
+	s, err := a.get(id)
+	if err != nil {
+		return "", err
+	}
+	s.mu.Lock()
+	if s.task == nil {
+		defer s.mu.Unlock()
+		return s.lastAnswer, s.lastErr
+	}
+	done := s.task.done
+	s.mu.Unlock()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastAnswer, s.lastErr
+}
+
+func (a *Agent) get(id SessionID) (*session, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s, ok := a.sessions[id]
+	if !ok {
+		return nil, fmt.Errorf("%w: %s", ErrNoSession, id)
+	}
+	return s, nil
+}
+
+// owned returns a session this node may run.
+func (a *Agent) owned(id SessionID) (*session, error) {
+	s, err := a.get(id)
+	if err != nil {
+		return nil, err
+	}
+	if s.info.Owner != a.node {
+		return nil, fmt.Errorf("%w: %s", ErrNotOwner, s.info.Owner)
+	}
+	return s, nil
+}
+
+// newID returns "<node>-<random>".
+func newID(node string) SessionID {
+	return SessionID(node + "-" + randomHex(6))
+}
+
+func randomHex(n int) string {
+	b := make([]byte, n)
+	rand.Read(b) // never fails (crypto/rand)
+	return hex.EncodeToString(b)
+}

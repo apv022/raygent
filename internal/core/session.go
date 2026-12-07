@@ -1,0 +1,242 @@
+package core
+
+import (
+	"context"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/apv022/raygent/internal/llm"
+	"github.com/apv022/raygent/internal/rules"
+	"github.com/apv022/raygent/internal/tools"
+)
+
+// subscriberBuffer is how many events a subscriber may fall behind before it is
+// dropped. Dropping, rather than blocking, keeps a slow client (a phone on Tor)
+// from ever stalling the loop; the client reconnects with its last Seq and gets
+// the backlog from memory.
+const subscriberBuffer = 1024
+
+// session is one session's state. mu guards every field below it.
+type session struct {
+	a *Agent
+
+	mu   sync.Mutex
+	info SessionInfo
+	term int
+	log  *sessionLog
+
+	// The fixed prompt prefix.
+	system string
+	tools  []tools.Tool
+	defs   []llm.Tool
+	tsess  *tools.Session
+
+	history []llm.Message
+	// lastInput is the input tokens of the last main-model call, a better
+	// measure of context size than counting characters. Reset by compaction.
+	lastInput int
+
+	queue []string // follow-up prompts for the running task
+	task  *task    // nil when idle
+
+	lastAnswer string
+	lastErr    error
+
+	events []Event
+	subs   map[*subscriber]struct{}
+}
+
+// task is the state of one running task.
+type task struct {
+	cancel  context.CancelCauseFunc
+	done    chan struct{} // closed when the task has ended
+	started time.Time
+
+	pending   map[string]chan Answer // confirmations waiting for an answer
+	approvals map[string]bool        // calls the user allowed "for this task"
+
+	lastKey string // loop detection: the previous call's tool and arguments
+	repeats int    // how many times in a row lastKey was called
+
+	iterations  int
+	tokens      int // input + output, all roles
+	toolCalls   int
+	denials     map[string]int // by rule
+	confirms    map[string]int // by rule
+	input       int
+	cached      *int
+	output      int
+	cost        float64
+	costUnknown bool
+}
+
+type subscriber struct {
+	ch   chan Event
+	gone chan struct{} // closed when dropped for lagging
+}
+
+// snapshot returns the session's info.
+func (s *session) snapshot() SessionInfo {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.info
+}
+
+// emitLocked records an event and fans it out. s.mu must be held.
+func (s *session) emitLocked(e Event) {
+	e.Session = s.info.ID
+	e.Seq = int64(len(s.events)) + 1
+	if e.Time.IsZero() {
+		e.Time = s.a.now()
+	}
+	s.info.Updated = e.Time
+	s.events = append(s.events, e)
+	for sub := range s.subs {
+		select {
+		case sub.ch <- e:
+		default:
+			delete(s.subs, sub)
+			close(sub.gone)
+			close(sub.ch)
+		}
+	}
+}
+
+// emit is emitLocked for callers that do not hold s.mu.
+func (s *session) emit(e Event) {
+	s.mu.Lock()
+	s.emitLocked(e)
+	s.mu.Unlock()
+}
+
+// setStateLocked changes the state and emits EvState when it changed.
+func (s *session) setStateLocked(st State) {
+	if s.info.State == st {
+		return
+	}
+	s.info.State = st
+	s.emitLocked(Event{Type: EvState, State: st})
+}
+
+// subscribe returns the events after `after`, then live ones until ctx ends.
+func (s *session) subscribe(ctx context.Context, after int64) <-chan Event {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var backlog []Event
+	if after < int64(len(s.events)) {
+		backlog = s.events[max(after, 0):]
+	}
+	sub := &subscriber{ch: make(chan Event, len(backlog)+subscriberBuffer), gone: make(chan struct{})}
+	for _, e := range backlog {
+		sub.ch <- e
+	}
+	if s.subs == nil {
+		s.subs = map[*subscriber]struct{}{}
+	}
+	s.subs[sub] = struct{}{}
+	go func() {
+		select {
+		case <-ctx.Done():
+		case <-sub.gone:
+			return
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if _, ok := s.subs[sub]; ok {
+			delete(s.subs, sub)
+			close(sub.ch)
+		}
+	}()
+	return sub.ch
+}
+
+// rulesSession is the session state rules `when` conditions test.
+func (s *session) rulesSession() rules.Session {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return rules.Session{Tainted: s.info.Tainted, Origin: string(s.info.Origin), Node: s.a.node}
+}
+
+// tainted reports the current taint, for tools.
+func (s *session) tainted() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.info.Tainted
+}
+
+// taint marks the session tainted, emitting EvTainted the first time only.
+func (s *session) taint(why string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.info.Tainted {
+		return
+	}
+	s.info.Tainted = true
+	s.a.logEntry(s, entry{Type: entTainted, Text: why})
+	s.emitLocked(Event{Type: EvTainted, Text: s.a.red.String(why)})
+}
+
+// tool returns the session's tool by name, nil if it was not offered.
+func (s *session) tool(name string) tools.Tool {
+	for _, t := range s.tools {
+		if t.Def().Name == name {
+			return t
+		}
+	}
+	return nil
+}
+
+// newSession creates a session, its log and its fixed prompt prefix.
+func (a *Agent) newSession(ns NewSession) (*session, error) {
+	if ns.Origin == "" {
+		ns.Origin = OriginClient
+	}
+	now := a.now()
+	s := &session{
+		a:    a,
+		term: 1,
+		info: SessionInfo{
+			ID:      newID(a.node),
+			Title:   a.red.String(title(ns.Prompt)),
+			Owner:   a.node,
+			Origin:  ns.Origin,
+			State:   StateIdle,
+			Tainted: ns.Tainted,
+			Parent:  ns.Parent,
+			Created: now,
+			Updated: now,
+		},
+	}
+	s.tools = a.tools.Available()
+	s.defs = tools.Defs(s.tools)
+	s.system = a.buildSystem(s.tools)
+	s.tsess = a.tools.NewSession(string(s.info.ID), s.tainted)
+	var err error
+	if s.log, err = openLog(a.dir, s.info.ID, a.node, s.term, a.red); err != nil {
+		return nil, err
+	}
+	names := make([]string, len(s.tools))
+	for i, t := range s.tools {
+		names[i] = t.Def().Name
+	}
+	info := s.info
+	if err := s.log.append(entry{Type: "session", Term: s.term, Time: now, Session: &info, System: s.system, Tools: names}); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// title is the first line of the prompt, shortened.
+func title(prompt string) string {
+	t := strings.TrimSpace(prompt)
+	if i := strings.IndexByte(t, '\n'); i >= 0 {
+		t = t[:i]
+	}
+	const n = 60
+	if utf8.RuneCountInString(t) > n {
+		t = string([]rune(t)[:n]) + "…"
+	}
+	return t
+}
