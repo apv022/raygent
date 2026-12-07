@@ -5,7 +5,7 @@ import { call, html, raw, render } from '/sol.js';
 import { toast } from '/kit/kit.js';
 import {
   Timeline, markdown, listTime, clock, fmtMillis, usageLine, prettyArgs, callSummary,
-  stateLabel, answerLabel, sendsOnKey,
+  answerLabel, sendsOnKey,
 } from '/lib.js';
 
 const $ = (id) => document.getElementById(id);
@@ -14,13 +14,13 @@ const $who = $('who'), $text = $('text'), $cancel = $('cancel'), $notes = $('not
 
 const state = {
   sessions: [],
-  cur: decodeURIComponent(location.hash.slice(1)) || null, // session id; null = a new session
+  cur: decodeURIComponent(location.hash.slice(1)) || null, // session id; null = a new chat
   tl: new Timeline(),
-  gen: 0, // bumps whenever the followed session changes, so late callbacks can tell
+  gen: 0,
   es: null,
   retry: 0,
   online: true,
-  open: new Set(), // keys of expanded cards
+  open: new Set(), // keys of expanded details
   busy: new Set(), // confirmation ids being answered
   status: null,
   learned: null,
@@ -29,39 +29,37 @@ const state = {
   explainCall: '',
   explainOut: '',
   sending: false,
+  q: '',
 };
 
 const fail = (e) => toast(e?.message || String(e), { kind: 'error' });
 const enc = encodeURIComponent;
 const info = () => state.sessions.find((s) => s.id === state.cur) || null;
+const isOpen = (k) => (state.open.has(k) ? raw('open') : '');
 
-// ---------- session list ----------
+// ---------- chats ----------
 
-// Each session shows a short beam whose colour is its state: the same language as the timeline.
 function renderSessions() {
-  if (!state.sessions.length) {
-    render($sessions, html`<p class="side-empty">Tasks you start show up here.</p>`);
+  const q = state.q.trim().toLowerCase();
+  const list = q ? state.sessions.filter((s) => (s.title || '').toLowerCase().includes(q)) : state.sessions;
+  if (!list.length) {
+    render($sessions, html`<p class="side-empty">${q ? 'No chats match.' : 'Your chats show up here.'}</p>`);
   } else {
-    render($sessions, html`${state.sessions.map((s) => html`
-      <button type="button" class="sess st-${s.state} ${s.tainted ? 'is-tainted' : ''}" role="listitem" data-id="${s.id}" aria-current="${s.id === state.cur ? 'page' : 'false'}">
-        <span class="sess-beam" aria-hidden="true"></span>
+    render($sessions, html`${list.map((s) => html`
+      <button type="button" class="sess st-${s.state}" role="listitem" data-id="${s.id}" aria-current="${s.id === state.cur ? 'page' : 'false'}" title="${listTime(s.updated)}">
         <span class="sess-title">${s.title || 'Untitled'}</span>
-        <span class="sess-meta">${stateWord(s)}<span class="sess-time">${listTime(s.updated)}</span></span>
+        ${s.state === 'running' || s.state === 'confirming' ? html`<span class="sess-dot" aria-label="${s.state === 'running' ? 'Working' : 'Waiting for you'}"></span>` : ''}
       </button>`)}`);
   }
   const waiting = state.sessions.filter((s) => s.state === 'confirming').length;
   document.title = waiting ? `(${waiting}) Raygent` : 'Raygent';
 }
 
-function stateWord(s) {
-  const w = { running: 'Working', confirming: 'Waiting for you', failed: 'Failed', idle: 'Done' }[s.state] || stateLabel(s.state);
-  return html`<span class="sess-state">${w}${s.tainted ? ', read untrusted content' : ''}</span>${s.owner ? html`<span class="sess-node">${s.owner}</span>` : ''}`;
-}
-
 $sessions.addEventListener('click', (e) => {
   const b = e.target.closest('[data-id]');
   if (b) open(b.dataset.id);
 });
+$('search').addEventListener('input', (e) => { state.q = e.target.value; renderSessions(); });
 
 function listStream() {
   const es = new EventSource('/api/sessions/stream');
@@ -70,10 +68,9 @@ function listStream() {
     renderSessions();
     renderHead();
   });
-  // EventSource reconnects by itself, and the app sends the whole list again on connect.
 }
 
-// ---------- one session ----------
+// ---------- one chat ----------
 
 function open(id) {
   if (!$('settings').hidden) { $('settings').hidden = true; $('chat').hidden = false; }
@@ -87,9 +84,9 @@ function open(id) {
 
 $('new').addEventListener('click', () => { open(null); $text.focus(); });
 $('back').addEventListener('click', () => { $app.dataset.view = 'list'; });
-// Android's Back button asks the page first (the APK calls this): leave a session for the
-// list on a phone, else let Android close the app.
+// Android's Back button asks the page first (the APK calls this).
 globalThis.raygentBack = () => {
+  if (!$('settings').hidden) { closeSettings(); return true; }
   if ($app.dataset.view === 'chat' && getComputedStyle($('back')).display !== 'none') { $app.dataset.view = 'list'; return true; }
   return false;
 };
@@ -101,8 +98,8 @@ function stopFollow() {
   state.es = null;
 }
 
-// follow shows a session: replays its events from the start, then follows. When the connection
-// drops it reconnects from the last Seq it applied, so nothing is shown twice or missed.
+// follow replays a chat's events from the start, then follows; a dropped connection
+// reconnects from the last Seq applied, so nothing is shown twice or missed.
 function follow(id) {
   stopFollow();
   state.tl = new Timeline();
@@ -149,10 +146,8 @@ function current() {
   const i = info();
   const live = state.tl.lastSeq > 0;
   return {
-    title: state.tl.title || i?.title || (state.cur ? 'Session' : 'New session'),
+    title: state.tl.title || i?.title || (state.cur ? 'Chat' : 'New chat'),
     state: live ? state.tl.state : (i?.state || 'idle'),
-    owner: i?.owner || '',
-    tainted: !!(i?.tainted || state.tl.tainted),
   };
 }
 
@@ -160,137 +155,173 @@ function renderHead() {
   const c = current();
   const running = !!state.cur && (c.state === 'running' || c.state === 'confirming');
   $cancel.hidden = !running;
+  $('send').hidden = running && !$text.value.trim();
   $('draft').hidden = !state.cur || running || state.tl.lastSeq === 0;
   $app.dataset.state = state.cur ? c.state : 'new';
-  render($who, state.cur ? html`<span class="who-title">${c.title}</span>
-    <span class="who-sub">${stateWord({ state: c.state, tainted: c.tainted, owner: c.owner })}
-    ${state.online ? '' : html`<span class="offline">Reconnecting</span>`}</span>` : html`<span class="who-title">New task</span>`);
-  $text.placeholder = !state.cur ? 'What should Raygent do?' : running ? 'Add to the task; it reads this at its next step' : 'Follow up on this task';
+  render($who, state.cur ? html`<span class="who-title">${c.title}</span>${state.online ? '' : html`<span class="offline">Reconnecting…</span>`}` : html``);
+  $text.placeholder = !state.cur ? 'How can Raygent help?' : running ? 'Add to the task; it reads this at its next step' : 'Reply to Raygent…';
+  const s = state.status;
+  render($('model-chip'), html`${s?.model_configured ? s.model : 'Set up a model'}`);
 }
 
-// ---------- the timeline ----------
+// ---------- the conversation ----------
 
-const EXAMPLES = [
+const SUGGESTIONS = [
   'Run the tests and fix whatever fails',
   'Find every TODO in this repo and list them by file',
-  'Update the README to match the current CLI flags',
+  'Explain how this project is laid out',
 ];
+
+// turns groups the timeline as a conversation: each prompt, then the reply's pieces, with
+// runs of tool calls folded into one activity block and the model calls kept for Details.
+function turns(items) {
+  const out = [];
+  let t = null;
+  const newTurn = (user) => { t = { user, parts: [], calls: [], usage: null }; out.push(t); };
+  for (const it of items) {
+    if (it.kind === 'user') { newTurn(it); continue; }
+    if (!t) newTurn(null);
+    if (it.kind === 'call') { t.calls.push(it); continue; }
+    if (it.kind === 'usage') { t.usage = it; continue; }
+    const last = t.parts[t.parts.length - 1];
+    if (it.kind === 'tool' || (it.kind === 'notice' && it.tone === 'warn')) {
+      if (last && last.kind === 'activity') last.items.push(it);
+      else t.parts.push({ kind: 'activity', items: [it], key: 'act-' + it.key });
+      continue;
+    }
+    t.parts.push(it);
+  }
+  return out;
+}
 
 function renderTimeline(forceBottom) {
   const near = $scroll.scrollHeight - $scroll.scrollTop - $scroll.clientHeight < 80;
   const tl = state.tl;
   if (!tl.items.length) {
     render($timeline, state.cur
-      ? html`<p class="quiet-line">Loading this session…</p>`
+      ? html`<p class="quiet-line">Loading…</p>`
       : html`<div class="hello">
-          <h2>Hand off a task.</h2>
-          <p>Raygent works through it step by step. Each step is checked against your rules; anything they mark for review waits here for you.</p>
-          <div class="examples">${EXAMPLES.map((x) => html`<button type="button" class="example" data-example="${x}">${x}</button>`)}</div>
+          <h2><span class="hello-beam" aria-hidden="true"></span>What should we work on?</h2>
         </div>`);
+    renderSuggestions();
     return;
   }
-  // Group into runs: a prompt and the steps that answer it. Taint is sticky, so every step
-  // after the first taint notice is drawn on a hatched beam.
-  const runs = [];
-  let run = null, tainted = false;
-  for (const it of tl.items) {
-    if (it.kind === 'user' || !run) { run = { head: it.kind === 'user' ? it : null, steps: [] }; runs.push(run); if (it.kind === 'user') continue; }
-    if (it.kind === 'notice' && it.tone === 'warn' && /^Tainted/.test(it.text)) tainted = true;
-    run.steps.push({ it, tainted });
-  }
+  renderSuggestions();
+  const ts = turns(tl.items);
   const live = tl.state === 'running' || tl.state === 'confirming';
-  render($timeline, html`${runs.map((r, i) => html`
-    <section class="run ${live && i === runs.length - 1 ? 'live' : ''}">
-      ${r.head ? html`<header class="task"><h2>${r.head.text}</h2><time>${clock(r.head.time)}</time></header>` : ''}
-      <ol class="beam">${r.steps.map(({ it, tainted }) => html`<li class="step k-${it.kind} ${it.status ? 's-' + it.status : ''} ${it.tone ? 't-' + it.tone : ''} ${tainted ? 'tainted' : ''}">${itemHTML(it)}</li>`)}
-        ${live && i === runs.length - 1 ? html`<li class="step k-head" aria-label="Working"><span class="head-dot"></span></li>` : ''}
-      </ol>
-    </section>`)}
-    ${tl.usage ? html`<p class="usage">${usageLine(tl.usage)} so far</p>` : ''}`);
+  render($timeline, html`${ts.map((t, i) => {
+    const last = i === ts.length - 1;
+    const text = t.parts.filter((p) => p.kind === 'assistant').map((p) => p.text).join('\n\n');
+    return html`<section class="turn">
+      ${t.user ? html`<div class="msg-user"><div class="bubble">${t.user.text}</div></div>` : ''}
+      <div class="reply">
+        ${t.parts.map(partHTML)}
+        ${last && live && tl.state === 'running' ? html`<div class="working" aria-label="Working"><span class="working-beam"></span>Working…</div>` : ''}
+        ${!(last && live) && (text || t.calls.length) ? html`<div class="msg-actions">
+          ${text ? html`<button type="button" class="act" data-copy-text="${text}" aria-label="Copy"><sol-icon name="copy"></sol-icon></button>` : ''}
+          ${t.user ? html`<button type="button" class="act" data-retry="${t.user.text}" aria-label="Retry"><sol-icon name="refresh"></sol-icon></button>` : ''}
+          ${t.calls.length ? html`<details class="details" data-key="det-${i}" ${isOpen('det-' + i)}><summary>Details</summary>${detailsHTML(t)}</details>` : ''}
+        </div>` : ''}
+      </div>
+    </section>`;
+  })}`);
   if (forceBottom || near) $scroll.scrollTop = $scroll.scrollHeight;
 }
 
-function itemHTML(it) {
-  switch (it.kind) {
-    case 'assistant': return html`<div class="md">${raw(markdown(it.text))}</div>`;
-    case 'reasoning': return html`<details class="thinking" data-key="${it.key}" ${state.open.has(it.key) ? raw('open') : ''}><summary>Thinking</summary><div class="md">${raw(markdown(it.text))}</div></details>`;
-    case 'tool': return toolHTML(it);
-    case 'confirm': return confirmHTML(it);
-    case 'notice': return html`<p class="notice">${it.text}</p>`;
-    case 'usage': return html`<p class="usage">${usageLine(it)}</p>`;
-    case 'call': return callHTML(it);
+function renderSuggestions() {
+  let box = $('suggest');
+  if (!state.cur) {
+    if (!box) { box = document.createElement('div'); box.id = 'suggest'; box.className = 'suggest'; $('compose').after(box); }
+    render(box, html`${SUGGESTIONS.map((x) => html`<button type="button" class="suggestion" data-example="${x}">${x}</button>`)}`);
+  } else if (box) box.remove();
+}
+
+function partHTML(p) {
+  switch (p.kind) {
+    case 'assistant': return html`<div class="md">${raw(markdown(p.text))}</div>`;
+    case 'reasoning': return html`<details class="thought" data-key="${p.key}" ${isOpen(p.key)}><summary>Thought</summary><div class="md">${raw(markdown(p.text))}</div></details>`;
+    case 'activity': return activityHTML(p);
+    case 'confirm': return confirmHTML(p);
+    case 'notice': return html`<p class="notice t-${p.tone || 'plain'}">${p.text}</p>`;
     default: return html``;
   }
 }
 
-const num = (n) => (n || 0).toLocaleString();
+const VERB = { shell: ['Ran', 'command', 'commands'], read: ['Read', 'file', 'files'], list: ['Listed', 'folder', 'folders'],
+  write: ['Wrote', 'file', 'files'], edit: ['Edited', 'file', 'files'], fetch: ['Fetched', 'page', 'pages'],
+  sol: ['Ran', 'Sol command', 'Sol commands'], delegate: ['Delegated', 'task', 'tasks'] };
 
-// One model call: a quiet line that opens to what it cost and how fast it was.
-function callHTML(it) {
-  const u = it.usage;
-  const secs = u.millis ? (u.millis / 1000).toFixed(u.millis < 10000 ? 1 : 0) + ' s' : '';
-  const rate = u.millis && u.output ? Math.round(u.output / (u.millis / 1000)) : 0;
-  return html`<details class="call" data-key="${it.key}" ${state.open.has(it.key) ? raw('open') : ''}>
-    <summary>${u.role === 'compaction' ? 'Summarised with' : 'Thought with'} <span class="call-model">${u.model}</span>${secs ? html` for ${secs}` : ''}</summary>
-    <dl class="call-facts">
-      <dt>Prompt</dt><dd>${num(u.input)} tokens${u.cached != null ? html`, ${num(u.cached)} from cache` : ''}</dd>
-      <dt>Reply</dt><dd>${num(u.output)} tokens${rate ? html`, ${num(rate)} per second` : ''}</dd>
-      ${u.first_millis ? html`<dt>First token</dt><dd>${(u.first_millis / 1000).toFixed(1)} s</dd>` : ''}
-      <dt>Cost</dt><dd>${u.cost_usd != null ? '$' + u.cost_usd.toFixed(5) : 'unknown (no price set for this model)'}</dd>
-    </dl>
+function activityHTML(p) {
+  const tools = p.items.filter((i) => i.kind === 'tool');
+  const counts = new Map();
+  for (const t of tools) counts.set(t.call.tool, (counts.get(t.call.tool) || 0) + 1);
+  const running = tools.some((t) => t.status === 'running');
+  const refused = tools.filter((t) => t.status === 'denied').length;
+  const failed = tools.filter((t) => t.status === 'error').length;
+  let summary;
+  if (tools.length === 1) {
+    const t = tools[0];
+    summary = html`<span class="act-verb">${(VERB[t.call.tool] || ['Used'])[0]}</span> <code>${callSummary(t.call, 90)}</code>`;
+  } else {
+    summary = html`${[...counts].map(([tool, n], i) => {
+      const v = VERB[tool] || ['Used', tool, tool];
+      return html`${i ? ', ' : ''}${i ? v[0].toLowerCase() : v[0]} ${n} ${n === 1 ? v[1] : v[2]}`;
+    })}`;
+  }
+  return html`<details class="activity ${running ? 'is-running' : ''}" data-key="${p.key}" ${isOpen(p.key)}>
+    <summary><span class="act-icon" aria-hidden="true"></span><span class="act-sum">${summary}</span>
+      ${refused ? html`<span class="tag tag-no">${refused} refused</span>` : ''}${failed ? html`<span class="tag tag-err">${failed} failed</span>` : ''}
+      ${running ? html`<span class="tag">running</span>` : ''}</summary>
+    <div class="act-body">${p.items.map((it) => it.kind === 'tool' ? toolHTML(it) : html`<p class="notice t-warn">${it.text}</p>`)}</div>
   </details>`;
-}
-
-function rulesHTML(d) {
-  if (!d) return html``;
-  const names = d.rules || [];
-  return html`<p class="why">${names.length ? html`Rule ${names.map((r, i) => html`${i ? ', ' : ''}<code>${r}</code>`)}` : 'No rule matched'}${d.reason ? html`: ${d.reason}` : ''}</p>`;
 }
 
 function toolHTML(it) {
   const d = it.decision, r = it.result;
   const denied = it.status === 'denied';
-  const extra = d && d.action === 'confirm' ? 'you approved' : '';
-  return html`<details class="tool" data-key="${it.key}" ${state.open.has(it.key) ? raw('open') : ''}>
-    <summary>
-      <span class="tool-name">${it.call.tool}</span>
-      <span class="tool-sum">${callSummary(it.call)}</span>
-      <span class="tool-end">${denied ? 'refused' : r ? fmtMillis(r.millis) : it.status === 'running' ? 'running' : ''}${extra ? html` <em>${extra}</em>` : ''}</span>
-    </summary>
+  return html`<details class="tool s-${it.status}" data-key="${it.key}" ${isOpen(it.key)}>
+    <summary><span class="tool-name">${it.call.tool}</span><span class="tool-sum">${callSummary(it.call)}</span>
+      <span class="tool-end">${denied ? 'refused' : r ? fmtMillis(r.millis) : it.status === 'running' ? '…' : ''}</span></summary>
     ${denied && d?.reason ? html`<p class="refusal">${d.reason}</p>` : ''}
     <div class="tool-body">
       <pre class="args">${prettyArgs(it.call.arguments)}</pre>
-      ${rulesHTML(d)}
       ${r ? html`<pre class="out ${r.is_error ? 'err' : ''}">${r.output || '(no output)'}</pre>
         ${r.truncated ? html`<p class="why">Cut short for the model${r.saved_at ? html`; the full output is in <code>${r.saved_at}</code>` : ''}.</p>` : ''}` : ''}
+      ${d?.rules?.length ? html`<p class="why">Rule ${d.rules.join(', ')}${d.reason ? `: ${d.reason}` : ''}</p>` : ''}
     </div></details>`;
 }
 
-const ANSWER_COPY = { once: 'Allow once', task: 'Allow for this task', always: 'Always allow', deny: 'Refuse' };
+const num = (n) => (n || 0).toLocaleString();
+
+function detailsHTML(t) {
+  return html`<div class="det-body">
+    ${t.usage ? html`<p class="why">${usageLine(t.usage)}</p>` : ''}
+    ${t.calls.map((c) => {
+      const u = c.usage;
+      const rate = u.millis && u.output ? Math.round(u.output / (u.millis / 1000)) : 0;
+      return html`<p class="det-call"><code>${u.model}</code> ${u.role === 'compaction' ? 'summary' : ''}
+        ${num(u.input)} in${u.cached != null ? html` (${num(u.cached)} cached)` : ''}, ${num(u.output)} out
+        ${u.millis ? html`, ${(u.millis / 1000).toFixed(1)} s` : ''}${rate ? html`, ${rate} tok/s` : ''}${u.first_millis ? html`, first token ${(u.first_millis / 1000).toFixed(1)} s` : ''}
+        ${u.cost_usd != null ? html`, $${u.cost_usd.toFixed(5)}` : ''}</p>`;
+    })}</div>`;
+}
+
+const ANSWER_COPY = { once: 'Allow once', task: 'Allow for this chat', always: 'Always allow', deny: 'Deny' };
 
 function confirmHTML(it) {
   const c = it.confirm;
   if (it.status === 'answered') {
-    return html`<p class="answered ${it.answer === 'deny' ? 'no' : 'yes'}"><span class="tool-name">${c.call.tool}</span> ${answerLabel(it.answer)}</p>`;
+    return html`<p class="notice t-plain">${answerLabel(it.answer)}: <code>${c.call.tool} ${callSummary(c.call, 80)}</code></p>`;
   }
   const busy = state.busy.has(c.id);
   return html`<section class="gate" aria-label="Raygent is waiting for you">
-    <p class="gate-q">Allow this?${c.node ? html` <span class="gate-node">on ${c.node}</span>` : ''}</p>
+    <p class="gate-q">Allow Raygent to run this?</p>
     <pre class="gate-call"><span class="tool-name">${c.call.tool}</span> ${callSummary(c.call, 400)}</pre>
-    ${rulesHTML({ rules: c.rules, reason: c.reason })}
+    ${c.reason ? html`<p class="why">${c.reason}</p>` : ''}
     <div class="answers">${['once', 'task', 'always', 'deny'].map((a) => html`
       <button type="button" class="ans ans-${a}" data-confirm="${c.id}" data-answer="${a}" ${busy ? raw('disabled') : ''}>${ANSWER_COPY[a]}</button>`)}</div>
-    ${c.match ? html`<p class="why">Always allow saves a rule for <code>${c.match}</code></p>` : ''}
   </section>`;
 }
-
-$timeline.addEventListener('click', (e) => {
-  const x = e.target.closest('[data-example]');
-  if (!x) return;
-  $text.value = x.dataset.example;
-  autosize();
-  $text.focus();
-});
 
 $timeline.addEventListener('toggle', (e) => {
   const d = e.target;
@@ -298,27 +329,47 @@ $timeline.addEventListener('toggle', (e) => {
   if (d.open) state.open.add(d.dataset.key); else state.open.delete(d.dataset.key);
 }, true);
 
-$timeline.addEventListener('click', async (e) => {
+async function copy(text, btn) {
+  try {
+    await navigator.clipboard.writeText(text);
+    if (btn) { btn.classList.add('done'); setTimeout(() => btn.classList.remove('done'), 1200); }
+  } catch { toast('Copy is not available here', { kind: 'error' }); }
+}
+
+document.addEventListener('click', async (e) => {
+  const ex = e.target.closest('[data-example]');
+  if (ex) { $text.value = ex.dataset.example; autosize(); $text.focus(); return; }
+  const cc = e.target.closest('[data-copy-code]');
+  if (cc) { copy(cc.closest('.codeblock').querySelector('code').textContent, cc); return; }
+  const ct = e.target.closest('[data-copy-text]');
+  if (ct) { copy(ct.dataset.copyText, ct); return; }
+  const rt = e.target.closest('[data-retry]');
+  if (rt && state.cur) {
+    try { await call('raygent.prompt', { session: state.cur, text: rt.dataset.retry }); } catch (err) { fail(err); }
+    return;
+  }
   const b = e.target.closest('[data-confirm]');
-  if (!b || !state.cur) return;
-  const id = b.dataset.confirm;
-  state.busy.add(id);
-  renderTimeline(false);
-  try { await call('raygent.confirm', { session: state.cur, id, answer: b.dataset.answer }); } catch (err) { fail(err); } finally { state.busy.delete(id); renderTimeline(false); }
+  if (b && state.cur) {
+    const id = b.dataset.confirm;
+    state.busy.add(id);
+    renderTimeline(false);
+    try { await call('raygent.confirm', { session: state.cur, id, answer: b.dataset.answer }); } catch (err) { fail(err); } finally { state.busy.delete(id); renderTimeline(false); }
+  }
 });
 
 $cancel.addEventListener('click', async () => {
   if (!state.cur) return;
   try { await call('raygent.cancel', { session: state.cur }); } catch (e) { fail(e); }
 });
+$('model-chip').addEventListener('click', () => openSettings());
 
 // ---------- composer ----------
 
 function autosize() {
   $text.style.height = 'auto';
-  $text.style.height = Math.min($text.scrollHeight, 160) + 'px';
+  $text.style.height = Math.min($text.scrollHeight, 240) + 'px';
 }
-$text.addEventListener('input', autosize);
+$text.addEventListener('input', () => { autosize(); renderHead(); });
 $text.addEventListener('keydown', (e) => { if (sendsOnKey(e)) { e.preventDefault(); $('compose').requestSubmit(); } });
 
 $('compose').addEventListener('submit', async (e) => {
@@ -336,6 +387,7 @@ $('compose').addEventListener('submit', async (e) => {
       $text.value = '';
     }
     autosize();
+    renderHead();
   } catch (err) { fail(err); } finally { state.sending = false; }
 });
 
@@ -567,5 +619,12 @@ $('draft').addEventListener('click', async () => {
 
 listStream();
 loadLearned();
-loadStatus().then((s) => { if (s && !s.model_configured) showStatus(); });
+loadStatus().then((s) => {
+  renderHead();
+  if (s) {
+    $('foot-node').textContent = s.node || 'Raygent';
+    $('foot-model').textContent = s.model_configured ? s.model : 'Set up a model';
+    if (!s.model_configured) showStatus();
+  }
+});
 if (state.cur) open(state.cur); else { renderAll(true); renderSessions(); }

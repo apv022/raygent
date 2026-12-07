@@ -126,7 +126,7 @@ export function markdown(text) {
       i++;
       while (i < lines.length && !/^```\s*$/.test(lines[i])) body.push(lines[i++]);
       i++; // the closing fence (or the end of an unfinished block, while streaming)
-      out.push('<pre class="code"><code>' + esc(body.join('\n')) + '</code></pre>');
+      out.push('<div class="codeblock"><div class="code-head"><span>' + esc(fence[1] || 'code') + '</span><button type="button" class="copy" data-copy-code>Copy</button></div><pre class="code"><code>' + esc(body.join('\n')) + '</code></pre></div>');
       continue;
     }
     const li = /^\s*[-*]\s+(.*)$/.exec(line);
