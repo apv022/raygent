@@ -5,6 +5,10 @@ keep this list current in the same commit as the work, and delete a task when it
 Report on finishing: final SHA, checks run with counts, remaining risks, manual phone steps,
 and anything Sol (Codex) must pin or provide.
 
+## Distribution: Sol-native only
+
+- [ ] Validate Raygent in the Sol desktop bundle and Sol Mobile APK, including voice and phone-to-host chat. Sol beta 8 ships a pinned Raygent commit, not a parallel standalone APK. Bring necessary Android integration into Sol rather than making users install a second app. Keep the CLI and local web UI for development and Sol-hosted workflows; no Sol-free compatibility requirement. Do not delete old releases or user data as part of this change.
+
 ## Chat-first shell and an explicit Coder workspace
 
 Keep Chat and Coder distinct capabilities, not distinct visual designs. Use the same composer,
