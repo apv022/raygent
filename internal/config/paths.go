@@ -75,6 +75,16 @@ func ResolvePaths(p Paths) (Paths, error) {
 			return p, err
 		}
 		p.ConfigDir = filepath.Join(dir, "raygent")
+		// Under Sol the node-local settings live in the app's data, where the copy Sol bundled
+		// until beta 7 kept them (appdata/raygent/config): use them, so its settings carry over.
+		// A Raygent installed before that keeps the folder it already has.
+		if d := os.Getenv("SOL_APP_DATA"); d != "" {
+			sol := filepath.Join(d, "config")
+			if !exists(sol) && exists(p.ConfigDir) {
+				sol = p.ConfigDir
+			}
+			p.ConfigDir = sol
+		}
 	}
 	if p.Secrets == "" {
 		p.Secrets = os.Getenv("RAYGENT_SECRETS")
@@ -122,4 +132,9 @@ func SolDrive() string {
 		return d
 	}
 	return ""
+}
+
+func exists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
 }

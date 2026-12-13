@@ -11,7 +11,16 @@ and any Sol integration changes needed.
 
 - [ ] Follow Raypass and Raychat: ship Raygent's own APK, connect it to Sol, and surface the installed app in the Sol launcher. Keep the CLI/local web app for Sol-connected desktop hosts. No Sol-free compatibility requirement.
 - [ ] Keep native Android calling, permissions, background call service, and audio controls in Raygent's APK, not Sol Mobile's WebView. Test setup, voice and reconnect on a real phone, plus paired remote history and execution against an online laptop. Desktop voice stays Raygent-owned.
-- [ ] Plan the transition from bundled Raygent before removing it: prove that existing chats/config remain usable where supported, report any data that cannot migrate, and prevent duplicate launch entries. Do not delete old releases or user data. Coordinate the APK update with Sol beta 8. Preserve existing users’ data and document the migration before removing the legacy entry; do not ship another bundled copy as a fallback.
+- [ ] **Transition from bundled Raygent (2026-12-13, in progress).** Desktop: chats were already
+  in `appdata/raygent/agent` for both; settings now follow too (under Sol, ConfigDir is
+  `$SOL_APP_DATA/config`, the bundled copy's, unless only an older installed Raygent's
+  `~/.config/raygent` exists) — `TestConfigDirUnderSol`. Sol stops bundling Raygent in the same
+  round and keeps `appdata/raygent` (Sol TASKS). Android: the APK has its own storage, so chats the
+  phone's bundled copy kept on the phone stay in Sol's app data, unused, until an import exists;
+  the brain (memory, skills, rules, AGENT.md, config.toml) syncs through SolDrive and Raypass keys
+  carry over; "Run tasks on" and on-device keys are set again in the APK. Next: prove it on the
+  emulator over a beta 7 install. Original task:
+  Plan the transition from bundled Raygent before removing it: prove that existing chats/config remain usable where supported, report any data that cannot migrate, and prevent duplicate launch entries. Do not delete old releases or user data. Coordinate the APK update with Sol beta 8. Preserve existing users’ data and document the migration before removing the legacy entry; do not ship another bundled copy as a fallback.
 
 ## Chat-first shell and an explicit Coder workspace
 

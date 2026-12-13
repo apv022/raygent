@@ -114,3 +114,28 @@ func TestChatGPTProvider(t *testing.T) {
 		}
 	}
 }
+
+// Under Sol, settings come from the app's data (where the bundled copy kept them), unless an
+// earlier installed Raygent already has its own folder and the app data has none.
+func TestConfigDirUnderSol(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("RAYGENT_CONFIG_DIR", "")
+	t.Setenv("RAYGENT_NODE", "n")
+	data := filepath.Join(home, "sol", "appdata", "raygent")
+	t.Setenv("SOL_APP_DATA", data)
+	p, err := ResolvePaths(Paths{})
+	if err != nil || p.ConfigDir != filepath.Join(data, "config") {
+		t.Fatalf("fresh: %s %v", p.ConfigDir, err)
+	}
+	own := filepath.Join(home, ".config", "raygent")
+	_ = os.MkdirAll(own, 0o700)
+	if p, _ = ResolvePaths(Paths{}); p.ConfigDir != own {
+		t.Fatalf("an installed Raygent's own folder: %s", p.ConfigDir)
+	}
+	_ = os.MkdirAll(filepath.Join(data, "config"), 0o700) // the bundled copy's settings
+	if p, _ = ResolvePaths(Paths{}); p.ConfigDir != filepath.Join(data, "config") || p.Secrets != filepath.Join(data, "config", "secrets.toml") {
+		t.Fatalf("bundled settings: %s %s", p.ConfigDir, p.Secrets)
+	}
+}
