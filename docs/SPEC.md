@@ -296,6 +296,12 @@ A task can run on a schedule instead of being typed in, for example "every morni
 
 ## 5. Container and sandbox
 
+> **Status (2026-12-06):** the in-container sandbox described below (namespaces, Landlock,
+> seccomp, egress proxy) is **parked**. What's built: the Podman box (`scripts/raygent-box.sh`)
+> is the boundary, with the core as container root holding the key, rules, sessions and memory,
+> and the shell as uid 1000 with no capabilities, able to change only the mounted project. The
+> unfinished sandbox work is on the `sandbox` branch on GitHub.
+
 There are two boundaries. The **container** separates Raygent from the host. The **sandbox** separates `shell` from the core inside the container. The sandbox is the one that matters most day to day, because `shell` is where the model's commands actually run.
 
 ### Image

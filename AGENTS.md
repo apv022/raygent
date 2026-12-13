@@ -21,8 +21,9 @@ make apk           # the Android APK
 2. **The Podman box is the sandbox** (`scripts/raygent-box.sh`). The core runs as container root
    and holds the API key, rules, sessions and memory. The shell runs as uid 1000 with no
    capabilities and can change only the mounted project. Keep it leak-free: the key and the rules
-   must never be reachable from the shell. The old `sandbox` branch (namespaces/Landlock) is
-   parked: don't block features on it.
+   must never be reachable from the shell. The `sandbox` branch on GitHub (an egress proxy and
+   seccomp filter, unfinished and unreviewed) is parked: don't block features on it, and don't
+   merge it without APV's go-ahead.
 3. **Priorities:** Sol integration first (it is the differentiator; Raygent must still work
    without Sol). Skills and memory are the main feature. Auto mode is the default; permission UX
    matters less. The UI must look better than Raychat's.
