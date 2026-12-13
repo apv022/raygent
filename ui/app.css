@@ -74,8 +74,8 @@ sol-toast, sol-toast .toast { pointer-events: none; }
 .side-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: 10px; background: none; color: var(--ink); text-align: start; cursor: pointer; }
 .side-item:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
 .side-item sol-icon { color: var(--ink-2); }
-.new-chat { font-weight: 600; }
-.new-chat sol-icon { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--beam); color: var(--on-beam); padding: 2px; box-sizing: border-box; }
+/* New chat and New coding task are quiet sidebar items, not a call to action. */
+.new-chat { color: var(--ink); }
 .count:not(:empty) { margin-left: auto; min-width: 20px; padding: 1px 7px; border-radius: 999px; background: var(--gate); color: var(--card); font-size: .75rem; font-weight: 600; text-align: center; }
 .side-search { display: flex; align-items: center; gap: 10px; margin: 2px 0; padding: 7px 10px; border-radius: 10px; color: var(--ink-2); }
 .side-search:focus-within { background: var(--card); box-shadow: 0 0 0 1px var(--rule); }
@@ -434,7 +434,8 @@ sol-toast, sol-toast .toast { pointer-events: none; }
 .canvas[hidden] { display: none; }
 .canvas-head { display: flex; align-items: center; gap: 6px; min-height: 52px; padding: 0 10px 0 16px; border-bottom: 1px solid var(--rule); }
 .canvas-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
-.canvas-rev { max-width: 14rem; min-width: 0; padding-block: 5px; font-size: var(--t-small); }
+.canvas-rev { flex: 0 1 auto; width: auto; max-width: 11rem; min-width: 0; padding-block: 5px; font-size: var(--t-small); }
+#canvas-title { min-width: 4.5rem; }
 .canvas-head .mini[hidden], .canvas-head .icon-btn[hidden] { display: none; }
 #canvas-size { display: none; }
 .canvas-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; display: flex; flex-direction: column; }
@@ -547,7 +548,7 @@ sol-toast, sol-toast .toast { pointer-events: none; }
 .cf-preview[hidden], #cf-error[hidden] { display: none; }
 .menu button:disabled { color: var(--ink-3); cursor: default; }
 .menu button:disabled:hover { background: none; }
-.coder-form .row-actions { position: sticky; bottom: calc(-1 * var(--space-5, 20px)); margin: 4px 0 0; padding: 10px 0 var(--space-5, 20px); background: var(--surface); }
+.coder-form .row-actions { margin: 4px 0 0; padding: 10px 0 max(12px, var(--safe-bottom, 0px)); }
 
 /* ---------- settings: the model pickers ---------- */
 .pick-field { display: flex; flex-direction: column; gap: 4px; }
