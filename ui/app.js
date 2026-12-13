@@ -7,6 +7,7 @@ import {
   Timeline, markdown, listTime, clock, fmtMillis, usageLine, prettyArgs, callSummary,
   answerLabel, sendsOnKey, modeOf, artifactFileName, speakable, artifactSegments,
   diffLines, changeGroups, taskChangeCount, statusWord, handoff, fileBlock, splitAttachments, fileSize, patchOf,
+  Catalogs, pickerOptions, normBase,
 } from '/lib.js';
 
 const $ = (id) => document.getElementById(id);
@@ -1256,15 +1257,17 @@ $('call-type').addEventListener('submit', (e) => {
 });
 
 // ---------- the model dropdown ----------
+// One searchable list for two places: the composer's chip switches the main model now
+// (raygent.set_model); a settings picker fills its form's model field for the endpoint that
+// form has selected (nothing is saved until Save). Keys: type to filter, Up/Down, Enter, Escape.
 
 const $mm = $('model-menu');
 const models = { list: null, current: '', error: '', sel: 0 };
+let mmFor = null; // null: the chat chip; { role, form, anchor }: a settings picker
 
 async function openModelMenu() {
-  const r = $('model-chip').getBoundingClientRect();
-  $mm.hidden = false;
-  $mm.style.left = Math.max(8, Math.min(r.right - $mm.offsetWidth, innerWidth - $mm.offsetWidth - 8)) + 'px';
-  $mm.style.top = Math.max(8, r.top - $mm.offsetHeight - 6) + 'px';
+  mmFor = null;
+  placeModelMenu($('model-chip'), true);
   $('model-filter').value = '';
   $('model-filter').focus();
   models.sel = 0;
@@ -1273,31 +1276,68 @@ async function openModelMenu() {
     const out = await call('raygent.models', {});
     Object.assign(models, { list: out.models, current: out.current, error: out.error || '' });
   } catch (e) { models.error = e.message; models.list = []; }
+  if (mmFor) return;
   renderModels();
-  $mm.style.top = Math.max(8, r.top - $mm.offsetHeight - 6) + 'px';
+  placeModelMenu($('model-chip'), true);
 }
 
-function visibleModels() {
-  const q = $('model-filter').value.trim().toLowerCase();
-  const l = models.list || [];
-  return q ? l.filter((m) => m.toLowerCase().includes(q)) : l;
+function placeModelMenu(anchor, above) {
+  const r = anchor.getBoundingClientRect();
+  $mm.hidden = false;
+  $mm.style.left = Math.max(8, Math.min(above ? r.right - $mm.offsetWidth : r.left, innerWidth - $mm.offsetWidth - 8)) + 'px';
+  const h = $mm.offsetHeight;
+  const top = above || r.bottom + h + 8 > innerHeight ? r.top - h - 6 : r.bottom + 4;
+  $mm.style.top = Math.max(8, top) + 'px';
+}
+
+// The options in view: the chat's list, or a picker's (with its saved model kept).
+function menuOptions() {
+  const q = $('model-filter').value;
+  if (!mmFor) {
+    const l = models.list || [], ql = q.trim().toLowerCase();
+    const vis = (ql ? l.filter((m) => m.toLowerCase().includes(ql)) : l).map((m) => ({ id: m, listed: true }));
+    if (q.trim() && !vis.some((o) => o.id === q.trim())) vis.push({ id: q.trim(), typed: true });
+    return vis;
+  }
+  const c = cats.state[mmFor.role];
+  return pickerOptions(c?.models || [], formModel(mmFor.form), q);
 }
 
 function renderModels() {
-  const q = $('model-filter').value.trim();
-  const vis = visibleModels();
-  models.sel = Math.min(models.sel, Math.max(0, vis.length - 1));
-  render($('model-list'), models.list === null
-    ? html`<p class="why model-note">Asking your endpoint for its models…</p>`
-    : html`${models.error ? html`<p class="why model-note">${models.error}</p>` : ''}
-      ${vis.slice(0, 200).map((m, i) => html`<button type="button" role="option" class="model-opt ${i === models.sel ? 'is-sel' : ''}" aria-selected="${m === models.current ? 'true' : 'false'}" data-model="${m}"><span>${m}</span>${m === models.current ? html`<sol-icon name="check"></sol-icon>` : ''}</button>`)}
-      ${q && !vis.includes(q) ? html`<button type="button" class="model-opt" data-model="${q}"><span>Use “${q}”</span></button>` : ''}
-      ${!vis.length && !q && !models.error ? html`<p class="why model-note">Your endpoint listed no models.</p>` : ''}
-      <button type="button" class="model-foot" data-model-settings>Endpoint and keys…</button>`);
+  const opts = menuOptions();
+  models.sel = Math.min(models.sel, Math.max(0, opts.length - 1));
+  const cur = mmFor ? formModel(mmFor.form) : models.current;
+  const opt = (o, i) => html`<button type="button" role="option" id="mopt-${i}" class="model-opt ${i === models.sel ? 'is-sel' : ''}" aria-selected="${o.id === cur ? 'true' : 'false'}" data-model="${o.id}">
+    <span>${o.typed ? `Use “${o.id}”` : o.id}</span>${o.id === cur ? html`<sol-icon name="check"></sol-icon>` : !o.listed && !o.typed ? html`<em class="why">not listed</em>` : ''}</button>`;
+  $('model-filter').setAttribute('aria-activedescendant', opts.length ? `mopt-${models.sel}` : '');
+  if (!mmFor) {
+    render($('model-list'), models.list === null
+      ? html`<p class="why model-note">Asking your endpoint for its models…</p>`
+      : html`${models.error ? html`<p class="why model-note">${models.error}</p>` : ''}
+        ${opts.slice(0, 200).map(opt)}
+        ${!opts.length && !models.error ? html`<p class="why model-note">Your endpoint listed no models.</p>` : ''}
+        <button type="button" class="model-foot" data-model-settings>Endpoint and keys…</button>`);
+    return;
+  }
+  const c = cats.state[mmFor.role] || { loading: true, models: [] };
+  render($('model-list'), html`${c.loading ? html`<p class="why model-note" role="status">Asking ${hostOf(c.base)} for its models…</p>` : ''}
+    ${!c.loading && c.error ? html`<p class="why model-note" role="alert">${catalogMessage(c)}</p>` : ''}
+    ${!c.loading && !c.error && !c.models.length ? html`<p class="why model-note">${hostOf(c.base)} listed no models. Type a model's name to use it.</p>` : ''}
+    ${opts.slice(0, 300).map(opt)}
+    <div class="model-foot-row"><button type="button" class="model-foot" data-picker-refresh>Refresh</button>
+      <button type="button" class="model-foot" data-picker-manual>Enter manually</button></div>`);
+}
+
+const hostOf = (u) => { try { return new URL(u).host || u; } catch { return u || 'the endpoint'; } };
+function catalogMessage(c) {
+  if (c.unsupported) return `${hostOf(c.base)} doesn't list its models. Enter the model's name by hand.`;
+  if (c.auth) return `${hostOf(c.base)} refused the request: type this endpoint's API key above, then Refresh.`;
+  return `Couldn't list the models: ${c.error}`;
 }
 
 async function pickModel(name) {
   $mm.hidden = true;
+  if (mmFor) { setFormModel(mmFor.form, name); mmFor.anchor.focus(); mmFor = null; return; }
   if (!name || name === models.current) return;
   try {
     state.status = await call('raygent.set_model', { model: name });
@@ -1307,22 +1347,25 @@ async function pickModel(name) {
     renderHead();
   } catch (e) { fail(e); }
 }
+function closeModelMenu() { if ($mm.hidden) return; $mm.hidden = true; if (mmFor?.anchor?.isConnected) mmFor.anchor.focus(); else $text.focus(); mmFor = null; }
 
-$('model-chip').addEventListener('click', (e) => { e.stopPropagation(); if ($mm.hidden) openModelMenu(); else $mm.hidden = true; });
+$('model-chip').addEventListener('click', (e) => { e.stopPropagation(); if ($mm.hidden || mmFor) openModelMenu(); else $mm.hidden = true; });
 $('model-filter').addEventListener('input', () => { models.sel = 0; renderModels(); });
 $('model-filter').addEventListener('keydown', (e) => {
-  const vis = visibleModels();
-  if (e.key === 'ArrowDown') { e.preventDefault(); models.sel = Math.min(vis.length - 1, models.sel + 1); renderModels(); }
-  if (e.key === 'ArrowUp') { e.preventDefault(); models.sel = Math.max(0, models.sel - 1); renderModels(); }
-  if (e.key === 'Enter') { e.preventDefault(); pickModel(vis[models.sel] || $('model-filter').value.trim()); }
-  if (e.key === 'Escape') { $mm.hidden = true; $text.focus(); }
+  const opts = menuOptions();
+  if (e.key === 'ArrowDown') { e.preventDefault(); models.sel = Math.min(opts.length - 1, models.sel + 1); renderModels(); $('mopt-' + models.sel)?.scrollIntoView({ block: 'nearest' }); }
+  if (e.key === 'ArrowUp') { e.preventDefault(); models.sel = Math.max(0, models.sel - 1); renderModels(); $('mopt-' + models.sel)?.scrollIntoView({ block: 'nearest' }); }
+  if (e.key === 'Enter') { e.preventDefault(); const o = opts[models.sel]; if (o) pickModel(o.id); }
+  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeModelMenu(); }
 });
 $('model-list').addEventListener('click', (e) => {
   if (e.target.closest('[data-model-settings]')) { $mm.hidden = true; openSettings(); return; }
+  if (e.target.closest('[data-picker-refresh]')) { if (mmFor) refreshCatalog(mmFor.role, mmFor.form, true); return; }
+  if (e.target.closest('[data-picker-manual]')) { if (mmFor) { const f = mmFor.form; $mm.hidden = true; mmFor = null; setManual(f, true); } return; }
   const b = e.target.closest('[data-model]');
   if (b) pickModel(b.dataset.model);
 });
-document.addEventListener('click', (e) => { if (!$mm.hidden && !e.target.closest('#model-menu') && !e.target.closest('#model-chip')) $mm.hidden = true; }, true);
+document.addEventListener('click', (e) => { if (!$mm.hidden && !e.target.closest('#model-menu') && !e.target.closest('#model-chip') && !e.target.closest('[data-picker]')) { $mm.hidden = true; mmFor = null; } }, true);
 $who.addEventListener('click', (e) => { const b = e.target.closest('[data-menu-cur]'); if (b && state.cur) { e.stopPropagation(); showMenu(b, state.cur); } });
 
 // ---------- composer ----------
@@ -1412,9 +1455,6 @@ async function loadSettings(show = true) {
   renderHead();
   if (!show) return;
   renderSettings();
-  if (models.list === null) {
-    call('raygent.models', {}).then((out) => { Object.assign(models, { list: out.models, current: out.current }); renderSettings(); }).catch(() => {});
-  }
 }
 
 const PROVIDERS = [
@@ -1427,19 +1467,30 @@ const PROVIDERS = [
   ['LM Studio (this machine)', 'http://127.0.0.1:1234/v1'],
 ];
 
-function modelForm(role, m, s) {
+// A model form: provider, endpoint, a searchable model picker that lists what THIS form's
+// endpoint advertises (raygent.models with base_url), and the key. Cheap can use the main model.
+function modelForm(role, m) {
   const main = role === 'main';
   const url = m?.base_url || (main ? 'https://api.openai.com/v1' : '');
   const known = PROVIDERS.find((p) => p[1] === url);
-  return html`<form class="setup" data-role="${role}" autocomplete="off">
+  const model = m?.model || '';
+  return html`<form class="setup" data-role="${role}" data-saved-base="${m?.base_url || ''}" data-saved-model="${model}" autocomplete="off">
     <label>Provider<select name="provider" class="select" data-provider>
       ${!main ? html`<option value="" ${!url ? raw('selected') : ''}>Same as the main model</option>` : ''}
       ${PROVIDERS.map(([n, u]) => html`<option value="${u}" ${u === url ? raw('selected') : ''}>${n}</option>`)}
       <option value="custom" ${url && !known ? raw('selected') : ''}>Other (OpenAI-compatible)</option>
     </select></label>
-    <label>Endpoint<input name="base_url" type="url" ${main ? raw('required') : ''} value="${url}"></label>
-    <label>Model<input name="model" list="${main ? 'models-dl' : ''}" ${main ? raw('required') : ''} placeholder="${main ? 'Pick or type a model' : 'Empty: use the main model'}" value="${m?.model || ''}"></label>
-    <label>API key<input name="key" type="password" placeholder="${m ? 'Leave empty to keep the current key' : main ? 'sk-…' : 'Empty: use the main key'}"></label>
+    <label class="ep-row">Endpoint<input name="base_url" type="url" ${main ? raw('required') : ''} value="${url}" data-endpoint></label>
+    <div class="pick-field">
+      <span class="pick-label" id="pick-${role}-label">Model</span>
+      <div class="pick-row">
+        <button type="button" class="select picker" data-picker="${role}" aria-haspopup="listbox" aria-labelledby="pick-${role}-label pick-${role}-value"><span id="pick-${role}-value" class="picker-value"></span></button>
+        <button type="button" class="icon-btn quiet" data-refresh="${role}" aria-label="Refresh the model list" title="Refresh the model list"><sol-icon name="refresh"></sol-icon></button>
+      </div>
+      <input name="model" class="manual" aria-labelledby="pick-${role}-label" placeholder="The model's exact name" value="${model}" hidden spellcheck="false">
+      <p class="why pick-status" role="status" data-status="${role}"></p>
+    </div>
+    <label class="key-row">API key<input name="key" type="password" data-key placeholder="${m ? 'Leave empty to keep the current key' : main ? 'sk-…' : 'Empty: use the main key'}"></label>
     ${m?.raypass ? html`<p class="why">The key is in Raypass, so every device uses it.</p>` : ''}
     <label class="check"><input type="checkbox" name="raypass" ${m?.raypass || (!m && state.settings?.soldrive) ? raw('checked') : ''}>
       <span>Keep the key in Raypass: encrypted, and on all your devices</span></label>
@@ -1448,17 +1499,124 @@ function modelForm(role, m, s) {
   </form>`;
 }
 
+// ---------- the settings model pickers ----------
+
+const cats = new Catalogs((args) => call('raygent.models', args));
+const manual = {}; // role → typing the model by hand
+const formOf = (role) => $('settings-body').querySelector(`form.setup[data-role="${role}"]`);
+const formModel = (f) => f.querySelector('[name=model]').value.trim();
+const formBase = (f) => normBase(f.querySelector('[name=base_url]').value);
+const usesMain = (f) => f.dataset.role === 'cheap' && f.querySelector('[data-provider]').value === '';
+
+function setFormModel(f, name) {
+  f.querySelector('[name=model]').value = name;
+  updatePicker(f);
+}
+function setManual(f, on) {
+  manual[f.dataset.role] = on;
+  updatePicker(f);
+  if (on) f.querySelector('[name=model]').focus();
+}
+
+// updatePicker shows the form's model and the state of its endpoint's list, in place (a
+// re-render would lose what was typed into the form).
+function updatePicker(f) {
+  if (!f) return;
+  const role = f.dataset.role, c = cats.state[role], model = formModel(f), same = usesMain(f);
+  const man = !!manual[role] && !same;
+  const btn = f.querySelector('[data-picker]'), input = f.querySelector('[name=model]');
+  btn.hidden = man;
+  input.hidden = !man;
+  btn.disabled = same;
+  f.querySelector('[data-refresh]').disabled = same;
+  f.querySelector('.ep-row').hidden = same;
+  f.querySelector('.key-row').hidden = same;
+  f.querySelector('label.check').hidden = same;
+  if (same) input.value = '';
+  f.querySelector('.picker-value').textContent = same ? 'The main model' : model || 'Choose a model';
+  btn.classList.toggle('is-empty', !model && !same);
+  let status = '';
+  if (same) status = 'Cheap work uses the main model and its key.';
+  else if (man) status = 'Typing the name by hand.';
+  else if (!c || c.loading) status = c ? `Asking ${hostOf(c.base)} for its models…` : '';
+  else if (c.error) status = catalogMessage(c);
+  else if (!c.models.length) status = `${hostOf(c.base)} listed no models.`;
+  else if (model && !c.models.includes(model)) status = `${hostOf(c.base)} doesn't list ${model}; it is kept as chosen.`;
+  else status = `${c.models.length} model${c.models.length === 1 ? '' : 's'} from ${hostOf(c.base)}.`;
+  const st = f.querySelector('[data-status]');
+  st.textContent = status;
+  st.innerHTML += man ? ' <button type="button" class="linkish" data-picker-list>Choose from the list</button>' : '';
+  if (!$mm.hidden && mmFor?.role === role) renderModels();
+}
+
+// refreshCatalog lists the models of the form's endpoint now. Only the key typed into this
+// form goes with it; otherwise the server uses a saved key only for its own saved endpoint.
+async function refreshCatalog(role, f = formOf(role), force = false) {
+  if (!f || usesMain(f)) { updatePicker(f); return; }
+  const base = formBase(f);
+  if (!/^https?:\/\/./.test(base)) { cats.select(role, base); updatePicker(f); return; }
+  if (!force && cats.state[role]?.base === base && !cats.state[role].error) { updatePicker(f); return; }
+  const key = f.querySelector('[name=key]').value.trim();
+  const p = cats.load(role, base, key);
+  updatePicker(f);
+  if (await p) updatePicker(formOf(role));
+}
+
+function openPicker(f, anchor) {
+  mmFor = { role: f.dataset.role, form: f, anchor };
+  $('model-filter').value = '';
+  models.sel = 0;
+  renderModels();
+  placeModelMenu(anchor, false);
+  $('model-filter').focus();
+  refreshCatalog(f.dataset.role, f);
+}
+
+let endpointTimer = 0;
+$('settings-body').addEventListener('input', (e) => {
+  const f = e.target.closest('form.setup');
+  if (!f) return;
+  if (e.target.matches('[data-endpoint]')) {
+    // A key typed for the earlier endpoint is not sent to this one.
+    const k = f.querySelector('[name=key]');
+    if (k.value && normBase(e.target.value) !== (f.dataset.keyFor || '')) k.value = '';
+    cats.select(f.dataset.role, formBase(f));
+    updatePicker(f);
+    clearTimeout(endpointTimer);
+    endpointTimer = setTimeout(() => refreshCatalog(f.dataset.role, f), 600);
+  }
+  if (e.target.matches('[data-key]')) f.dataset.keyFor = formBase(f);
+  if (e.target.matches('[name=model]')) updatePicker(f);
+});
+$('settings-body').addEventListener('click', (e) => {
+  const pk = e.target.closest('[data-picker]');
+  if (pk) {
+    e.stopPropagation();
+    const f = pk.closest('form');
+    if (!$mm.hidden && mmFor?.form === f) { closeModelMenu(); return; }
+    openPicker(f, pk);
+    return;
+  }
+  const rf = e.target.closest('[data-refresh]');
+  if (rf) { refreshCatalog(rf.dataset.refresh, rf.closest('form'), true); return; }
+  if (e.target.closest('[data-picker-list]')) { const f = e.target.closest('form'); setManual(f, false); openPicker(f, f.querySelector('[data-picker]')); }
+}, true);
+$('settings-body').addEventListener('keydown', (e) => {
+  const pk = e.target.closest('[data-picker]');
+  if (pk && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); openPicker(pk.closest('form'), pk); }
+});
+
 function renderSettings() {
   const s = state.status || {}, st = state.settings;
   const sb = s.sandbox || {};
   if (!st) {
-    render($('settings-body'), html`<h2>Model</h2>${modelForm('main', null, s)}`);
+    render($('settings-body'), html`<h2>Model</h2>${modelForm('main', null)}`);
+    afterSettingsRender();
     return;
   }
   const sel = state.ruleSel && st.rules.find((r) => r.name === state.ruleSel) ? state.ruleSel : (st.rules[0]?.name || '');
   const rf = st.rules.find((r) => r.name === sel);
   render($('settings-body'), html`
-    <datalist id="models-dl">${(models.list || []).map((m) => html`<option value="${m}"></option>`)}</datalist>
     ${globalThis.RaygentAndroid ? html`<section class="sec"><h2>Sol on this phone</h2>
       ${RaygentAndroid.solConnected()
         ? html`<p class="why">Connected. Raygent uses your Sol apps, reads its memory, skills and settings from SolDrive, and gets its key from Raypass.</p>
@@ -1468,10 +1626,10 @@ function renderSettings() {
     </section>` : ''}
     <section class="sec"><h2>Model</h2>
       <p class="why">Any OpenAI-compatible endpoint: OpenAI is <code>https://api.openai.com/v1</code>, OpenRouter <code>https://openrouter.ai/api/v1</code>. Keys stay on this device.</p>
-      ${modelForm('main', st.main, s)}
+      ${modelForm('main', st.main)}
       <h3>Cheap model</h3>
       <p class="why">Used for learning memory and skills and for summaries. Optional.</p>
-      ${modelForm('cheap', st.cheap, s)}
+      ${modelForm('cheap', st.cheap)}
     </section>
 
 
@@ -1521,6 +1679,15 @@ function renderSettings() {
         <dt>Shell</dt><dd>${sb.available ? (sb.reason || 'on') : 'off'}</dd>
       </dl>
     </section>`);
+  afterSettingsRender();
+}
+
+function afterSettingsRender() {
+  for (const f of $('settings-body').querySelectorAll('form.setup')) {
+    cats.select(f.dataset.role, usesMain(f) ? '' : formBase(f));
+    updatePicker(f);
+    refreshCatalog(f.dataset.role, f);
+  }
 }
 
 $('status-btn').addEventListener('click', openSettings);
@@ -1538,10 +1705,20 @@ $('settings-body').addEventListener('change', async (e) => {
     return;
   }
   if (t.dataset.provider !== undefined) {
-    const url = t.closest('form').querySelector('[name=base_url]');
+    const f = t.closest('form'), url = f.querySelector('[name=base_url]');
     if (t.value !== 'custom') url.value = t.value;
     if (t.value === 'custom') { url.value = ''; url.focus(); }
+    // A new provider: its own list, and no key typed for the one before.
+    const k = f.querySelector('[name=key]');
+    if (normBase(url.value) !== (f.dataset.keyFor || '')) k.value = '';
+    cats.select(f.dataset.role, formBase(f));
+    if ($mm.hidden === false && mmFor?.form === f) { $mm.hidden = true; mmFor = null; }
+    refreshCatalog(f.dataset.role, f);
     return;
+  }
+  if (t.dataset.key !== undefined) {
+    const f = t.closest('form');
+    if (t.value.trim()) refreshCatalog(f.dataset.role, f, true);
   }
   if (!t.dataset.setting) return;
   try {
@@ -1574,6 +1751,7 @@ $('settings-body').addEventListener('submit', async (e) => {
   if (btn) btn.disabled = true;
   try {
     if (f.classList.contains('setup')) {
+      if (f.dataset.role === 'main' && !String(data.get('model')).trim()) { toast('Choose a model, or enter its name by hand.', { kind: 'error' }); f.querySelector('[data-picker]:not([hidden]), [name=model]:not([hidden])')?.focus(); return; }
       await call('raygent.setup', { role: f.dataset.role, base_url: data.get('base_url'), model: data.get('model'), key: data.get('key'), raypass: data.get('raypass') === 'on' });
       toast('Model saved. The agent restarted.');
       await Promise.all([loadStatus(), loadSettings()]);

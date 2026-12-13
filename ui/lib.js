@@ -472,3 +472,46 @@ export function patchOf(diffs) {
   }
   return { text: parts.join(''), skipped };
 }
+
+/**
+ * Catalogs keeps the model list of each settings role (main, cheap) for the endpoint that role
+ * has selected. load asks fetch({role, base_url, key}) (raygent.models) and keeps the answer
+ * only if it is still the latest request for that role and the role still has that endpoint;
+ * a late answer for an earlier endpoint or an earlier request is dropped (load resolves false).
+ */
+export class Catalogs {
+  constructor(fetch) { this.fetch = fetch; this.state = {}; this.gen = {}; this.base = {}; }
+  // select records which endpoint a role has now, so answers for any other are dropped.
+  select(role, base) {
+    base = normBase(base);
+    if (this.base[role] !== base) { this.base[role] = base; this.gen[role] = (this.gen[role] || 0) + 1; this.state[role] = null; }
+  }
+  async load(role, base, key = '') {
+    base = normBase(base);
+    this.select(role, base);
+    const gen = ++this.gen[role];
+    const prev = this.state[role];
+    this.state[role] = { base, loading: true, models: prev?.models || [], error: '', unsupported: false, auth: false };
+    let out;
+    try { out = await this.fetch({ role, base_url: base, ...(key ? { key } : {}) }); } catch (e) { out = { models: [], error: e?.message || String(e) }; }
+    if (this.gen[role] !== gen || this.base[role] !== base) return false;
+    this.state[role] = { base, loading: false, models: out.models || [], error: out.error || '', unsupported: !!out.unsupported, auth: !!out.auth };
+    return true;
+  }
+}
+
+export const normBase = (u) => String(u || '').trim().replace(/\/+$/, '');
+
+/**
+ * pickerOptions is what a role's model picker lists: the endpoint's models matching q, with
+ * the saved (or chosen) model kept at the top even when the endpoint didn't list it (a failed
+ * or partial listing never drops it), and an "use what I typed" entry for a name not listed.
+ */
+export function pickerOptions(models, chosen, q = '') {
+  q = q.trim();
+  const ql = q.toLowerCase();
+  const list = (models || []).filter((m) => !ql || m.toLowerCase().includes(ql)).map((m) => ({ id: m, listed: true }));
+  if (chosen && !(models || []).includes(chosen) && (!ql || chosen.toLowerCase().includes(ql))) list.unshift({ id: chosen, listed: false });
+  if (q && !list.some((o) => o.id === q)) list.push({ id: q, listed: false, typed: true });
+  return list;
+}

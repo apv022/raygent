@@ -121,7 +121,8 @@ sol-toast, sol-toast .toast { pointer-events: none; }
 .quiet-line { color: var(--ink-3); }
 
 /* a new chat: the greeting in the middle, the composer at the bottom */
-.raygent[data-state="new"] .scroll { display: flex; flex-direction: column; justify-content: center; }
+/* safe center: a greeting taller than the room starts at the top instead of being cut off */
+.raygent[data-state="new"] #chat > .scroll { display: flex; flex-direction: column; justify-content: safe center; }
 .raygent[data-state="new"] .timeline { width: 100%; }
 .raygent[data-state="new"] .compose-note { display: none; }
 .hello { text-align: center; }
@@ -549,3 +550,21 @@ sol-toast, sol-toast .toast { pointer-events: none; }
 .menu button:disabled { color: var(--ink-3); cursor: default; }
 .menu button:disabled:hover { background: none; }
 .coder-form .row-actions { position: sticky; bottom: calc(-1 * var(--space-5, 20px)); margin: 4px 0 0; padding: 10px 0 var(--space-5, 20px); background: var(--surface); }
+
+/* ---------- settings: the model pickers ---------- */
+.pick-field { display: flex; flex-direction: column; gap: 4px; }
+.pick-label { color: var(--ink-2); font-size: var(--t-small); }
+.pick-row { display: flex; align-items: center; gap: 6px; }
+.picker { flex: 1; min-width: 0; text-align: left; font-family: var(--mono); font-size: .875rem; font-stretch: 87.5%; }
+.picker[hidden], .pick-field .manual[hidden], .setup label[hidden] { display: none; }
+.picker-value { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker.is-empty { color: var(--ink-3); font-family: var(--sans); font-stretch: 100%; }
+.picker:disabled { opacity: .6; cursor: default; }
+.pick-field .manual { padding: 9px 12px; border: 1px solid var(--rule); border-radius: 10px; background: var(--card); color: var(--ink); font-family: var(--mono); font-size: .875rem; }
+.pick-field .manual:focus { outline: 0; border-color: var(--beam); }
+.pick-status { margin: 0; min-height: 1.2em; overflow-wrap: anywhere; }
+.model-opt em { font-style: normal; font-family: var(--sans); font-size: .6875rem; }
+.model-foot-row { display: flex; border-top: 1px solid var(--rule); margin-top: 4px; }
+.model-foot-row .model-foot { flex: 1; margin: 0; border: 0; }
+.setup .picker { display: flex; justify-content: flex-start; align-items: center; padding-left: 12px; }
+.check[hidden] { display: none !important; }

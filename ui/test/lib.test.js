@@ -1,7 +1,7 @@
 // Tests for ui/lib.js: the timeline reducer, the markdown renderer and helpers. Run with
 // `make browser-test` (headless Firefox, no Node).
 import { test, assert } from '/kit/testing.js';
-import { Timeline, markdown, modeOf, artifactFileName, speakable, diffLines, changeGroups, taskChangeCount, handoff, fileBlock, splitAttachments, fileSize, artifactSegments, patchOf } from '../lib.js';
+import { Timeline, markdown, modeOf, artifactFileName, speakable, diffLines, changeGroups, taskChangeCount, handoff, fileBlock, splitAttachments, fileSize, artifactSegments, patchOf, Catalogs, pickerOptions } from '../lib.js';
 
 const ev = (seq, type, extra = {}) => ({ seq, type, time: '2026-12-13T00:00:00Z', ...extra });
 
@@ -149,4 +149,40 @@ test('a patch holds the text diffs and names what it leaves out', () => {
   ]);
   assert.equal(p.text, 'diff --git a/a.go b/a.go\n@@ -1 +1 @@\n-x\n+y\n--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1,1 @@\n+hi\n');
   assert.deepEqual(p.skipped, ['logo.png', 'big.txt']);
+});
+
+test('catalogs drop late answers after a provider change', async () => {
+  const pending = [];
+  const cats = new Catalogs((args) => new Promise((resolve) => pending.push({ args, resolve })));
+  const a = cats.load('main', 'http://a/v1/');
+  cats.select('main', 'http://b/v1');
+  const b = cats.load('main', 'http://b/v1');
+  assert.equal(pending[0].args.base_url, 'http://a/v1');
+  pending[1].resolve({ models: ['b-1'] });
+  assert.equal(await b, true);
+  pending[0].resolve({ models: ['a-1'] });
+  assert.equal(await a, false, 'the answer for the earlier endpoint is dropped');
+  assert.deepEqual(cats.state.main.models, ['b-1']);
+  // Roles are independent; a second request for the same endpoint wins over the first.
+  const c1 = cats.load('cheap', 'http://a/v1'), c2 = cats.load('cheap', 'http://a/v1', 'k');
+  assert.equal(pending[3].args.key, 'k');
+  pending[3].resolve({ models: ['a-2'] });
+  pending[2].resolve({ models: ['a-old'] });
+  assert.equal(await c2, true);
+  assert.equal(await c1, false);
+  assert.deepEqual(cats.state.cheap.models, ['a-2']);
+  assert.deepEqual(cats.state.main.models, ['b-1']);
+  // Errors keep their kind.
+  const e = cats.load('main', 'http://b/v1');
+  pending[4].resolve({ models: [], error: 'refused', auth: true });
+  await e;
+  assert.ok(cats.state.main.auth && cats.state.main.error === 'refused');
+});
+
+test('picker options keep the saved model and offer what was typed', () => {
+  assert.deepEqual(pickerOptions(['x-1', 'x-2'], 'saved-1').map((o) => o.id), ['saved-1', 'x-1', 'x-2']);
+  assert.equal(pickerOptions(['x-1', 'saved-1'], 'saved-1').length, 2, 'listed once when the endpoint has it');
+  assert.deepEqual(pickerOptions([], 'saved-1').map((o) => o.id), ['saved-1'], 'a failed listing keeps it');
+  assert.deepEqual(pickerOptions(['x-1', 'y-1'], '', 'x').map((o) => o.id), ['x-1', 'x']);
+  assert.ok(pickerOptions(['x-1'], '', 'my-model').at(-1).typed);
 });

@@ -29,27 +29,20 @@ unavailable paired host (no local execution fallback). Keep real data, keys, pro
 repos and deployments out of the smoke. Report exact SHA, outcomes, and emulator vs real
 phone coverage.
 
-## Settings: discover and pick a model per provider
+## Settings: pick a model per provider (built)
 
-The conversation model menu already uses `raygent.models`, but Settings only offers a main-role
-datalist from the currently configured endpoint. Changing the provider or entering a custom API
-should not require memorizing an exact model ID.
-
-- In Settings, offer a keyboard- and touch-friendly model dropdown with search, loading,
-  empty/error states, a Refresh or Load models action for a newly entered endpoint, and an
-  explicit Enter manually fallback. Cover main and cheap model forms and preserve the option
-  for cheap to inherit main.
-- Fetch only the selected endpoint's advertised model IDs through the existing authenticated
-  provider path (OpenAI-compatible models listing), including explicitly configured local/self-hosted
-  providers. Use only credentials intended for that endpoint: a saved key for the matching saved
-  endpoint or a newly entered key for this selection. Never list by sending an existing key to a
-  different endpoint, persist the draft just to list models, log keys, or make a paid inference call.
-- Refresh when the selection changes, discard late responses for prior endpoint/role selections,
-  keep a saved model if the listing is unavailable or omits it, and never silently select or save
-  a different model. Reuse the existing conversation picker UI/logic where it fits; no dependencies.
-- Test with synthetic providers: different catalogs, custom endpoint, missing/invalid key,
-  unsupported listing, empty/error responses, stale responses, and manual fallback on phone
-  and desktop. Keep existing chat model switching behavior unchanged.
+Each model form (main, cheap) has a searchable dropdown that lists the models of the endpoint
+THAT form has selected (`raygent.models` with `base_url`), the same list UI as the composer's
+model chip. Refresh button, loading/empty/error states, and "Enter manually" (shown in the list,
+and the natural next step when an endpoint has no listing). The saved model stays chosen when a
+listing fails or omits it ("not listed"); nothing is ever picked for you, and nothing is saved
+until Save. Cheap keeps "Same as the main model". A key goes with a listing only when typed into
+that form for that endpoint (a typed key is cleared when the provider or endpoint changes);
+otherwise the server uses a saved key only for its own saved endpoint. Late answers for an
+earlier endpoint or request are dropped (`Catalogs` in lib.js). Chat model switching is as before.
+Tests: Go (see the actions section) and browser: `catalogs drop late answers…`, `picker options
+keep the saved model…`, and in `ui/test/shell` per-role catalogs, search, keyboard, tap, the
+stale-answer drop, a refused key, no listing, manual entry and cheap's "use main" at 360 and 1440.
 
 Last verified: the commit that adds Copy as patch (see `git log -1 -- TASKS.md`).
 `make check` green; `make build` and `make package` ok; `make browser-test` passes 13/13 with

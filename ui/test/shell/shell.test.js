@@ -242,3 +242,124 @@ test('360×740: an unreachable paired desktop fails in the dialog; nothing runs,
   assert.ok(a.w.raygentBack(), 'Back closes the dialog');
   assert.ok(!a.$('#coder-dialog dialog[open]'));
 });
+
+// ---------- settings: the model pickers ----------
+
+async function settingsPage(w, h) {
+  const a = await app(w, h);
+  if (!a.$('#settings').hidden) return a;
+  a.$('#status-btn').click();
+  await until(() => a.$('form.setup[data-role="cheap"] [data-picker]'), 'settings');
+  return a;
+}
+const statusOf = (a, role) => a.$(`[data-status="${role}"]`).textContent;
+const optionIds = (a) => [...a.d.querySelectorAll('#model-list [data-model]')].map((b) => b.dataset.model);
+
+for (const [w, h] of [[360, 740], [1440, 900]]) {
+  test(`${w}×${h}: each role lists its own provider's models; search, keys and touch pick one`, async () => {
+    const a = await settingsPage(w, h);
+    const { call } = await import('/sol.js');
+    const prov = (await call('raygent.settings', {})).dev_providers;
+    const main = a.$('form.setup[data-role="main"]');
+    await until(() => /3 models/.test(statusOf(a, 'main')), 'the main list: ' + statusOf(a, 'main'));
+    assert.equal(main.querySelector('.picker-value').textContent, 'alpha-large');
+    // The cheap role picks provider B (custom endpoint): B's catalog, not main's.
+    const cheap = a.$('form.setup[data-role="cheap"]');
+    cheap.querySelector('[data-provider]').value = 'custom';
+    cheap.querySelector('[data-provider]').dispatchEvent(new a.w.Event('change', { bubbles: true }));
+    const ep = cheap.querySelector('[name=base_url]');
+    ep.value = prov.b;
+    ep.dispatchEvent(new a.w.Event('input', { bubbles: true }));
+    await until(() => /3 models from/.test(statusOf(a, 'cheap')), 'the cheap list: ' + statusOf(a, 'cheap'));
+    const pk = cheap.querySelector('[data-picker]');
+    pk.scrollIntoView({ block: 'nearest' });
+    reachable(a, `form.setup[data-role="cheap"] [data-picker]`);
+    pk.click();
+    await until(() => !a.$('#model-menu').hidden && optionIds(a).length, 'the dropdown');
+    assert.ok(optionIds(a).every((m) => m.startsWith('beta')), optionIds(a).join(','));
+    assert.equal(a.d.activeElement, a.$('#model-filter'));
+    // Search, then the keyboard.
+    a.$('#model-filter').value = 'beta-2';
+    a.$('#model-filter').dispatchEvent(new a.w.Event('input'));
+    assert.deepEqual(optionIds(a), ['beta-2']);
+    a.$('#model-filter').dispatchEvent(new a.w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    assert.equal(cheap.querySelector('[name=model]').value, 'beta-2');
+    assert.ok(a.$('#model-menu').hidden);
+    assert.equal(a.d.activeElement, pk, 'focus returns to the picker');
+    // Touch: a tap on an option.
+    pk.click();
+    await until(() => optionIds(a).includes('beta-1'), 'the options');
+    a.d.querySelector('#model-list [data-model="beta-1"]').click();
+    assert.equal(cheap.querySelector('[name=model]').value, 'beta-1');
+    // Main is untouched.
+    assert.equal(main.querySelector('[name=model]').value, 'alpha-large');
+    noSideScroll(a);
+  });
+}
+
+test('360×740: a late list for the previous provider is dropped', async () => {
+  const a = await settingsPage(360, 740);
+  const { call } = await import('/sol.js');
+  const prov = (await call('raygent.settings', {})).dev_providers;
+  const cheap = a.$('form.setup[data-role="cheap"]');
+  cheap.querySelector('[data-provider]').value = 'custom';
+  cheap.querySelector('[data-provider]').dispatchEvent(new a.w.Event('change', { bubbles: true }));
+  const ep = cheap.querySelector('[name=base_url]');
+  ep.value = prov.b; // slow (400 ms)
+  ep.dispatchEvent(new a.w.Event('input', { bubbles: true }));
+  cheap.querySelector('[data-refresh]').click();
+  await sleep(50);
+  ep.value = prov.empty; // switched before B answered
+  ep.dispatchEvent(new a.w.Event('input', { bubbles: true }));
+  cheap.querySelector('[data-refresh]').click();
+  await until(() => /listed no models/.test(statusOf(a, 'cheap')), 'the empty list');
+  await sleep(600); // B answers now
+  assert.ok(/listed no models/.test(statusOf(a, 'cheap')), 'still the empty endpoint: ' + statusOf(a, 'cheap'));
+  cheap.querySelector('[data-picker]').click();
+  await until(() => !a.$('#model-menu').hidden, 'the dropdown');
+  assert.ok(!optionIds(a).some((m) => m.startsWith('beta')), optionIds(a).join(','));
+  a.$('#model-filter').dispatchEvent(new a.w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+});
+
+test('360×740: no listing, a refused key and manual entry; the saved model is kept', async () => {
+  const a = await settingsPage(360, 740);
+  const { call } = await import('/sol.js');
+  const prov = (await call('raygent.settings', {})).dev_providers;
+  const main = a.$('form.setup[data-role="main"]');
+  await until(() => /3 models/.test(statusOf(a, 'main')), 'the main list');
+  const ep = main.querySelector('[name=base_url]');
+  // The saved endpoint with a wrong typed key: refused, and the saved model stays chosen.
+  main.querySelector('[name=key]').value = 'wrong';
+  main.querySelector('[name=key]').dispatchEvent(new a.w.Event('input', { bubbles: true }));
+  main.querySelector('[name=key]').dispatchEvent(new a.w.Event('change', { bubbles: true }));
+  await until(() => /refused/.test(statusOf(a, 'main')), 'the refusal: ' + statusOf(a, 'main'));
+  assert.equal(main.querySelector('[name=model]').value, 'alpha-large');
+  // An endpoint without a listing: Enter manually.
+  main.querySelector('[data-provider]').value = 'custom';
+  main.querySelector('[data-provider]').dispatchEvent(new a.w.Event('change', { bubbles: true }));
+  assert.equal(main.querySelector('[name=key]').value, '', 'the typed key is not carried to another endpoint');
+  ep.value = prov.unsupported;
+  ep.dispatchEvent(new a.w.Event('input', { bubbles: true }));
+  main.querySelector('[data-refresh]').click();
+  await until(() => /doesn't list/.test(statusOf(a, 'main')), 'unsupported: ' + statusOf(a, 'main'));
+  assert.equal(main.querySelector('[name=model]').value, 'alpha-large', 'nothing chosen for you');
+  main.querySelector('[data-picker]').click();
+  await until(() => a.d.querySelector('[data-picker-manual]'), 'Enter manually');
+  assert.deepEqual(optionIds(a), ['alpha-large'], 'the saved model is still offered');
+  a.d.querySelector('[data-picker-manual]').click();
+  const input = main.querySelector('[name=model]');
+  assert.ok(!input.hidden && a.d.activeElement === input, 'the field is ready to type');
+  input.value = 'my-own-model';
+  input.dispatchEvent(new a.w.Event('input', { bubbles: true }));
+  input.scrollIntoView({ block: 'nearest' });
+  reachable(a, 'form.setup[data-role="main"] [name=model]');
+  // Cheap can use the main model.
+  const cheap = a.$('form.setup[data-role="cheap"]');
+  assert.equal(cheap.querySelector('[data-provider]').value, '');
+  assert.ok(cheap.querySelector('[data-picker]').disabled && /uses the main model/.test(statusOf(a, 'cheap')));
+  // Nothing was saved by any of this.
+  const st = await call('raygent.settings', {});
+  assert.equal(st.main.model, 'alpha-large');
+  assert.equal(st.main.base_url, prov.a);
+  assert.equal(st.cheap, null);
+});
