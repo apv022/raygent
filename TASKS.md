@@ -5,6 +5,30 @@ keep this list current in the same commit as the work, and delete a task when it
 Report on finishing: final SHA, checks run with counts, remaining risks, manual phone steps,
 and anything Sol (Codex) must pin or provide.
 
+## Chat-first shell and an explicit Coder workspace
+
+Keep Chat and Coder distinct capabilities, not distinct visual designs. Use the same composer,
+history drawer, typography, spacing and restrained navigation, with Chat as the default.
+Make Coder a deliberate entry point such as New coding task with a device and folder picker.
+Once in Coder, show one quiet workspace strip (device, folder, branch, permission, run state)
+and put changes, command output and handoff behind a contextual panel. Keep ongoing approvals
+and active run state visible. Never hide a permission boundary for aesthetics.
+
+Offer a deliberate “Open in Coder” handoff from Chat: preview the draft or selected context,
+ask for a device and project, then open a separate task. Do not auto-run, silently upgrade the
+chat, broad-grant filesystem access, or change the existing mode, approval, sandbox or remote
+fallback semantics. Preserve old sessions, history, artifacts, and explicit Chat's no-shell
+contract. Use synthetic demos and one consistent compact mode label, not two competing themes.
+
+Before expanding shell UX, run a benign full smoke on a disposable synthetic repo with a
+scripted/fake provider and no paid model calls: Chat cannot invoke shell; Coder shows its chosen
+device and folder, can list/read the fixture, make a harmless permitted edit, run its tests,
+show the diff/patch and cancel a long no-op. Exercise a configured approval-gated fixture
+operation (approve and deny; verify denied leaves no changes), restart/history, and explicit
+unavailable paired host (no local execution fallback). Keep real data, keys, production
+repos and deployments out of the smoke. Report exact SHA, outcomes, and emulator vs real
+phone coverage.
+
 ## Settings: discover and pick a model per provider
 
 The conversation model menu already uses `raygent.models`, but Settings only offers a main-role
