@@ -22,6 +22,33 @@ and any Sol integration changes needed.
   emulator over a beta 7 install. Original task:
   Plan the transition from bundled Raygent before removing it: prove that existing chats/config remain usable where supported, report any data that cannot migrate, and prevent duplicate launch entries. Do not delete old releases or user data. Coordinate the APK update with Sol beta 8. Preserve existing users’ data and document the migration before removing the legacy entry; do not ship another bundled copy as a fallback.
 
+### Android chat recovery blocked on Sol (2026-12-13)
+
+Raygent 5fbb380 / Sol 012aa17. Keep Sol installed and keep its app data. Connect authorizes
+actions, notices, peers and dial. It returns no legacy chat handle. Sol's DriveProvider exposes
+SolDrive, not private `appdata/raygent/agent/sessions`. A matching app id gives the separate
+APK no access. Do not reset Sol, sync these logs, or put new keys in the old app.
+
+- [ ] Sol owner, proposed contract for Android. In Sol Settings → Apps → Raygent add
+  “Recover old phone chats”. Show count, destination and a warning that transcripts can
+  contain sensitive text. Require explicit confirmation and verify the installed, connected
+  app.raygent recipient and its signing identity. Send an explicit Android ACTION_SEND to
+  that package with a temporary read-only content URI (ClipData + EXTRA_STREAM, MIME
+  application/vnd.sol.raygent-chats+zip). Serve a snapshot through a non-exported provider
+  with a per-URI grant. Include only regular files under the retired app's sessions directory,
+  never follow links. ZIP entries `sessions/<id>/<node>-<term>.log`, plus `manifest.json`
+  with `{"version":1,"files":[{"path":"…","bytes":123,"sha256":"…"}]}`. Exclude config,
+  credentials, workspaces, artifacts and outputs. Revoke after use/expiry. Never move,
+  truncate or delete originals, even after success. No automatic export during upgrade.
+- [ ] Raygent owner after agreement. Validate type, sender/provenance, bounds, paths, hashes
+  and log records in private staging. Preview titles and let the user select chats or cancel.
+  Import transcripts as read-only history, with no grants, execution, replay or resumed jobs.
+  Deduplicate by source session id and content digest, skip identical repeats, preserve both
+  versions on conflicts and commit atomically. Report skipped items and missing attachments.
+  Test beta 7 seeded chat → upgrade → cancel → import → repeat → restart on matching signatures.
+  Require one readable copy, unchanged original hashes and existing APK chats, no deletion on
+  failure, and rejection of malformed archives. These checks remain blocked.
+
 ## Chat-first shell and an explicit Coder workspace
 
 Keep Chat and Coder distinct capabilities, not distinct visual designs. Use the same composer,
