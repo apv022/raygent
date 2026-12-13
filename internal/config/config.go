@@ -78,7 +78,18 @@ type ModelConfig struct {
 	StreamUsage *bool `toml:"stream_usage"`
 	// InsecureHTTP allows plain http to a host other than loopback.
 	InsecureHTTP bool `toml:"insecure_http"`
+	// API is the endpoint's API for an API-key role: "" or "chat" (Chat Completions, the
+	// default) or "responses" (the Responses API: needed by OpenAI models that combine
+	// reasoning with tools, such as GPT-6 Luna).
+	API string `toml:"api"`
+	// ReasoningEffort is sent as the request's reasoning effort when set (none, minimal, low,
+	// medium, high, xhigh). Empty sends none, except GPT-6 Luna with tools on OpenAI's Chat
+	// Completions, which gets "none" (the only effort it takes with tools there).
+	ReasoningEffort string `toml:"reasoning_effort"`
 }
+
+// APIResponses is ModelConfig.API for the Responses API.
+const APIResponses = "responses"
 
 // ProviderChatGPT is the "Sign in with ChatGPT" provider.
 const ProviderChatGPT = "chatgpt"
@@ -191,6 +202,16 @@ func (c *Config) Validate() error {
 func (m ModelConfig) validate() error {
 	if m.Model == "" {
 		return errors.New("model is required")
+	}
+	switch m.API {
+	case "", "chat", APIResponses:
+	default:
+		return fmt.Errorf(`api %q: want "chat" or "responses"`, m.API)
+	}
+	switch m.ReasoningEffort {
+	case "", "none", "minimal", "low", "medium", "high", "xhigh":
+	default:
+		return fmt.Errorf("reasoning_effort %q: want none, minimal, low, medium, high or xhigh", m.ReasoningEffort)
 	}
 	switch m.Provider {
 	case "":

@@ -355,8 +355,30 @@ the agent. Confirm cleanup after an interrupted session. Synthetic data only.
   on the emulator: phone APK connects, lists/opens a known laptop chat, sends a harmless prompt,
   and laptop offline / dial denied show their own errors.
   Original report: The beta.7 bundled manifest and Raygent master omit `dial`, so the phone shows empty History and a remote prompt fails with “app's manifest lacks the dial scope” while the laptop is online. Fix the separately installed app's manifest with the required least-privilege scope and verify the signed Android candidate can list/open a known laptop chat and send a harmless prompt to that laptop. Keep the explicit unavailable-device error and never silently execute locally.
-- [ ] **Raypass reference lost on model-only save.** With “Keep the key in Raypass” checked, saving settings with an empty API-key field can remove the existing reference; the next OpenAI request gets a 401 for missing credentials. Preserve the reference when changing the model on the same provider without re-entering the key, and require reauthorization before sending a key to a changed endpoint. Test after restart with synthetic credentials; never log or display them.
-- [ ] **GPT-6 Luna fails on Chat Completions with tools (HTTP 400).** For OpenAI Luna tool calls on that endpoint, send supported `reasoning_effort: "none"`; use an explicit Responses API option for OpenAI models that need reasoning and tools together. Do not inject provider-specific settings into unrelated OpenAI-compatible providers. Test the request shape with a mock provider and give an actionable compatibility error.
+- [x] **Raypass reference lost on model-only save.** *Fixed 2026-12-13 (commit with this note).*
+  `cli.setupRole` with no key typed keeps the role's saved credential (Raypass reference or
+  device key) only for the endpoint it was saved for (`savedKey`, `sameEndpoint`); a changed
+  endpoint fails "type the API key for the new endpoint" and leaves config.toml as it was; the
+  cheap role no longer inherits main's key for a different endpoint. Locked Raypass: the model
+  client is made per call, so a chat fails with "(unlock Raypass, then try again)" and nothing is
+  sent; unlocking and retrying works (errors are not cached). Tests: `go test ./internal/cli -run
+  'ModelOnlySaveKeepsRaypassReference|LockedRaypassFailsWithoutAKeylessRequest'` (synthetic
+  Raypass through a fake sol; restart = a fresh load). The per-provider dropdown, custom-ID entry
+  and kept saved model are the existing browser tests ("each role lists its own provider's
+  models", "no listing, a refused key and manual entry"), green.
+  Original report: With “Keep the key in Raypass” checked, saving settings with an empty API-key field can remove the existing reference; the next OpenAI request gets a 401 for missing credentials. Preserve the reference when changing the model on the same provider without re-entering the key, and require reauthorization before sending a key to a changed endpoint. Test after restart with synthetic credentials; never log or display them.
+- [x] **GPT-6 Luna fails on Chat Completions with tools (HTTP 400).** *Fixed 2026-12-13 (same
+  commit), mock-tested; no real OpenAI call was made.* Only for `api.openai.com` and models
+  `gpt-6-luna*`: a request with tools sends `reasoning_effort: "none"`; a configured other effort
+  with tools fails before sending ("set api = \"responses\" … or reasoning_effort = \"none\"").
+  New per-role config: `reasoning_effort` and `api = "responses"` (the same key through the
+  Responses API, `reasoning.effort` and tools together; `chatgpt.Client{Key}`, no plan wording). A
+  400 that mentions reasoning carries the same hint. Other OpenAI-compatible providers get nothing
+  new. Tests: `go test ./internal/llm/openai -run 'LunaToolsRequestShape|Reasoning400'`, `go test
+  ./internal/cli -run ResponsesAPIWithKey`. Also fixed: the built core now creates its ChatGPT
+  sign-in up front, so Settings and the model calls share one (`TestBuiltCoreSharesTheChatGPTSignIn`).
+  Untested: the exact Luna model id and a real 400 body from OpenAI (APV's key).
+  Original report: For OpenAI Luna tool calls on that endpoint, send supported `reasoning_effort: "none"`; use an explicit Responses API option for OpenAI models that need reasoning and tools together. Do not inject provider-specific settings into unrelated OpenAI-compatible providers. Test the request shape with a mock provider and give an actionable compatibility error.
 - [ ] **Relative Calendar requests return old events.** For undated “next”/“upcoming” requests, ground the call in the device clock and timezone; start with Calendar's default agenda instead of inventing dates, filter out past events deterministically, and sort by start time. For “next exam,” match final/midterm as well as exam, expand the future window if needed, and say when no future match was found. Regression fixtures: a stale date range, a past event whose title says “exam,” and an upcoming event whose title only says “final.” Keep exact tool calls visible in Details.
 
 ## Report fetch failures accurately

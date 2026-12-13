@@ -155,6 +155,13 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 		return m, nil
 	}
 
+	// The one sign-in the model calls and Settings share (made here, not on the first call).
+	for _, role := range []string{config.RoleMain, config.RoleCheap} {
+		if m, err := l.cfg.Model(role); err == nil && m.Provider == config.ProviderChatGPT {
+			l.chatgptAuth(m.Issuer)
+			break
+		}
+	}
 	b := &BuiltCore{Rules: eng, Config: l.cfg, Model: mainModel.Model, Auto: o.Auto, ChatGPT: l.gpt}
 	// SwitchModel changes the main model in config.toml and in the running agent: the next
 	// model call of every session uses it.

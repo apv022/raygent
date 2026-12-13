@@ -43,9 +43,17 @@ func (l *loaded) model(role string) (llm.Client, config.ModelConfig, error) {
 		return nil, m, err
 	}
 	if m.Provider == config.ProviderChatGPT {
-		return &chatgpt.Client{Auth: l.chatgptAuth(m.Issuer), API: m.BaseURL}, m, nil
+		return &chatgpt.Client{Auth: l.chatgptAuth(m.Issuer), API: m.BaseURL, ReasoningEffort: m.ReasoningEffort}, m, nil
 	}
-	return l.client(role)
+	c, m, err := l.client(role)
+	if err != nil {
+		return nil, m, err
+	}
+	if m.API == config.APIResponses {
+		// The same key, through the Responses API (reasoning and tools together).
+		return &chatgpt.Client{Key: c.APIKey, API: m.BaseURL, ReasoningEffort: m.ReasoningEffort}, m, nil
+	}
+	return c, m, nil
 }
 
 // listFor lists role's models with the same credentials as its model calls.
@@ -55,6 +63,9 @@ func (l *loaded) listFor(ctx context.Context, role string) ([]string, error) {
 		return nil, err
 	}
 	if g, ok := c.(*chatgpt.Client); ok {
+		if g.Auth == nil {
+			return listModels(ctx, mc.BaseURL, g.Key)
+		}
 		return g.Models(ctx)
 	}
 	return listModels(ctx, mc.BaseURL, c.(*openai.Client).APIKey)

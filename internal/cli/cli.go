@@ -259,7 +259,7 @@ func (l *loaded) client(role string) (*openai.Client, config.ModelConfig, error)
 			return nil, m, err
 		}
 	}
-	return &openai.Client{BaseURL: m.BaseURL, APIKey: key, StreamUsage: m.WantsStreamUsage()}, m, nil
+	return &openai.Client{BaseURL: m.BaseURL, APIKey: key, StreamUsage: m.WantsStreamUsage(), ReasoningEffort: m.ReasoningEffort}, m, nil
 }
 
 func cmdAsk(ctx context.Context, g globals, args []string, env Env) error {

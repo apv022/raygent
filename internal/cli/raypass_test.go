@@ -70,3 +70,98 @@ func TestKeysInRaypass(t *testing.T) {
 		t.Fatalf("not redacted: %s", got)
 	}
 }
+
+// A model-only save with an empty key field keeps the Raypass reference (same endpoint), and
+// after a restart the call carries the key from Raypass. A changed endpoint needs the key
+// again; the saved one is never sent there.
+func TestModelOnlySaveKeepsRaypassReference(t *testing.T) {
+	d := t.TempDir()
+	bin := filepath.Join(d, "sol")
+	if err := os.WriteFile(bin, []byte(fakeSol), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("RAYGENT_SOL", bin)
+	t.Setenv("FAKESOL_LOG", filepath.Join(d, "add.json"))
+	raypassMu.Lock()
+	raypassCache = map[string]string{}
+	raypassMu.Unlock()
+	p := config.Paths{AgentDir: filepath.Join(d, "agent"), ConfigDir: filepath.Join(d, "cfg"), Secrets: filepath.Join(d, "cfg", "secrets.toml"), Node: "n"}
+	const ep = "https://api.openai.com/v1"
+	if err := SetupRoleRaypass(context.Background(), p, "main", ep, "gpt-4.1-mini", "sk-secret"); err != nil {
+		t.Fatal(err)
+	}
+	const ref = "raypass:Raygent main key (api.openai.com)"
+	keyOf := func() string {
+		cfg, err := config.Load(filepath.Join(p.AgentDir, "config.toml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, _ := cfg.Model("main")
+		return m.Key
+	}
+	// The Settings form sends the endpoint and model with the key field empty.
+	if err := SetupRole(p, "main", ep+"/", "gpt-6-luna", ""); err != nil {
+		t.Fatal(err)
+	}
+	if k := keyOf(); k != ref {
+		t.Fatalf("after a model-only save the key is %q, want %q", k, ref)
+	}
+	raypassMu.Lock()
+	raypassCache = map[string]string{} // a restart
+	raypassMu.Unlock()
+	l, err := load(globals{paths: p}, Env{Stderr: os.Stderr})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, m, err := l.client("main")
+	if err != nil || c.APIKey != "sk-from-raypass" || m.Model != "gpt-6-luna" {
+		t.Fatalf("after restart: key %q model %q %v", c.APIKey, m.Model, err)
+	}
+	// Another endpoint with no key typed: refused, config unchanged.
+	err = SetupRole(p, "main", "https://openrouter.ai/api/v1", "some/model", "")
+	if err == nil || !strings.Contains(err.Error(), "type the API key for the new endpoint") {
+		t.Fatalf("changed endpoint: %v", err)
+	}
+	if k := keyOf(); k != ref {
+		t.Fatalf("a refused save changed the key to %q", k)
+	}
+	// The cheap role on another endpoint gets no key of main's.
+	if err := SetupRole(p, "cheap", "http://127.0.0.1:9/v1", "local", ""); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := config.Load(filepath.Join(p.AgentDir, "config.toml"))
+	if cm := cfg.Models["cheap"]; cm.Key != "" {
+		t.Fatalf("cheap on another endpoint got main's key %q", cm.Key)
+	}
+}
+
+// A locked Raypass fails the call with what to do; no request goes out without the key.
+func TestLockedRaypassFailsWithoutAKeylessRequest(t *testing.T) {
+	d := t.TempDir()
+	bin := filepath.Join(d, "sol")
+	locked := "#!/bin/sh\ncat >/dev/null\ncase \"$2\" in\nraypass.list) echo '[{\"id\":\"it1\",\"name\":\"k\"}]' ;;\n*) echo 'sol: unavailable: raypass is locked' >&2; exit 1 ;;\nesac\n"
+	if err := os.WriteFile(bin, []byte(locked), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("RAYGENT_SOL", bin)
+	raypassMu.Lock()
+	raypassCache = map[string]string{}
+	raypassMu.Unlock()
+	p := config.Paths{AgentDir: filepath.Join(d, "agent"), ConfigDir: filepath.Join(d, "cfg"), Secrets: filepath.Join(d, "cfg", "secrets.toml"), Node: "n"}
+	if err := SetupRole(p, "main", "https://api.openai.com/v1", "m", ""); err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(p.AgentDir, "config.toml")
+	b, _ := os.ReadFile(f)
+	if err := os.WriteFile(f, []byte(strings.Replace(string(b), `model = "m"`, `model = "m"`+"\nkey = \"raypass:k\"", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	l, err := load(globals{paths: p}, Env{Stderr: os.Stderr})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _, err := l.client("main")
+	if err == nil || c != nil || !strings.Contains(err.Error(), "unlock Raypass") {
+		t.Fatalf("locked vault: client %v, err %v", c, err)
+	}
+}

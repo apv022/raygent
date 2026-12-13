@@ -67,14 +67,22 @@ func setupRole(p config.Paths, role, baseURL, model, key, keyRef string) error {
 	}
 	table := fmt.Sprintf("base_url = %q\nmodel = %q\n", baseURL, model)
 	keyName := role
-	if key == "" && !hasKey(p.Secrets, role) {
-		keyName = config.RoleMain
-	}
 	switch {
 	case keyRef != "":
 		table += fmt.Sprintf("key = %q\n", keyRef)
-	case key != "" || hasKey(p.Secrets, keyName):
+	case key != "":
 		table += fmt.Sprintf("key = %q\n", keyName)
+	default:
+		// No key typed: keep the credential the role already has (a Raypass reference or a
+		// key on this device) only for the endpoint it was given for. A changed endpoint
+		// needs the key again, so a saved key is never sent somewhere new.
+		saved, err := savedKey(p, role, baseURL)
+		if err != nil {
+			return err
+		}
+		if saved != "" {
+			table += fmt.Sprintf("key = %q\n", saved)
+		}
 	}
 	if err := replaceRole(p, role, table); err != nil {
 		return err
@@ -83,6 +91,58 @@ func setupRole(p config.Paths, role, baseURL, model, key, keyRef string) error {
 		return secrets.SetKey(p.Secrets, keyName, strings.TrimSpace(key))
 	}
 	return nil
+}
+
+// savedKey is the key value role keeps when it is saved for baseURL with no key typed: its own
+// (or, for a role without one, main's) when that was saved for the same endpoint; "" when
+// none was saved. A key saved for another endpoint is an error: type the key for the new one.
+func savedKey(p config.Paths, role, baseURL string) (string, error) {
+	c, err := config.Load(p.ConfigFile())
+	if err != nil {
+		return "", nil // no config yet: nothing saved
+	}
+	from := role
+	prev, ok := c.Models[role]
+	if !ok || prev.Provider != "" {
+		if role == config.RoleMain {
+			return "", nil
+		}
+		from, prev, ok = config.RoleMain, c.Models[config.RoleMain], true
+		if prev.Provider != "" {
+			return "", nil
+		}
+	}
+	if !ok || prev.Key == "" {
+		if from == role && hasKey(p.Secrets, role) && sameEndpoint(prev.BaseURL, baseURL) {
+			return role, nil // a key set on this device without a config line (older setups)
+		}
+		return "", nil
+	}
+	if sameEndpoint(prev.BaseURL, baseURL) {
+		return prev.Key, nil
+	}
+	if from != role {
+		return "", nil // main's key stays with main's endpoint; this role has none
+	}
+	return "", fmt.Errorf("the endpoint changed from %s to %s: type the API key for the new endpoint (the saved key is only sent to %s)",
+		hostOf(prev.BaseURL), hostOf(baseURL), hostOf(prev.BaseURL))
+}
+
+// sameEndpoint compares two base URLs, ignoring a trailing slash and the case of the host.
+func sameEndpoint(a, b string) bool {
+	ua, ea := url.Parse(strings.TrimRight(strings.TrimSpace(a), "/"))
+	ub, eb := url.Parse(strings.TrimRight(strings.TrimSpace(b), "/"))
+	if ea != nil || eb != nil {
+		return false
+	}
+	return strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Host, ub.Host) && ua.Path == ub.Path
+}
+
+func hostOf(raw string) string {
+	if u, err := url.Parse(raw); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return raw
 }
 
 // replaceRole writes table as [models.<role>] in config.toml, replacing the old table, and

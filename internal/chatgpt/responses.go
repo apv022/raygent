@@ -19,8 +19,20 @@ import (
 // with another model, another account or an API key.
 type Client struct {
 	Auth *Auth
+	// Key, instead of Auth, is an API key for the Responses API of an API-key endpoint
+	// (config api = "responses"): no sign-in, no refresh, and errors don't speak of a plan.
+	Key  string
 	API  string // default DefaultAPI
 	HTTP *http.Client
+	// ReasoningEffort is sent as reasoning.effort when set.
+	ReasoningEffort string
+}
+
+func (c *Client) token(ctx context.Context) (string, error) {
+	if c.Auth == nil {
+		return c.Key, nil
+	}
+	return c.Auth.Token(ctx)
 }
 
 var _ llm.Client = (*Client)(nil)
@@ -53,6 +65,9 @@ func (c *Client) http() *http.Client {
 // A plan refusal or a lost sign-in is kept for Settings until a call succeeds.
 func (c *Client) Stream(ctx context.Context, req llm.Request, onEvent func(llm.Event)) (*llm.Response, error) {
 	resp, err := c.stream(ctx, req, onEvent)
+	if c.Auth == nil {
+		return resp, err
+	}
 	var pe *PlanError
 	switch {
 	case err == nil:
@@ -64,16 +79,20 @@ func (c *Client) Stream(ctx context.Context, req llm.Request, onEvent func(llm.E
 }
 
 func (c *Client) stream(ctx context.Context, req llm.Request, onEvent func(llm.Event)) (*llm.Response, error) {
-	body, err := json.Marshal(encode(req))
+	w := encode(req)
+	if c.ReasoningEffort != "" {
+		w.Reasoning = &reasoning{Effort: c.ReasoningEffort}
+	}
+	body, err := json.Marshal(w)
 	if err != nil {
 		return nil, err
 	}
-	tok, err := c.Auth.Token(ctx)
+	tok, err := c.token(ctx)
 	if err != nil {
 		return nil, err
 	}
 	resp, err := c.post(ctx, tok, body)
-	if err == nil && resp.StatusCode == http.StatusUnauthorized {
+	if err == nil && resp.StatusCode == http.StatusUnauthorized && c.Auth != nil {
 		resp.Body.Close()
 		if tok, err = c.Auth.Refresh(ctx); err != nil {
 			return nil, err
@@ -85,6 +104,9 @@ func (c *Client) stream(ctx context.Context, req llm.Request, onEvent func(llm.E
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
+		if c.Auth == nil {
+			return nil, keyError(resp)
+		}
 		return nil, apiError(resp, req.Model)
 	}
 	return decode(resp.Body, req.Model, onEvent)
@@ -107,7 +129,7 @@ func (c *Client) post(ctx context.Context, tok string, body []byte) (*http.Respo
 
 // Models lists the models the plan offers (visibility "list").
 func (c *Client) Models(ctx context.Context) ([]string, error) {
-	tok, err := c.Auth.Token(ctx)
+	tok, err := c.token(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -147,6 +169,12 @@ var planMessages = map[string]string{
 	"subscription_sharing_unsupported_capability": "the ChatGPT plan doesn't support what this request asked for",
 	"subscription_sharing_route_not_supported":    "the ChatGPT plan doesn't offer this endpoint",
 	"subscription_sharing_invalid_user":           "ChatGPT no longer accepts this sign-in: sign in again",
+}
+
+// keyError is a refusal from an API-key endpoint's Responses API.
+func keyError(resp *http.Response) error {
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<10))
+	return fmt.Errorf("model endpoint returned %d: %s", resp.StatusCode, oneLine(string(b)))
 }
 
 func apiError(resp *http.Response, model string) error {
@@ -205,13 +233,18 @@ type tool struct {
 }
 
 type request struct {
-	Model        string `json:"model"`
-	Instructions string `json:"instructions,omitempty"`
-	Input        []item `json:"input"`
-	Tools        []tool `json:"tools,omitempty"`
-	MaxTokens    int    `json:"max_output_tokens,omitempty"`
-	Store        bool   `json:"store"`
-	Stream       bool   `json:"stream"`
+	Model        string     `json:"model"`
+	Instructions string     `json:"instructions,omitempty"`
+	Input        []item     `json:"input"`
+	Tools        []tool     `json:"tools,omitempty"`
+	MaxTokens    int        `json:"max_output_tokens,omitempty"`
+	Store        bool       `json:"store"`
+	Stream       bool       `json:"stream"`
+	Reasoning    *reasoning `json:"reasoning,omitempty"`
+}
+
+type reasoning struct {
+	Effort string `json:"effort"`
 }
 
 func encode(req llm.Request) request {

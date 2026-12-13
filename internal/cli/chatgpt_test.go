@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/apv022/raygent/internal/config"
 	"io"
 	"net/http"
 	"os"
@@ -131,5 +132,24 @@ func TestChatGPTProviderRefusesAKey(t *testing.T) {
 	appendFile(t, filepath.Join(dir, "agent", "config.toml"), "\n[models.main]\nprovider = \"chatgpt\"\nmodel = \"gpt-test\"\nkey = \"openai\"\n")
 	if code, _, errs := run(t, "", append(flags, "ask", "hi")...); code == 0 || !strings.Contains(errs, "not a key") {
 		t.Fatalf("a key with provider chatgpt must be refused: %d %s", code, errs)
+	}
+}
+
+// The built core's sign-in is the one its model calls use, so Settings sees their problems.
+func TestBuiltCoreSharesTheChatGPTSignIn(t *testing.T) {
+	m := chatgptmock.New()
+	defer m.Close()
+	dir := t.TempDir()
+	p := config.Paths{AgentDir: filepath.Join(dir, "agent"), ConfigDir: filepath.Join(dir, "cfg"), StateDir: filepath.Join(dir, "state"), Node: "n"}
+	if err := SetupRoleChatGPTAt(p, config.RoleMain, "gpt-test", m.URL, m.URL+"/v1"); err != nil {
+		t.Fatal(err)
+	}
+	b, err := BuildCore(CoreOptions{Paths: p, Log: io.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Agent.Close()
+	if b.ChatGPT == nil || b.ChatGPT.Issuer != m.URL {
+		t.Fatalf("built core sign-in: %+v", b.ChatGPT)
 	}
 }

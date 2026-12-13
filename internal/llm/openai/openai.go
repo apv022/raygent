@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -38,6 +39,39 @@ type Client struct {
 	MaxRetries int
 	// Sleep waits between retries; nil means a context-aware time.Sleep. Tests replace it.
 	Sleep func(ctx context.Context, d time.Duration) error
+	// ReasoningEffort is sent as reasoning_effort when set. See Client.effort for GPT-6 Luna.
+	ReasoningEffort string
+}
+
+// CompatError is a request this endpoint can't take, found before anything was sent.
+type CompatError struct{ Message string }
+
+func (e *CompatError) Error() string { return e.Message }
+
+// luna reports whether model is OpenAI's GPT-6 Luna on OpenAI's own endpoint. Its Chat
+// Completions route takes tools only with reasoning_effort "none"; other OpenAI-compatible
+// providers never get that setting from here.
+func (c *Client) luna(model string) bool {
+	u, err := url.Parse(c.BaseURL)
+	if err != nil || !strings.EqualFold(u.Hostname(), "api.openai.com") {
+		return false
+	}
+	m := strings.ToLower(model)
+	return strings.HasPrefix(m, "gpt-6-luna") || strings.HasPrefix(m, "gpt-6.0-luna")
+}
+
+// effort is the reasoning_effort to send, or a CompatError for a combination this endpoint
+// refuses (it would answer 400).
+func (c *Client) effort(req llm.Request) (string, error) {
+	if len(req.Tools) == 0 || !c.luna(req.Model) {
+		return c.ReasoningEffort, nil
+	}
+	switch c.ReasoningEffort {
+	case "", "none":
+		return "none", nil
+	}
+	return "", &CompatError{Message: fmt.Sprintf(`%s can't combine reasoning (reasoning_effort = %q) with tools on Chat Completions: `+
+		`set api = "responses" for this model's role to keep both, or reasoning_effort = "none". Nothing was sent.`, req.Model, c.ReasoningEffort)}
 }
 
 var _ llm.Client = (*Client)(nil)
@@ -49,7 +83,11 @@ type APIError struct {
 }
 
 func (e *APIError) Error() string {
-	return fmt.Sprintf("model endpoint returned %d: %s", e.Status, e.Body)
+	msg := fmt.Sprintf("model endpoint returned %d: %s", e.Status, e.Body)
+	if e.Status == http.StatusBadRequest && strings.Contains(e.Body, "reasoning") {
+		msg += ` (this model may not take reasoning with tools on Chat Completions: set api = "responses" for its role, or reasoning_effort = "none")`
+	}
+	return msg
 }
 
 // Retryable reports whether the request may succeed if sent again.
@@ -61,7 +99,13 @@ const maxErrorBody = 4 << 10
 
 // Stream sends req and streams the answer.
 func (c *Client) Stream(ctx context.Context, req llm.Request, onEvent func(llm.Event)) (*llm.Response, error) {
-	body, err := json.Marshal(c.encode(req))
+	effort, err := c.effort(req)
+	if err != nil {
+		return nil, err
+	}
+	w := c.encode(req)
+	w.ReasoningEffort = effort
+	body, err := json.Marshal(w)
 	if err != nil {
 		return nil, err
 	}
@@ -144,6 +188,8 @@ type wireRequest struct {
 	MaxTokens     int            `json:"max_tokens,omitempty"`
 	Stream        bool           `json:"stream"`
 	StreamOptions *streamOptions `json:"stream_options,omitempty"`
+	// ReasoningEffort is OpenAI's reasoning_effort; omitted unless set.
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 }
 
 type streamOptions struct {
