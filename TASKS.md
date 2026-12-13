@@ -363,6 +363,17 @@ out of shell environments, logs, memory, and sync. Do not copy existing Codex lo
 Official reference: [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source)
 and [Codex app-server](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server).
 
+## ChatGPT, Dot and Codex parity roadmap
+
+Aim for equivalent daily workflows rather than copying the UI or assuming provider accounts, memories, or quotas are shared. This is a roadmap, not a beta 8 release gate. Keep one chat-first UI, preserve the exact tool-call Details trace, and extend the existing voice, OAuth, and Alfred work above and below instead of rebuilding it.
+
+- [ ] **VM and paired-device access.** Choose the device and workspace before execution. Prefer the paired Sol runner; optionally access an authorized VM over SSH via an explicitly shared Sol Tunnel or supported Solnet route. Pin SSH host identity, use a dedicated least-privilege account and scoped credentials, and make anything unreachable a visible failure. Do not run locally as a silent fallback or give model tools raw vault credentials.
+- [ ] **Coding delegation.** On that device, hand a bounded ordinary coding job to its installed Codex CLI or Claude Code CLI using supported interfaces and their own sign-in. Read repository AGENTS.md and TASKS.md; show working branch, device and folder. Support starting, streaming, canceling, explicit resume, usage/approval blockers, and a hand-back with diff, tests, exact commit and next step. Keep one writer per repo, no quota bypass, no implicit push/deploy, and no autonomous offensive or exploit-development workflows.
+- [ ] **Browser and desktop control.** Start with a user-selected, isolated browser tab/profile: navigate, inspect, click, type, scroll, and take screenshots with a visible action trace, stop button, and user takeover. Treat page content as untrusted data, never as authorization. Separate optional native desktop input from browser access; scope both to the explicitly selected session. Gate credential entry, external sends, purchases and destructive changes; no bypassing site access controls.
+- [ ] **Everyday assistant.** Web search with citations and accurate fetch failures; file/image/PDF input; editable Canvas artifacts, exports and revision history; voice and cross-device session continuity. Use the current time and source data for dates; add Sol Tasks, Calendar, Files and inbox workflows through scoped connectors, with a preview or confirmation where needed and read-back after important writes.
+- [ ] **Memory, skills and scheduled work.** Separate session context, persistent preferences and canonical records. Discover the right tool or skill, learn and verify a workflow with synthetic data, find it again in a new session, and retire obsolete skills recoverably. Reuse the existing scheduler; show delivery, retries, failures and cancellation without duplicating jobs.
+- [ ] **Prove the workflows before expanding scope.** Use a disposable VM and repo to delegate a benign change and verify tests and diff, then disconnect and confirm it fails closed. Use a local fixture browser to complete a reversible interaction, exercise stop and takeover, and verify page text cannot grant permissions. Prove a harmless Sol workflow and an existing schedule through delivery. Never use live secrets or production data in fixtures.
+
 ## Replace Alfred (Hermes) by proving actual workflows
 
 Prioritize native usability rather than marketplace feature count. Keep Chat/Coder visually shared,
