@@ -1,6 +1,8 @@
 // Command browsertest runs Raygent's browser JavaScript test suites in a real headless browser,
-// with no Node.js. It serves the repository root (plus /kit/ from Sol's ui/kit and /sol.js from
-// Sol's sdk/js, the same paths the app serves), opens each suite's test/index.html in
+// with no Node.js. It serves the repository's ui/ folder at /ui/ and, at every other path, the
+// whole app against the scripted dev core (internal/devserver: synthetic data, no model, no
+// network), so a suite can load the real UI in an iframe of a phone's size and drive it. It
+// opens each suite's index.html (any folder under a test/ folder) in
 // headless Firefox (one at a time, fresh profile each), and waits for the page to POST its
 // result to /__result (ui/kit/testing.js does this). It exits non-zero if any suite fails or
 // doesn't report in time.
@@ -25,8 +27,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/apv022/sol/sdk/js"
-	"github.com/apv022/sol/ui/kit"
+	"github.com/apv022/raygent/internal/devserver"
 )
 
 func main() {
@@ -78,12 +79,21 @@ func suites(args []string) ([]string, error) {
 		if d.IsDir() && (d.Name() == ".git" || d.Name() == "bin") {
 			return filepath.SkipDir
 		}
-		if !d.IsDir() && d.Name() == "index.html" && filepath.Base(filepath.Dir(p)) == "test" {
+		if !d.IsDir() && d.Name() == "index.html" && underTest(p) {
 			out = append(out, filepath.Dir(p))
 		}
 		return nil
 	})
 	return out, err
+}
+
+func underTest(p string) bool {
+	for _, part := range strings.Split(filepath.ToSlash(filepath.Dir(p)), "/") {
+		if part == "test" {
+			return true
+		}
+	}
+	return false
 }
 
 func run(args []string) error {
@@ -97,21 +107,22 @@ func run(args []string) error {
 	}
 	results := make(chan string, 1)
 	mux := http.NewServeMux()
-	files := http.FileServer(http.Dir("."))
-	// The style policy of every UI origin (internal/apphost.CSP), so a suite that renders an
-	// inline style attribute fails (testing.js reports securitypolicyviolation). Scripts are
-	// not restricted: the suite pages bootstrap with an inline module.
-	kitFiles := http.StripPrefix("/kit/", http.FileServerFS(kit.FS))
+	files := http.StripPrefix("/ui/", http.FileServer(http.Dir("ui")))
+	app, err := devserver.New(context.Background(), devserver.Options{Delay: 5 * time.Millisecond})
+	if err != nil {
+		return err
+	}
+	defer app.Close()
+	// The style policy of every UI origin (internal/apphost.CSP), so a suite or the app that
+	// renders an inline style attribute fails (testing.js reports securitypolicyviolation).
+	// Scripts are not restricted: the suite pages bootstrap with an inline module.
 	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "style-src 'self'")
-		switch {
-		case strings.HasPrefix(r.URL.Path, "/kit/"):
-			kitFiles.ServeHTTP(w, r)
-		case r.URL.Path == "/sol.js":
-			http.ServeFileFS(w, r, js.FS, "sol.js")
-		default:
+		if strings.HasPrefix(r.URL.Path, "/ui/") {
 			files.ServeHTTP(w, r)
+			return
 		}
+		app.ServeHTTP(w, r)
 	}))
 	mux.HandleFunc("POST /__result", func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))

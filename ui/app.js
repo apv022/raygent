@@ -225,9 +225,33 @@ function listStream() {
 
 // ---------- one chat ----------
 
+// Drafts stay with their chat: switching chats, opening the canvas or a reload keeps what you
+// typed (text in sessionStorage, attached files for as long as the page is open).
+const drafts = new Map();
+const draftKey = (id) => 'raygent.draft.' + (id || '');
+function keepDraft() {
+  const k = state.cur || '';
+  drafts.set(k, { files: state.files });
+  try { if ($text.value) sessionStorage.setItem(draftKey(k), $text.value); else sessionStorage.removeItem(draftKey(k)); } catch {}
+}
+function restoreDraft(id) {
+  let t = '';
+  try { t = sessionStorage.getItem(draftKey(id)) || ''; } catch {}
+  $text.value = t;
+  state.files = drafts.get(id || '')?.files || [];
+  renderFiles();
+  autosize();
+}
+function clearDraft() {
+  state.files = [];
+  renderFiles();
+  drafts.delete(state.cur || '');
+  try { sessionStorage.removeItem(draftKey(state.cur)); } catch {}
+}
+
 function open(id) {
   if (!$('settings').hidden) { $('settings').hidden = true; $('chat').hidden = false; }
-  if (id !== state.cur) closeCanvas();
+  if (id !== state.cur) { closeCanvas(); keepDraft(); restoreDraft(id); }
   state.cur = id;
   const s = id && state.sessions.find((x) => x.id === id);
   if (s && modeOf(s) !== state.mode) setMode(modeOf(s), { keepOpen: true });
@@ -241,7 +265,10 @@ function open(id) {
 $('new').addEventListener('click', () => { open(null); $text.focus(); });
 $('back').addEventListener('click', () => { $app.dataset.view = 'list'; });
 // Android's Back button asks the page first (the APK calls this).
+// Transient things close first: an open menu, then the canvas, then settings, then the chat.
 globalThis.raygentBack = () => {
+  if (!$menu.hidden) { hideMenu(); return true; }
+  if (!$mm.hidden) { $mm.hidden = true; return true; }
   if (state.canvas) { closeCanvas(); return true; }
   if (!$('settings').hidden) { closeSettings(); return true; }
   if ($app.dataset.view === 'chat' && getComputedStyle($('back')).display !== 'none') { $app.dataset.view = 'list'; return true; }
@@ -482,8 +509,6 @@ $('files').addEventListener('click', (e) => {
 function withFiles(text) {
   if (!state.files.length) return text;
   const parts = state.files.map((f) => fileBlock(f.name, f.text));
-  state.files = [];
-  renderFiles();
   return parts.join('\n\n') + '\n\n' + text;
 }
 
@@ -653,6 +678,18 @@ $cancel.addEventListener('click', async () => {
 
 const ANDROID = !!globalThis.RaygentAndroid;
 const $canvas = $('canvas'), $cbody = $('canvas-body');
+// Keyboard-safe height: where the browser doesn't resize the layout for the soft keyboard
+// (interactive-widget=resizes-content), follow the visual viewport instead.
+if (globalThis.visualViewport) {
+  const vv = globalThis.visualViewport;
+  const fit = () => {
+    const h = Math.round(vv.height);
+    if (vv.scale > 1.01 || Math.abs(h - innerHeight) < 2) document.documentElement.style.removeProperty('--app-h');
+    else document.documentElement.style.setProperty('--app-h', h + 'px');
+  };
+  vv.addEventListener('resize', fit);
+  fit();
+}
 
 async function loadArts(id) {
   try {
@@ -678,18 +715,37 @@ async function openCanvas(id, rev = 0) {
     const out = await call('raygent.artifact', { id, rev });
     state.canvas = { id, rev: out.rev, meta: out.artifact, content: out.content, source: state.canvas?.id === id ? state.canvas.source : false };
   } catch (err) { fail(err); return; }
-  $canvas.hidden = false;
-  $app.dataset.canvas = 'open';
+  showCanvas();
   renderCanvas();
   renderTimeline(false);
   $('canvas-close').focus({ preventScroll: true });
 }
+
+// showCanvas opens the canvas: beside the chat on wide screens, docked above the composer on
+// narrow ones (full height first; the size button shares the room with the conversation).
+const WIDE = matchMedia('(min-width: 1100px)');
+function showCanvas() {
+  if ($canvas.hidden) setCanvasSize('full');
+  $canvas.hidden = false;
+  $app.dataset.canvas = 'open';
+}
+function setCanvasSize(v) {
+  $app.dataset.canvasSize = v;
+  const b = $('canvas-size');
+  b.setAttribute('aria-pressed', v === 'peek' ? 'true' : 'false');
+  b.setAttribute('aria-label', v === 'peek' ? 'Give the canvas the whole space' : 'Show the chat too');
+}
+$('canvas-size').addEventListener('click', () => {
+  setCanvasSize($app.dataset.canvasSize === 'peek' ? 'full' : 'peek');
+  if ($app.dataset.canvasSize === 'peek') $scroll.scrollTop = $scroll.scrollHeight;
+});
 
 function closeCanvas() {
   if (!state.canvas) return;
   state.canvas = null;
   $canvas.hidden = true;
   delete $app.dataset.canvas;
+  delete $app.dataset.canvasSize;
   render($cbody, html``); // unloads the frame, which stops its scripts
   previewLive = null;
   renderTimeline(false);
@@ -808,8 +864,7 @@ function handoffHTML() {
 
 async function openChanges(path = null) {
   if (!state.canvas?.changes) state.canvas = { changes: true, path: null, diff: null };
-  $canvas.hidden = false;
-  $app.dataset.canvas = 'open';
+  showCanvas();
   if (!state.ws) await loadWorkspace(state.cur);
   if (path) await showDiff(path);
   else renderCanvas();
@@ -951,7 +1006,7 @@ $('canvas-use').addEventListener('click', () => {
   state.files.push({ name, text: c.content });
   renderFiles();
   renderHead();
-  if (matchMedia('(max-width: 1099.98px)').matches) closeCanvas();
+  if (!WIDE.matches) closeCanvas();
   $text.focus();
   toast(`${name} (version ${c.rev}) is attached to your next message.`);
 });
@@ -1218,7 +1273,7 @@ function autosize() {
   $text.style.height = 'auto';
   $text.style.height = Math.min($text.scrollHeight, 240) + 'px';
 }
-$text.addEventListener('input', () => { autosize(); renderHead(); });
+$text.addEventListener('input', () => { autosize(); renderHead(); keepDraft(); });
 $text.addEventListener('keydown', (e) => { if (sendsOnKey(e)) { e.preventDefault(); $('compose').requestSubmit(); } });
 
 // Keyboard: Ctrl/Cmd+K search, Ctrl/Cmd+Shift+O new chat or task, Alt+Up/Down the previous or
@@ -1253,10 +1308,12 @@ $('compose').addEventListener('submit', async (e) => {
     if (!state.cur) {
       const out = await call('raygent.start', { prompt: text, mode: state.mode });
       $text.value = '';
+      clearDraft();
       open(out.session);
     } else {
       await call('raygent.prompt', { session: state.cur, text });
       $text.value = '';
+      clearDraft();
     }
     autosize();
     renderHead();
@@ -1570,4 +1627,5 @@ loadStatus().then((s) => {
   }
 });
 if (state.mode === 'coder') loadSettings(false);
+restoreDraft(state.cur);
 if (state.cur) open(state.cur); else { renderAll(true); renderSessions(); if (state.mode === 'coder') loadWorkspace(null); }

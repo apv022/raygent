@@ -1,0 +1,2 @@
+/* The app runs in an iframe of a phone's or a desktop's size (desktop browser simulation). */
+#stage iframe { display: block; border: 0; margin: 8px 0; }

@@ -13,16 +13,9 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strings"
 	"time"
 
-	"github.com/apv022/raygent"
-	"github.com/apv022/raygent/internal/artifact"
-	"github.com/apv022/raygent/internal/fakecore"
-	"github.com/apv022/raygent/internal/sandbox"
-	"github.com/apv022/raygent/internal/solapp"
-	"github.com/apv022/sol/sdk/go/sol"
-	"github.com/apv022/sol/sdk/go/sol/memsol"
+	"github.com/apv022/raygent/internal/devserver"
 )
 
 func main() {
@@ -38,45 +31,12 @@ func main() {
 }
 
 func run(ctx context.Context, addr string, delay time.Duration, note string) error {
-	n := memsol.New()
-	me := n.AddPerson("Alice")
-	m, err := sol.ParseManifest(raygent.ManifestJSON)
+	s, err := devserver.New(ctx, devserver.Options{Delay: delay, Note: note, Logf: log.Printf})
 	if err != nil {
 		return err
 	}
-	c := me.Devices[0].Client(raygent.AppID)
-	artDir, err := os.MkdirTemp("", "raygent-dev-artifacts-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(artDir)
-	arts, err := artifact.Open(artDir)
-	if err != nil {
-		return err
-	}
-	fc := fakecore.New("laptop", fakecore.Options{Delay: delay, Seed: true, Artifacts: arts})
-	app := solapp.New(c, solapp.Config{Core: fc, Artifacts: artifact.Local{Store: arts}, Logf: log.Printf, Status: func(context.Context) solapp.Status {
-		return solapp.Status{ModelConfigured: true, Model: "demo-model", Sandbox: sandbox.Status{Available: true, Landlock: 4, NetNS: true, RootFS: "alpine-3.21"},
-			Note: note}
-	}})
-	me.Install(m, app.Handler())
-	if err := app.Start(ctx); err != nil {
-		return err
-	}
-	bridge := http.StripPrefix("/_sol", memsol.NewServer(n))
-	tok := c.Token()
-	front := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/_sol/v1/") {
-			r.Header.Set("Authorization", "Bearer "+tok)
-			bridge.ServeHTTP(w, r)
-			return
-		}
-		r.Header.Set("Sol-Person", me.ID)
-		r.Header.Set("Sol-Device", me.Devices[0].ID)
-		r.Header.Set("Sol-Self", "1")
-		app.Handler().ServeHTTP(w, r)
-	})
-	srv := &http.Server{Addr: addr, Handler: front}
+	defer s.Close()
+	srv := &http.Server{Addr: addr, Handler: s}
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && ctx.Err() == nil {
 			log.Print(err)

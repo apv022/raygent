@@ -34,8 +34,8 @@
   --t-hero: 2.125rem;
 
   --beam-x: 11px; /* centre of the beam within a run */
-  --safe-top: env(safe-area-inset-top, 0px);
-  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  /* --safe-top and --safe-bottom come from Sol's tokens.css, which also reads the insets the
+     Android shell sets (--sol-inset-*): env() alone is 0 there under the system bars. */
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -62,7 +62,9 @@ code, pre, .tool-name, .tool-sum { font-family: var(--mono); font-size: .8125rem
 button { font: inherit; color: inherit; }
 sol-icon { width: 18px; height: 18px; }
 
-.raygent { display: grid; grid-template-columns: 272px minmax(0, 1fr); height: 100dvh; }
+.raygent { display: grid; grid-template-columns: 272px minmax(0, 1fr); height: 100vh; height: 100dvh; height: var(--app-h, 100dvh); overflow: hidden; }
+/* Toasts never take a tap meant for the button under them. */
+sol-toast, sol-toast .toast { pointer-events: none; }
 
 /* ---------- sidebar ---------- */
 #side { display: flex; flex-direction: column; min-height: 0; padding: var(--safe-top) 10px 0; background: var(--paper); }
@@ -219,6 +221,9 @@ sol-icon { width: 18px; height: 18px; }
 .field textarea::placeholder { color: var(--ink-3); }
 .field-row { display: flex; align-items: center; gap: 8px; }
 .grow { flex: 1; }
+.field-row > * { flex: none; }
+.field-row > .grow { flex: 1 1 0; min-width: 0; }
+.field-row > .chip { flex: 0 1 auto; min-width: 0; }
 .chip { max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 5px 10px; border: 0; border-radius: 8px; background: none; color: var(--ink-2); cursor: pointer; font-size: var(--t-small); }
 .chip:hover { background: var(--paper); color: var(--ink); }
 .send { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 10px; background: var(--beam); color: var(--on-beam); cursor: pointer; }
@@ -231,10 +236,12 @@ sol-icon { width: 18px; height: 18px; }
 
 /* ---------- phones: one pane at a time ---------- */
 @media (max-width: 760px) {
-  .raygent { grid-template-columns: 1fr; }
-  #side, #main { grid-area: 1 / 1; }
-  .raygent[data-view="chat"] #side { visibility: hidden; }
-  .raygent[data-view="list"] #main { visibility: hidden; }
+  /* minmax(0, 1fr) and display: none: a hidden pane must not widen the page (a 1fr track
+     grows to its widest child's min-content, and visibility: hidden still takes room). */
+  .raygent { grid-template-columns: minmax(0, 1fr); }
+  #side, #main { grid-area: 1 / 1; min-width: 0; }
+  .raygent[data-view="chat"] #side { display: none; }
+  .raygent[data-view="list"] #main { display: none; }
   #back { display: inline-grid; }
   .raygent[data-state="new"] #chat .chat-head { position: static; }
   .scroll { padding: 8px 16px 20px; }
@@ -348,10 +355,10 @@ sol-icon { width: 18px; height: 18px; }
 .raygent[data-side="closed"][data-state="new"] #chat .chat-head { position: absolute; }
 @media (max-width: 760px) {
   #side-close { display: none; }
-  .raygent[data-side="closed"] { grid-template-columns: 1fr; }
+  .raygent[data-side="closed"] { grid-template-columns: minmax(0, 1fr); }
   .raygent[data-side="closed"] #side { visibility: visible; padding: var(--safe-top) 10px 0; }
   .raygent[data-side="closed"] #side-open, .raygent[data-side="closed"] #side-new { display: none; }
-  .raygent[data-view="chat"] #side { visibility: hidden; }
+  .raygent[data-view="chat"] #side { display: none; }
 }
 #main { position: relative; }
 .raygent[data-state="new"] #chat .chat-head { top: 0; left: 0; right: 0; }
@@ -428,30 +435,58 @@ sol-icon { width: 18px; height: 18px; }
 .art-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .art-card .why { margin: 0; }
 
-/* The canvas: a split pane beside the chat on wide screens, a full-screen sheet otherwise. */
-.canvas { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--card); border-left: 1px solid var(--rule); }
+/* The canvas: a split pane beside the chat at 1100px and wider; below that a non-modal dock
+   in the chat column, above the composer, so the draft, Send and Close all stay on screen
+   (also with the soft keyboard up). It lives inside #chat; on wide screens #chat becomes a
+   grid and the canvas takes the second column. */
+.canvas { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--card); }
 .canvas[hidden] { display: none; }
-.canvas-head { display: flex; align-items: center; gap: 6px; min-height: 52px; padding: var(--safe-top) 10px 0 16px; border-bottom: 1px solid var(--rule); }
+.canvas-head { display: flex; align-items: center; gap: 6px; min-height: 52px; padding: 0 10px 0 16px; border-bottom: 1px solid var(--rule); }
 .canvas-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
-.canvas-rev { max-width: 14rem; padding-block: 5px; font-size: var(--t-small); }
-.canvas-head .mini[hidden] { display: none; }
-@media (max-width: 760px) {
-  .canvas-head { flex-wrap: wrap; row-gap: 0; padding-bottom: 4px; }
-  .canvas-title { flex: 1 0 100%; min-height: 40px; }
-  .canvas-rev { flex: 1; max-width: none; }
-}
-.canvas-body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
+.canvas-rev { max-width: 14rem; min-width: 0; padding-block: 5px; font-size: var(--t-small); }
+.canvas-head .mini[hidden], .canvas-head .icon-btn[hidden] { display: none; }
+#canvas-size { display: none; }
+.canvas-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; display: flex; flex-direction: column; }
 .art-frame { flex: 1; width: 100%; min-height: 0; border: 0; background: #fff; }
 .art-source { flex: 1; margin: 0; padding: 16px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
 .art-md { padding: 16px 20px; }
 .art-note { margin: 12px 16px; }
 .art-note[hidden] { display: none; }
+#chat > .chat-head { grid-area: head; }
+#chat > .coder-bar { grid-area: bar; }
+#chat > .scroll { grid-area: scroll; }
+#chat > .call { grid-area: call; }
+#chat > .compose { grid-area: compose; }
+#chat > .canvas { grid-area: canvas; }
 @media (min-width: 1100px) {
-  .raygent[data-canvas="open"] { grid-template-columns: 272px minmax(0, 1fr) minmax(380px, 46%); }
-  .raygent[data-canvas="open"][data-side="closed"] { grid-template-columns: 0 minmax(0, 1fr) minmax(380px, 50%); }
+  .raygent[data-canvas="open"] #chat { display: grid; grid-template-columns: minmax(0, 1fr) minmax(380px, 48%);
+    grid-template-rows: auto auto minmax(0, 1fr) auto auto;
+    grid-template-areas: "head canvas" "bar canvas" "scroll canvas" "call canvas" "compose canvas"; }
+  #chat > .canvas { border-left: 1px solid var(--rule); padding-top: var(--safe-top); }
 }
 @media (max-width: 1099.98px) {
-  .canvas { position: fixed; inset: 0; z-index: 40; border-left: 0; padding-bottom: var(--safe-bottom); }
+  /* overflow: clip, not hidden: the dock keeps its automatic minimum (its header), so when
+     the keyboard leaves little room the preview shrinks and Close stays. */
+  #chat > .canvas { flex: 1 1 auto; margin: 0 10px 8px; border: 1px solid var(--rule); border-radius: 16px; overflow: clip; }
+  .canvas-head, .compose { flex: none; }
+  #canvas-size { display: inline-grid; }
+  /* Full: the dock takes the conversation's room; Peek: both share it. */
+  .raygent[data-canvas="open"]:not([data-canvas-size="peek"]) #scroll { display: none; }
+  .raygent[data-canvas="open"][data-canvas-size="peek"] #scroll { flex: 1 1 0; min-height: 3rem; }
+  .raygent[data-canvas="open"][data-canvas-size="peek"] #chat > .canvas { flex: 0 1 50%; }
+  .canvas-head { flex-wrap: wrap; row-gap: 0; min-height: 0; padding: 2px 6px 4px 12px; }
+  .canvas-title { order: 0; flex: 1 1 calc(100% - 100px); min-height: 44px; }
+  #canvas-size { order: 1; }
+  #canvas-close { order: 2; }
+  .canvas-head > :not(.canvas-title, #canvas-size, #canvas-close) { order: 3; }
+  .canvas-rev { flex: 1 1 6rem; max-width: none; }
+}
+/* A short window with the keyboard up: the chat title gives its room to the canvas and draft. */
+@media (max-width: 1099.98px) and (max-height: 32rem) {
+  .raygent[data-canvas="open"] #chat > .chat-head, .raygent[data-canvas="open"] #chat > .coder-bar { display: none; }
+  .raygent[data-canvas="open"] .canvas-title { min-height: 36px; }
+  .raygent[data-canvas="open"] .field textarea { max-height: 30vh; max-height: 30dvh; }
+  .raygent[data-canvas="open"] .files-where { display: none; }
 }
 
 /* ---------- voice calls ---------- */

@@ -64,6 +64,23 @@ Archive, the Archived list, opening an archived chat, a reload, and Move back; C
 patch (task files only, git headers) at both widths.
 Voice was driven in jsdom with stubbed speech. Nothing ran on a phone or as an APK.
 
+## Phone layout fix (P0, from the QA report)
+
+Fixed: at 360×400 and 320×360 the page widened to 412 px (the hidden sidebar kept its layout
+width in a `1fr` track, the kit's `.chip { flex: none }` kept the model chip from shrinking) and
+the full-screen canvas covered the composer. Now the phone grid is `minmax(0, 1fr)` with
+`display: none` for the hidden pane, the canvas docks above the composer, the viewport has
+`interactive-widget=resizes-content` plus a visualViewport fallback (`--app-h`), the safe areas
+come from Sol's tokens (which include the Android shell's `--sol-inset-*`), Back closes menus,
+then the canvas, then settings, and drafts (text in sessionStorage, files in memory) stay with
+their chat. Toasts no longer take taps. Regression suite `ui/test/shell` loads the real app
+(scripted dev core) in iframes of 360×400, 320×360 and 1440×900 and checks that Send, Close and
+the draft are inside the viewport and not covered, no sideways scroll, long titles, Back and
+Escape order, and draft/file retention. `make browser-test` now serves the app through
+`internal/devserver` (shared with `make dev`). Screenshots (desktop browser simulation, headless
+Chromium mobile emulation): `p0-before-*` and `p0-after-*` in the chat-first/raygent folder.
+Not yet checked on a phone: the real soft keyboard, Android Back and the WebView's insets.
+
 ## What works now (Chat, Coder and Canvas slice)
 
 - **Modes.** Every session is `chat` or `coder`, chosen when it starts and logged. Chat is
@@ -94,7 +111,10 @@ Voice was driven in jsdom with stubbed speech. Nothing ran on a phone or as an A
 - **Duplicate and Use in chat.** Canvas buttons: Duplicate copies the shown version into a new
   artifact with its own history; Use in chat attaches the shown version to the next message as
   a file (the same path as a file from disk, 512 KB limit), so nothing goes until you send.
-- **Canvas.** Split pane at 1100px and wider, full-screen sheet below. Revision list, restore,
+- **Canvas.** Split pane at 1100px and wider; below that a non-modal dock in the chat column
+  above the composer (full height, or shared with the conversation via the size button), so a
+  draft, Send and Close stay on screen with the keyboard up. The dock shrinks to its header
+  before the composer does. Revision list, restore,
   source view, download, close (button, Escape, Android Back). HTML previews in
   `<iframe sandbox="allow-scripts">` from `/api/artifacts/{id}/{rev}/view`, served with a
   `sandbox allow-scripts` CSP: opaque origin, `connect-src 'none'`, no forms, pop-ups or
