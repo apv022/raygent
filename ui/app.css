@@ -435,3 +435,22 @@ sol-icon { width: 18px; height: 18px; }
 @media (max-width: 1099.98px) {
   .canvas { position: fixed; inset: 0; z-index: 40; border-left: 0; padding-bottom: var(--safe-bottom); }
 }
+
+/* ---------- voice calls ---------- */
+.call { margin: 0 auto 8px; width: min(100% - 32px, 760px); padding: 10px 14px; border: 1px solid var(--beam); border-radius: 16px; background: var(--card); }
+.call[hidden] { display: none; }
+.call-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.call-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--beam); }
+.call[data-phase="listening"] .call-dot { animation: call-pulse 1.2s ease-in-out infinite; }
+.call[data-muted="true"] .call-dot { background: var(--ink-3); animation: none; }
+@keyframes call-pulse { 50% { transform: scale(1.5); opacity: .5; } }
+@media (prefers-reduced-motion: reduce) { .call-dot { animation: none !important; } }
+.call-phase { font-weight: 600; }
+.call-line { margin: 6px 0 0; color: var(--ink-2); overflow-wrap: anywhere; }
+.call-line:empty, .call-note:empty { display: none; }
+.call-type { display: flex; gap: 8px; margin-top: 8px; }
+.call-type[hidden] { display: none; }
+.call-type input { flex: 1; min-width: 0; padding: 7px 10px; border: 1px solid var(--rule); border-radius: 10px; background: var(--card); color: var(--ink); font: inherit; }
+.call-note { margin: 6px 0 0; }
+.call .mini[hidden] { display: none; }
+.raygent[data-call="on"] #voice { color: var(--beam); }

@@ -27,8 +27,9 @@ import android.widget.TextView;
  * Raygent for Android: a short native "starting" screen, then the Raygent UI in a WebView,
  * served by the agent on loopback. Leaving the app keeps the agent running (RaygentService).
  */
-public class MainActivity extends Activity implements Backend.Listener {
+public class MainActivity extends Activity implements Backend.Listener, VoiceService.Listener {
     private static final int CONNECT = 1;
+    private static final int MIC = 2;
     /** Sol's package: only Sol may answer CONNECT. */
     static final String SOL_PACKAGE = "app.sol";
 
@@ -39,6 +40,7 @@ public class MainActivity extends Activity implements Backend.Listener {
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         Backend.addListener(this);
+        VoiceService.addListener(this);
         starting("Starting Raygent…");
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
@@ -128,6 +130,29 @@ public class MainActivity extends Activity implements Backend.Listener {
         @JavascriptInterface
         public void connectSol() { runOnUiThread(new Runnable() { public void run() { connect(); } }); }
 
+        /** Whether this phone has a speech recognizer for voice calls. */
+        @JavascriptInterface
+        public boolean voiceAvailable() { return VoiceService.available(MainActivity.this); }
+
+        /** Starts a voice call, asking for the microphone first if needed. Only the page's call button calls this. */
+        @JavascriptInterface
+        public void voiceStart() { runOnUiThread(new Runnable() { public void run() { startCall(); } }); }
+
+        @JavascriptInterface
+        public void voiceEnd() { VoiceService.stop(MainActivity.this); }
+
+        @JavascriptInterface
+        public void voiceListen() { VoiceService.withCall(new VoiceService.Call() { public void run(VoiceService s) { s.listen(); } }); }
+
+        @JavascriptInterface
+        public void voiceMute(final boolean m) { VoiceService.withCall(new VoiceService.Call() { public void run(VoiceService s) { s.setMuted(m); } }); }
+
+        @JavascriptInterface
+        public void voiceSpeak(final String text) { VoiceService.withCall(new VoiceService.Call() { public void run(VoiceService s) { s.speak(text); } }); }
+
+        @JavascriptInterface
+        public void voiceQuiet() { VoiceService.withCall(new VoiceService.Call() { public void run(VoiceService s) { s.quiet(); } }); }
+
         @JavascriptInterface
         public void disconnectSol() {
             runOnUiThread(new Runnable() {
@@ -137,6 +162,32 @@ public class MainActivity extends Activity implements Backend.Listener {
                 }
             });
         }
+    }
+
+    private void startCall() {
+        if (checkSelfPermission(VoiceService.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{VoiceService.RECORD_AUDIO}, MIC);
+            return;
+        }
+        VoiceService.start(this);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
+        super.onRequestPermissionsResult(req, perms, res);
+        if (req != MIC) return;
+        if (res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED) VoiceService.start(this);
+        else voiceEvent("{\"type\":\"error\",\"text\":\"Voice calls need the microphone. You can allow it in Android's settings for Raygent.\"}");
+    }
+
+    /** Forwards a call event to the page. The JSON comes from VoiceService, never from the page. */
+    @Override
+    public void voiceEvent(final String json) {
+        runOnUiThread(new Runnable() {
+            public void run() {
+                if (web != null) web.evaluateJavascript("globalThis.raygentVoice && raygentVoice(" + org.json.JSONObject.quote(json) + ")", null);
+            }
+        });
     }
 
     /**
@@ -212,6 +263,7 @@ public class MainActivity extends Activity implements Backend.Listener {
     @Override
     protected void onDestroy() {
         Backend.removeListener(this);
+        VoiceService.removeListener(this);
         dropWebView();
         super.onDestroy();
     }

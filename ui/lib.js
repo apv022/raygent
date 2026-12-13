@@ -304,3 +304,27 @@ export function artifactFileName(title, kind) {
   const base = String(title || 'artifact').replace(/[^\p{L}\p{N} ._-]+/gu, '').replace(/^[.\s]+/, '').trim().replace(/\s+/g, '-').slice(0, 60) || 'artifact';
   return base + (kind === 'html' ? '.html' : '.md');
 }
+
+/**
+ * speakable turns a Markdown reply into text for a voice to read: code, tables and links stay
+ * on screen and are named instead of read out, and markup is dropped. Long replies are cut.
+ */
+export function speakable(md, max = 1200) {
+  let t = String(md || '');
+  t = t.replace(/```[\s\S]*?(```|$)/g, ' I put some code on the screen. ');
+  t = t.replace(/(^|\n)\|.*\|[ \t]*(?=\n|$)(\n\|.*\|[ \t]*(?=\n|$))*/g, '$1 There is a table on the screen. ');
+  t = t.replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1');
+  t = t.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1');
+  t = t.replace(/https?:\/\/\S+/g, 'a link on the screen');
+  t = t.replace(/`([^`]*)`/g, '$1');
+  t = t.replace(/^\s{0,3}#{1,6}\s+/gm, '').replace(/^\s*[-*+]\s+/gm, '').replace(/^\s*>\s?/gm, '');
+  t = t.replace(/(\*\*|__|\*|_|~~)(?=\S)([\s\S]*?\S)\1/g, '$2');
+  t = t.replace(/\$\$?([^$]+)\$\$?/g, '$1');
+  t = t.replace(/[ \t]+/g, ' ').replace(/\n{2,}/g, '\n').trim();
+  if (t.length > max) {
+    const cut = t.slice(0, max);
+    const end = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('\n'));
+    t = (end > max / 2 ? cut.slice(0, end + 1) : cut) + ' The rest is on the screen.';
+  }
+  return t;
+}

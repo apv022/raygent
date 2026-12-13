@@ -5,7 +5,7 @@ import { call, html, raw, render } from '/sol.js';
 import { toast } from '/kit/kit.js';
 import {
   Timeline, markdown, listTime, clock, fmtMillis, usageLine, prettyArgs, callSummary,
-  answerLabel, sendsOnKey, modeOf, artifactFileName,
+  answerLabel, sendsOnKey, modeOf, artifactFileName, speakable,
 } from '/lib.js';
 
 const $ = (id) => document.getElementById(id);
@@ -256,6 +256,7 @@ function follow(id) {
       try { ev = JSON.parse(m.data); } catch { return; }
       if (state.tl.apply(ev)) {
         if (ev.type === 'artifact') loadArts(id);
+        voiceSaw(id, ev);
         schedule();
       }
     };
@@ -708,6 +709,172 @@ document.addEventListener('click', (e) => {
   if (!b) return;
   if (!$menu.hidden) hideMenu();
   openCanvas(b.dataset.artOpen);
+});
+
+// ---------- voice calls ----------
+// A call is the same conversation, spoken: each thing the person says is a normal turn in the
+// open session (a new one in the current mode if none is open), and the reply is read aloud.
+// The microphone opens only after the person presses the call button, and only while the call
+// is on. Android: the phone's recognizer and voice, in a foreground service with an ongoing
+// call notification, so the call survives a locked screen. Desktop: the same panel, typed
+// input (no local speech recognizer yet) and the browser's on-device voices only.
+
+const voice = {
+  on: false, phase: '', muted: false, heard: '', note: '', engine: '',
+  waiting: false, session: null, afterSeq: 0, toldConfirm: false,
+  android: !!(globalThis.RaygentAndroid && RaygentAndroid.voiceStart),
+};
+const PHASE = { starting: 'Starting the call…', listening: 'Listening', typing: 'Your turn', thinking: 'Raygent is thinking', speaking: 'Raygent is speaking', muted: 'Muted' };
+
+function renderCall() {
+  const box = $('call');
+  box.hidden = !voice.on && voice.phase !== 'starting';
+  $app.dataset.call = voice.on ? 'on' : 'off';
+  box.dataset.phase = voice.phase;
+  box.dataset.muted = String(voice.muted);
+  $('call-phase').textContent = voice.muted ? PHASE.muted : PHASE[voice.phase] || '';
+  $('call-heard').textContent = voice.heard;
+  $('call-note').textContent = voice.note;
+  $('call-mute').textContent = voice.muted ? 'Unmute' : 'Mute';
+  $('call-mute').setAttribute('aria-pressed', String(voice.muted));
+  $('call-quiet').hidden = voice.phase !== 'speaking';
+  $('call-type').hidden = voice.android || !voice.on;
+  $('voice').setAttribute('aria-label', voice.on ? 'Voice call on' : 'Start a voice call');
+}
+
+function startCall() {
+  if (voice.on || voice.phase === 'starting') return;
+  Object.assign(voice, { muted: false, heard: '', note: '', waiting: false });
+  if (voice.android) {
+    if (!RaygentAndroid.voiceAvailable()) { toast('This phone has no speech recognizer for voice calls.', { kind: 'error' }); return; }
+    voice.phase = 'starting';
+    renderCall();
+    RaygentAndroid.voiceStart(); // Android asks for the microphone the first time
+    return;
+  }
+  voice.on = true;
+  voice.note = localVoice() ? 'Desktop calls are typed for now; replies are read by a voice on this computer.' : 'Desktop calls are typed for now. This browser has no on-device voice, so replies stay on screen.';
+  listen();
+}
+
+function endCall() {
+  if (voice.android) RaygentAndroid.voiceEnd();
+  else { speechSynthesis.cancel(); callEnded(); }
+}
+
+function callEnded() {
+  Object.assign(voice, { on: false, phase: '', waiting: false, heard: '' });
+  renderCall();
+}
+
+function listen() {
+  if (!voice.on) return;
+  if (voice.muted) { voice.phase = 'muted'; renderCall(); return; }
+  if (voice.android) { voice.phase = 'listening'; RaygentAndroid.voiceListen(); }
+  else { voice.phase = 'typing'; renderCall(); $('call-text').focus(); return; }
+  renderCall();
+}
+
+function localVoice() {
+  if (!globalThis.speechSynthesis) return null;
+  const vs = speechSynthesis.getVoices().filter((v) => v.localService);
+  const lang = (navigator.language || 'en').toLowerCase();
+  return vs.find((v) => v.lang.toLowerCase() === lang) || vs.find((v) => v.lang.toLowerCase().startsWith(lang.slice(0, 2))) || null;
+}
+
+function speak(text) {
+  if (!voice.on) return;
+  if (!text) { listen(); return; }
+  voice.phase = 'speaking';
+  renderCall();
+  if (voice.android) { RaygentAndroid.voiceSpeak(text); return; }
+  const v = localVoice();
+  if (!v) { listen(); return; }
+  const u = new SpeechSynthesisUtterance(text);
+  u.voice = v;
+  u.onend = u.onerror = () => { if (voice.phase === 'speaking') listen(); };
+  speechSynthesis.speak(u);
+}
+
+async function said(text) {
+  text = text.trim();
+  if (!voice.on) return;
+  if (!text) { listen(); return; }
+  voice.heard = `You: ${text}`;
+  voice.phase = 'thinking';
+  voice.toldConfirm = false;
+  renderCall();
+  try {
+    if (!state.cur) {
+      const out = await call('raygent.start', { prompt: text, mode: state.mode });
+      Object.assign(voice, { session: out.session, afterSeq: 0, waiting: true });
+      open(out.session);
+    } else {
+      Object.assign(voice, { session: state.cur, afterSeq: state.tl.lastSeq, waiting: true });
+      await call('raygent.prompt', { session: state.cur, text });
+    }
+  } catch (err) {
+    voice.waiting = false;
+    fail(err);
+    speak("That didn't go through. " + (err?.message || ''));
+  }
+}
+
+// voiceSaw reads the open session's events for the reply to what was just said.
+function voiceSaw(id, ev) {
+  if (!voice.on || !voice.waiting || id !== voice.session || ev.seq <= voice.afterSeq) return;
+  if (ev.type === 'confirm' && !voice.toldConfirm) {
+    voice.toldConfirm = true;
+    speak('Raygent is waiting for you to approve a step on the screen.');
+    return;
+  }
+  if (ev.type !== 'done' && ev.type !== 'error') return;
+  voice.waiting = false;
+  const ts = turns(state.tl.items);
+  const t = ts[ts.length - 1];
+  let text = t ? t.parts.filter((p) => p.kind === 'assistant').map((p) => p.text).join('\n\n') : '';
+  text = speakable(text);
+  const made = t ? t.parts.filter((p) => p.kind === 'artifact').map((p) => p.ref.title || 'an artifact') : [];
+  if (made.length) text += ` I put ${made.join(' and ')} on the screen.`;
+  if (ev.type === 'error') text = `That stopped with an error. ${ev.text || ''}`;
+  speak(text.trim());
+}
+
+// Events from the Android call (VoiceService via MainActivity).
+globalThis.raygentVoice = (json) => {
+  let e;
+  try { e = JSON.parse(json); } catch { return; }
+  switch (e.type) {
+    case 'started': voice.on = true; voice.note = ''; listen(); break;
+    case 'engine': voice.note = e.value === 'on-device' ? 'Speech is recognized on this phone.' : "Speech goes to this phone's speech recognizer, which may use its maker's service."; renderCall(); break;
+    case 'listening': voice.phase = 'listening'; renderCall(); break;
+    case 'partial': voice.heard = `You: ${e.text}`; renderCall(); break;
+    case 'final': said(e.text || ''); break;
+    case 'silence': if (voice.phase === 'listening') listen(); break;
+    case 'spoken': if (voice.phase === 'speaking') listen(); break;
+    case 'muted': voice.muted = e.value === 'true'; if (voice.phase === 'speaking' || voice.phase === 'thinking') renderCall(); else listen(); break;
+    case 'error': toast(e.text || 'Voice call error', { kind: 'error' }); if (!voice.on) callEnded(); else if (voice.phase === 'listening') setTimeout(listen, 1500); break;
+    case 'ended': callEnded(); break;
+  }
+};
+
+$('voice').addEventListener('click', () => { if (voice.on) endCall(); else startCall(); });
+$('call-end').addEventListener('click', endCall);
+$('call-mute').addEventListener('click', () => {
+  if (voice.android) { RaygentAndroid.voiceMute(!voice.muted); return; } // the service answers with "muted"
+  voice.muted = !voice.muted;
+  if (voice.muted) { if (voice.phase !== 'speaking' && voice.phase !== 'thinking') { voice.phase = 'muted'; renderCall(); } else renderCall(); } else if (voice.phase !== 'speaking' && voice.phase !== 'thinking') listen(); else renderCall();
+});
+$('call-quiet').addEventListener('click', () => {
+  if (voice.android) RaygentAndroid.voiceQuiet(); else speechSynthesis.cancel();
+  listen();
+});
+$('call-type').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const t = $('call-text').value;
+  $('call-text').value = '';
+  if (voice.phase === 'speaking') speechSynthesis.cancel();
+  said(t);
 });
 
 // ---------- the model dropdown ----------

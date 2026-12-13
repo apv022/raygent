@@ -11,11 +11,22 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Voice calls (VoiceService): the microphone only while a call the person started is on,
+         asked for at the first call; the call keeps going with the screen locked. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <!-- Android 11+ package visibility: without this Sol is invisible and Connect fails. -->
     <queries>
         <package android:name="app.sol" />
         <intent>
             <action android:name="app.sol.action.CONNECT" />
+        </intent>
+        <!-- Android 11+ package visibility for the phone's speech recognizer and voices. -->
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
     </queries>
     <application
@@ -40,5 +51,6 @@
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Runs a personal AI agent on this phone so a task the user started keeps working while the app is in the background." />
         </service>
+        <service android:name=".VoiceService" android:exported="false" android:foregroundServiceType="microphone" />
     </application>
 </manifest>

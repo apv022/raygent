@@ -38,7 +38,8 @@ make apk           # the Android APK
 v0.1.0-beta.5 released 2026-12-07: brain in SolDrive, Sol actions as typed tools, inbox notices,
 APK "Connect to Sol", and "Run tasks on" another device over Sol. On master since: Chat and
 Coder modes enforced in the core, versioned artifacts with a sandboxed canvas preview, and a
-chosen desktop that can't be reached fails clearly instead of running on the phone. The
+chosen desktop that can't be reached fails clearly instead of running on the phone, and voice
+calls (Android call notification and microphone service; typed on desktop for now). The
 phone→desktop path still needs checking on real paired devices. TASKS.md has the order.
 
 ## Working here (Claude Code, Codex, several agents at once)

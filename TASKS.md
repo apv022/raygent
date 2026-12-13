@@ -9,7 +9,8 @@ Last verified: the commit that adds this file's "Chat, Coder and Canvas" section
 `git log -1 -- TASKS.md`). `make check` green, 99 Go tests; `make build` and `make package` ok;
 `make browser-test` not run (see Known failures). The UI flow was also driven in jsdom against
 `make dev` (not a real browser): Chat/Coder tabs, the wave artifact card, canvas open, source
-toggle, Back closes, reopen, restore, and the Android source-only path.
+toggle, Back closes, reopen, restore, the Android source-only path, and voice calls with
+stubbed speech.
 
 ## What works now (Chat, Coder and Canvas slice)
 
@@ -72,36 +73,38 @@ Tests: `TestChatOffersNoToolsAndRefusesCalls`, `TestCoderIsTheDefaultAndKeepsToo
    (`WebViewCompat.addWebMessageListener` with an origin allow-list needs androidx, which the
    build doesn't have: ask). Check that Download works in the WebView (DownloadListener).
 
-## Voice chat (milestone after the slice)
+## Voice calls
 
-APV asked for voice chat like the Claude and ChatGPT mobile apps: it stays on like a phone
-call, with feature parity between desktop and Android. Limits: speech starts only when the
-person starts it, explicit microphone permission, no background recording, no cloud speech
-service required, no new dependency or model download without asking.
+Built (APV approved the microphone permissions on 2026-12-12): a call button in the composer
+opens a call panel above it (status, what was heard, Mute, End, Stop talking). Each utterance is
+a normal turn in the open session, or a new session in the current mode, so Chat calls still
+have no tools; the reply is read aloud through `speakable()` (code, tables and links stay on
+screen and are named). In Coder, a confirmation is announced and answered on screen.
 
-Plan: a call screen (start, mute, end, live transcript) in the shared UI; turns go through the
-same session as typed ones, in the current mode. Android: a foreground service of type
-`microphone` with an ongoing call-style notification (end and mute buttons) that keeps the
-call alive with the screen locked; system `SpeechRecognizer` (prefer offline) and
-`TextToSpeech`. Desktop: the same screen; speech recognition needs a local engine because
-Firefox has no Web Speech recognition and Chromium's sends audio to Google.
+- **Android:** `VoiceService`, a foreground service of type `microphone`, runs only while a call
+  the person started is on, with an ongoing call notification (`Notification.CallStyle` on
+  Android 12+, a plain one with End on 8 to 11) and Mute. Permissions added: `RECORD_AUDIO`
+  (asked at the first call) and `FOREGROUND_SERVICE_MICROPHONE`; package visibility for the
+  recognizer and TTS services. Speech uses `createOnDeviceSpeechRecognizer` when Android 12+
+  offers it, otherwise the phone's recognizer with `EXTRA_PREFER_OFFLINE` (which may use its
+  maker's service; the panel says which). Replies use the phone's `TextToSpeech`. Raygent stores
+  and sends no audio. Swiping the app away ends the call.
+- **Desktop:** the same panel and controls; input is typed (no local recognizer yet) and
+  replies are read only by on-device browser voices (`localService`), else stay on screen.
 
-Needs APV's decision before work starts:
-- Android permissions to add: `RECORD_AUDIO` (runtime prompt) and
-  `FOREGROUND_SERVICE_MICROPHONE`. `Notification.CallStyle` needs API 31+; minSdk is 26, so
-  older phones get a plain ongoing notification. Optional: a self-managed `ConnectionService`
-  (`MANAGE_OWN_CALLS`) so it behaves like a real call (Bluetooth headset, audio focus).
-- Desktop speech-to-text: a local engine (for example whisper.cpp with a model download) or
-  typed fallback only. Either way, parity means the same call screen and controls.
+Checked: Java compiles against an Android 14 class library with javac (not the real SDK, not
+d8, no APK); the call flow was driven in jsdom against `make dev` with stubbed speech for
+desktop and Android. Not run on a device.
 
-Acceptance: the call starts only from a button; the notification is visible the whole time
-the mic is open; locking the screen keeps the call; ending the call or the notification's
-End stops the mic at once; no audio is stored or sent anywhere but the local recognizer;
-transcripts appear as normal turns; Chat calls still have no tools.
+On-device checklist: first call asks for the microphone; deny, then allow in settings; talk
+with the screen locked for five minutes; notification Mute and End; Bluetooth headset; an
+incoming phone call during a voice call; airplane mode (on-device recognition); swipe the app
+away (the microphone must stop and the notification go). Watch that the WebView keeps running
+JavaScript with the screen locked; if it doesn't, the turn loop has to move into the service.
 
-On-device checklist: grant and deny the mic permission; call with the screen locked for five
-minutes; Bluetooth headset; incoming phone call during a voice call; airplane mode (offline
-recognition); kill the app from recents (the mic must stop).
+Next: desktop speech-to-text needs a local engine (for example whisper.cpp plus a model
+download: needs APV's yes); barge-in (talk over the reply); voice on the phone when "Run tasks
+on" a desktop works as is, since turns go through the same core.
 
 ## Run tasks on a paired desktop from the phone
 

@@ -1,7 +1,7 @@
 // Tests for ui/lib.js: the timeline reducer, the markdown renderer and helpers. Run with
 // `make browser-test` (headless Firefox, no Node).
 import { test, assert } from '/kit/testing.js';
-import { Timeline, markdown, modeOf, artifactFileName } from '../lib.js';
+import { Timeline, markdown, modeOf, artifactFileName, speakable } from '../lib.js';
 
 const ev = (seq, type, extra = {}) => ({ seq, type, time: '2026-12-13T00:00:00Z', ...extra });
 
@@ -44,4 +44,15 @@ test('artifact download names are safe', () => {
   assert.equal(artifactFileName('Wave simulator!', 'html'), 'Wave-simulator.html');
   assert.equal(artifactFileName('../../etc/passwd', 'markdown'), 'etcpasswd.md');
   assert.equal(artifactFileName('', 'markdown'), 'artifact.md');
+});
+
+test('speakable keeps code, tables and links on screen', () => {
+  const s = speakable('## Plan\n\n- **Run** `make check`\n\n```sh\nrm -rf /\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nSee [the docs](https://x.example/y) or https://z.example.');
+  assert.ok(!s.includes('rm -rf'), s);
+  assert.ok(!s.includes('|'), s);
+  assert.ok(!s.includes('https://'), s);
+  assert.ok(!s.includes('**') && !s.includes('#') && !s.includes('`'), s);
+  assert.ok(s.includes('Run make check'), s);
+  assert.ok(s.includes('code on the screen') && s.includes('table on the screen') && s.includes('the docs'), s);
+  assert.ok(speakable('word. '.repeat(400)).endsWith('The rest is on the screen.'));
 });

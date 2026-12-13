@@ -49,6 +49,16 @@
       <div id="scroll" class="scroll">
         <div id="timeline" class="timeline" role="log" aria-live="polite"></div>
       </div>
+      <section id="call" class="call" aria-label="Voice call" hidden>
+        <div class="call-top"><span class="call-dot" aria-hidden="true"></span><span id="call-phase" class="call-phase" role="status" aria-live="polite"></span>
+          <span class="grow"></span>
+          <button id="call-quiet" class="mini" type="button" hidden>Stop talking</button>
+          <button id="call-mute" class="mini" type="button" aria-pressed="false">Mute</button>
+          <button id="call-end" class="mini mini-danger" type="button">End call</button></div>
+        <p id="call-heard" class="call-line"></p>
+        <form id="call-type" class="call-type" autocomplete="off" hidden><input id="call-text" placeholder="Type what you'd say" aria-label="What you'd say"><button type="submit" class="mini mini-go">Say</button></form>
+        <p id="call-note" class="why call-note"></p>
+      </section>
       <form id="compose" class="compose" autocomplete="off">
         <div class="field">
           <div id="files" class="files"></div>
@@ -58,6 +68,7 @@
             <input id="file-in" type="file" multiple hidden>
             <span class="grow"></span>
             <button id="model-chip" class="chip" type="button" aria-label="Model"></button>
+            <button id="voice" class="attach" type="button" aria-label="Start a voice call" title="Voice call"><sol-icon name="phone"></sol-icon></button>
             <button id="cancel" class="send stop-btn" type="button" aria-label="Stop" hidden><span class="stop-square"></span></button>
             <button id="send" class="send" type="submit" aria-label="Send"><sol-icon name="send"></sol-icon></button>
           </div>
