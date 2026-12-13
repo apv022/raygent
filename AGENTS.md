@@ -59,3 +59,7 @@ agents may be working on this repo at the same time, possibly on different machi
   tool's private memory. Other agents and other machines can't see that memory.
 - **No machine-specific paths.** Don't assume `/home/apv`. Sibling repos are clones next to this
   one (`../sol`, `../raypass`). Secrets live outside git and are never committed or logged.
+
+## Branches
+
+Default branch only (APV, 2026-12-12): no feature branches, worktrees or PRs. Pull, small green commit, push; revert on the default branch if needed. Task briefs go in `briefs/<task>.md` and are deleted when done.
