@@ -9,6 +9,16 @@ and any Sol integration changes needed.
 
 **Release rule:** Raygent is not bundled in any future Sol release, including beta 8. Ship the Sol-connected Raygent APK and desktop package separately.
 
+**Signing from beta 6:** Sign release APKs with the persistent Raygent release key on APV's
+trusted release host. The key and password stay outside the repo and CI. Tag CI verifies
+source only and never uploads debug builds. Reuse the beta 6 certificate, increase Android
+versionCode on every release, verify the public certificate and checksums before publishing,
+and back up the signing material through APV's encrypted backup. Beta 5 and older standalone
+builds used throwaway signing and cannot upgrade in place to beta 6. Warn users not to
+uninstall an old APK or clear Sol data to troubleshoot an upgrade; old bundled phone-local
+chats remain in Sol storage until the recovery path below exists.
+
+
 - [ ] Follow Raypass and Raychat: ship Raygent's own APK, connect it to Sol, and surface the installed app in the Sol launcher. Keep the CLI/local web app for Sol-connected desktop hosts. No Sol-free compatibility requirement.
 - [ ] Keep native Android calling, permissions, background call service, and audio controls in Raygent's APK, not Sol Mobile's WebView. Test setup, voice and reconnect on a real phone, plus paired remote history and execution against an online laptop. Desktop voice stays Raygent-owned.
 - [ ] **Transition from bundled Raygent (2026-12-13, in progress).** Desktop: chats were already
