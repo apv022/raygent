@@ -454,6 +454,15 @@ Use the app's trusted Sol link, not keys supplied to a model or mounted inside i
   1`; AppArmor grants userns only to /usr/bin/podman and /usr/bin/crun). Needs APV: install the
   distro `podman` and `uidmap` packages (sudo). Not built yet: rebuild recipe for package
   changes, explicit host-mode override, Coder shell through the workbox.
+- **`make alfred-smoke`** (scripts/alfred-smoke.sh): the real core (`raygent web`) with
+  `cmd/raygent-mockllm` (Alfred scripts in `alfred.go`) and `cmd/raygent-mockalfred` (SearXNG-
+  style search and pages on 127.0.0.2, a memsol Sol with Tasks and Calendar apps on 127.0.0.1;
+  it writes the `sol-link.json` Raygent connects with and approves Sol's write prompts as the
+  owner). Disposable HOME, RAYGENT_SOL at no command, RAYGENT_SOLDRIVE=off, ports 18610, 18620,
+  18650, 18660 (NET_PORT, SOL_PORT, WEB_PORT, MOCK_PORT). A rules file allows plain http to the
+  mock (web grants are decided like fetch; the hard floor keeps them off the model's host).
+  Prints PASS/FAIL/BLOCKED; `KEEP=1` leaves the servers up. Verified 2026-12-13: 12 PASS,
+  1 BLOCKED (the run grant: no Podman here, fails clearly), 0 FAIL.
 - **Schedules: FINDING, no scheduler exists.** The spec (section 4, `agent/schedules/*.toml`)
   and `origin = "schedule"` in the rules exist, and `agent/schedules/` is created and protected,
   but nothing reads it or fires a session (`grep -rn schedul --include=*.go`): the 02:00/03:00/
