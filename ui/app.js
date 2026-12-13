@@ -337,7 +337,7 @@ function follow(id) {
   if (!id) { if (curMode() === 'coder') loadWorkspace(null); return; }
   const gen = state.gen;
   loadArts(id);
-  if (curMode() === 'coder') loadWorkspace(id);
+  if (curMode() === 'coder') { loadWorkspace(id); if (!state.settings) loadSettings(false); }
   let wait = 500;
   const connect = () => {
     if (gen !== state.gen) return;

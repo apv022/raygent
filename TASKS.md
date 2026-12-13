@@ -29,6 +29,14 @@ unavailable paired host (no local execution fallback). Keep real data, keys, pro
 repos and deployments out of the smoke. Report exact SHA, outcomes, and emulator vs real
 phone coverage.
 
+## Flat surfaces (deslop)
+
+Raygent's surfaces are flat: no drop shadow on the composer (one quiet border, the input
+boundary), no outlines on suggestions, file pills, artifact cards, the branch chip, small
+buttons or the call panel (tinted fills instead), the handoff is a divider, not a card, and the
+mode label is a quiet tag. Approvals keep a tinted surface with one gate-coloured edge. Accent
+only for the primary action (Send, Open, the selected artifact) and focus rings, which stay.
+
 ## Settings: pick a model per provider (built)
 
 Each model form (main, cheap) has a searchable dropdown that lists the models of the endpoint
