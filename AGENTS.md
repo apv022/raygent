@@ -30,7 +30,7 @@ make apk           # Raygent's separately installed, Sol-connected Android APK
    live in `~/SolDrive/Raygent`. Session logs, metrics, outputs, secrets and settings stay on the
    node. Ignore SolDrive conflict copies ("name (conflict from X date).md"). Never share that folder.
 5. **Keys in Raypass,** encrypted and on every device. Never logged.
-6. Releases: Raygent publishes its own tested APK and desktop builds; coordinate releases with Sol when needed. Keep historical downloads intact. Before retiring the bundled integration, prove discovery, pairing and data continuity. CI must be green first.
+6. Releases: Raygent publishes its own tested APK and desktop builds; coordinate releases with Sol when needed. Raygent must not be bundled, vendored or pinned into Sol releases. Preserve historical downloads and prove discovery, pairing and data continuity for the transition. CI must be green first.
 
 ## Status (2026-12-13)
 
