@@ -5,9 +5,11 @@ keep this list current in the same commit as the work, and delete a task when it
 Report on finishing: final SHA, checks run with counts, remaining risks, manual phone steps,
 and anything Sol (Codex) must pin or provide.
 
-## Distribution: Sol-native only
+## Distribution: separately installed, Sol-native
 
-- [ ] Validate Raygent in the Sol desktop bundle and Sol Mobile APK, including voice and phone-to-host chat. Sol beta 8 ships a pinned Raygent commit, not a parallel standalone APK. Bring necessary Android integration into Sol rather than making users install a second app. Keep the CLI and local web UI for development and Sol-hosted workflows; no Sol-free compatibility requirement. Do not delete old releases or user data as part of this change.
+- [ ] Follow Raypass and Raychat: ship Raygent's own APK, connect it to Sol, and surface the installed app in the Sol launcher. Keep the CLI/local web app for Sol-connected desktop hosts. No Sol-free compatibility requirement.
+- [ ] Keep native Android calling, permissions, background call service, and audio controls in Raygent's APK, not Sol Mobile's WebView. Test setup, voice and reconnect on a real phone, plus paired remote history and execution against an online laptop. Desktop voice stays Raygent-owned.
+- [ ] Plan the transition from bundled Raygent before removing it: prove that existing chats/config remain usable where supported, report any data that cannot migrate, and prevent duplicate launch entries. Do not delete old releases or user data. Coordinate the APK update with Sol beta 8 where ready; keep a working path until the replacement is verified.
 
 ## Chat-first shell and an explicit Coder workspace
 
