@@ -3,6 +3,7 @@ package solapp
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 
@@ -172,10 +173,17 @@ func (a *App) viewArtifact(w http.ResponseWriter, r *http.Request) {
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), usb=(), serial=(), bluetooth=(), payment=(), clipboard-read=()")
-	if m.Kind == artifact.HTML {
-		h.Set("Content-Type", "text/html; charset=utf-8")
-	} else {
+	if m.Kind != artifact.HTML {
 		h.Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write(b)
+		return
 	}
+	h.Set("Content-Type", "text/html; charset=utf-8")
 	_, _ = w.Write(b)
+	// The probe tells the UI that scripts run here. Where a host replaces this response's CSP
+	// with one that forbids inline scripts (Sol's app proxy does today), no probe arrives and
+	// the UI says the preview is static. It carries nothing and the UI acts on nothing else.
+	_, _ = io.WriteString(w, liveProbe)
 }
+
+const liveProbe = "\n<script>try{parent.postMessage({raygentPreview:'live'},'*')}catch(e){}</script>\n"

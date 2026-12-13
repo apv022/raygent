@@ -161,7 +161,7 @@ function inline(s) {
  *
  * Item kinds: user, assistant ({text}), reasoning ({text}), tool ({call, decision, result,
  * status: running|ok|error|denied}), confirm ({confirm, answer, status: pending|answered}),
- * notice ({text, tone}), call ({usage}: one model call), usage ({calls, input, cached, cachedKnown, output, cost, costKnown}).
+ * notice ({text, tone}), artifact ({ref: {id, rev, title, kind}}), call ({usage}: one model call), usage ({calls, input, cached, cachedKnown, output, cost, costKnown}).
  */
 export class Timeline {
   constructor() {
@@ -248,6 +248,10 @@ export class Timeline {
       case 'compacted':
         this._push({ kind: 'notice', tone: '', text: 'Earlier messages were compacted.' });
         break;
+      case 'artifact':
+        // Only a typed, saved artifact makes a card; code fences in text never do.
+        if (e.artifact && e.artifact.id) this._push({ kind: 'artifact', ref: e.artifact, time: e.time });
+        break;
       case 'session_title':
         this.title = e.text || this.title;
         break;
@@ -290,4 +294,13 @@ export class Timeline {
 /** Whether the composer's key event sends: Enter without Shift, and not while an IME composes. */
 export function sendsOnKey(e) {
   return e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229;
+}
+
+/** The workspace a session belongs to: sessions from before modes are Coder. */
+export function modeOf(s) { return s && s.mode === 'chat' ? 'chat' : 'coder'; }
+
+/** A download name for an artifact: its title made safe, with the extension of its kind. */
+export function artifactFileName(title, kind) {
+  const base = String(title || 'artifact').replace(/[^\p{L}\p{N} ._-]+/gu, '').replace(/^[.\s]+/, '').trim().replace(/\s+/g, '-').slice(0, 60) || 'artifact';
+  return base + (kind === 'html' ? '.html' : '.md');
 }

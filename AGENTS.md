@@ -33,11 +33,13 @@ make apk           # the Android APK
 5. **Keys in Raypass,** encrypted and on every device. Never logged.
 6. Releases: tag `v*` → `release.yml` builds binaries and the APK. CI must be green first.
 
-## Status (2026-12-12)
+## Status (2026-12-13)
 
 v0.1.0-beta.5 released 2026-12-07: brain in SolDrive, Sol actions as typed tools, inbox notices,
-APK "Connect to Sol", and "Run tasks on" another device over Sol. The phone→desktop path is
-tested on an emulator but not yet on real paired devices: that's the next thing to verify.
+APK "Connect to Sol", and "Run tasks on" another device over Sol. On master since: Chat and
+Coder modes enforced in the core, versioned artifacts with a sandboxed canvas preview, and a
+chosen desktop that can't be reached fails clearly instead of running on the phone. The
+phone→desktop path still needs checking on real paired devices. TASKS.md has the order.
 
 ## Working here (Claude Code, Codex, several agents at once)
 

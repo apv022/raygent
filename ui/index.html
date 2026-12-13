@@ -19,7 +19,11 @@
       <h1 class="mark"><span class="mark-beam" aria-hidden="true"></span>Raygent</h1>
       <button id="side-close" class="icon-btn quiet" type="button" aria-label="Close sidebar"><sol-icon name="sidebar"></sol-icon></button>
     </header>
-    <button id="new" class="side-item new-chat" type="button"><sol-icon name="plus"></sol-icon><span>New chat</span></button>
+    <div id="modes" class="modes" role="tablist" aria-label="Workspace">
+      <button type="button" role="tab" class="mode-tab" data-mode="chat" aria-selected="true" title="Everyday work: no shell, no files">Chat</button>
+      <button type="button" role="tab" class="mode-tab" data-mode="coder" aria-selected="false" title="Project work: the agent's shell and files on the device it runs on">Coder</button>
+    </div>
+    <button id="new" class="side-item new-chat" type="button"><sol-icon name="plus"></sol-icon><span id="new-label">New chat</span></button>
     <label class="side-search"><sol-icon name="search"></sol-icon><input id="search" type="search" placeholder="Search chats" aria-label="Search chats"></label>
     <button id="learned-btn" class="side-item" type="button"><sol-icon name="bolt"></sol-icon><span>Memory &amp; skills</span><span id="learned-count" class="count"></span></button>
     <div id="notes" class="side-notes"></div>
@@ -38,8 +42,10 @@
         <button id="side-open" class="icon-btn quiet" type="button" aria-label="Open sidebar"><sol-icon name="sidebar"></sol-icon></button>
         <button id="side-new" class="icon-btn quiet" type="button" aria-label="New chat"><sol-icon name="plus"></sol-icon></button>
         <div id="who" class="who"></div>
+        <button id="arts-btn" class="ghost-btn" type="button" hidden aria-haspopup="menu">Artifacts</button>
         <button id="draft" class="ghost-btn" type="button" hidden>Make a skill</button>
       </header>
+      <div id="coder-bar" class="coder-bar" hidden></div>
       <div id="scroll" class="scroll">
         <div id="timeline" class="timeline" role="log" aria-live="polite"></div>
       </div>
@@ -66,6 +72,17 @@
       <div class="scroll"><div id="settings-body" class="settings"></div></div>
     </section>
   </main>
+  <aside id="canvas" class="canvas" aria-label="Canvas" hidden>
+    <header class="canvas-head">
+      <div class="canvas-title"><span id="canvas-title" class="who-title"></span><span id="canvas-kind" class="tag"></span></div>
+      <select id="canvas-rev" class="select canvas-rev" aria-label="Revision"></select>
+      <button id="canvas-restore" class="mini" type="button" hidden>Restore this version</button>
+      <button id="canvas-source" class="icon-btn quiet" type="button" aria-label="Show source" aria-pressed="false"><sol-icon name="file"></sol-icon></button>
+      <button id="canvas-download" class="icon-btn quiet" type="button" aria-label="Download"><sol-icon name="download"></sol-icon></button>
+      <button id="canvas-close" class="icon-btn quiet" type="button" aria-label="Close canvas"><sol-icon name="close"></sol-icon></button>
+    </header>
+    <div id="canvas-body" class="canvas-body"></div>
+  </aside>
 </div>
 <div id="menu" class="menu" role="menu" hidden></div>
 <div id="model-menu" class="menu model-menu" role="dialog" aria-label="Choose a model" hidden>

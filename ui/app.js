@@ -5,7 +5,7 @@ import { call, html, raw, render } from '/sol.js';
 import { toast } from '/kit/kit.js';
 import {
   Timeline, markdown, listTime, clock, fmtMillis, usageLine, prettyArgs, callSummary,
-  answerLabel, sendsOnKey,
+  answerLabel, sendsOnKey, modeOf, artifactFileName,
 } from '/lib.js';
 
 const $ = (id) => document.getElementById(id);
@@ -31,6 +31,11 @@ const state = {
   sending: false,
   q: '',
   renaming: null,
+  // The workspace in view. Chat: no tools at all, enforced by the agent. Coder: the agent's
+  // shell and files on the device it runs on.
+  mode: localStorage.getItem('raygent.mode') === 'coder' ? 'coder' : 'chat',
+  canvas: null, // { id, rev, meta, content, source } while the canvas is open
+  arts: [], // this session's artifacts
 };
 
 const fail = (e) => toast(e?.message || String(e), { kind: 'error' });
@@ -42,15 +47,16 @@ const isOpen = (k) => (state.open.has(k) ? raw('open') : '');
 
 function renderSessions() {
   const q = state.q.trim().toLowerCase();
-  const list = q ? state.sessions.filter((s) => (s.title || '').toLowerCase().includes(q)) : state.sessions;
+  const inMode = state.sessions.filter((s) => modeOf(s) === state.mode);
+  const list = q ? inMode.filter((s) => (s.title || '').toLowerCase().includes(q)) : inMode;
   if (!list.length) {
-    render($sessions, html`<p class="side-empty">${q ? 'No chats match.' : 'Your chats show up here.'}</p>`);
+    render($sessions, html`<p class="side-empty">${q ? 'Nothing matches.' : state.mode === 'chat' ? 'Your chats show up here.' : 'Your Coder tasks show up here.'}</p>`);
   } else {
     render($sessions, html`${list.map((s) => html`
       <div class="sess st-${s.state}" role="listitem" aria-current="${s.id === state.cur ? 'page' : 'false'}">
         ${state.renaming === s.id
           ? html`<input class="rename" data-rename="${s.id}" value="${s.title || ''}" aria-label="Chat title">`
-          : html`<button type="button" class="sess-open" data-id="${s.id}" title="${listTime(s.updated)}"><span class="sess-title">${s.title || 'Untitled'}</span>
+          : html`<button type="button" class="sess-open" data-id="${s.id}" title="${listTime(s.updated)}${s.owner ? ' · ' + s.owner : ''}"><span class="sess-title">${s.title || 'Untitled'}</span>
             ${s.state === 'running' || s.state === 'confirming' ? html`<span class="sess-dot" aria-label="${s.state === 'running' ? 'Working' : 'Waiting for you'}"></span>` : ''}</button>
             <button type="button" class="sess-more" data-menu="${s.id}" aria-label="More for ${s.title || 'this chat'}"><sol-icon name="more"></sol-icon></button>`}
       </div>`)}`);
@@ -59,7 +65,44 @@ function renderSessions() {
   }
   const waiting = state.sessions.filter((s) => s.state === 'confirming').length;
   document.title = waiting ? `(${waiting}) Raygent` : 'Raygent';
+  renderModes();
 }
+
+// ---------- Chat and Coder ----------
+
+function renderModes() {
+  for (const b of document.querySelectorAll('.mode-tab')) {
+    const on = b.dataset.mode === state.mode;
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+    b.tabIndex = on ? 0 : -1;
+    const waiting = state.sessions.some((s) => modeOf(s) === b.dataset.mode && s.state === 'confirming');
+    b.classList.toggle('has-wait', waiting && !on);
+  }
+  $('new-label').textContent = state.mode === 'chat' ? 'New chat' : 'New Coder task';
+  $('search').placeholder = state.mode === 'chat' ? 'Search chats' : 'Search Coder tasks';
+  $app.dataset.mode = state.mode;
+}
+
+function setMode(m, { keepOpen = false } = {}) {
+  if (m !== 'chat' && m !== 'coder') return;
+  const changed = m !== state.mode;
+  state.mode = m;
+  localStorage.setItem('raygent.mode', m);
+  if (changed && !keepOpen && state.cur) open(null);
+  else { renderSessions(); renderHead(); renderSuggestions(); }
+  if (m === 'coder' && !state.settings) loadSettings(false);
+}
+
+$('modes').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-mode]');
+  if (b) setMode(b.dataset.mode);
+});
+$('modes').addEventListener('keydown', (e) => {
+  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+  e.preventDefault();
+  setMode(state.mode === 'chat' ? 'coder' : 'chat');
+  document.querySelector('.mode-tab[aria-selected="true"]')?.focus();
+});
 
 $sessions.addEventListener('click', (e) => {
   const m = e.target.closest('[data-menu]');
@@ -150,6 +193,8 @@ function listStream() {
   const es = new EventSource('/api/sessions/stream');
   es.addEventListener('sessions', (m) => {
     try { state.sessions = JSON.parse(m.data); } catch { return; }
+    const s = state.cur && state.sessions.find((x) => x.id === state.cur);
+    if (s && modeOf(s) !== state.mode) setMode(modeOf(s), { keepOpen: true });
     renderSessions();
     renderHead();
   });
@@ -159,7 +204,10 @@ function listStream() {
 
 function open(id) {
   if (!$('settings').hidden) { $('settings').hidden = true; $('chat').hidden = false; }
+  if (id !== state.cur) closeCanvas();
   state.cur = id;
+  const s = id && state.sessions.find((x) => x.id === id);
+  if (s && modeOf(s) !== state.mode) setMode(modeOf(s), { keepOpen: true });
   history.replaceState(null, '', id ? '#' + enc(id) : location.pathname);
   $app.dataset.view = 'chat';
   renderSessions();
@@ -171,6 +219,7 @@ $('new').addEventListener('click', () => { open(null); $text.focus(); });
 $('back').addEventListener('click', () => { $app.dataset.view = 'list'; });
 // Android's Back button asks the page first (the APK calls this).
 globalThis.raygentBack = () => {
+  if (state.canvas) { closeCanvas(); return true; }
   if (!$('settings').hidden) { closeSettings(); return true; }
   if ($app.dataset.view === 'chat' && getComputedStyle($('back')).display !== 'none') { $app.dataset.view = 'list'; return true; }
   return false;
@@ -190,9 +239,11 @@ function follow(id) {
   state.tl = new Timeline();
   state.open = new Set();
   state.online = true;
+  state.arts = [];
   renderAll(true);
   if (!id) return;
   const gen = state.gen;
+  loadArts(id);
   let wait = 500;
   const connect = () => {
     if (gen !== state.gen) return;
@@ -203,7 +254,10 @@ function follow(id) {
       if (gen !== state.gen) return;
       let ev;
       try { ev = JSON.parse(m.data); } catch { return; }
-      if (state.tl.apply(ev)) schedule();
+      if (state.tl.apply(ev)) {
+        if (ev.type === 'artifact') loadArts(id);
+        schedule();
+      }
     };
     es.onerror = () => {
       es.close();
@@ -236,6 +290,28 @@ function current() {
   };
 }
 
+// curMode is the open session's workspace, or the one a new session will start in.
+function curMode() { const i = info(); return state.cur && i ? modeOf(i) : state.mode; }
+
+const RUN_LABEL = { running: 'Working', confirming: 'Waiting for you', idle: 'Ready', failed: 'Last task failed' };
+
+// The Coder header says where work happens, before and during a task: device, folder, model,
+// what the agent may do, and whether it is running.
+function renderCoderBar(c, mode) {
+  const bar = $('coder-bar');
+  if (mode !== 'coder') { bar.hidden = true; return; }
+  const s = state.status || {}, st = state.settings;
+  const i = info();
+  const device = i?.owner || (st?.host ? st.host_name || 'another device' : s.node || 'this device');
+  const perm = !st ? '' : !st.shell ? 'No shell' : st.auto ? 'Shell, auto' : 'Shell, asks first';
+  bar.hidden = false;
+  render(bar, html`<span class="cb-item" title="Runs on"><sol-icon name="device"></sol-icon>${device}</span>
+    ${st?.workdir_now && !st.host ? html`<span class="cb-item cb-dir" title="Working folder"><sol-icon name="folder"></sol-icon><code>${st.workdir_now}</code></span>` : ''}
+    <span class="cb-item" title="Model">${s.model_configured ? s.model : 'No model'}</span>
+    ${perm ? html`<span class="cb-item" title="What the agent may do"><sol-icon name="lock"></sol-icon>${perm}</span>` : ''}
+    ${state.cur ? html`<span class="cb-item cb-state st-${c.state}">${RUN_LABEL[c.state] || c.state}</span>` : ''}`);
+}
+
 function renderHead() {
   const c = current();
   const running = !!state.cur && (c.state === 'running' || c.state === 'confirming');
@@ -243,19 +319,31 @@ function renderHead() {
   $('send').hidden = running && !$text.value.trim();
   $('draft').hidden = !state.cur || running || state.tl.lastSeq === 0;
   $app.dataset.state = state.cur ? c.state : 'new';
-  render($who, state.cur ? html`<button type="button" class="who-btn" data-menu-cur><span class="who-title">${c.title}</span><sol-icon name="chevron"></sol-icon></button>${state.online ? '' : html`<span class="offline">Reconnecting…</span>`}` : html``);
-  $text.placeholder = !state.cur ? 'How can Raygent help?' : running ? 'Add to the task; it reads this at its next step' : 'Reply to Raygent…';
+  const mode = curMode();
+  render($who, state.cur ? html`<button type="button" class="who-btn" data-menu-cur><span class="who-title">${c.title}</span><sol-icon name="chevron"></sol-icon></button>
+    <span class="tag mode-${mode}">${mode === 'chat' ? 'Chat' : 'Coder'}</span>${state.online ? '' : html`<span class="offline">Reconnecting…</span>`}` : html``);
+  $text.placeholder = !state.cur ? (mode === 'chat' ? 'Ask anything. Chat has no shell or files.' : 'Describe the project work') : running ? 'Add to the task; it reads this at its next step' : 'Reply to Raygent…';
+  $('arts-btn').hidden = !state.arts.length;
+  $('arts-btn').textContent = state.arts.length === 1 ? '1 artifact' : `${state.arts.length} artifacts`;
+  renderCoderBar(c, mode);
   const s = state.status;
   render($('model-chip'), html`${s?.model_configured ? s.model : 'Set up a model'}`);
 }
 
 // ---------- the conversation ----------
 
-const SUGGESTIONS = [
-  'Run the tests and fix whatever fails',
-  'Find every TODO in this repo and list them by file',
-  'Explain how this project is laid out',
-];
+const SUGGESTIONS = {
+  chat: [
+    'Build a wave simulator I can play with',
+    'Explain what pairing a device does in Sol',
+    'Compare two approaches in a table',
+  ],
+  coder: [
+    'Run the tests and fix whatever fails',
+    'Find every TODO in this repo and list them by file',
+    'Explain how this project is laid out',
+  ],
+};
 
 // turns groups the timeline as a conversation: each prompt, then the reply's pieces, with
 // runs of tool calls folded into one activity block and the model calls kept for Details.
@@ -352,7 +440,7 @@ function renderSuggestions() {
   let box = $('suggest');
   if (!state.cur) {
     if (!box) { box = document.createElement('div'); box.id = 'suggest'; box.className = 'suggest'; $('compose').after(box); }
-    render(box, html`${SUGGESTIONS.map((x) => html`<button type="button" class="suggestion" data-example="${x}">${x}</button>`)}`);
+    render(box, html`${SUGGESTIONS[state.mode].map((x) => html`<button type="button" class="suggestion" data-example="${x}">${x}</button>`)}`);
   } else if (box) box.remove();
 }
 
@@ -363,6 +451,7 @@ function partHTML(p) {
     case 'activity': return activityHTML(p);
     case 'confirm': return confirmHTML(p);
     case 'notice': return html`<p class="notice t-${p.tone || 'plain'}">${p.text}</p>`;
+    case 'artifact': return artifactCard(p.ref);
     default: return html``;
   }
 }
@@ -481,6 +570,146 @@ $cancel.addEventListener('click', async () => {
   if (!state.cur) return;
   try { await call('raygent.cancel', { session: state.cur }); } catch (e) { fail(e); }
 });
+// ---------- artifacts and the canvas ----------
+// An artifact is a typed, saved document attached to a turn; the canvas previews a saved
+// revision. HTML runs only in a sandboxed frame served with its own CSP (opaque origin, no
+// network, no forms, no pop-ups, no app APIs). The Android app injects its bridge into every
+// frame, so there HTML is shown as source with a download, never run.
+
+const ANDROID = !!globalThis.RaygentAndroid;
+const $canvas = $('canvas'), $cbody = $('canvas-body');
+
+async function loadArts(id) {
+  try {
+    const out = await call('raygent.artifacts', { session: id });
+    if (state.cur !== id) return;
+    state.arts = out.artifacts || [];
+  } catch { state.arts = []; }
+  renderHead();
+}
+
+function artifactCard(ref) {
+  const open = state.canvas && state.canvas.id === ref.id;
+  return html`<div class="art-card ${open ? 'is-open' : ''}">
+    <span class="art-icon" aria-hidden="true"><sol-icon name="${ref.kind === 'html' ? 'grid' : 'file'}"></sol-icon></span>
+    <span class="art-text"><span class="art-title">${ref.title || 'Untitled'}</span>
+      <span class="why">${ref.kind === 'html' ? 'Interactive page' : 'Document'} · version ${ref.rev}</span></span>
+    <button type="button" class="mini mini-go" data-art-open="${ref.id}">${open ? 'Showing' : 'Open'}</button>
+  </div>`;
+}
+
+async function openCanvas(id, rev = 0) {
+  try {
+    const out = await call('raygent.artifact', { id, rev });
+    state.canvas = { id, rev: out.rev, meta: out.artifact, content: out.content, source: state.canvas?.id === id ? state.canvas.source : false };
+  } catch (err) { fail(err); return; }
+  $canvas.hidden = false;
+  $app.dataset.canvas = 'open';
+  renderCanvas();
+  renderTimeline(false);
+  $('canvas-close').focus({ preventScroll: true });
+}
+
+function closeCanvas() {
+  if (!state.canvas) return;
+  state.canvas = null;
+  $canvas.hidden = true;
+  delete $app.dataset.canvas;
+  render($cbody, html``); // unloads the frame, which stops its scripts
+  previewLive = null;
+  renderTimeline(false);
+}
+
+function renderCanvas() {
+  const c = state.canvas;
+  if (!c) return;
+  const m = c.meta, html_ = m.kind === 'html';
+  $('canvas-title').textContent = m.title || 'Untitled';
+  $('canvas-kind').textContent = html_ ? 'HTML' : 'Markdown';
+  render($('canvas-rev'), html`${[...m.revs].reverse().map((r) => html`<option value="${r.n}" ${r.n === c.rev ? raw('selected') : ''}>Version ${r.n}${r.n === m.rev ? ' (latest)' : ''}${r.note && r.note !== 'created' ? ` · ${r.note}` : ''}</option>`)}`);
+  $('canvas-restore').hidden = c.rev === m.rev;
+  const src = $('canvas-source');
+  src.setAttribute('aria-pressed', c.source ? 'true' : 'false');
+  src.setAttribute('aria-label', c.source ? 'Show preview' : 'Show source');
+  if (c.source) {
+    render($cbody, html`<pre class="art-source"><code>${c.content}</code></pre>`);
+  } else if (!html_) {
+    render($cbody, html`<div class="md art-md">${raw(markdown(c.content))}</div>`);
+  } else if (ANDROID) {
+    render($cbody, html`<p class="notice t-warn art-note">Interactive pages don't run in the Android app yet, because the app can't isolate them from itself here. You can read the source or download it and open it in a browser.</p>
+      <pre class="art-source"><code>${c.content}</code></pre>`);
+  } else {
+    // No allow-same-origin: the page gets an opaque origin, so it can't reach this app,
+    // its cookies or its storage. The server's CSP repeats the sandbox and blocks the network.
+    render($cbody, html`<p id="art-static" class="notice t-warn art-note" hidden>Scripts are blocked in this preview here, so it is static. Download it to use it in a browser.</p>
+      <iframe class="art-frame" title="${m.title || 'Artifact'}" sandbox="allow-scripts" referrerpolicy="no-referrer"
+      src="/api/artifacts/${enc(c.id)}/${c.rev}/view"></iframe>`);
+    watchPreview($cbody.querySelector('.art-frame'));
+  }
+}
+
+// watchPreview waits for the probe the server appends to a preview. Only that one message,
+// from that frame, is read, and all it does is hide the "static" note.
+let previewLive = null;
+function watchPreview(frame) {
+  previewLive = { frame, live: false };
+  const mine = previewLive;
+  frame.addEventListener('load', () => setTimeout(() => {
+    if (previewLive === mine && !mine.live) { const n = $('art-static'); if (n) n.hidden = false; }
+  }, 1500), { once: true });
+}
+addEventListener('message', (e) => {
+  if (previewLive && e.source === previewLive.frame.contentWindow && e.data && e.data.raygentPreview === 'live') previewLive.live = true;
+});
+
+function downloadArtifact() {
+  const c = state.canvas;
+  if (!c) return;
+  const blob = new Blob([c.content], { type: c.meta.kind === 'html' ? 'text/html' : 'text/markdown' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = artifactFileName(c.meta.title, c.meta.kind);
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+$('canvas-close').addEventListener('click', closeCanvas);
+$('canvas-download').addEventListener('click', downloadArtifact);
+$('canvas-source').addEventListener('click', () => { if (state.canvas) { state.canvas.source = !state.canvas.source; renderCanvas(); } });
+$('canvas-rev').addEventListener('change', (e) => { if (state.canvas) openCanvas(state.canvas.id, +e.target.value); });
+$('canvas-restore').addEventListener('click', async () => {
+  const c = state.canvas;
+  if (!c) return;
+  try {
+    const out = await call('raygent.artifact_restore', { id: c.id, rev: c.rev });
+    toast(`Restored version ${c.rev} as version ${out.artifact.rev}.`);
+    await openCanvas(c.id, out.artifact.rev);
+    if (state.cur) loadArts(state.cur);
+  } catch (err) { fail(err); }
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && state.canvas && $menu.hidden && $mm.hidden) closeCanvas();
+});
+
+$('arts-btn').addEventListener('click', (e) => {
+  e.stopPropagation();
+  menuFor = null;
+  render($menu, html`${[...state.arts].reverse().map((a) => html`<button type="button" role="menuitem" data-art-open="${a.id}">
+    <sol-icon name="${a.kind === 'html' ? 'grid' : 'file'}"></sol-icon>${a.title || 'Untitled'}</button>`)}`);
+  const r = e.currentTarget.getBoundingClientRect();
+  $menu.hidden = false;
+  $menu.style.left = Math.max(8, Math.min(r.left, innerWidth - $menu.offsetWidth - 8)) + 'px';
+  $menu.style.top = (r.bottom + 4) + 'px';
+});
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-art-open]');
+  if (!b) return;
+  if (!$menu.hidden) hideMenu();
+  openCanvas(b.dataset.artOpen);
+});
+
 // ---------- the model dropdown ----------
 
 const $mm = $('model-menu');
@@ -568,7 +797,7 @@ $('compose').addEventListener('submit', async (e) => {
   state.sending = true;
   try {
     if (!state.cur) {
-      const out = await call('raygent.start', { prompt: text });
+      const out = await call('raygent.start', { prompt: text, mode: state.mode });
       $text.value = '';
       open(out.session);
     } else {
@@ -609,8 +838,10 @@ function closeSettings() {
   if (getComputedStyle($('back')).display !== 'none') $app.dataset.view = 'list';
 }
 
-async function loadSettings() {
+async function loadSettings(show = true) {
   try { state.settings = await call('raygent.settings', {}); } catch (e) { state.settings = null; }
+  renderHead();
+  if (!show) return;
   renderSettings();
   if (models.list === null) {
     call('raygent.models', {}).then((out) => { Object.assign(models, { list: out.models, current: out.current }); renderSettings(); }).catch(() => {});
@@ -884,4 +1115,5 @@ loadStatus().then((s) => {
     if (!s.model_configured) showStatus();
   }
 });
+if (state.mode === 'coder') loadSettings(false);
 if (state.cur) open(state.cur); else { renderAll(true); renderSessions(); }

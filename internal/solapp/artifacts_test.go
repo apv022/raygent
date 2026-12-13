@@ -133,7 +133,7 @@ func TestArtifactViewIsIsolated(t *testing.T) {
 		}
 	}
 	if resp.Header.Get("Cache-Control") != "no-store" || resp.Header.Get("X-Content-Type-Options") != "nosniff" ||
-		!strings.Contains(resp.Header.Get("Content-Type"), "text/html") || !strings.Contains(string(body), "<canvas") {
+		!strings.Contains(resp.Header.Get("Content-Type"), "text/html") || !strings.Contains(string(body), "<canvas") || !strings.HasSuffix(strings.TrimSpace(string(body)), liveProbe[1:len(liveProbe)-1]) {
 		t.Fatalf("view headers: %v", resp.Header)
 	}
 	if code, _ := e.do(t, "GET", "/api/artifacts/"+ref.ID+"/9/view", "", self); code != 400 {
