@@ -71,6 +71,11 @@ func (a *Agent) loadSession(id SessionID) (*session, error) {
 	last := files[len(files)-1]
 	s.info.Owner, s.term = last.node, last.term
 	s.info.State = StateIdle
+	if s.info.Mode == "" {
+		// From before modes: it was a full-tool session. It stays coder with the tools its
+		// log names (toolsNamed never adds one), so loading it widens nothing.
+		s.info.Mode = ModeCoder
+	}
 	s.tools = a.toolsNamed(r.toolNames)
 	s.defs = tools.Defs(s.tools)
 	s.tsess = a.tools.NewSession(string(s.info.ID), s.tainted)

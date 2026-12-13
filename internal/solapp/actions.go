@@ -42,6 +42,10 @@ func (a *App) registerActions(act *sol.Actions) {
 	act.Handle("raygent.skill", a.actSkill)
 	act.Handle("raygent.forget", a.actForget)
 	act.Handle("raygent.draft_skill", a.actDraftSkill)
+	act.Handle("raygent.artifacts", a.actArtifacts)
+	act.Handle("raygent.artifact", a.actArtifact)
+	act.Handle("raygent.artifact_save", a.actArtifactSave)
+	act.Handle("raygent.artifact_restore", a.actArtifactRestore)
 }
 
 func (a *App) learning() (Learning, error) {
@@ -162,6 +166,7 @@ func sessionArg(s string) (core.SessionID, error) {
 func (a *App) actAsk(ctx context.Context, c sol.Call) (any, error) {
 	var in struct {
 		Prompt string `json:"prompt"`
+		Mode   string `json:"mode"`
 	}
 	if err := c.Decode(&in); err != nil {
 		return nil, sol.Errorf("bad_request", "bad arguments")
@@ -170,10 +175,14 @@ func (a *App) actAsk(ctx context.Context, c sol.Call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	mode, err := core.ParseMode(in.Mode)
+	if err != nil {
+		return nil, sol.Errorf("bad_request", err.Error())
+	}
 	if c.DryRun {
 		return map[string]any{"dry_run": true, "would": "start a session and wait for its answer"}, nil
 	}
-	info, err := a.cfg.Core.Start(ctx, core.NewSession{Prompt: p, Origin: core.OriginClient})
+	info, err := a.cfg.Core.Start(ctx, core.NewSession{Prompt: p, Origin: core.OriginClient, Mode: mode})
 	if err != nil {
 		return nil, apiError(err)
 	}
@@ -190,6 +199,7 @@ func (a *App) actAsk(ctx context.Context, c sol.Call) (any, error) {
 func (a *App) actStart(ctx context.Context, c sol.Call) (any, error) {
 	var in struct {
 		Prompt string `json:"prompt"`
+		Mode   string `json:"mode"`
 	}
 	if err := c.Decode(&in); err != nil {
 		return nil, sol.Errorf("bad_request", "bad arguments")
@@ -198,10 +208,14 @@ func (a *App) actStart(ctx context.Context, c sol.Call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	mode, err := core.ParseMode(in.Mode)
+	if err != nil {
+		return nil, sol.Errorf("bad_request", err.Error())
+	}
 	if c.DryRun {
 		return map[string]any{"dry_run": true, "would": "start a session"}, nil
 	}
-	info, err := a.cfg.Core.Start(ctx, core.NewSession{Prompt: p, Origin: core.OriginClient})
+	info, err := a.cfg.Core.Start(ctx, core.NewSession{Prompt: p, Origin: core.OriginClient, Mode: mode})
 	if err != nil {
 		return nil, apiError(err)
 	}
@@ -461,6 +475,11 @@ func (a *App) actDelete(ctx context.Context, c sol.Call) (any, error) {
 	}
 	if err := a.cfg.Core.Delete(ctx, id); err != nil {
 		return nil, sol.Errorf("bad_request", err.Error())
+	}
+	if a.cfg.Artifacts != nil {
+		if err := a.cfg.Artifacts.DeleteSession(string(id)); err != nil {
+			a.logf("artifacts of a deleted session not removed: %v", err)
+		}
 	}
 	return map[string]any{"ok": true}, nil
 }

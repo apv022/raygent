@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/apv022/raygent/internal/artifact"
 	"github.com/apv022/raygent/internal/cli"
 	"github.com/apv022/raygent/internal/config"
 	"github.com/apv022/raygent/internal/core"
@@ -28,6 +30,7 @@ type hotCore struct {
 	paths config.Paths
 	args  []string
 	sol   *sollink.Link // nil without Sol
+	arts  *artifact.Store
 
 	mu       sync.RWMutex
 	remoteOn string // the device whose agent this one uses; "" runs its own
@@ -40,6 +43,12 @@ type hotCore struct {
 // RAYGENT_AUTO=1) or extraArgs.
 func New(_ context.Context, paths config.Paths, link *sollink.Link, extraArgs ...string) (*hotCore, func(context.Context) solapp.Status, error) {
 	h := &hotCore{paths: paths, args: extraArgs, sol: link}
+	if p, err := config.ResolvePaths(paths); err == nil && p.StateDir != "" {
+		// Node-local, beside the session logs; never in the synced brain.
+		if h.arts, err = artifact.Open(filepath.Join(p.StateDir, "artifacts")); err != nil {
+			log.Printf("artifacts unavailable: %v", err)
+		}
+	}
 	h.Rebuild()
 	return h, h.Status, nil
 }
@@ -61,7 +70,15 @@ func (h *hotCore) Rebuild() error {
 			h.c, h.built, h.err, h.remoteOn = client, nil, nil, st.HostName
 			return nil
 		}
-		log.Printf("cannot use the agent on %s: %v; running here", st.HostName, err)
+		// Never fall back to running here: the owner chose the device.
+		log.Printf("cannot use the agent on %s: %v; not running tasks here", st.HostName, err)
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if h.built != nil {
+			_ = h.built.Agent.Close()
+		}
+		h.c, h.built, h.err, h.remoteOn = remote.Unavailable{Name: st.HostName, Cause: err}, nil, err, st.HostName
+		return err
 	}
 	h.mu.Lock()
 	h.remoteOn = ""
@@ -218,13 +235,27 @@ func (h *hotCore) Explain(_ context.Context, line string) (string, error) {
 	return cli.Explain(h.paths, strings.Fields(line))
 }
 
-func (h *hotCore) Status(context.Context) solapp.Status {
+func (h *hotCore) Status(ctx context.Context) solapp.Status {
+	h.mu.RLock()
+	b, c, on := h.built, h.c, h.remoteOn
+	h.mu.RUnlock()
+	if on != "" {
+		st := solapp.Status{ModelConfigured: true, Model: "agent on " + on}
+		switch c := c.(type) {
+		case remote.Unavailable:
+			st.Note = "Tasks run on " + on + ", which can't be reached from here (" + c.Cause.Error() + "). Nothing runs on this device; choose This device under Run tasks on to work here."
+		case *remote.Client:
+			pctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+			err := c.Ping(pctx)
+			cancel()
+			if err != nil {
+				st.Note = "Tasks run on " + on + ", which is not reachable now. Nothing runs on this device; choose This device under Run tasks on to work here."
+			}
+		}
+		return st
+	}
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	b := h.built
-	if h.remoteOn != "" {
-		return solapp.Status{ModelConfigured: true, Model: "agent on " + h.remoteOn}
-	}
 	if b == nil {
 		note := "No model set up yet. Until there is one, this is a scripted demo."
 		if h.err != nil && !strings.Contains(h.err.Error(), "[models.main]") {
@@ -278,6 +309,9 @@ func (h *hotCore) Delete(ctx context.Context, id core.SessionID) error {
 func (h *hotCore) Wait(ctx context.Context, id core.SessionID) (string, error) {
 	return h.cur().Wait(ctx, id)
 }
+
+// Artifacts is this node's artifact store (nil if it could not be opened).
+func (h *hotCore) Artifacts() *artifact.Store { return h.arts }
 
 // Learning: memory and skills of the real agent (nil-safe until a model is set up).
 

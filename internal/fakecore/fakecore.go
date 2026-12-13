@@ -9,14 +9,22 @@ package fakecore
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/apv022/raygent/internal/artifact"
 	"github.com/apv022/raygent/internal/core"
 )
+
+// WaveHTML is the bundled demo artifact: a self-contained wave simulator with sliders and
+// pause/reset, made by a Chat session that asks for a wave, simulation or canvas.
+//
+//go:embed wave.html
+var WaveHTML []byte
 
 // ErrNotFound is returned for an unknown session; its message says "not found".
 var ErrNotFound = errors.New("session not found")
@@ -27,6 +35,8 @@ type Options struct {
 	Delay time.Duration
 	// Seed adds a few finished sessions to the list (for the dev UI).
 	Seed bool
+	// Artifacts, when set, is where the demo saves the artifacts its scripts make.
+	Artifacts *artifact.Store
 }
 
 // Core is the scripted core. It is safe for concurrent use.
@@ -34,6 +44,7 @@ type Core struct {
 	node  string
 	delay time.Duration
 	clock func() time.Time
+	arts  *artifact.Store
 
 	mu       sync.Mutex
 	next     int
@@ -41,21 +52,22 @@ type Core struct {
 }
 
 type session struct {
-	info    core.SessionInfo
-	events  []core.Event
-	wake    chan struct{} // closed and replaced on every new event
-	cancel  context.CancelFunc
-	running bool
-	pending map[string]chan core.Answer // confirmation id -> answer
-	done    chan struct{}               // closed when the current task ends
-	answer  string
-	failed  error
-	turn    int
+	info     core.SessionInfo
+	events   []core.Event
+	wake     chan struct{} // closed and replaced on every new event
+	cancel   context.CancelFunc
+	running  bool
+	pending  map[string]chan core.Answer // confirmation id -> answer
+	done     chan struct{}               // closed when the current task ends
+	answer   string
+	failed   error
+	turn     int
+	lastUser int64 // Seq of the latest prompt, the turn an artifact belongs to
 }
 
 // New returns a scripted core for the named node.
 func New(node string, o Options) *Core {
-	c := &Core{node: node, delay: o.Delay, clock: time.Now, sessions: map[core.SessionID]*session{}}
+	c := &Core{node: node, delay: o.Delay, clock: time.Now, arts: o.Artifacts, sessions: map[core.SessionID]*session{}}
 	if o.Seed {
 		c.seed()
 	}
@@ -71,7 +83,7 @@ func (c *Core) newSession(title string, owner string, o core.Origin) *session {
 	s := &session{
 		info: core.SessionInfo{
 			ID: core.SessionID(fmt.Sprintf("%s-%06x", owner, 0xa1b2c3+c.next*0x111)), Title: title,
-			Owner: owner, Origin: o, State: core.StateIdle, Created: now, Updated: now,
+			Owner: owner, Origin: o, Mode: core.ModeCoder, State: core.StateIdle, Created: now, Updated: now,
 		},
 		wake:    make(chan struct{}),
 		pending: map[string]chan core.Answer{},
@@ -85,6 +97,9 @@ func (c *Core) emit(s *session, e core.Event) core.Event {
 	e.Session = s.info.ID
 	e.Seq = int64(len(s.events)) + 1
 	e.Time = c.clock()
+	if e.Type == core.EvUser {
+		s.lastUser = e.Seq
+	}
 	s.events = append(s.events, e)
 	s.info.Updated = e.Time
 	close(s.wake)
@@ -110,9 +125,14 @@ func (c *Core) Start(_ context.Context, ns core.NewSession) (core.SessionInfo, e
 	if strings.TrimSpace(ns.Prompt) == "" {
 		return core.SessionInfo{}, errors.New("empty prompt")
 	}
+	mode, err := core.ParseMode(string(ns.Mode))
+	if err != nil {
+		return core.SessionInfo{}, err
+	}
 	c.mu.Lock()
 	s := c.newSession(title(ns.Prompt), c.node, ns.Origin)
 	s.info.Tainted = ns.Tainted
+	s.info.Mode = mode
 	c.mu.Unlock()
 	c.begin(s, ns.Prompt)
 	return c.Session(context.Background(), s.info.ID)
@@ -212,6 +232,10 @@ func ptr(v int) *int          { return &v }
 // run is the script of one task.
 func (c *Core) run(ctx context.Context, s *session, prompt string, turn int) {
 	c.setState(s, core.StateRunning)
+	if s.info.Mode == core.ModeChat {
+		c.chat(ctx, s, prompt)
+		return
+	}
 	if turn > 1 {
 		c.followUp(ctx, s)
 		return
@@ -287,6 +311,40 @@ func (c *Core) run(ctx context.Context, s *session, prompt string, turn int) {
 	answer := "Notes read, the changelog fetched (page text was truncated), one write refused by a rule. " + map[bool]string{true: "Tests were skipped because you denied them.", false: "Tests pass."}[ans == core.AnswerDeny]
 	c.say(s, core.Event{Type: core.EvText, Text: "Summary: " + answer})
 	c.finish(s, answer, nil, core.StateIdle)
+}
+
+// chat is the script of a Chat session: streamed Markdown, no tools ever, and an artifact when
+// the prompt asks for a wave, a simulation or a canvas.
+func (c *Core) chat(ctx context.Context, s *session, prompt string) {
+	stop := func() { c.finish(s, "", errors.New("cancelled"), core.StateIdle) }
+	p := strings.ToLower(prompt)
+	if c.arts != nil && (strings.Contains(p, "wave") || strings.Contains(p, "simulat") || strings.Contains(p, "canvas")) {
+		if !c.stream(ctx, s, "Here is an interactive wave simulator: two travelling waves and their sum. Move the sliders, or pause and reset it. ") {
+			stop()
+			return
+		}
+		c.mu.Lock()
+		turn := s.lastUser
+		c.mu.Unlock()
+		m, err := c.arts.Create(artifact.New{Session: string(s.info.ID), Turn: turn, Owner: c.node, Title: "Wave simulator", Kind: artifact.HTML, Content: WaveHTML})
+		if err != nil {
+			c.finish(s, "", err, core.StateFailed)
+			return
+		}
+		c.say(s, core.Event{Type: core.EvArtifact, Artifact: &core.ArtifactRef{ID: m.ID, Rev: m.Rev, Title: m.Title, Kind: string(m.Kind)}})
+		c.say(s, core.Event{Type: core.EvUsage, Usage: &core.UsageInfo{Model: "demo-model", Role: "main", Input: 1400, Output: 900, Millis: 2100}})
+		c.finish(s, "Made the Wave simulator artifact.", nil, core.StateIdle)
+		return
+	}
+	reply := "This is the demo core answering in **Chat**: no tools, only the conversation.\n\n" +
+		"| Mode | Tools |\n|---|---|\n| Chat | none |\n| Coder | shell, files, Sol, under your rules |\n\n" +
+		"Ask for a *wave simulator* to see the Canvas, or start a Coder session for project work. "
+	if !c.stream(ctx, s, reply) {
+		stop()
+		return
+	}
+	c.say(s, core.Event{Type: core.EvUsage, Usage: &core.UsageInfo{Model: "demo-model", Role: "main", Input: 600, Output: 80, Millis: 700}})
+	c.finish(s, "Scripted chat reply.", nil, core.StateIdle)
 }
 
 // followUp is the short script of a later prompt.
@@ -427,7 +485,7 @@ func (c *Core) Wait(ctx context.Context, id core.SessionID) (string, error) {
 func (c *Core) seed() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	mk := func(title, owner string, st core.State, tainted bool, ago time.Duration, evs ...core.Event) {
+	mk := func(title, owner string, st core.State, tainted bool, ago time.Duration, evs ...core.Event) *session {
 		s := c.newSession(title, owner, core.OriginClient)
 		s.info.State, s.info.Tainted = st, tainted
 		base := c.clock().Add(-ago)
@@ -436,7 +494,13 @@ func (c *Core) seed() {
 			s.events[len(s.events)-1].Time = base
 		}
 		s.info.Created, s.info.Updated = base, base
+		return s
 	}
+	chat := mk("What does pairing a device do in Sol?", "laptop", core.StateIdle, false, 90*time.Minute,
+		core.Event{Type: core.EvUser, Text: "What does pairing a device do in Sol?"},
+		core.Event{Type: core.EvText, Text: "Pairing adds a device to **your** Sol identity, so your other devices trust it:\n\n- it can open your apps through Sol\n- it syncs SolDrive\n- it can run Raygent tasks for you"},
+		core.Event{Type: core.EvDone, Text: "Pairing adds a device to your Sol identity."})
+	chat.info.Mode = core.ModeChat
 	mk("Summarise the Sol design docs", "laptop", core.StateIdle, true, 3*time.Hour,
 		core.Event{Type: core.EvUser, Text: "Summarise the Sol design docs"},
 		core.Event{Type: core.EvText, Text: "Sol is a peer-to-peer network of personal devices."},

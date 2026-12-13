@@ -193,6 +193,10 @@ func (a *Agent) newSession(ns NewSession) (*session, error) {
 	if ns.Origin == "" {
 		ns.Origin = OriginClient
 	}
+	mode, err := ParseMode(string(ns.Mode))
+	if err != nil {
+		return nil, err
+	}
 	now := a.now()
 	s := &session{
 		a:    a,
@@ -202,6 +206,7 @@ func (a *Agent) newSession(ns NewSession) (*session, error) {
 			Title:   a.red.String(title(ns.Prompt)),
 			Owner:   a.node,
 			Origin:  ns.Origin,
+			Mode:    mode,
 			State:   StateIdle,
 			Tainted: ns.Tainted,
 			Parent:  ns.Parent,
@@ -209,11 +214,10 @@ func (a *Agent) newSession(ns NewSession) (*session, error) {
 			Updated: now,
 		},
 	}
-	s.tools = a.tools.Available()
+	s.tools = toolsFor(mode, a.tools.Available())
 	s.defs = tools.Defs(s.tools)
-	s.system = a.buildSystem(s.tools)
+	s.system = a.buildSystem(mode, s.tools)
 	s.tsess = a.tools.NewSession(string(s.info.ID), s.tainted)
-	var err error
 	if s.log, err = openLog(a.state, s.info.ID, a.node, s.term, a.red); err != nil {
 		return nil, err
 	}
@@ -226,6 +230,16 @@ func (a *Agent) newSession(ns NewSession) (*session, error) {
 		return nil, err
 	}
 	return s, nil
+}
+
+// toolsFor is the part of the node's tools a mode may use. Chat gets none: its context is the
+// conversation and what the owner attached. The loop refuses a call to any tool the session
+// was not offered, so this list is the enforcement, not a hint.
+func toolsFor(m Mode, all []tools.Tool) []tools.Tool {
+	if m == ModeChat {
+		return nil
+	}
+	return all
 }
 
 // title is the first line of the prompt, shortened.

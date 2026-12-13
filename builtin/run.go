@@ -31,7 +31,7 @@ func Run(ctx context.Context, api sol.API, ln net.Listener, data string) error {
 		return err
 	}
 	defer c.Close()
-	app := solapp.New(api, solapp.Config{Core: c, Status: status, Setup: c.Setup, Learning: c, Settings: c, Remote: remote.Handler(c)})
+	app := solapp.New(api, solapp.Config{Core: c, Status: status, Artifacts: c.Artifacts(), Setup: c.Setup, Learning: c, Settings: c, Remote: remote.Handler(c)})
 	if err := app.Start(ctx); err != nil {
 		return err
 	}

@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/apv022/raygent"
+	"github.com/apv022/raygent/internal/artifact"
 	"github.com/apv022/raygent/internal/core"
 	"github.com/apv022/raygent/internal/learn"
 	"github.com/apv022/raygent/internal/sandbox"
@@ -92,6 +93,8 @@ type Config struct {
 	Settings SettingsPanel
 	// Learning is the agent's memory and skills; nil hides them.
 	Learning Learning
+	// Artifacts is this node's artifact store; nil answers not_implemented.
+	Artifacts *artifact.Store
 	// Logf receives diagnostics; nil discards them. Never given session content.
 	Logf func(format string, args ...any)
 }
@@ -165,6 +168,7 @@ func (a *App) buildHandler() http.Handler {
 	mux.Handle("POST /_sol/actions/", act)
 	mux.HandleFunc("GET /api/sessions/stream", a.streamSessions)
 	mux.HandleFunc("GET /api/sessions/{id}/events", a.streamEvents)
+	mux.HandleFunc("GET /api/artifacts/{id}/{rev}/view", a.viewArtifact)
 	mux.Handle("GET /kit/", http.StripPrefix("/kit/", http.FileServerFS(kit.FS)))
 	mux.HandleFunc("GET /sol.js", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
@@ -182,6 +186,8 @@ func (a *App) buildHandler() http.Handler {
 		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
+		// Added, not set: external mode's stricter policy stays in force too.
+		w.Header().Add("Content-Security-Policy", appCSP)
 		// Sessions carry prompts and tool output: never let anything cache them.
 		if strings.HasPrefix(r.URL.Path, "/_sol/actions/") || strings.HasPrefix(r.URL.Path, "/api/") {
 			w.Header().Set("Cache-Control", "no-store")

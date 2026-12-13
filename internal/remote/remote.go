@@ -189,9 +189,25 @@ func (c *Client) call(ctx context.Context, q request, out any) error {
 
 func (c *Client) Node() string { return c.node }
 
+// Start starts a session on the host. The host's core enforces the mode; a Chat request
+// answered by a host that does not know modes (it would run a full-tool session) is stopped
+// and deleted there at once, and fails here, so a phone never widens a Chat by dispatch.
 func (c *Client) Start(ctx context.Context, s core.NewSession) (info core.SessionInfo, err error) {
-	err = c.call(ctx, request{M: "start", New: &s}, &info)
-	return
+	if err = c.call(ctx, request{M: "start", New: &s}, &info); err != nil {
+		return info, err
+	}
+	if s.Mode == core.ModeChat && info.Mode != core.ModeChat {
+		_ = c.Cancel(ctx, info.ID)
+		_ = c.Delete(ctx, info.ID)
+		return core.SessionInfo{}, fmt.Errorf("the agent on %s does not support Chat sessions yet; update Raygent there", c.node)
+	}
+	return info, nil
+}
+
+// Ping asks the host for its node name, to tell whether it is reachable now.
+func (c *Client) Ping(ctx context.Context) error {
+	var node string
+	return c.call(ctx, request{M: "node"}, &node)
 }
 
 func (c *Client) Prompt(ctx context.Context, id core.SessionID, text string) error {
@@ -262,3 +278,38 @@ func (c *Client) Events(ctx context.Context, id core.SessionID, after int64) (<-
 	}()
 	return ch, nil
 }
+
+// Unavailable is the agent of a device chosen under "Run tasks on" that this device cannot
+// reach or set up. Every call fails with the reason; nothing ever runs on this device instead,
+// because the owner chose where tasks run and a silent switch would run them with another
+// device's files, shell and keys.
+type Unavailable struct {
+	Name  string // the chosen device
+	Cause error
+}
+
+var _ core.Core = Unavailable{}
+
+func (u Unavailable) err() error {
+	return fmt.Errorf("the agent on %s is not reachable (%v); nothing runs on this device. Choose This device under Run tasks on to work here", u.Name, u.Cause)
+}
+
+func (u Unavailable) Node() string { return u.Name }
+func (u Unavailable) Start(context.Context, core.NewSession) (core.SessionInfo, error) {
+	return core.SessionInfo{}, u.err()
+}
+func (u Unavailable) Prompt(context.Context, core.SessionID, string) error { return u.err() }
+func (u Unavailable) Cancel(context.Context, core.SessionID) error         { return u.err() }
+func (u Unavailable) Confirm(context.Context, core.SessionID, string, core.Answer) error {
+	return u.err()
+}
+func (u Unavailable) Sessions(context.Context) ([]core.SessionInfo, error) { return nil, u.err() }
+func (u Unavailable) Session(context.Context, core.SessionID) (core.SessionInfo, error) {
+	return core.SessionInfo{}, u.err()
+}
+func (u Unavailable) Events(context.Context, core.SessionID, int64) (<-chan core.Event, error) {
+	return nil, u.err()
+}
+func (u Unavailable) Wait(context.Context, core.SessionID) (string, error) { return "", u.err() }
+func (u Unavailable) Rename(context.Context, core.SessionID, string) error { return u.err() }
+func (u Unavailable) Delete(context.Context, core.SessionID) error         { return u.err() }

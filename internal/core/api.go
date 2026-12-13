@@ -7,6 +7,7 @@ package core
 
 import (
 	"context"
+	"fmt"
 	"time"
 )
 
@@ -22,6 +23,33 @@ const (
 	OriginDelegate Origin = "delegate"
 )
 
+// Mode is the kind of workspace a session is. It is fixed when the session starts and decides
+// which tools the model is offered, in the core itself, so no client switch can widen it.
+type Mode string
+
+const (
+	// ModeChat is conversation and the context the owner picked: no tools at all (no shell,
+	// files, fetch, Sol calls or delegation). Nothing a prompt, an artifact or model output
+	// says can add one; the owner starts a Coder session for that.
+	ModeChat Mode = "chat"
+	// ModeCoder is project work: the node's tools under its rules, as every session had
+	// before modes existed.
+	ModeCoder Mode = "coder"
+)
+
+// ParseMode checks a mode from a client. Empty means ModeCoder, so existing callers (the CLI,
+// the TUI, raygent.ask from other agents, old remote phones) keep exactly the tools they had
+// and nothing is widened by the change; the web UI asks for chat explicitly.
+func ParseMode(m string) (Mode, error) {
+	switch Mode(m) {
+	case "", ModeCoder:
+		return ModeCoder, nil
+	case ModeChat:
+		return ModeChat, nil
+	}
+	return "", fmt.Errorf("unknown mode %q (chat or coder)", m)
+}
+
 // State of a session.
 type State string
 
@@ -34,10 +62,13 @@ const (
 
 // SessionInfo is a session as listed.
 type SessionInfo struct {
-	ID      SessionID `json:"id"`
-	Title   string    `json:"title"`
-	Owner   string    `json:"owner"` // node name
-	Origin  Origin    `json:"origin"`
+	ID     SessionID `json:"id"`
+	Title  string    `json:"title"`
+	Owner  string    `json:"owner"` // node name
+	Origin Origin    `json:"origin"`
+	// Mode is chat or coder. Sessions from before modes load as coder and keep the tools
+	// their log recorded, never more.
+	Mode    Mode      `json:"mode,omitempty"`
 	State   State     `json:"state"`
 	Tainted bool      `json:"tainted"`
 	Parent  SessionID `json:"parent,omitempty"`
@@ -64,6 +95,7 @@ const (
 	EvDone         EventType = "done"          // the task finished; Text: final answer
 	EvCompacted    EventType = "compacted"     // history was compacted
 	EvSessionTitle EventType = "session_title" // Text: new title
+	EvArtifact     EventType = "artifact"      // Artifact: an artifact or a new revision of one
 )
 
 // Event is one thing that happened in a session. Seq increases by one per
@@ -82,6 +114,17 @@ type Event struct {
 	Answer   Answer        `json:"answer,omitempty"`
 	State    State         `json:"state,omitempty"`
 	Usage    *UsageInfo    `json:"usage,omitempty"`
+	Artifact *ArtifactRef  `json:"artifact,omitempty"`
+}
+
+// ArtifactRef points at a saved artifact revision (internal/artifact holds the content). The
+// event attaches it to the turn it was made in; clients fetch the saved revision, never re-run
+// a model to show it.
+type ArtifactRef struct {
+	ID    string `json:"id"`
+	Rev   int    `json:"rev"`
+	Title string `json:"title"`
+	Kind  string `json:"kind"` // html | markdown
 }
 
 // ToolCallInfo is a tool call as shown to clients.
@@ -146,8 +189,10 @@ type UsageInfo struct {
 
 // NewSession describes a session to start.
 type NewSession struct {
-	Prompt string    `json:"prompt"`
-	Origin Origin    `json:"origin"`
+	Prompt string `json:"prompt"`
+	Origin Origin `json:"origin"`
+	// Mode is chat or coder; empty is coder (see ParseMode).
+	Mode   Mode      `json:"mode,omitempty"`
 	Parent SessionID `json:"parent,omitempty"`
 	// Tainted starts the session tainted (a child of a tainted session).
 	Tainted bool `json:"tainted,omitempty"`

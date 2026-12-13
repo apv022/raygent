@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/apv022/raygent"
+	"github.com/apv022/raygent/internal/artifact"
 	"github.com/apv022/raygent/internal/fakecore"
 	"github.com/apv022/raygent/internal/sandbox"
 	"github.com/apv022/raygent/internal/solapp"
@@ -44,8 +45,17 @@ func run(ctx context.Context, addr string, delay time.Duration, note string) err
 		return err
 	}
 	c := me.Devices[0].Client(raygent.AppID)
-	fc := fakecore.New("laptop", fakecore.Options{Delay: delay, Seed: true})
-	app := solapp.New(c, solapp.Config{Core: fc, Logf: log.Printf, Status: func(context.Context) solapp.Status {
+	artDir, err := os.MkdirTemp("", "raygent-dev-artifacts-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(artDir)
+	arts, err := artifact.Open(artDir)
+	if err != nil {
+		return err
+	}
+	fc := fakecore.New("laptop", fakecore.Options{Delay: delay, Seed: true, Artifacts: arts})
+	app := solapp.New(c, solapp.Config{Core: fc, Artifacts: arts, Logf: log.Printf, Status: func(context.Context) solapp.Status {
 		return solapp.Status{ModelConfigured: true, Model: "demo-model", Sandbox: sandbox.Status{Available: true, Landlock: 4, NetNS: true, RootFS: "alpine-3.21"},
 			Note: note}
 	}})
@@ -72,7 +82,7 @@ func run(ctx context.Context, addr string, delay time.Duration, note string) err
 			log.Print(err)
 		}
 	}()
-	fmt.Printf("Raygent dev UI is running with a scripted fake core.\n  http://%s/\nA new session streams text, tool calls, a denial and a confirmation. Ctrl-C to stop.\n", addr)
+	fmt.Printf("Raygent dev UI is running with a scripted fake core.\n  http://%s/\nA Coder session streams text, tool calls, a denial and a confirmation; a Chat session that asks for a wave simulator opens the Canvas. Ctrl-C to stop.\n", addr)
 	<-ctx.Done()
 	return srv.Close()
 }
