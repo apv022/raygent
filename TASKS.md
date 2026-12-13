@@ -49,6 +49,34 @@ APK no access. Do not reset Sol, sync these logs, or put new keys in the old app
   Require one readable copy, unchanged original hashes and existing APK chats, no deletion on
   failure, and rejection of malformed archives. These checks remain blocked.
 
+### Standalone debug acceptance (2026-12-13)
+
+Raygent 5fbb380, handoff e8671f8, Sol 012aa17. **Go for isolated debug testing only.
+No-go for migration release.** Built and signature-verified the arm64-v8a + x86_64 debug
+APK (SHA-256 `e9af2646392e9b267fbc096662d33e880c909cbb80ebc67b5b1e1fc158370ca4`).
+Fresh Android 14 x86_64 emulator, disposable direct-only Laptop on loopback via emulator
+alias, packaged Raygent, synthetic model. No real account, key, shell task or live daemon.
+
+- Joined by Sol invitation, approved Connect to Sol, selected Laptop under Run tasks on.
+  One Android launcher activity and one Raygent tile in Sol Apps. Tile opened app.raygent.
+  Still one after reconnect. Opened seeded LaptopOrange including reply. New Chat sent
+  `,PhonePear` and displayed the scripted reply. Laptop reported both idle Chat sessions.
+- Stopped Laptop. History showed Device unavailable and Send kept the unsent draft.
+  Restarted Laptop. A disposable same-signed APK requested scopes without dial. Reinstalled
+  the unchanged candidate over it. History showed Not allowed with Reconnect to Sol.
+  Send explained the missing permission and kept the draft. Zero mock calls after restart,
+  still two laptop sessions. Reconnect and Allow restored both. Explicitly selecting This
+  device and cold opening showed empty phone history. Neither failure ran a local chat.
+- `make check` passed (22 packages with tests). Uncached race tests passed 3/3 in remote
+  and devserver (TestHistoryDeniedUnavailableEmpty, TestUnavailableDesktopFailsClearly,
+  TestCoderPrepare). Android had startup ANRs, a dependency exit and two emulator crashes.
+  Completed with GPU emulation disabled. Switching from an open remote chat to This device
+  left stale Laptop status until relaunch. Recheck that switch on hardware.
+- Next after the Sol handoff above: verify the actual beta 7 in-place upgrade, import and
+  repeat on a matching-signature phone, check one tile, approve Connect, select a physical
+  laptop, open a seeded chat, send a benign Chat, repeat offline and reconnect. Verify voice
+  separately. No arm64 runtime, real provider, workbox or release validation in this pass.
+
 ## Chat-first shell and an explicit Coder workspace
 
 Keep Chat and Coder distinct capabilities, not distinct visual designs. Use the same composer,
@@ -374,7 +402,7 @@ the agent. Confirm cleanup after an interrupted session. Synthetic data only.
 
 ## Beta 8: bugs found in real-device testing
 
-- [ ] **Phone-to-laptop Raygent: missing `dial` scope.** *Fixed in source and unit-tested (2026-12-13, see the commit that adds this note); APK proof blocked on Sol.*
+- [ ] **Phone-to-laptop Raygent: missing `dial` scope.** *Fixed in source and unit-tested (2026-12-13, see the commit that adds this note); fresh emulator proof passed, physical upgrade open.*
   Fix: app.json, the terminal link and the APK's Connect ask for `dial`. A registration without it
   (from whoami's scopes) is made again on desktop; the APK shows "Reconnect to Sol" (Settings and in
   History). With `dial` missing, the chosen device fails up front as a permission problem; nothing
@@ -385,11 +413,7 @@ the agent. Confirm cleanup after an interrupted session. Synthetic data only.
   `./internal/sollink -run TestConnectRegistersAgainWithoutDial`; `make check` green; x86_64 debug APK
   builds. `make browser-test` (Firefox): ui/test 15 pass, ui/test/shell 19/20 — the failing one is a
   CSP `style-src-elem inline` report that fails identically on unmodified a65ccac (pre-existing, open).
-  **Blocked:** Sol main still bundles Raygent under the id `raygent`, so the APK's Connect gets
-  "conflict: raygent is the id of a Sol app". The beta 7 report came from that bundled copy (its
-  manifest lacks dial). Next: Sol drops the builtin (Sol TASKS, Raygent as an external Sol app), then
-  on the emulator: phone APK connects, lists/opens a known laptop chat, sends a harmless prompt,
-  and laptop offline / dial denied show their own errors.
+  Sol 012aa17 retired the builtin. Debug APK proof passed on a fresh emulator (see Standalone debug acceptance above). Physical phone upgrade still open.
   Original report: The beta.7 bundled manifest and Raygent master omit `dial`, so the phone shows empty History and a remote prompt fails with “app's manifest lacks the dial scope” while the laptop is online. Fix the separately installed app's manifest with the required least-privilege scope and verify the signed Android candidate can list/open a known laptop chat and send a harmless prompt to that laptop. Keep the explicit unavailable-device error and never silently execute locally.
 - [x] **Raypass reference lost on model-only save.** *Fixed 2026-12-13 (commit with this note).*
   `cli.setupRole` with no key typed keeps the role's saved credential (Raypass reference or
