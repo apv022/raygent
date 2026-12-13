@@ -18,6 +18,7 @@ import (
 
 	"github.com/apv022/raygent/internal/artifact"
 	"github.com/apv022/raygent/internal/core"
+	"github.com/apv022/raygent/internal/tools"
 )
 
 // WaveHTML is the bundled demo artifact: a self-contained wave simulator with sliders and
@@ -133,7 +134,11 @@ func (c *Core) Start(_ context.Context, ns core.NewSession) (core.SessionInfo, e
 	s := c.newSession(title(ns.Prompt), c.node, ns.Origin)
 	s.info.Tainted = ns.Tainted
 	s.info.Mode = mode
+	s.info.Grants, err = tools.ParseGrants(ns.Grants)
 	c.mu.Unlock()
+	if err != nil {
+		return core.SessionInfo{}, err
+	}
 	c.begin(s, ns.Prompt)
 	return c.Session(context.Background(), s.info.ID)
 }
@@ -549,6 +554,39 @@ func (c *Core) Archive(_ context.Context, id core.SessionID, archived bool) erro
 	}
 	s.info.Archived = archived
 	return nil
+}
+
+// SetGrants implements core.Granter: the scripted demo only records them.
+func (c *Core) SetGrants(_ context.Context, id core.SessionID, grants []string) (core.SessionInfo, error) {
+	gs, err := tools.ParseGrants(grants)
+	if err != nil {
+		return core.SessionInfo{}, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s, ok := c.sessions[id]
+	if !ok {
+		return core.SessionInfo{}, ErrNotFound
+	}
+	if s.running {
+		return core.SessionInfo{}, errors.New("a task is running; change the tools when it ends")
+	}
+	s.info.Grants = gs
+	return s.info, nil
+}
+
+// GrantStatus is a synthetic node: every grant works except the run grant, whose Podman
+// workbox is unavailable (so the UI's disabled state can be seen).
+func (c *Core) GrantStatus(context.Context) []tools.GrantInfo {
+	var out []tools.GrantInfo
+	for _, g := range tools.GrantNames {
+		gi := tools.GrantInfo{Name: g, Label: tools.GrantLabels[g], Available: g != tools.GrantRun}
+		if !gi.Available {
+			gi.Reason = "the Podman workbox is unavailable on this demo node"
+		}
+		out = append(out, gi)
+	}
+	return out
 }
 
 // Delete implements core.Core.

@@ -38,6 +38,10 @@ const state = {
   // agent. Coder: the agent's shell and files on the device it runs on, only ever chosen on
   // purpose (New coding task, Continue in Coder). An open session keeps its own mode.
   mode: 'chat',
+  // The tools the next new chat starts with (each a separate grant the agent enforces; none by
+  // default). An open chat keeps its own, changed through raygent.grant.
+  grants: [],
+  grantInfo: null, // raygent.grants: each grant and whether it works on this node
   canvas: null, // { id, rev, meta, content, source } for an artifact, { changes: true, path, diff } for changes
   arts: [], // this session's artifacts
   ws: null, // the Coder working folder: raygent.workspace for the open session, or { error }
@@ -81,6 +85,7 @@ function renderSessions() {
 // startNew opens an empty session in mode: Chat for New chat, Coder only from the handoff.
 function startNew(mode = 'chat') {
   state.mode = mode;
+  state.grants = []; // a new chat starts with no tools until the owner picks some
   if (state.cur) open(null);
   else { closeCanvas(); renderAll(true); renderSessions(); }
   if (mode === 'coder') { if (!state.settings) loadSettings(false); loadWorkspace(null); }
@@ -170,6 +175,8 @@ function menuAct(act, ctx, arg) {
     case 'use-art': showArtsMenu($('plus'), { attach: true }); break;
     case 'attach-art': attachArtifact(arg); break;
     case 'new-coder': openCoderDialog({}); break;
+    case 'grant': toggleGrant(arg); break;
+    case 'grant-none': setGrants([]); break;
   }
 }
 
@@ -374,6 +381,7 @@ function schedule() {
 
 function renderAll(forceBottom) {
   renderHead();
+  renderTools();
   renderTimeline(forceBottom);
 }
 
@@ -533,6 +541,57 @@ function renderFiles() {
       <button type="button" data-unattach="${i}" aria-label="Remove ${f.name}">×</button></span>`)}
     ${state.files.length ? html`<span class="files-where why">${filesWhere()}</span>` : ''}`);
 }
+// ---------- tools: the separately scoped grants of a chat ----------
+// The chip always says what this chat may use ("No tools", or the grants), so the boundary is
+// never hidden. Choosing changes the open chat (between tasks) or the next new one.
+const GRANT_SHORT = { web_search: 'Web search', web_read: 'Read pages', tasks: 'Tasks', calendar: 'Calendar', skills: 'Skills', run: 'Python' };
+const GRANT_ORDER = Object.keys(GRANT_SHORT);
+function curGrants() { const s = info(); return state.cur ? (s?.grants || []) : state.grants; }
+function renderTools() {
+  const g = curGrants();
+  const b = $('tools-chip');
+  b.classList.toggle('on', g.length > 0);
+  // Narrow screens name one grant, or count several; the title and the menu always list them.
+  const narrow = matchMedia('(max-width: 600px)').matches;
+  b.textContent = !g.length ? 'No tools' : g.length === 1 || !narrow ? g.map((x) => GRANT_SHORT[x] || x).join(' · ') : `${g.length} tools`;
+  const what = g.length ? `This chat may use: ${g.map((x) => GRANT_SHORT[x] || x).join(', ')}. No shell or files in Chat.` : 'This chat has no tools.';
+  b.title = what;
+  b.setAttribute('aria-label', `Tools: ${what} Change`);
+}
+async function loadGrants() {
+  try { state.grantInfo = (await call('raygent.grants', {})).grants || []; } catch { state.grantInfo = []; }
+}
+function clip(s, n) { return s.length > n ? s.slice(0, n - 1) + '…' : s; }
+function showToolsMenu() {
+  const on = new Set(curGrants());
+  const list = state.grantInfo?.length ? state.grantInfo : GRANT_ORDER.map((n) => ({ name: n, label: GRANT_SHORT[n], available: false, reason: 'not available here' }));
+  const items = list.map((g) => ({ act: 'grant', arg: g.name, icon: on.has(g.name) ? 'check' : 'plus',
+    label: g.available || on.has(g.name) ? g.label : `${g.label}: ${clip(g.reason || 'unavailable', 48)}`, disabled: !g.available && !on.has(g.name) }));
+  items.push({ act: 'grant-none', icon: 'close', label: 'No tools', disabled: !on.size });
+  popMenu($('tools-chip'), items, null, { above: true });
+}
+$('tools-chip').addEventListener('click', async (e) => {
+  e.stopPropagation();
+  if (!$menu.hidden && menuAnchor === $('tools-chip')) { hideMenu(); return; }
+  if (!state.grantInfo) await loadGrants();
+  showToolsMenu();
+});
+async function setGrants(list) {
+  if (!state.cur) { state.grants = list; renderTools(); showToolsMenu(); return; }
+  try {
+    const out = await call('raygent.grant', { session: state.cur, grants: list });
+    const s = info();
+    if (s) s.grants = out.info?.grants || list;
+    renderTools();
+    showToolsMenu();
+  } catch (err) { fail(err); }
+}
+function toggleGrant(n) {
+  const g = new Set(curGrants());
+  if (g.has(n)) g.delete(n); else g.add(n);
+  setGrants(GRANT_ORDER.filter((x) => g.has(x)));
+}
+
 // The composer's +: the secondary actions, in one menu.
 $('plus').addEventListener('click', (e) => {
   e.stopPropagation();
@@ -597,7 +656,11 @@ function assistantHTML(text) {
 
 const VERB = { shell: ['Ran', 'command', 'commands'], read: ['Read', 'file', 'files'], list: ['Listed', 'folder', 'folders'],
   write: ['Wrote', 'file', 'files'], edit: ['Edited', 'file', 'files'], fetch: ['Fetched', 'page', 'pages'],
-  sol: ['Ran', 'Sol command', 'Sol commands'], delegate: ['Delegated', 'task', 'tasks'] };
+  sol: ['Ran', 'Sol command', 'Sol commands'], delegate: ['Delegated', 'task', 'tasks'],
+  web_search: ['Searched', 'the web', 'the web'], web_read: ['Read', 'page', 'pages'],
+  tasks: ['Used', 'Tasks action', 'Tasks actions'], calendar: ['Used', 'Calendar action', 'Calendar actions'],
+  skill_search: ['Looked up', 'skill', 'skills'], skill_read: ['Read', 'skill', 'skills'], skill_save: ['Saved', 'skill', 'skills'],
+  run: ['Ran', 'script', 'scripts'] };
 
 function activityHTML(p) {
   const tools = p.items.filter((i) => i.kind === 'tool');
@@ -1185,7 +1248,7 @@ async function said(text) {
   renderCall();
   try {
     if (!state.cur) {
-      const out = await call('raygent.start', { prompt: text, mode: state.mode });
+      const out = await call('raygent.start', { prompt: text, mode: state.mode, grants: state.grants });
       Object.assign(voice, { session: out.session, afterSeq: 0, waiting: true });
       open(out.session);
     } else {
@@ -1407,7 +1470,8 @@ $('compose').addEventListener('submit', async (e) => {
   state.sending = true;
   try {
     if (!state.cur) {
-      const out = await call('raygent.start', { prompt: text, mode: state.mode });
+      const out = await call('raygent.start', { prompt: text, mode: state.mode, grants: state.grants });
+      if (out.info && !state.sessions.some((x) => x.id === out.info.id)) state.sessions.unshift(out.info);
       $text.value = '';
       clearDraft();
       open(out.session);

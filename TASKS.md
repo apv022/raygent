@@ -428,6 +428,13 @@ Use the app's trusted Sol link, not keys supplied to a model or mounted inside i
   fetch or `sol_call`; Coder gets its node tools plus its grants. Grants are logged and survive a
   reload; a change between tasks reaches the model as a note in the history. Unknown grants are
   refused. Code: `internal/tools/grants.go`, `internal/core/grants.go`.
+- **UI.** The composer shows the chat's tools as a chip next to + ("No tools", the grant, or
+  "N tools" on narrow screens; the title lists them). It opens a menu of every grant with a
+  check for the ones on; one that can't work here is disabled with its reason (`raygent.grants`).
+  A new chat starts with none; the choice goes with `raygent.start`; an open chat changes
+  through `raygent.grant` between tasks. Browser test `a chat's tools are explicit grants shown
+  on the composer` at 360 and 1440. Screenshots (headless Chromium, dev core):
+  `chat-first/raygent/alfred/tools-{new,menu,chat}-{360,1440}.png`.
 - **Web.** `web_search` uses a provider interface (`internal/websearch`); the one provider is
   SearXNG-compatible JSON (`[web] search_url`), no paid API; none configured fails clearly.
   `web_read` GETs one page as text, public https only (loopback/private refused at connect time

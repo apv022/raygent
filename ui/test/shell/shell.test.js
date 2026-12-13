@@ -363,3 +363,35 @@ test('360×740: no listing, a refused key and manual entry; the saved model is k
   assert.equal(st.main.base_url, prov.a);
   assert.equal(st.cheap, null);
 });
+
+// Tools are separate, visible grants: the chip says "No tools" until the owner picks some, an
+// unavailable one is disabled with its reason, and the choice goes with the new chat.
+for (const [w, h] of [[360, 740], [1440, 900]]) {
+  test(`${w}×${h}: a chat's tools are explicit grants shown on the composer`, async () => {
+    const a = await app(w, h);
+    assert.equal(a.$('#tools-chip').textContent.trim(), 'No tools');
+    reachable(a, '#tools-chip');
+    const chipFits = () => { const c = a.$('#tools-chip'); return c.scrollWidth <= c.clientWidth + 1; };
+    assert.ok(chipFits(), `the tools chip is cut: ${a.$('#tools-chip').scrollWidth} in ${a.$('#tools-chip').clientWidth}`);
+    click(a, '#tools-chip');
+    await until(() => a.d.querySelector('#menu [data-arg="web_search"]'), 'the tools menu');
+    const run = a.d.querySelector('#menu [data-arg="run"]');
+    assert.ok(run.disabled && /Podman/.test(run.textContent), run.textContent);
+    a.d.querySelector('#menu [data-arg="web_search"]').click();
+    await until(() => a.$('#tools-chip').textContent.includes('Web search'), 'the chip to show Web search');
+    a.d.querySelector('#menu [data-arg="tasks"]').click();
+    await until(() => /^(Web search · Tasks|2 tools)$/.test(a.$('#tools-chip').textContent.trim()), 'two grants');
+    assert.ok(chipFits(), 'the tools chip with two grants is cut');
+    a.d.dispatchEvent(new a.w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    noSideScroll(a);
+    reachable(a, '#send');
+    type(a, 'hello with tools');
+    click(a, '#send');
+    await until(() => a.$('#app').dataset.state !== 'new', 'the chat to start');
+    const { call } = await import('/sol.js');
+    const list = (await call('raygent.sessions', {})).sessions;
+    const s = list.find((x) => x.title === 'hello with tools');
+    assert.ok(s && s.mode === 'chat' && (s.grants || []).join() === 'web_search,tasks', JSON.stringify(s));
+    await until(() => /^(Web search · Tasks|2 tools)$/.test(a.$('#tools-chip').textContent.trim()), 'the open chat keeps its tools');
+  });
+}
