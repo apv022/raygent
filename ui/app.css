@@ -85,6 +85,8 @@ sol-icon { width: 18px; height: 18px; }
 .side-label { margin: 18px 10px 4px; color: var(--ink-2); font-size: .75rem; font-weight: 600; }
 .sessions { flex: 1; overflow-y: auto; margin: 0 -4px; padding: 0 4px 8px; }
 .side-empty { margin: 6px 10px; color: var(--ink-3); font-size: var(--t-small); }
+.side-archived { display: flex; align-items: center; gap: 8px; width: calc(100% - 8px); margin: 10px 4px 4px; padding: 8px 10px; border: 0; border-top: 1px solid var(--rule); border-radius: 0; background: none; color: var(--ink-2); font: inherit; font-size: var(--t-small); text-align: left; cursor: pointer; }
+.side-archived:hover { color: var(--ink); }
 .sess { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; border: 0; border-radius: 10px; background: none; text-align: start; cursor: pointer; }
 .sess:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
 .sess[aria-current="page"] { background: color-mix(in srgb, var(--ink) 9%, transparent); }

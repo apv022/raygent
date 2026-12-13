@@ -32,6 +32,7 @@ const state = {
   sending: false,
   q: '',
   renaming: null,
+  showArchived: false, // the list shows archived chats instead of the others
   // The workspace in view. Chat: no tools at all, enforced by the agent. Coder: the agent's
   // shell and files on the device it runs on.
   mode: localStorage.getItem('raygent.mode') === 'coder' ? 'coder' : 'chat',
@@ -50,9 +51,14 @@ const isOpen = (k) => (state.open.has(k) ? raw('open') : '');
 function renderSessions() {
   const q = state.q.trim().toLowerCase();
   const inMode = state.sessions.filter((s) => modeOf(s) === state.mode);
-  const list = q ? inMode.filter((s) => (s.title || '').toLowerCase().includes(q)) : inMode;
+  const nArchived = inMode.filter((s) => s.archived).length;
+  if (!nArchived) state.showArchived = false;
+  const shown = inMode.filter((s) => !!s.archived === state.showArchived);
+  const list = q ? shown.filter((s) => (s.title || '').toLowerCase().includes(q)) : shown;
+  const toggle = nArchived ? html`<button type="button" class="side-archived" data-show-archived>
+      <sol-icon name="${state.showArchived ? 'back' : 'folder'}"></sol-icon>${state.showArchived ? 'Back to the list' : `Archived (${nArchived})`}</button>` : '';
   if (!list.length) {
-    render($sessions, html`<p class="side-empty">${q ? 'Nothing matches.' : state.mode === 'chat' ? 'Your chats show up here.' : 'Your Coder tasks show up here.'}</p>`);
+    render($sessions, html`<p class="side-empty">${q ? 'Nothing matches.' : state.mode === 'chat' ? 'Your chats show up here.' : 'Your Coder tasks show up here.'}</p>${toggle}`);
   } else {
     render($sessions, html`${list.map((s) => html`
       <div class="sess st-${s.state}" role="listitem" aria-current="${s.id === state.cur ? 'page' : 'false'}">
@@ -61,7 +67,7 @@ function renderSessions() {
           : html`<button type="button" class="sess-open" data-id="${s.id}" title="${listTime(s.updated)}${s.owner ? ' · ' + s.owner : ''}"><span class="sess-title">${s.title || 'Untitled'}</span>
             ${s.state === 'running' || s.state === 'confirming' ? html`<span class="sess-dot" aria-label="${s.state === 'running' ? 'Working' : 'Waiting for you'}"></span>` : ''}</button>
             <button type="button" class="sess-more" data-menu="${s.id}" aria-label="More for ${s.title || 'this chat'}"><sol-icon name="more"></sol-icon></button>`}
-      </div>`)}`);
+      </div>`)}${toggle}`);
     const r = $sessions.querySelector('[data-rename]');
     if (r) { r.focus(); r.select(); }
   }
@@ -108,6 +114,7 @@ $('modes').addEventListener('keydown', (e) => {
 });
 
 $sessions.addEventListener('click', (e) => {
+  if (e.target.closest('[data-show-archived]')) { state.showArchived = !state.showArchived; renderSessions(); return; }
   const m = e.target.closest('[data-menu]');
   if (m) { e.stopPropagation(); showMenu(m, m.dataset.menu); return; }
   const b = e.target.closest('[data-id]');
@@ -120,7 +127,9 @@ const $menu = $('menu');
 let menuFor = null;
 function showMenu(anchor, id) {
   menuFor = id;
+  const archived = !!state.sessions.find((s) => s.id === id)?.archived;
   render($menu, html`<button type="button" role="menuitem" data-act="rename"><sol-icon name="edit"></sol-icon>Rename</button>
+    <button type="button" role="menuitem" data-act="${archived ? 'unarchive' : 'archive'}"><sol-icon name="folder"></sol-icon>${archived ? 'Move back to the list' : 'Archive'}</button>
     <button type="button" role="menuitem" data-act="delete" class="danger-item"><sol-icon name="trash"></sol-icon>Delete</button>`);
   const r = anchor.getBoundingClientRect();
   $menu.hidden = false;
@@ -138,7 +147,18 @@ $menu.addEventListener('click', (e) => {
   hideMenu();
   if (b.dataset.act === 'rename') { state.renaming = id; $app.dataset.side = 'open'; renderSessions(); }
   if (b.dataset.act === 'delete') askDelete(id);
+  if (b.dataset.act === 'archive' || b.dataset.act === 'unarchive') archive(id, b.dataset.act === 'archive');
 });
+
+async function archive(id, on) {
+  try {
+    await call('raygent.archive', { session: id, archived: on });
+    const s = state.sessions.find((x) => x.id === id);
+    if (s) s.archived = on;
+    renderSessions();
+    toast(on ? 'Archived. It stays readable under Archived at the end of the list.' : 'Moved back to the list.');
+  } catch (err) { fail(err); }
+}
 
 async function saveRename(input) {
   const id = input.dataset.rename, title = input.value.trim();

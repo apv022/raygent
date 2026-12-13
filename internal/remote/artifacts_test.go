@@ -76,3 +76,23 @@ func TestOlderDesktopSaysArtifactsAreUnavailable(t *testing.T) {
 		t.Fatalf("unavailable: %v", err)
 	}
 }
+
+func TestArchiveOnTheDesktop(t *testing.T) {
+	host := fakecore.New("desktop", fakecore.Options{})
+	c := hostClient(t, host)
+	ctx := context.Background()
+	info, err := c.Start(ctx, core.NewSession{Prompt: "hi", Mode: core.ModeChat})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Archive(ctx, info.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := host.Session(ctx, info.ID); !s.Archived {
+		t.Fatal("not archived on the desktop")
+	}
+	old := hostClient(t, plainCore{host})
+	if err := old.Archive(ctx, info.ID, false); !errors.Is(err, errNoArchive) {
+		t.Fatalf("old host: %v", err)
+	}
+}

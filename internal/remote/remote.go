@@ -30,6 +30,9 @@ import (
 // older host's "unknown request" to it.
 var errNoWorkspaces = errors.New("the agent on that device can't show its working folder yet (update Raygent there)")
 
+// errNoArchive is what a host without archiving answers.
+var errNoArchive = errors.New("the agent on that device can't archive chats yet (update Raygent there)")
+
 // Path is where a host listens for dials.
 const Path = "/_raygent/remote"
 
@@ -123,6 +126,12 @@ func serve(ctx context.Context, c core.Core, q request) (any, error) {
 		return nil, c.Confirm(ctx, q.ID, q.ConfirmI, q.ConfirmA)
 	case "wait":
 		return c.Wait(ctx, q.ID)
+	case "archive":
+		ar, ok := c.(core.Archiver)
+		if !ok {
+			return nil, errNoArchive
+		}
+		return nil, ar.Archive(ctx, q.ID, q.Text == "archived")
 	case "rename":
 		return nil, c.Rename(ctx, q.ID, q.Text)
 	case "delete":
@@ -285,6 +294,19 @@ func (c *Client) Rename(ctx context.Context, id core.SessionID, title string) er
 	return c.call(ctx, request{M: "rename", ID: id, Text: title}, nil)
 }
 
+// Archive puts a session on the host away or back.
+func (c *Client) Archive(ctx context.Context, id core.SessionID, archived bool) error {
+	text := ""
+	if archived {
+		text = "archived"
+	}
+	err := c.call(ctx, request{M: "archive", ID: id, Text: text}, nil)
+	if err != nil && (strings.HasPrefix(err.Error(), "unknown request") || err.Error() == errNoArchive.Error()) {
+		return errNoArchive
+	}
+	return err
+}
+
 func (c *Client) Delete(ctx context.Context, id core.SessionID) error {
 	return c.call(ctx, request{M: "delete", ID: id}, nil)
 }
@@ -357,6 +379,7 @@ func (u Unavailable) Events(context.Context, core.SessionID, int64) (<-chan core
 func (u Unavailable) Wait(context.Context, core.SessionID) (string, error) { return "", u.err() }
 func (u Unavailable) Rename(context.Context, core.SessionID, string) error { return u.err() }
 func (u Unavailable) Delete(context.Context, core.SessionID) error         { return u.err() }
+func (u Unavailable) Archive(context.Context, core.SessionID, bool) error  { return u.err() }
 
 func (u Unavailable) Workspace(context.Context, core.SessionID) (workspace.Status, error) {
 	return workspace.Status{}, u.err()

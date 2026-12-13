@@ -304,6 +304,17 @@ func (h *hotCore) Events(ctx context.Context, id core.SessionID, after int64) (<
 func (h *hotCore) Rename(ctx context.Context, id core.SessionID, title string) error {
 	return h.cur().Rename(ctx, id, title)
 }
+
+var _ core.Archiver = (*hotCore)(nil)
+
+// Archive forwards to the current core, local or remote.
+func (h *hotCore) Archive(ctx context.Context, id core.SessionID, archived bool) error {
+	if ar, ok := h.cur().(core.Archiver); ok {
+		return ar.Archive(ctx, id, archived)
+	}
+	return errors.New("archiving isn't available until a model is set up")
+}
+
 func (h *hotCore) Delete(ctx context.Context, id core.SessionID) error {
 	h.mu.RLock()
 	c, remoteOn := h.c, h.remoteOn

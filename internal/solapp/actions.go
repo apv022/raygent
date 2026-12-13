@@ -34,6 +34,7 @@ func (a *App) registerActions(act *sol.Actions) {
 	act.Handle("raygent.models", a.actModels)
 	act.Handle("raygent.set_model", a.actSetModel)
 	act.Handle("raygent.rename", a.actRename)
+	act.Handle("raygent.archive", a.actArchive)
 	act.Handle("raygent.delete", a.actDelete)
 	act.Handle("raygent.settings", a.actSettings)
 	act.Handle("raygent.save_settings", a.actSaveSettings)
@@ -462,6 +463,31 @@ func (a *App) actRename(ctx context.Context, c sol.Call) (any, error) {
 		return nil, err
 	}
 	if err := a.cfg.Core.Rename(ctx, id, in.Title); err != nil {
+		return nil, sol.Errorf("bad_request", err.Error())
+	}
+	return map[string]any{"ok": true}, nil
+}
+
+func (a *App) actArchive(ctx context.Context, c sol.Call) (any, error) {
+	var in struct {
+		Session  string `json:"session"`
+		Archived bool   `json:"archived"`
+	}
+	if err := c.Decode(&in); err != nil {
+		return nil, sol.Errorf("bad_request", "bad arguments")
+	}
+	id, err := sessionArg(in.Session)
+	if err != nil {
+		return nil, err
+	}
+	ar, ok := a.cfg.Core.(core.Archiver)
+	if !ok {
+		return nil, sol.Errorf("not_implemented", "archiving isn't available here")
+	}
+	if c.DryRun {
+		return map[string]any{"dry_run": true, "would": "archive or restore a session"}, nil
+	}
+	if err := ar.Archive(ctx, id, in.Archived); err != nil {
 		return nil, sol.Errorf("bad_request", err.Error())
 	}
 	return map[string]any{"ok": true}, nil

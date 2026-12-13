@@ -539,6 +539,18 @@ func (c *Core) Rename(_ context.Context, id core.SessionID, title string) error 
 	return nil
 }
 
+// Archive implements core.Archiver.
+func (c *Core) Archive(_ context.Context, id core.SessionID, archived bool) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s, ok := c.sessions[id]
+	if !ok {
+		return ErrNotFound
+	}
+	s.info.Archived = archived
+	return nil
+}
+
 // Delete implements core.Core.
 func (c *Core) Delete(_ context.Context, id core.SessionID) error {
 	c.mu.Lock()

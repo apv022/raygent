@@ -73,12 +73,14 @@ type SessionInfo struct {
 	Mode Mode `json:"mode,omitempty"`
 	// Artifacts is set when the session was offered the artifact format (see artifacts.go);
 	// sessions without it never have their replies parsed for artifacts.
-	Artifacts bool      `json:"artifacts,omitempty"`
-	State     State     `json:"state"`
-	Tainted   bool      `json:"tainted"`
-	Parent    SessionID `json:"parent,omitempty"`
-	Created   time.Time `json:"created"`
-	Updated   time.Time `json:"updated"`
+	Artifacts bool `json:"artifacts,omitempty"`
+	// Archived sessions are kept and readable but left out of the main list.
+	Archived bool      `json:"archived,omitempty"`
+	State    State     `json:"state"`
+	Tainted  bool      `json:"tainted"`
+	Parent   SessionID `json:"parent,omitempty"`
+	Created  time.Time `json:"created"`
+	Updated  time.Time `json:"updated"`
 }
 
 // EventType names what an Event carries.
@@ -238,6 +240,12 @@ type Core interface {
 type Workspaces interface {
 	Workspace(ctx context.Context, id SessionID) (workspace.Status, error)
 	WorkspaceDiff(ctx context.Context, id SessionID, path string) (workspace.FileDiff, error)
+}
+
+// Archiver puts a session away (archived) or back. An archived session keeps its log, its
+// artifacts and its tools; only lists leave it out. Cores that predate archiving lack it.
+type Archiver interface {
+	Archive(ctx context.Context, id SessionID, archived bool) error
 }
 
 // ErrNoWorkspace is returned for the working folder of a Chat session, which has none.

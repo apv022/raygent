@@ -168,6 +168,9 @@ func (r *replay) entry(e entry) {
 	case entTitle:
 		s.info.Title = e.Text
 		ev.Type, ev.Text = EvSessionTitle, e.Text
+	case entArchived:
+		s.info.Archived = e.Text == "archived"
+		return
 	case entArtifact:
 		if e.Artifact == nil {
 			return

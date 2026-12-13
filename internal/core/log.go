@@ -37,6 +37,7 @@ const (
 	entError     = "error"     // Text
 	entTitle     = "title"     // Text: a new title the owner gave the session
 	entArtifact  = "artifact"  // Artifact: an artifact the model wrote, saved for the turn
+	entArchived  = "archived"  // Text: "archived" when the owner put the session away, "" when back
 )
 
 // entry is one log line. Only the fields of its Type are set.

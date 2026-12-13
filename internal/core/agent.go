@@ -480,6 +480,28 @@ func (a *Agent) Wait(ctx context.Context, id SessionID) (string, error) {
 	return s.lastAnswer, s.lastErr
 }
 
+var _ Archiver = (*Agent)(nil)
+
+// Archive puts a session away or back, kept in its log.
+func (a *Agent) Archive(ctx context.Context, id SessionID, archived bool) error {
+	s, err := a.get(id)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.info.Archived == archived {
+		return nil
+	}
+	s.info.Archived = archived
+	text := ""
+	if archived {
+		text = "archived"
+	}
+	a.logEntry(s, entry{Type: entArchived, Text: text})
+	return nil
+}
+
 // Rename gives a session a new title, kept in its log.
 func (a *Agent) Rename(ctx context.Context, id SessionID, title string) error {
 	s, err := a.get(id)

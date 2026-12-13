@@ -209,3 +209,34 @@ func TestAnArtifactThatCantBeSavedSaysSo(t *testing.T) {
 		t.Fatal("no note in the stream")
 	}
 }
+
+func TestArchiveIsKeptInTheLog(t *testing.T) {
+	sc := &script{steps: []func(llm.Request) llm.Response{say("hi")}}
+	a := newAgent(t, sc, allowAll)
+	info, _, err := run(t, a, "hello")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := a.Archive(ctx, info.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := a.Session(ctx, info.ID); !s.Archived {
+		t.Fatal("not archived")
+	}
+	b := reopen(t, a, &script{})
+	s, err := b.Session(ctx, info.ID)
+	if err != nil || !s.Archived || s.Title == "" {
+		t.Fatalf("reloaded: %+v %v", s, err)
+	}
+	if err := b.Archive(ctx, info.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	c := reopen(t, b, &script{})
+	if s, _ := c.Session(ctx, info.ID); s.Archived {
+		t.Fatal("still archived after restoring")
+	}
+	if err := c.Archive(ctx, "nope", true); err == nil {
+		t.Fatal("archived a missing session")
+	}
+}

@@ -5,7 +5,7 @@ keep this list current in the same commit as the work, and delete a task when it
 Report on finishing: final SHA, checks run with counts, remaining risks, manual phone steps,
 and anything Sol (Codex) must pin or provide.
 
-Last verified: the commit where the phone reaches the desktop's artifacts (see `git log -1 -- TASKS.md`).
+Last verified: the commit that adds Archive (see `git log -1 -- TASKS.md`).
 `make check` green; `make build` and `make package` ok; `make browser-test` passes 12/12 with
 `SOL_BROWSER=<headless Chromium>` (Firefox can't be downloaded in the cloud sandbox). The UI was
 also driven in real headless Chromium against `make dev` with puppeteer (scratch script, not in
@@ -13,7 +13,8 @@ the repo) at 1280 and 420 px: Coder bar branch chip, a run with a confirmation, 
 the changes pane, a text diff, a binary file, Escape; Chat: the wave artifact runs in its
 sandbox with an opaque origin, can't fetch the app or the network and can't open pop-ups; attach
 a file, send, Edit, and the three shortcuts; an artifact streaming as "Writing …", folded once
-saved, Duplicate, and Use in chat (closes the sheet at 420 px, stays beside the chat at 1280).
+saved, Duplicate, and Use in chat (closes the sheet at 420 px, stays beside the chat at 1280);
+Archive, the Archived list, opening an archived chat, a reload, and Move back.
 Voice was driven in jsdom with stubbed speech. Nothing ran on a phone or as an APK.
 
 ## What works now (Chat, Coder and Canvas slice)
@@ -65,7 +66,10 @@ Voice was driven in jsdom with stubbed speech. Nothing ran on a phone or as an A
   composer; sending makes a new turn and the earlier one stays. Attached files show as pills
   with name and size, say which device's model reads them, and show as pills in the sent
   message instead of pasted text. Keys: Ctrl/Cmd+K search, Ctrl/Cmd+Shift+O new chat,
-  Alt+Up/Down move between chats. Rename was already in the ⋯ menu.
+  Alt+Up/Down move between chats. Rename was already in the ⋯ menu. Archive in the ⋯ menu
+  (`raygent.archive`, kept in the session log, so it survives reloads and works on the
+  desktop from the phone): the chat leaves the list and stays readable under "Archived (n)" at
+  the end of the list; "Move back to the list" undoes it.
 - **Coder changes.** Each Coder session records its working folder when it starts
   (`internal/workspace`: branch, commit and a fingerprint per changed file, no contents; kept in
   the session's state folder and deleted with it). The Coder bar shows the branch and how many
@@ -88,7 +92,8 @@ commands), `TestCoderWorkspaceSeparatesTaskChanges`, `TestWorkspaceComesFromTheD
 `TestOlderDesktopSaysWorkspaceIsUnavailable`, `TestWorkspaceActions`, `TestParseArtifacts`,
 `TestRepliesSaveArtifacts`, `TestOldSessionsAreNotParsedForArtifacts`,
 `TestAnArtifactThatCantBeSavedSaysSo`, `TestArtifactsComeFromTheDesktop`,
-`TestOlderDesktopSaysArtifactsAreUnavailable`; browser suite
+`TestOlderDesktopSaysArtifactsAreUnavailable`, `TestArchiveIsKeptInTheLog`,
+`TestArchiveOnTheDesktop`; browser suite
 `ui/test/lib.test.js` (timeline, artifact cards, markdown escaping, modes, file names,
 speakable, diff lines, change groups, handoff, attachments, artifact folding).
 
@@ -107,8 +112,8 @@ speakable, diff lines, change groups, handoff, attachments, artifact folding).
    folder, recorded per session); show the branch and changes for a session on a paired desktop
    in a real two-device test, and the desktop's artifacts from the phone; optional "copy as
    patch".
-4. **Chat daily use, what's left.** Archive for chats (needs a core flag kept in the log, so old
-   sessions stay readable) and images, offered only when the model says it takes them.
+4. **Chat images.** Attach images only when the model says it takes them (needs a capability
+   flag per model; today attachments are text files).
 5. **Artifacts, next steps.** Check the format with real models (does each one write closed
    blocks and keep titles for revisions?) and tune the prompt line if not. Rename an
    artifact from the canvas (the store has Rename; no action yet).
@@ -176,6 +181,8 @@ the agent. Confirm cleanup after an interrupted session. Synthetic data only.
 11. With a real model in Chat: "make me a small HTML timer page". The page's code doesn't show
    in the reply, a card does; ask for a change and the card says version 2. In the canvas,
    Duplicate makes "Copy of …"; Use in chat puts the page on your next message.
+12. Archive a chat from its ⋯ menu: it leaves the list, shows under "Archived (1)", opens and
+   reads, and comes back with "Move back to the list".
 
 ## Known failures
 

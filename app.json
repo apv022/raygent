@@ -31,6 +31,8 @@
      "input": {"type": "object", "required": ["model"], "properties": {"model": {"type": "string"}}}, "effect": "write", "approval": "agents"},
     {"name": "raygent.rename", "description": "Give a session a new title.",
      "input": {"type": "object", "required": ["session", "title"], "properties": {"session": {"type": "string"}, "title": {"type": "string"}}}, "effect": "write", "approval": "agents"},
+    {"name": "raygent.archive", "description": "Put a session away (archived true) or back (false). An archived session is kept and readable, only left out of the main list.",
+     "input": {"type": "object", "required": ["session", "archived"], "properties": {"session": {"type": "string"}, "archived": {"type": "boolean"}}}, "effect": "write", "approval": "agents"},
     {"name": "raygent.delete", "description": "Delete a session and its logs for good (its running task is stopped first).",
      "input": {"type": "object", "required": ["session"], "properties": {"session": {"type": "string"}}}, "effect": "write", "approval": "agents"},
     {"name": "raygent.settings", "description": "Everything the settings panel shows: models, shell and auto mode, AGENT.md and the rules files.",
