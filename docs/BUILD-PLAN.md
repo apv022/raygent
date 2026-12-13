@@ -55,9 +55,14 @@ spec section 6. `tests.toml` holds `[[case]]` with `call`, optional `when`, `exp
 ## Status
 
 - [x] M0 skeleton: config, secrets, redaction, logging, OpenAI-compatible streaming client, `init`, `ask`
-- [ ] Rules engine
-- [ ] Core loop and tools
-- [ ] Sol app layer and UI
-- [ ] Sandbox (Alpine rootfs, namespaces, Landlock, seccomp) and egress proxy
-- [ ] Android APK
-- [ ] End to end on a dev Sol node: desktop UI, phone through Sol
+- [x] Rules engine
+- [x] Core loop and tools
+- [x] Sol app layer and UI (web UI, terminal UI; released as v0.1.0-beta.5)
+- [ ] Sandbox (Alpine rootfs, namespaces, Landlock, seccomp) and egress proxy: **parked**
+  (2026-12-06). The Podman box (`scripts/raygent-box.sh`) is the isolation boundary instead:
+  the core runs as container root, the shell as an unprivileged user with no capabilities.
+  Unfinished, unreviewed work (`internal/egress` proxy, `internal/sandbox/seccomp.go`, with
+  tests) is kept on the `sandbox` branch on GitHub. Resume from there only if APV asks.
+- [x] Android APK
+- [ ] End to end on a dev Sol node: desktop UI, phone through Sol (works on an emulator; not yet
+  verified on real paired devices)
