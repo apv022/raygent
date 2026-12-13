@@ -5,7 +5,7 @@ import { call, html, raw, render } from '/sol.js';
 import { toast } from '/kit/kit.js';
 import {
   Timeline, markdown, listTime, clock, fmtMillis, usageLine, prettyArgs, callSummary,
-  answerLabel, sendsOnKey, modeOf, artifactFileName, speakable,
+  answerLabel, sendsOnKey, modeOf, artifactFileName, speakable, artifactSegments,
   diffLines, changeGroups, taskChangeCount, statusWord, handoff, fileBlock, splitAttachments, fileSize,
 } from '/lib.js';
 
@@ -477,7 +477,7 @@ function renderSuggestions() {
 
 function partHTML(p) {
   switch (p.kind) {
-    case 'assistant': return html`<div class="md">${raw(markdown(p.text))}</div>`;
+    case 'assistant': return assistantHTML(p.text);
     case 'reasoning': return html`<details class="thought" data-key="${p.key}" ${isOpen(p.key)}><summary>Thought</summary><div class="md">${raw(markdown(p.text))}</div></details>`;
     case 'activity': return activityHTML(p);
     case 'confirm': return confirmHTML(p);
@@ -485,6 +485,17 @@ function partHTML(p) {
     case 'artifact': return artifactCard(p.ref);
     default: return html``;
   }
+}
+
+// assistantHTML shows a reply with the artifact blocks it writes folded away: the saved
+// artifact gets its own card, so only a short "Writing …" line shows while one streams.
+function assistantHTML(text) {
+  const segs = artifactSegments(text);
+  if (segs.length === 1 && segs[0].kind === 'text') return html`<div class="md">${raw(markdown(text))}</div>`;
+  return html`${segs.map((s) => {
+    if (s.kind === 'text') return s.text.trim() ? html`<div class="md">${raw(markdown(s.text))}</div>` : '';
+    return s.done ? '' : html`<p class="art-writing"><sol-icon name="${s.type === 'html' ? 'grid' : 'file'}"></sol-icon>Writing ${s.title}…</p>`;
+  })}`;
 }
 
 const VERB = { shell: ['Ran', 'command', 'commands'], read: ['Read', 'file', 'files'], list: ['Listed', 'folder', 'folders'],
@@ -668,7 +679,7 @@ function renderCanvas() {
   const c = state.canvas;
   if (!c) return;
   if (c.changes) { renderChanges(); return; }
-  for (const id of ['canvas-rev', 'canvas-source', 'canvas-download']) $(id).hidden = false;
+  for (const id of ['canvas-rev', 'canvas-source', 'canvas-download', 'canvas-copy', 'canvas-use']) $(id).hidden = false;
   const m = c.meta, html_ = m.kind === 'html';
   $('canvas-title').textContent = m.title || 'Untitled';
   $('canvas-kind').textContent = html_ ? 'HTML' : 'Markdown';
@@ -815,7 +826,7 @@ function renderChanges() {
   const c = state.canvas, ws = state.ws;
   $('canvas-title').textContent = 'Changes';
   $('canvas-kind').textContent = ws?.branch || 'Coder';
-  for (const id of ['canvas-rev', 'canvas-restore', 'canvas-source', 'canvas-download']) $(id).hidden = true;
+  for (const id of ['canvas-rev', 'canvas-restore', 'canvas-source', 'canvas-download', 'canvas-copy', 'canvas-use']) $(id).hidden = true;
   if (!ws) { render($cbody, html`<p class="quiet-line art-note">Loading…</p>`); return; }
   if (ws.error || !ws.repo) {
     render($cbody, html`<p class="notice t-warn art-note">${ws.error || ws.note || 'No repository here.'}</p>`);
@@ -867,6 +878,31 @@ $('canvas-restore').addEventListener('click', async () => {
     await openCanvas(c.id, out.artifact.rev);
     if (state.cur) loadArts(state.cur);
   } catch (err) { fail(err); }
+});
+$('canvas-copy').addEventListener('click', async () => {
+  const c = state.canvas;
+  if (!c || c.changes) return;
+  try {
+    const out = await call('raygent.artifact_duplicate', { id: c.id, rev: c.rev });
+    toast(`Copied to “${out.artifact.title}”. The original is unchanged.`);
+    await openCanvas(out.artifact.id);
+    if (state.cur) loadArts(state.cur);
+  } catch (err) { fail(err); }
+});
+// Use in chat: the shown version goes into the next message as an attached file, exactly as
+// a file from disk would. Nothing is sent until the owner sends.
+$('canvas-use').addEventListener('click', () => {
+  const c = state.canvas;
+  if (!c || c.changes) return;
+  if (bytes(c.content) > 512 * 1024) { toast('This artifact is over 512 KB, too big to attach to a message.', { kind: 'error' }); return; }
+  const name = artifactFileName(c.meta.title, c.meta.kind);
+  state.files = state.files.filter((f) => f.name !== name);
+  state.files.push({ name, text: c.content });
+  renderFiles();
+  renderHead();
+  if (matchMedia('(max-width: 1099.98px)').matches) closeCanvas();
+  $text.focus();
+  toast(`${name} (version ${c.rev}) is attached to your next message.`);
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && state.canvas && $menu.hidden && $mm.hidden) closeCanvas();

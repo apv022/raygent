@@ -38,6 +38,20 @@ func TestRevisionsAreImmutableAndPersist(t *testing.T) {
 	if list, _ := s2.List("desk-1"); len(list) != 1 {
 		t.Fatalf("list: %+v", list)
 	}
+	// A copy is a new artifact with its own history, from the chosen revision.
+	cp, err := s2.Duplicate(m.ID, 2)
+	if err != nil || cp.ID == m.ID || cp.Title != "Copy of Wave sim" || cp.Rev != 1 || cp.Session != "desk-1" || cp.Kind != HTML {
+		t.Fatalf("duplicate: %+v %v", cp, err)
+	}
+	if _, b, _ := s2.Content(cp.ID, 1); string(b) != "<p>v2</p>" {
+		t.Fatalf("copy holds %q", b)
+	}
+	if orig, _ := s2.Get(m.ID); orig.Rev != 3 {
+		t.Fatalf("original changed: %+v", orig)
+	}
+	if _, err := s2.Duplicate("a-0000000000000000", 0); err == nil {
+		t.Fatal("duplicated a missing artifact")
+	}
 	if list, _ := s2.List("other"); len(list) != 0 {
 		t.Fatalf("other session sees %d", len(list))
 	}

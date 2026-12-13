@@ -83,6 +83,10 @@ func TestArtifactActionsAndRevisions(t *testing.T) {
 	if rest["rev"].(float64) != 3 {
 		t.Fatalf("restore: %v", rest)
 	}
+	dup := e.act(t, "raygent.artifact_duplicate", `{"id":"`+ref.ID+`"}`)["artifact"].(map[string]any)
+	if dup["id"] == ref.ID || dup["rev"].(float64) != 1 || dup["session"] != string(id) {
+		t.Fatalf("duplicate: %v", dup)
+	}
 	md := e.act(t, "raygent.artifact_save", `{"session":"`+string(id)+`","title":"Notes","kind":"markdown","content":"# hi"}`)["artifact"].(map[string]any)
 	if md["kind"] != "markdown" || md["session"] != string(id) {
 		t.Fatalf("new markdown: %v", md)

@@ -36,6 +36,7 @@ const (
 	entDone      = "done"      // Text: final answer, Usage: task totals
 	entError     = "error"     // Text
 	entTitle     = "title"     // Text: a new title the owner gave the session
+	entArtifact  = "artifact"  // Artifact: an artifact the model wrote, saved for the turn
 )
 
 // entry is one log line. Only the fields of its Type are set.
@@ -58,6 +59,7 @@ type entry struct {
 	Usage     *UsageInfo     `json:"usage,omitempty"`
 	Role      string         `json:"role,omitempty"`
 	Kept      int            `json:"kept,omitempty"`
+	Artifact  *ArtifactRef   `json:"artifact,omitempty"`
 }
 
 // redacted returns a copy of e with every free-text field redacted. Fields are
@@ -77,6 +79,11 @@ func (e entry) redacted(r *redact.Redactor) entry {
 			calls[i] = c
 		}
 		e.ToolCalls = calls
+	}
+	if e.Artifact != nil {
+		r := *e.Artifact
+		r.Title = s(r.Title)
+		e.Artifact = &r
 	}
 	if e.Call != nil {
 		c := *e.Call

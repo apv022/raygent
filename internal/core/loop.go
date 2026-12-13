@@ -79,7 +79,7 @@ func (a *Agent) runTask(ctx context.Context, s *session, t *task, prompt string)
 		pending := len(s.queue) > 0
 		s.mu.Unlock()
 		if !pending {
-			return msg.Content, nil
+			return a.saveArtifacts(s, msg.Content), nil
 		}
 		a.drainQueue(s)
 	}
@@ -92,6 +92,7 @@ func (a *Agent) addUser(s *session, text string) {
 	s.history = append(s.history, llm.Message{Role: llm.RoleUser, Content: text})
 	a.logEntry(s, entry{Type: entUser, Text: text})
 	s.emitLocked(Event{Type: EvUser, Text: a.red.String(text)})
+	s.lastUser = int64(len(s.events))
 }
 
 // drainQueue moves queued follow-up prompts into the history.

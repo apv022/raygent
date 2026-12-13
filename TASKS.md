@@ -5,14 +5,15 @@ keep this list current in the same commit as the work, and delete a task when it
 Report on finishing: final SHA, checks run with counts, remaining risks, manual phone steps,
 and anything Sol (Codex) must pin or provide.
 
-Last verified: the commit that adds Chat edit, file pills and keys (see `git log -1 -- TASKS.md`).
-`make check` green; `make build` and `make package` ok; `make browser-test` passes 11/11 with
+Last verified: the commit where the agent saves artifacts from its replies (see `git log -1 -- TASKS.md`).
+`make check` green; `make build` and `make package` ok; `make browser-test` passes 12/12 with
 `SOL_BROWSER=<headless Chromium>` (Firefox can't be downloaded in the cloud sandbox). The UI was
 also driven in real headless Chromium against `make dev` with puppeteer (scratch script, not in
 the repo) at 1280 and 420 px: Coder bar branch chip, a run with a confirmation, the handoff,
 the changes pane, a text diff, a binary file, Escape; Chat: the wave artifact runs in its
-sandbox with an opaque origin, can't fetch the app or the network and can't open pop-ups; attach a file, send, Edit, and the
-three shortcuts.
+sandbox with an opaque origin, can't fetch the app or the network and can't open pop-ups; attach
+a file, send, Edit, and the three shortcuts; an artifact streaming as "Writing …", folded once
+saved, Duplicate, and Use in chat (closes the sheet at 420 px, stays beside the chat at 1280).
 Voice was driven in jsdom with stubbed speech. Nothing ran on a phone or as an APK.
 
 ## What works now (Chat, Coder and Canvas slice)
@@ -27,8 +28,19 @@ Voice was driven in jsdom with stubbed speech. Nothing ran on a phone or as an A
   working folder (when tasks run here), model, shell/auto permission and run state.
 - **Artifacts.** `internal/artifact`: node-local, private, immutable revisions with lineage,
   restore-as-new, atomic writes, 2 MiB and 200 revisions per artifact. Actions
-  `raygent.artifacts`, `raygent.artifact`, `raygent.artifact_save`, `raygent.artifact_restore`.
-  Only a typed `artifact` event makes a card; code fences never do.
+  `raygent.artifacts`, `raygent.artifact`, `raygent.artifact_save`, `raygent.artifact_restore`,
+  `raygent.artifact_duplicate`. Only a typed `artifact` event makes a card; code fences never do.
+- **The agent makes artifacts** (`internal/core/artifacts.go`). No tool: new sessions on a node
+  with a store are told the format (an `artifact html|markdown <title>` fenced block) and,
+  after a reply is complete, the core saves each closed block (redacted) for that turn, logs
+  it and emits the event, so a reload shows it. The same title again is a new version. The
+  history keeps the reply as written so the model can revise it; the owner's answer has a
+  one-line mention instead. Chat and Coder both have it. Sessions from before carry no
+  `artifacts` flag and are never parsed. A block that can't be saved stays, with a note. The
+  UI folds blocks away: "Writing …" while one streams, then the card.
+- **Duplicate and Use in chat.** Canvas buttons: Duplicate copies the shown version into a new
+  artifact with its own history; Use in chat attaches the shown version to the next message as
+  a file (the same path as a file from disk, 512 KB limit), so nothing goes until you send.
 - **Canvas.** Split pane at 1100px and wider, full-screen sheet below. Revision list, restore,
   source view, download, close (button, Escape, Android Back). HTML previews in
   `<iframe sandbox="allow-scripts">` from `/api/artifacts/{id}/{rev}/view`, served with a
@@ -37,7 +49,8 @@ Voice was driven in jsdom with stubbed speech. Nothing ran on a phone or as an A
   renderer. On Android, HTML is shown as source with download, never run, because the
   `RaygentAndroid` bridge is injected into every frame.
 - **Demo.** `make dev`, Chat tab, "Build a wave simulator I can play with": the scripted core
-  saves the bundled wave simulator (sliders, pause, reset) as an artifact.
+  streams the block in the agent's format and saves the bundled wave simulator (sliders,
+  pause, reset) as an artifact.
 - **Unavailable paired desktop.** When "Run tasks on" names a device this one can't set up, the
   core is `remote.Unavailable`: every call fails with the reason, nothing runs here, and the
   status banner says so. A Chat request to a desktop too old for modes is cancelled and
@@ -67,9 +80,11 @@ Tests: `TestChatOffersNoToolsAndRefusesCalls`, `TestCoderIsTheDefaultAndKeepsToo
 `TestUnavailableDesktopFailsClearly`, `TestChatIsNotWidenedByAnOldDesktop`,
 `internal/workspace` (status, baseline origins, diffs, cuts, repository config can't run
 commands), `TestCoderWorkspaceSeparatesTaskChanges`, `TestWorkspaceComesFromTheDesktop`,
-`TestOlderDesktopSaysWorkspaceIsUnavailable`, `TestWorkspaceActions`; browser suite
+`TestOlderDesktopSaysWorkspaceIsUnavailable`, `TestWorkspaceActions`, `TestParseArtifacts`,
+`TestRepliesSaveArtifacts`, `TestOldSessionsAreNotParsedForArtifacts`,
+`TestAnArtifactThatCantBeSavedSaysSo`; browser suite
 `ui/test/lib.test.js` (timeline, artifact cards, markdown escaping, modes, file names,
-speakable, diff lines, change groups, handoff).
+speakable, diff lines, change groups, handoff, attachments, artifact folding).
 
 ## Next, in order
 
@@ -87,9 +102,9 @@ speakable, diff lines, change groups, handoff).
    in a real two-device test; optional "copy as patch".
 4. **Chat daily use, what's left.** Archive for chats (needs a core flag kept in the log, so old
    sessions stay readable) and images, offered only when the model says it takes them.
-5. **Typed artifact creation by the real agent.** A Chat-safe way for the model to save an
-   artifact (a typed reply format the core parses, not a tool with side effects), plus
-   export/duplicate and an explicit "Send to Raygent".
+5. **Artifacts, next steps.** Check the format with real models (does each one write closed
+   blocks and keep titles for revisions?) and tune the prompt line if not. Rename an
+   artifact from the canvas (the store has Rename; no action yet).
 6. **Artifacts across devices.** On the phone with "Run tasks on" a desktop, the desktop's
    artifacts aren't reachable yet: add `artifacts`/`artifact` to the remote protocol.
 7. **Android preview.** Run HTML only once frames can be kept from the bridge
@@ -153,6 +168,9 @@ the agent. Confirm cleanup after an interrupted session. Synthetic data only.
    diffs render; nothing was committed (`git log` unchanged).
 10. Chat: attach a text file, send, then Edit. The text and the file come back; send again and
    both turns stay. Ctrl/Cmd+K, Ctrl/Cmd+Shift+O and Alt+Up/Down do what they say.
+11. With a real model in Chat: "make me a small HTML timer page". The page's code doesn't show
+   in the reply, a card does; ask for a change and the card says version 2. In the canvas,
+   Duplicate makes "Copy of …"; Use in chat puts the page on your next message.
 
 ## Known failures
 

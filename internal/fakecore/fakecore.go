@@ -319,7 +319,20 @@ func (c *Core) chat(ctx context.Context, s *session, prompt string) {
 	stop := func() { c.finish(s, "", errors.New("cancelled"), core.StateIdle) }
 	p := strings.ToLower(prompt)
 	if c.arts != nil && (strings.Contains(p, "wave") || strings.Contains(p, "simulat") || strings.Contains(p, "canvas")) {
-		if !c.stream(ctx, s, "Here is an interactive wave simulator: two travelling waves and their sum. Move the sliders, or pause and reset it. ") {
+		if !c.stream(ctx, s, "Here is an interactive wave simulator: two travelling waves and their sum.\n\n") {
+			stop()
+			return
+		}
+		// The block the real agent's model writes (core/artifacts.go), streamed in pieces.
+		block := "```artifact html Wave simulator\n" + string(WaveHTML) + "\n```\n\n"
+		for i := 0; i < len(block); i += (len(block) + 5) / 6 {
+			c.say(s, core.Event{Type: core.EvText, Text: block[i:min(i+(len(block)+5)/6, len(block))]})
+			if !c.pause(ctx) {
+				stop()
+				return
+			}
+		}
+		if !c.stream(ctx, s, "Move the sliders, or pause and reset it. ") {
 			stop()
 			return
 		}

@@ -70,12 +70,15 @@ type SessionInfo struct {
 	Origin Origin    `json:"origin"`
 	// Mode is chat or coder. Sessions from before modes load as coder and keep the tools
 	// their log recorded, never more.
-	Mode    Mode      `json:"mode,omitempty"`
-	State   State     `json:"state"`
-	Tainted bool      `json:"tainted"`
-	Parent  SessionID `json:"parent,omitempty"`
-	Created time.Time `json:"created"`
-	Updated time.Time `json:"updated"`
+	Mode Mode `json:"mode,omitempty"`
+	// Artifacts is set when the session was offered the artifact format (see artifacts.go);
+	// sessions without it never have their replies parsed for artifacts.
+	Artifacts bool      `json:"artifacts,omitempty"`
+	State     State     `json:"state"`
+	Tainted   bool      `json:"tainted"`
+	Parent    SessionID `json:"parent,omitempty"`
+	Created   time.Time `json:"created"`
+	Updated   time.Time `json:"updated"`
 }
 
 // EventType names what an Event carries.

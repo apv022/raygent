@@ -305,12 +305,44 @@ export function artifactFileName(title, kind) {
   return base + (kind === 'html' ? '.html' : '.md');
 }
 
+const ART_OPEN = /^(`{3,}|~{3,})[ \t]*artifact[ \t]+(html|markdown|md)(?:[ \t]+(.*))?$/;
+
+/**
+ * artifactSegments splits a reply into text and the artifact blocks the model writes for the
+ * core to save (the format in internal/core/artifacts.go). A block becomes
+ * { kind: 'artifact', title, type, done }: done is false while it is still streaming. The
+ * saved artifact gets its own card from its event, so the block's content is never shown here.
+ */
+export function artifactSegments(text) {
+  const out = [];
+  const lines = String(text || '').split('\n');
+  let buf = [];
+  const flush = () => { if (buf.length) { out.push({ kind: 'text', text: buf.join('\n') }); buf = []; } };
+  for (let i = 0; i < lines.length; i++) {
+    const m = ART_OPEN.exec(lines[i].replace(/[ \t\r]+$/, ''));
+    if (!m) { buf.push(lines[i]); continue; }
+    const fence = m[1];
+    let title = (m[3] || '').trim().replace(/^(["'])(.*)\1$/, '$2').trim() || 'Untitled';
+    let end = -1;
+    for (let j = i + 1; j < lines.length; j++) {
+      const l = lines[j].trim();
+      if (l.length >= fence.length && l.split(fence[0]).join('') === '') { end = j; break; }
+    }
+    flush();
+    out.push({ kind: 'artifact', title, type: m[2] === 'html' ? 'html' : 'markdown', done: end >= 0 });
+    if (end < 0) break;
+    i = end;
+  }
+  flush();
+  return out;
+}
+
 /**
  * speakable turns a Markdown reply into text for a voice to read: code, tables and links stay
  * on screen and are named instead of read out, and markup is dropped. Long replies are cut.
  */
 export function speakable(md, max = 1200) {
-  let t = String(md || '');
+  let t = artifactSegments(md).map((s) => (s.kind === 'artifact' ? `\n${s.title} is on the screen.\n` : s.text)).join('\n');
   t = t.replace(/```[\s\S]*?(```|$)/g, ' I put some code on the screen. ');
   t = t.replace(/(^|\n)\|.*\|[ \t]*(?=\n|$)(\n\|.*\|[ \t]*(?=\n|$))*/g, '$1 There is a table on the screen. ');
   t = t.replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1');

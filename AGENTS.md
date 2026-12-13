@@ -40,8 +40,10 @@ APK "Connect to Sol", and "Run tasks on" another device over Sol. On master sinc
 Coder modes enforced in the core, versioned artifacts with a sandboxed canvas preview, and a
 chosen desktop that can't be reached fails clearly instead of running on the phone, and voice
 calls (Android call notification and microphone service; typed on desktop for now), and the
-Coder changes view (branch, the task's changes apart from earlier ones, diffs, handoff), and Chat edit-and-resend with file pills and keys. The
-phone→desktop path still needs checking on real paired devices. TASKS.md has the order.
+Coder changes view (branch, the task's changes apart from earlier ones, diffs, handoff), Chat
+edit-and-resend with file pills and keys, and artifacts the agent writes in its replies (saved
+by the core, no tool). The phone→desktop path still needs checking on real paired devices.
+TASKS.md has the order.
 
 ## Working here (Claude Code, Codex, several agents at once)
 

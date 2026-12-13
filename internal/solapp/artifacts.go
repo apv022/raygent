@@ -147,6 +147,28 @@ func (a *App) actArtifactRestore(ctx context.Context, c sol.Call) (any, error) {
 	return map[string]any{"artifact": m}, nil
 }
 
+func (a *App) actArtifactDuplicate(ctx context.Context, c sol.Call) (any, error) {
+	st, err := a.store()
+	if err != nil {
+		return nil, err
+	}
+	var in struct {
+		ID  string `json:"id"`
+		Rev int    `json:"rev"`
+	}
+	if err := c.Decode(&in); err != nil {
+		return nil, sol.Errorf("bad_request", "bad arguments")
+	}
+	if c.DryRun {
+		return map[string]any{"dry_run": true, "would": "copy an artifact into a new one"}, nil
+	}
+	m, err := st.Duplicate(in.ID, in.Rev)
+	if err != nil {
+		return nil, artifactError(err)
+	}
+	return map[string]any{"artifact": m}, nil
+}
+
 // viewArtifact is GET /api/artifacts/{id}/{rev}/view: one saved HTML revision, as its own
 // sandboxed document (artifactCSP). Markdown is rendered by the UI and is served here as
 // plain text only.

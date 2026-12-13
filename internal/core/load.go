@@ -168,8 +168,14 @@ func (r *replay) entry(e entry) {
 	case entTitle:
 		s.info.Title = e.Text
 		ev.Type, ev.Text = EvSessionTitle, e.Text
+	case entArtifact:
+		if e.Artifact == nil {
+			return
+		}
+		ev.Type, ev.Artifact = EvArtifact, e.Artifact
 	case entUser:
 		r.flushOutstanding()
+		s.lastUser = int64(len(s.events)) + 1
 		s.history = append(s.history, llm.Message{Role: llm.RoleUser, Content: e.Text})
 		ev.Type, ev.Text = EvUser, e.Text
 	case entAssistant:

@@ -417,6 +417,9 @@ sol-icon { width: 18px; height: 18px; }
 
 /* ---------- artifacts ---------- */
 .art-card { display: flex; align-items: center; gap: 12px; max-width: 520px; margin: 10px 0; padding: 10px 12px; border: 1px solid var(--rule); border-radius: 14px; background: var(--card); }
+.art-writing { display: flex; align-items: center; gap: 8px; width: fit-content; margin: 10px 0; padding: 6px 12px; border-radius: 10px; background: var(--paper); color: var(--ink-2); font-size: var(--t-small); animation: art-pulse 1.4s ease-in-out infinite; }
+@keyframes art-pulse { 50% { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) { .art-writing { animation: none; } }
 .art-card.is-open { border-color: var(--beam); }
 .art-icon { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 10px; background: var(--paper); color: var(--ink-2); }
 .art-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
@@ -430,6 +433,11 @@ sol-icon { width: 18px; height: 18px; }
 .canvas-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
 .canvas-rev { max-width: 14rem; padding-block: 5px; font-size: var(--t-small); }
 .canvas-head .mini[hidden] { display: none; }
+@media (max-width: 760px) {
+  .canvas-head { flex-wrap: wrap; row-gap: 0; padding-bottom: 4px; }
+  .canvas-title { flex: 1 0 100%; min-height: 40px; }
+  .canvas-rev { flex: 1; max-width: none; }
+}
 .canvas-body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
 .art-frame { flex: 1; width: 100%; min-height: 0; border: 0; background: #fff; }
 .art-source { flex: 1; margin: 0; padding: 16px; overflow: auto; white-space: pre-wrap; word-break: break-word; }

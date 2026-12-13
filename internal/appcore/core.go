@@ -84,7 +84,7 @@ func (h *hotCore) Rebuild() error {
 	h.mu.Lock()
 	h.remoteOn = ""
 	h.mu.Unlock()
-	o := cli.CoreOptions{Paths: h.paths, Log: os.Stderr, Sol: h.sol}
+	o := cli.CoreOptions{Paths: h.paths, Log: os.Stderr, Sol: h.sol, Artifacts: h.arts}
 	o.ParseFlags(h.args)
 	b, err := cli.BuildCore(o)
 	h.mu.Lock()

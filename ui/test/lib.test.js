@@ -1,7 +1,7 @@
 // Tests for ui/lib.js: the timeline reducer, the markdown renderer and helpers. Run with
 // `make browser-test` (headless Firefox, no Node).
 import { test, assert } from '/kit/testing.js';
-import { Timeline, markdown, modeOf, artifactFileName, speakable, diffLines, changeGroups, taskChangeCount, handoff, fileBlock, splitAttachments, fileSize } from '../lib.js';
+import { Timeline, markdown, modeOf, artifactFileName, speakable, diffLines, changeGroups, taskChangeCount, handoff, fileBlock, splitAttachments, fileSize, artifactSegments } from '../lib.js';
 
 const ev = (seq, type, extra = {}) => ({ seq, type, time: '2026-12-13T00:00:00Z', ...extra });
 
@@ -119,4 +119,23 @@ test('attached files round-trip through the prompt', () => {
   assert.equal(fileSize(900), '900 B');
   assert.equal(fileSize(2048), '2.0 KB');
   assert.equal(fileSize(300 * 1024), '300 KB');
+});
+
+test('artifact blocks in a reply fold away, and a streaming one says what is being written', () => {
+  const reply = 'Here it is.\n\n```artifact html "Wave"\n<p>x</p>\n```\n\nMove the sliders.';
+  const segs = artifactSegments(reply);
+  assert.deepEqual(segs.map((s) => s.kind), ['text', 'artifact', 'text']);
+  assert.equal(segs[1].title, 'Wave');
+  assert.equal(segs[1].type, 'html');
+  assert.equal(segs[1].done, true);
+  assert.ok(!segs.some((s) => s.kind === 'text' && s.text.includes('<p>')), 'the content is never shown as text');
+  const nested = artifactSegments('````artifact markdown Notes\n```js\nx\n```\nmore\n````\nafter');
+  assert.equal(nested.length, 2);
+  assert.equal(nested[1].text, 'after');
+  const streaming = artifactSegments('Making it.\n```artifact html Wave\n<div>half');
+  assert.equal(streaming[1].done, false);
+  assert.equal(streaming.length, 2);
+  assert.equal(artifactSegments('```python\nprint(1)\n```').length, 1, 'ordinary code stays text');
+  assert.ok(speakable(reply).includes('Wave is on the screen'));
+  assert.ok(!speakable(reply).includes('<p>'));
 });

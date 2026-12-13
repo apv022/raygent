@@ -38,6 +38,8 @@ type session struct {
 	// measure of context size than counting characters. Reset by compaction.
 	lastInput int
 
+	lastUser int64 // Seq of the latest prompt: the turn a new artifact belongs to
+
 	queue []string // follow-up prompts for the running task
 	task  *task    // nil when idle
 
@@ -202,16 +204,18 @@ func (a *Agent) newSession(ns NewSession) (*session, error) {
 		a:    a,
 		term: 1,
 		info: SessionInfo{
-			ID:      newID(a.node),
-			Title:   a.red.String(title(ns.Prompt)),
-			Owner:   a.node,
-			Origin:  ns.Origin,
-			Mode:    mode,
-			State:   StateIdle,
-			Tainted: ns.Tainted,
-			Parent:  ns.Parent,
-			Created: now,
-			Updated: now,
+			ID:     newID(a.node),
+			Title:  a.red.String(title(ns.Prompt)),
+			Owner:  a.node,
+			Origin: ns.Origin,
+			Mode:   mode,
+			State:  StateIdle,
+			// Replies are parsed for artifacts only in sessions that were offered the format.
+			Artifacts: a.arts != nil,
+			Tainted:   ns.Tainted,
+			Parent:    ns.Parent,
+			Created:   now,
+			Updated:   now,
 		},
 	}
 	s.tools = toolsFor(mode, a.tools.Available())

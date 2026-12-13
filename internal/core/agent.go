@@ -38,6 +38,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/apv022/raygent/internal/artifact"
 	"github.com/apv022/raygent/internal/config"
 	"github.com/apv022/raygent/internal/llm"
 	"github.com/apv022/raygent/internal/redact"
@@ -129,6 +130,9 @@ type Options struct {
 	AfterTask func(ctx context.Context, d TaskDone)
 	// OnRead is called with the path of every read the rules allowed (skill use tracking).
 	OnRead func(path string)
+	// Artifacts is the node's artifact store. With it, new sessions are offered the artifact
+	// format and the artifacts their replies hold are saved here; nil offers nothing.
+	Artifacts *artifact.Store
 	// Limits override the config's limits; zero fields fall back.
 	Limits Limits
 	// Tools configures the tool set. AgentDir, Sandbox and Delegate are taken
@@ -156,6 +160,7 @@ type Agent struct {
 	tools    *tools.Set
 	toolCfg  tools.Config
 	metrics  *metrics
+	arts     *artifact.Store // where replies' artifacts are saved; nil: the format isn't offered
 	ctx      context.Context // ends at Close; parent of every task
 	stop     context.CancelFunc
 	wg       sync.WaitGroup // running tasks
@@ -208,6 +213,7 @@ func New(o Options) (*Agent, error) {
 		solIndex: o.SolIndex,
 		notify:   o.Notify,
 		onRead:   o.OnRead,
+		arts:     o.Artifacts,
 		limits:   resolveLimits(o.Limits, o.Config),
 		sessions: map[SessionID]*session{},
 	}

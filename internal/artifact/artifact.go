@@ -218,6 +218,25 @@ func (s *Store) Restore(id string, rev int) (Meta, error) {
 	return s.addLocked(m, b, rev, fmt.Sprintf("restored from %d", rev))
 }
 
+// Duplicate makes a new artifact in the same session from revision rev (0: the current one),
+// titled "Copy of …". The copy starts its own history at revision 1; the original is unchanged.
+func (s *Store) Duplicate(id string, rev int) (Meta, error) {
+	s.mu.Lock()
+	m, err := s.getLocked(id)
+	var b []byte
+	if err == nil {
+		if rev == 0 {
+			rev = m.Rev
+		}
+		b, err = s.contentLocked(m, rev)
+	}
+	s.mu.Unlock()
+	if err != nil {
+		return Meta{}, err
+	}
+	return s.Create(New{Session: m.Session, Turn: m.Turn, Owner: m.Owner, Title: "Copy of " + m.Title, Kind: m.Kind, Content: b})
+}
+
 // Rename changes the title (the revisions are unchanged).
 func (s *Store) Rename(id, title string) (Meta, error) {
 	s.mu.Lock()

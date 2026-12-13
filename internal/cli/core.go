@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/apv022/raygent/internal/agentdir"
+	"github.com/apv022/raygent/internal/artifact"
 	"github.com/apv022/raygent/internal/config"
 	"github.com/apv022/raygent/internal/core"
 	"github.com/apv022/raygent/internal/learn"
@@ -38,6 +39,9 @@ type CoreOptions struct {
 	WorkDir string
 	// Sol is the connection to the owner's Sol; nil means none (no Sol tools or notices).
 	Sol *sollink.Link
+	// Artifacts is the node's artifact store; with it the agent saves the artifacts its
+	// replies hold. nil leaves the format out of the prompt.
+	Artifacts *artifact.Store
 	// Log receives the process log; nil discards.
 	Log     io.Writer
 	Verbose bool
@@ -185,14 +189,15 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 		l.log.Debug("auto mode: confirmations are allowed without asking")
 	}
 	opts := core.Options{
-		Node:     l.paths.Node,
-		AgentDir: l.paths.AgentDir,
-		StateDir: l.paths.StateDir,
-		Config:   l.cfg,
-		Models:   models,
-		Decider:  dec,
-		Redactor: l.red,
-		Logger:   l.log,
+		Node:      l.paths.Node,
+		AgentDir:  l.paths.AgentDir,
+		StateDir:  l.paths.StateDir,
+		Config:    l.cfg,
+		Models:    models,
+		Decider:   dec,
+		Redactor:  l.red,
+		Logger:    l.log,
+		Artifacts: o.Artifacts,
 		AfterTask: func(ctx context.Context, d core.TaskDone) {
 			b.Learner.AfterTask(ctx, d.Transcript, d.Tainted, d.Failed)
 		},
