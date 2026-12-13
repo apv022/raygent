@@ -293,7 +293,7 @@ on" a desktop works as is, since turns go through the same core.
 
 - [ ] **Desktop microphone and spoken replies:** make the composer call button start a hands-free back-and-forth conversation rather than a typed panel. Use a local speech recognizer where supported, make optional model downloads or cloud speech opt-in, and keep typing as the fallback. Keep live listening/speaking state and transcript visible in the same chat.
 - [ ] **Call controls and responsiveness:** add interruption (barge-in), mute/unmute, clear stop/end, and quick acknowledgment between turns. Never record before an explicit call start; release the microphone on End, exit or disconnect. Handle refused permissions, missing mic/voice, and headset changes without getting stuck.
-- [ ] **Cross-device parity:** exercise the same conversation, transcript and controls in desktop and Android, including the Sol WebView and the explicitly selected paired desktop runner. Voice never changes tool permissions or falls back to the wrong runner. Test real microphones, interrupting mid-reply, reconnecting, and typing fallback; record exact build and platforms tested.
+- [ ] **Cross-device parity:** exercise the same conversation, transcript and controls in Raygent’s own desktop client and separately installed Android APK, including the explicitly selected paired desktop runner. Do not require or add a Raygent voice path in Sol Mobile’s WebView. Voice never changes tool permissions or falls back to the wrong runner. Test real microphones, interrupting mid-reply, reconnecting, and typing fallback; record exact build and platforms tested.
 
 ## Beta 8 priority: persistent sandboxed workbox and remote chat
 
