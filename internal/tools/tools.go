@@ -137,6 +137,10 @@ type Config struct {
 	// ShellTimeout is the per-call shell timeout. Default 2 minutes.
 	ShellTimeout time.Duration
 
+	// Now is the device clock (and, through its Location, time zone) for relative dates such as
+	// "next" and "upcoming"; nil means time.Now. Tests fix it.
+	Now func() time.Time
+
 	// SolPath is the sol binary. Empty means look up "sol" in PATH at call time.
 	SolPath string
 	// SolTimeout caps one sol command. Default 60 seconds.

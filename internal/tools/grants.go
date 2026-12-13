@@ -479,12 +479,17 @@ type solScopedTool struct {
 func (t *solScopedTool) Def() llm.Tool {
 	verbs := map[string]string{
 		"tasks":    "list, today, search, get, add, update, complete, move",
-		"calendar": "agenda, search, get, add, update, move",
+		"calendar": "upcoming, agenda, search, get, add, update, move",
 	}[t.app]
+	desc := fmt.Sprintf("The owner's Sol %s app: run one %s.<verb> action (%s; \"actions\" lists every action with its input schema). Nothing outside %s.",
+		GrantLabels[t.app], t.app, verbs, t.app)
+	if t.app == "calendar" {
+		desc += " For \"next\", \"upcoming\" or \"soon\" questions use upcoming (args: query = words such as \"exam\", limit): it uses this device's clock and time zone, " +
+			"leaves out events that are over, sorts by start and says when nothing matches; don't pick dates yourself."
+	}
 	return llm.Tool{
-		Name: t.app,
-		Description: fmt.Sprintf("The owner's Sol %s app: run one %s.<verb> action (%s; \"actions\" lists every action with its input schema). Nothing outside %s.",
-			GrantLabels[t.app], t.app, verbs, t.app),
+		Name:        t.app,
+		Description: desc,
 		Parameters: schema(map[string]any{
 			"action": str(fmt.Sprintf("%s.<verb>, or just the verb, or \"actions\"", t.app)),
 			"args":   map[string]any{"type": "object", "description": "Arguments, as the action's input schema says"},
@@ -526,6 +531,30 @@ func (t *solScopedTool) Prepare(_ *Session, args string) (*Prepared, error) {
 	app, verb, _ := strings.Cut(act, ".")
 	if app != t.app || verb == "" || strings.ContainsAny(verb, "./ ") {
 		return nil, fmt.Errorf("this tool runs only %s.* actions; %q is outside this conversation's %s grant", t.app, a.Action, t.app)
+	}
+	if act == "calendar.upcoming" {
+		var in struct {
+			Query string `json:"query"`
+			Limit int    `json:"limit"`
+		}
+		if len(a.Args) > 0 {
+			_ = json.Unmarshal(a.Args, &in)
+		}
+		// Recorded as the agenda read it is.
+		return &Prepared{Rule: rules.Call{Tool: "sol", Cmd: []string{"do", "calendar.agenda"}}, Run: func(ctx context.Context) Result {
+			if t.cfg.Sol == nil {
+				return errorf("Sol is not connected, so calendar is unavailable")
+			}
+			now := time.Now
+			if t.cfg.Now != nil {
+				now = t.cfg.Now
+			}
+			out, err := upcoming(ctx, t.cfg.Sol, now(), in.Query, in.Limit)
+			if err != nil {
+				return errorf("calendar.upcoming: %v", err)
+			}
+			return Result{Output: out}
+		}}, nil
 	}
 	return &Prepared{
 		Rule: rules.Call{Tool: "sol", Cmd: []string{"do", act}},

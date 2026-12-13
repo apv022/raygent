@@ -379,7 +379,20 @@ the agent. Confirm cleanup after an interrupted session. Synthetic data only.
   sign-in up front, so Settings and the model calls share one (`TestBuiltCoreSharesTheChatGPTSignIn`).
   Untested: the exact Luna model id and a real 400 body from OpenAI (APV's key).
   Original report: For OpenAI Luna tool calls on that endpoint, send supported `reasoning_effort: "none"`; use an explicit Responses API option for OpenAI models that need reasoning and tools together. Do not inject provider-specific settings into unrelated OpenAI-compatible providers. Test the request shape with a mock provider and give an actionable compatibility error.
-- [ ] **Relative Calendar requests return old events.** For undated “next”/“upcoming” requests, ground the call in the device clock and timezone; start with Calendar's default agenda instead of inventing dates, filter out past events deterministically, and sort by start time. For “next exam,” match final/midterm as well as exam, expand the future window if needed, and say when no future match was found. Regression fixtures: a stale date range, a past event whose title says “exam,” and an upcoming event whose title only says “final.” Keep exact tool calls visible in Details.
+- [x] **Relative Calendar requests return old events.** *Fixed 2026-12-13 (commit with this note),
+  fixture-tested; not yet with a real model.* The Calendar grant has `calendar.upcoming` (query,
+  limit), done in Raygent: the device clock and zone (`tools.Config.Now`), Calendar's own
+  `calendar.agenda` from now, occurrences that have not ended (an all-day event today is "in
+  progress"), soonest first, all words matched with synonyms (exam → exam, final, midterm), the
+  window widened 7 → 30 → 90 → 365 days, and a plain "No upcoming … Past events are not included"
+  when nothing matches. The tool's description tells the model to use it for next/upcoming and not
+  to pick dates; the call shows in Details as usual (recorded as `sol do calendar.agenda`).
+  Test: `go test ./internal/tools -run NextExamFromTheDeviceClock` (a stale range returning a
+  past "Exam", an upcoming "Final", a "Midterm" past the first window, midnight around an all-day
+  event, Tokyo offsets against Los Angeles, and no match). Fetch failures: already per host
+  (`reachError`); `TestWebReadReportsFailuresAccurately` (policy rejection, reset, a good fetch
+  from another endpoint) green. Open: a real-model run comparing summary and Details.
+  Original report: For undated “next”/“upcoming” requests, ground the call in the device clock and timezone; start with Calendar's default agenda instead of inventing dates, filter out past events deterministically, and sort by start time. For “next exam,” match final/midterm as well as exam, expand the future window if needed, and say when no future match was found. Regression fixtures: a stale date range, a past event whose title says “exam,” and an upcoming event whose title only says “final.” Keep exact tool calls visible in Details.
 
 ## Report fetch failures accurately
 
