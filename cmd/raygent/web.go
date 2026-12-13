@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/apv022/raygent/internal/appcore"
 	"log"
 	"net"
 	"net/http"
@@ -76,7 +77,7 @@ func cmdWeb(ctx context.Context, g cli.Globals, args []string, env cli.Env) erro
 // daemon. pub is the host:port browsers use; token is the UI cookie's value. ready is called
 // once the listener is serving.
 func serveStandalone(ctx context.Context, paths config.Paths, ln net.Listener, pub, token string, args []string, link *sollink.Link, ready func()) error {
-	c, status, err := newCore(ctx, paths, link, args...)
+	c, status, err := appcore.New(ctx, paths, link, args...)
 	if err != nil {
 		return err
 	}

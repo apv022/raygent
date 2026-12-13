@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/apv022/raygent/internal/appcore"
 	"github.com/apv022/raygent/internal/cli"
 	"log"
 	"net"
@@ -47,7 +48,7 @@ func serveSol(ctx context.Context) int {
 	if syncBrain {
 		pullBrain(ctx, link, paths.AgentDir)
 	}
-	c, status, err := newCore(ctx, paths, link)
+	c, status, err := appcore.New(ctx, paths, link)
 	if err != nil {
 		log.Print(err)
 		return exitFail
@@ -64,7 +65,7 @@ func serveSol(ctx context.Context) int {
 					return
 				case <-t.C:
 					if pullBrain(ctx, link, paths.AgentDir) > 0 {
-						_ = c.rebuild() // new rules or config; memory and skills are read per session anyway
+						_ = c.Rebuild() // new rules or config; memory and skills are read per session anyway
 					}
 				}
 			}

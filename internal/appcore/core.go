@@ -1,4 +1,5 @@
-package main
+// Package appcore shares the live agent across standalone and embedded entry points.
+package appcore
 
 import (
 	"context"
@@ -35,15 +36,16 @@ type hotCore struct {
 	err      error
 }
 
-// newCore builds the app's agent. Flags come from the environment (RAYGENT_DEV_UNSANDBOXED=1,
+// New builds the app's agent. Flags come from the environment (RAYGENT_DEV_UNSANDBOXED=1,
 // RAYGENT_AUTO=1) or extraArgs.
-func newCore(_ context.Context, paths config.Paths, link *sollink.Link, extraArgs ...string) (*hotCore, func(context.Context) solapp.Status, error) {
+func New(_ context.Context, paths config.Paths, link *sollink.Link, extraArgs ...string) (*hotCore, func(context.Context) solapp.Status, error) {
 	h := &hotCore{paths: paths, args: extraArgs, sol: link}
-	h.rebuild()
+	h.Rebuild()
 	return h, h.Status, nil
 }
 
-func (h *hotCore) rebuild() error {
+// Rebuild refreshes the active core after settings change.
+func (h *hotCore) Rebuild() error {
 	// Another of my devices runs the agent for this one (the phone using the desktop).
 	if st := cli.LoadSettings(h.paths); st.Host != "" && h.sol != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -101,7 +103,7 @@ func (h *hotCore) Setup(ctx context.Context, s solapp.Setup) error {
 	if err != nil {
 		return err
 	}
-	return h.rebuild()
+	return h.Rebuild()
 }
 
 // forced reports which switches the command line or environment turned on (the box does);
@@ -186,7 +188,7 @@ func (h *hotCore) SaveSettings(_ context.Context, c solapp.SettingsChange) error
 	// New rules or switches take effect in a fresh agent; sessions stay on disk. AGENT.md
 	// needs no restart: each new session reads it.
 	if c.Shell != nil || c.Auto != nil || c.RuleFile != nil || c.WorkDir != nil || c.Host != nil {
-		_ = h.rebuild()
+		_ = h.Rebuild()
 	}
 	return nil
 }

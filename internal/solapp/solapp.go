@@ -171,9 +171,6 @@ func (a *App) buildHandler() http.Handler {
 		b, _ := js.FS.ReadFile("sol.js")
 		_, _ = w.Write(b)
 	})
-	if a.cfg.Remote != nil {
-		mux.Handle("/_raygent/remote", a.cfg.Remote) // a dialed sol-stream from my own device
-	}
 	var ui fs.FS = raygent.UI()
 	mux.Handle("GET /", http.FileServerFS(ui))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -188,6 +185,11 @@ func (a *App) buildHandler() http.Handler {
 		// Sessions carry prompts and tool output: never let anything cache them.
 		if strings.HasPrefix(r.URL.Path, "/_sol/actions/") || strings.HasPrefix(r.URL.Path, "/api/") {
 			w.Header().Set("Cache-Control", "no-store")
+		}
+		// Route upgraded streams after the self check, outside the GET-only UI mux.
+		if r.URL.Path == "/_raygent/remote" && a.cfg.Remote != nil {
+			a.cfg.Remote.ServeHTTP(w, r)
+			return
 		}
 		mux.ServeHTTP(w, r)
 	})
