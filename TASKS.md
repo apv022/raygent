@@ -287,6 +287,12 @@ on" a desktop works as is, since turns go through the same core.
 - [ ] **Call controls and responsiveness:** add interruption (barge-in), mute/unmute, clear stop/end, and quick acknowledgment between turns. Never record before an explicit call start; release the microphone on End, exit or disconnect. Handle refused permissions, missing mic/voice, and headset changes without getting stuck.
 - [ ] **Cross-device parity:** exercise the same conversation, transcript and controls in desktop and Android, including the Sol WebView and the explicitly selected paired desktop runner. Voice never changes tool permissions or falls back to the wrong runner. Test real microphones, interrupting mid-reply, reconnecting, and typing fallback; record exact build and platforms tested.
 
+## Sandboxed shell by default
+
+- [ ] Route normal Coder shell/Python execution through the existing rootless Podman runner, or an equivalent isolated runner on the explicitly selected host. Ordinary Chat remains shell-free. If isolation is unavailable, show the reason and leave the shell off; never fall back to host execution or a different device. Treat `--dev-unsandboxed` as an explicit developer-only option, not a UI toggle or a mobile fallback.
+- [ ] Mount only the selected workspace, run unprivileged, isolate per-job temporary output, and keep home folders, vault contents, provider credentials, other repos and host control sockets out of reach. Make network permissions explicit. Show the selected device, workspace, and isolation state in Coder before a run.
+- [ ] Test with synthetic data on local and paired runners: harmless commands work in the chosen workspace; a missing runner fails closed; markers outside the workspace and fake secrets remain inaccessible; cancellation stops the job. Keep this as a requirement for enabling the shell, not a reason to hold unrelated beta features.
+
 ## Run tasks on a paired desktop from the phone
 
 Open: the two-device acceptance checklist on real devices: pick the desktop, start a Coder
