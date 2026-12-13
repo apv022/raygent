@@ -1,0 +1,60 @@
+# AGENTS.md
+
+Raygent is APV's personal AI agent (Go): a terminal UI, a web UI, an Android APK and a Sol app.
+Read [docs/SPEC.md](docs/SPEC.md) (the design) and [docs/BUILD-PLAN.md](docs/BUILD-PLAN.md) first.
+Default branch: `master`. The `m0-skeleton` branch name is old; everything on it is merged.
+
+## Commands
+
+```sh
+make check         # gofmt + go vet + go test -race ./... ; must pass before you say done
+make build         # bin/raygent
+make dev           # local dev server
+make browser-test  # UI tests in a headless browser
+make package       # the Sol app package
+make apk           # the Android APK
+```
+
+## Rules
+
+1. **Dependencies: stdlib + TOML + the Sol SDK, nothing else.** Justify any new one to APV first.
+2. **The Podman box is the sandbox** (`scripts/raygent-box.sh`). The core runs as container root
+   and holds the API key, rules, sessions and memory. The shell runs as uid 1000 with no
+   capabilities and can change only the mounted project. Keep it leak-free: the key and the rules
+   must never be reachable from the shell. The old `sandbox` branch (namespaces/Landlock) is
+   parked: don't block features on it.
+3. **Priorities:** Sol integration first (it is the differentiator; Raygent must still work
+   without Sol). Skills and memory are the main feature. Auto mode is the default; permission UX
+   matters less. The UI must look better than Raychat's.
+4. **The brain syncs, the rest stays local.** AGENT.md, memory/, skills/, rules/ and config.toml
+   live in `~/SolDrive/Raygent`. Session logs, metrics, outputs, secrets and settings stay on the
+   node. Ignore SolDrive conflict copies ("name (conflict from X date).md"). Never share that folder.
+5. **Keys in Raypass,** encrypted and on every device. Never logged.
+6. Releases: tag `v*` → `release.yml` builds binaries and the APK. CI must be green first.
+
+## Status (2026-12-12)
+
+v0.1.0-beta.5 released 2026-12-07: brain in SolDrive, Sol actions as typed tools, inbox notices,
+APK "Connect to Sol", and "Run tasks on" another device over Sol. The phone→desktop path is
+tested on an emulator but not yet on real paired devices: that's the next thing to verify.
+
+## Working here (Claude Code, Codex, several agents at once)
+
+This file is the single source of rules for every agent (`CLAUDE.md` just imports it). Several
+agents may be working on this repo at the same time, possibly on different machines.
+
+- **One task, one worktree, one branch.** `git fetch`, then
+  `git worktree add ../<repo>-<task> -b <task> origin/<default-branch>`. Never edit a checkout
+  another agent is using, and never leave work uncommitted in the main checkout.
+- **Stay in your lane.** Touch only the files your task needs. If you have to change a shared
+  contract (an API, a format, these rules), say so in your report.
+- **Small green commits.** Run the checks above before every commit. Before merging, rebase on
+  the latest default branch and run them again.
+- **Authorship is APV's alone.** No `Co-Authored-By`, `Claude-Session`, "Generated with …" or
+  similar lines in commits, PRs, tags or release notes.
+- **Ask before anything outward-facing**, unless APV asked for it in this task: pushing to the
+  default branch, force-pushing, tagging, releasing, deploying, opening public issues.
+- **Write down what lasts.** Decisions and status go in this file or in the repo's docs, not in a
+  tool's private memory. Other agents and other machines can't see that memory.
+- **No machine-specific paths.** Don't assume `/home/apv`. Sibling repos are clones next to this
+  one (`../sol`, `../raypass`). Secrets live outside git and are never committed or logged.
