@@ -109,7 +109,6 @@ sol-toast, sol-toast .toast { pointer-events: none; }
 .chat-head { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: var(--safe-top) 16px 0 20px; }
 .icon-btn { display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--ink-2); cursor: pointer; }
 .icon-btn:hover { background: var(--paper); color: var(--ink); }
-#back { display: none; margin-left: -8px; }
 .who { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; }
 .who-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }
 .offline { color: var(--stop); font-size: var(--t-small); }
@@ -121,10 +120,9 @@ sol-toast, sol-toast .toast { pointer-events: none; }
 .timeline { max-width: 46rem; margin: 0 auto; }
 .quiet-line { color: var(--ink-3); }
 
-/* a new chat: greeting and composer in the middle of the page */
-.raygent[data-state="new"] #chat { justify-content: center; }
-.raygent[data-state="new"] .scroll { flex: 0 0 auto; overflow: visible; padding-bottom: 8px; }
-.raygent[data-state="new"] #chat .chat-head { position: absolute; }
+/* a new chat: the greeting in the middle, the composer at the bottom */
+.raygent[data-state="new"] .scroll { display: flex; flex-direction: column; justify-content: center; }
+.raygent[data-state="new"] .timeline { width: 100%; }
 .raygent[data-state="new"] .compose-note { display: none; }
 .hello { text-align: center; }
 .hello h2 { display: inline-flex; align-items: center; gap: 14px; margin: 0; font-size: 2rem; line-height: 1.2; font-weight: 500; letter-spacing: -.02em; font-stretch: 90%; }
@@ -235,15 +233,16 @@ sol-toast, sol-toast .toast { pointer-events: none; }
 .compose-note { max-width: 46rem; margin: 8px auto 0; color: var(--ink-3); font-size: .75rem; text-align: center; }
 
 /* ---------- phones: one pane at a time ---------- */
+/* ---------- phones: the conversation, with history in a drawer ---------- */
 @media (max-width: 760px) {
-  /* minmax(0, 1fr) and display: none: a hidden pane must not widen the page (a 1fr track
-     grows to its widest child's min-content, and visibility: hidden still takes room). */
+  /* minmax(0, 1fr): the page never grows wider than the screen (a 1fr track grows to its
+     widest child's min-content). The history is a fixed drawer, out of the grid. */
   .raygent { grid-template-columns: minmax(0, 1fr); }
-  #side, #main { grid-area: 1 / 1; min-width: 0; }
-  .raygent[data-view="chat"] #side { display: none; }
-  .raygent[data-view="list"] #main { display: none; }
-  #back { display: inline-grid; }
-  .raygent[data-state="new"] #chat .chat-head { position: static; }
+  #main { grid-area: 1 / 1; min-width: 0; }
+  #side { position: fixed; z-index: 45; top: 0; bottom: 0; left: 0; width: min(86vw, 330px); box-sizing: border-box;
+    transform: translateX(-102%); visibility: hidden; transition: transform .22s ease, visibility 0s linear .22s;
+    padding-left: max(10px, var(--safe-left, 0px)); }
+  .raygent[data-drawer="open"] #side { transform: none; visibility: visible; transition: transform .22s ease; }
   .scroll { padding: 8px 16px 20px; }
   .compose { padding: 0 10px calc(8px + var(--safe-bottom)); }
   .hello h2 { font-size: 1.625rem; }
@@ -251,6 +250,9 @@ sol-toast, sol-toast .toast { pointer-events: none; }
   .answers .ans { flex: 1 1 40%; }
   .ans-deny { margin-left: 0; }
 }
+@media (max-width: 760px) and (prefers-reduced-motion: reduce) { #side, .raygent[data-drawer="open"] #side { transition: none; } }
+.scrim { position: fixed; inset: 0; z-index: 44; background: var(--scrim, rgb(0 0 0 / .32)); }
+.scrim[hidden] { display: none; }
 
 /* ---------- model setup ---------- */
 .linkish { padding: 0; border: 0; background: none; color: var(--beam); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
@@ -346,23 +348,19 @@ sol-toast, sol-toast .toast { pointer-events: none; }
 .who-btn:hover { background: var(--paper); }
 .who-btn sol-icon { flex: none; width: 14px; height: 14px; color: var(--ink-2); }
 
-/* the sidebar folds away */
+/* the sidebar folds away on wide screens; the top bar's history button brings it back */
 #side-close { margin-left: auto; }
-#side-open, #side-new { display: none; }
 .raygent[data-side="closed"] { grid-template-columns: 0 minmax(0, 1fr); }
 .raygent[data-side="closed"] #side { visibility: hidden; padding: 0; overflow: hidden; }
-.raygent[data-side="closed"] #side-open, .raygent[data-side="closed"] #side-new { display: inline-grid; }
-.raygent[data-side="closed"][data-state="new"] #chat .chat-head { position: absolute; }
+@media (min-width: 761px) {
+  .raygent:not([data-side="closed"]) #side-open { display: none; }
+}
 @media (max-width: 760px) {
-  #side-close { display: none; }
   .raygent[data-side="closed"] { grid-template-columns: minmax(0, 1fr); }
-  .raygent[data-side="closed"] #side { visibility: visible; padding: var(--safe-top) 10px 0; }
-  .raygent[data-side="closed"] #side-open, .raygent[data-side="closed"] #side-new { display: none; }
-  .raygent[data-view="chat"] #side { display: none; }
+  .raygent[data-side="closed"] #side { padding: var(--safe-top) 10px 0; overflow: visible; }
+  .raygent[data-side="closed"][data-drawer="open"] #side { visibility: visible; }
 }
 #main { position: relative; }
-.raygent[data-state="new"] #chat .chat-head { top: 0; left: 0; right: 0; }
-
 
 /* ---------- chat-app finish: warm neutrals, serif replies ---------- */
 #main, body { background: var(--card); }
@@ -403,13 +401,9 @@ sol-toast, sol-toast .toast { pointer-events: none; }
 .check input { width: 16px; height: 16px; accent-color: var(--beam); }
 
 /* ---------- Chat and Coder ---------- */
-.modes { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; margin: 0 0 8px; padding: 3px; border-radius: 12px; background: color-mix(in srgb, var(--ink) 7%, transparent); }
-.mode-tab { position: relative; padding: 6px 10px; border: 0; border-radius: 9px; background: none; color: var(--ink-2); cursor: pointer; font-size: var(--t-small); font-weight: 600; }
-.mode-tab[aria-selected="true"] { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 18%, transparent); }
-.mode-tab.has-wait::after { content: ""; position: absolute; top: 6px; right: 8px; width: 7px; height: 7px; border-radius: 50%; background: var(--gate); }
 .tag.mode-chat { background: var(--beam-soft); color: var(--ink); }
 .tag.mode-coder { background: var(--ink); color: var(--card); }
-.coder-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 0 20px 8px; color: var(--ink-2); font-size: .8125rem; }
+.coder-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; width: 100%; max-width: 48rem; box-sizing: border-box; margin: 0 auto; padding: 0 16px 8px; color: var(--ink-2); font-size: .8125rem; }
 .coder-bar[hidden] { display: none; }
 .cb-item { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; }
 .cb-item sol-icon { width: 14px; height: 14px; flex: none; }
@@ -421,8 +415,6 @@ sol-toast, sol-toast .toast { pointer-events: none; }
 .cb-state.st-running { color: var(--beam); font-weight: 600; }
 .cb-state.st-confirming { color: var(--gate); font-weight: 600; }
 .cb-state.st-failed { color: var(--stop); }
-.raygent[data-state="new"] .coder-bar { padding-top: 56px; }
-@media (max-width: 760px) { .raygent[data-state="new"] .coder-bar { padding-top: 0; } }
 
 /* ---------- artifacts ---------- */
 .art-card { display: flex; align-items: center; gap: 12px; max-width: 520px; margin: 10px 0; padding: 10px 12px; border: 1px solid var(--rule); border-radius: 14px; background: var(--card); }
@@ -537,3 +529,23 @@ sol-toast, sol-toast .toast { pointer-events: none; }
 .dl-del { background: var(--stop-soft); }
 .dl-hunk { color: var(--ink-2); background: color-mix(in srgb, var(--rule) 50%, transparent); }
 .dl-meta { color: var(--ink-3); }
+
+/* ---------- the chat-first shell ---------- */
+.chat-head { gap: 6px; padding: var(--safe-top) 10px 0; }
+.who { justify-content: center; align-items: center; }
+.who-quiet { color: var(--ink-2); font-weight: 600; }
+.who-btn { margin-left: 0; }
+.sess-mode { flex: none; padding: 0 6px; border-radius: 999px; color: var(--ink-2); font-size: .6875rem; font-weight: 600; letter-spacing: .02em; box-shadow: inset 0 0 0 1px var(--rule); }
+.hello .why { max-width: 32rem; margin: 10px auto 0; }
+.suggest { margin: 0 auto 10px; }
+.coder-form { display: flex; flex-direction: column; gap: 10px; min-width: min(28rem, 80vw); }
+.coder-form .why { margin: 0; }
+.cf-h { margin: 6px 0 0; font-size: var(--t-small); }
+.cf-field { display: flex; flex-direction: column; gap: 4px; color: var(--ink-2); font-size: var(--t-small); }
+.cf-field[hidden] { display: none; }
+.cf-field input { padding: 9px 12px; border: 1px solid var(--rule); border-radius: 10px; background: var(--card); color: var(--ink); font: inherit; font-family: var(--mono); font-size: .8125rem; }
+.cf-preview { max-height: 160px; margin: 0; }
+.cf-preview[hidden], #cf-error[hidden] { display: none; }
+.menu button:disabled { color: var(--ink-3); cursor: default; }
+.menu button:disabled:hover { background: none; }
+.coder-form .row-actions { position: sticky; bottom: calc(-1 * var(--space-5, 20px)); margin: 4px 0 0; padding: 10px 0 var(--space-5, 20px); background: var(--surface); }

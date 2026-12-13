@@ -107,10 +107,21 @@ func TestCoderPrepare(t *testing.T) {
 	if code == 200 || !strings.Contains(out["error"].(map[string]any)["message"].(string), "not reachable") {
 		t.Fatalf("offline desktop: %d %v", code, out)
 	}
+	if _, st := act("raygent.settings", `{}`); st["host"] != "" {
+		t.Fatalf("the unreachable device was kept: %v", st["host"])
+	}
+	// Chosen in Settings and offline: preparing fails, and so does starting; nothing runs here.
+	act("raygent.save_settings", `{"host":{"id":"dev-desktop","name":"Desk"}}`)
+	if code, out = act("raygent.coder_prepare", `{}`); code == 200 {
+		t.Fatalf("prepare with the saved desktop offline: %v", out)
+	}
 	if code, out = act("raygent.start", `{"prompt":"touch marker","mode":"coder"}`); code == 200 {
 		t.Fatalf("a task started with the desktop offline: %v", out)
 	}
-	act("raygent.coder_prepare", `{"device":""}`)
+	if code, out = act("raygent.start", `{"prompt":"hi","mode":"chat"}`); code == 200 {
+		t.Fatalf("a chat started with the desktop offline: %v", out)
+	}
+	act("raygent.save_settings", `{"host":{"id":"","name":""}}`)
 	_, after := act("raygent.sessions", `{}`)
 	if len(after["sessions"].([]any)) != n+1 {
 		t.Fatalf("sessions %d → %d: prepare started something", n, len(after["sessions"].([]any)))

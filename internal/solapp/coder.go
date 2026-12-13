@@ -128,7 +128,19 @@ func (a *App) actCoderPrepare(ctx context.Context, c sol.Call) (any, error) {
 	}
 	if r, ok := a.cfg.Core.(Reacher); ok {
 		if err := r.Reachable(ctx); err != nil {
-			return nil, sol.Errorf("unavailable", err.Error())
+			msg := err.Error()
+			// A device chosen here that can't be reached is not kept: Run tasks on goes back
+			// to what it was, so Chat isn't left pointing at it either.
+			if change.Host != nil {
+				back := SettingsChange{Host: &struct {
+					ID   string `json:"id"`
+					Name string `json:"name"`
+				}{str("host"), str("host_name")}}
+				if a.cfg.Settings.SaveSettings(ctx, back) == nil {
+					msg += " Run tasks on is unchanged."
+				}
+			}
+			return nil, sol.Errorf("unavailable", msg)
 		}
 	}
 	out.Note = "Nothing has started. raygent.start with mode coder and a prompt starts the task."

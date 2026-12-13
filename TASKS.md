@@ -111,9 +111,20 @@ Not yet checked on a phone: the real soft keyboard, Android Back and the WebView
   holds for the UI, Sol actions and remote dispatch alike. Old sessions load as Coder with
   exactly the tools they logged. An empty mode is Coder, so the CLI, TUI and `raygent.ask`
   behave as before; the web UI sends the mode explicitly and opens on Chat.
-- **UI.** Chat and Coder tabs filter the sidebar and choose the mode of a new session; opening
-  a session switches to its tab. The header shows the mode; Coder adds a bar with device,
-  working folder (when tasks run here), model, shell/auto permission and run state.
+- **UI: one chat-first shell.** No Chat/Coder switch: a minimal top bar (history, title with
+  the conversation's ⋯ menu, new chat), a flat conversation, one composer with a + menu (attach
+  a file, use an artifact, New coding task…), history (search, recent, archived; coding tasks
+  marked Coder) as a sidebar on wide screens and a drawer on phones. New sessions are Chat.
+  "New coding task…" (sidebar, +) and "Continue in Coder…" (a chat's ⋯) open one dialog that
+  says what carries over (a chat's title and last exchange, as editable text; nothing else),
+  asks for device and folder, and calls `raygent.coder_prepare`; then an empty, separate Coder
+  task opens with that draft, and nothing runs until Send. An unreachable chosen device is an
+  error in the dialog, Run tasks on goes back to what it was, and nothing runs here. Coder
+  sessions show one quiet strip (device, folder, branch and changes, permission, run state or
+  "Nothing runs until you send"); changes and diffs open in the side panel; approvals stay
+  inline. Old sessions open as before (no mode means Coder). Keys unchanged: Ctrl/Cmd+K opens
+  history at the search field, Ctrl/Cmd+Shift+O new chat, Alt+Up/Down. Android Back closes a
+  dialog, a menu, the drawer, the canvas, settings, then leaves a chat for a new one.
 - **Artifacts.** `internal/artifact`: node-local, private, immutable revisions with lineage,
   restore-as-new, atomic writes, 2 MiB and 200 revisions per artifact. Actions
   `raygent.artifacts`, `raygent.artifact`, `raygent.artifact_save`, `raygent.artifact_restore`,
@@ -144,7 +155,7 @@ Not yet checked on a phone: the real soft keyboard, Android Back and the WebView
   top navigation; the app page adds `frame-src 'self'`. Markdown renders through the escaping
   renderer. On Android, HTML is shown as source with download, never run, because the
   `RaygentAndroid` bridge is injected into every frame.
-- **Demo.** `make dev`, Chat tab, "Build a wave simulator I can play with": the scripted core
+- **Demo.** `make dev`, a new chat, "Build a wave simulator I can play with": the scripted core
   streams the block in the agent's format and saves the bundled wave simulator (sliders,
   pause, reset) as an artifact.
 - **Unavailable paired desktop.** When "Run tasks on" names a device this one can't set up, the
@@ -261,15 +272,17 @@ the agent. Confirm cleanup after an interrupted session. Synthetic data only.
 
 ## Manual smoke checklist (desktop browser, `make dev`)
 
-1. Chat tab is selected; only chats are listed; "New chat".
+1. A new chat opens; history lists chats and coding tasks (marked Coder); no mode switch.
 2. Send "Build a wave simulator I can play with": a reply streams, then a "Wave simulator" card.
 3. Open: the canvas opens beside the chat (full screen in a narrow window); sliders and
    Pause/Reset work; the page can't open pop-ups or load anything from the network.
 4. Source, then preview again; Download saves `Wave-simulator.html`.
 5. Escape closes; Open again shows the same version; reload the page and reopen.
-6. Coder tab: only Coder tasks; the Coder bar shows device, folder, model, permission.
-7. Start a Coder task: tool steps and confirmations work as before.
-8. Narrow window or phone: Back closes the canvas first, then the chat.
+6. New coding task… (sidebar or +): the dialog shows what carries over, device and folder;
+   Open Coder shows the strip with "Nothing runs until you send"; nothing is in the history yet.
+7. Send a Coder prompt: tool steps and confirmations work as before; the strip shows the state.
+8. Narrow window or phone: the history is a drawer; Back closes the dialog, menu, drawer and
+   canvas first, then leaves the chat.
 9. Coder in a real repository with an uncommitted change of your own: start a task that edits a
    file. The bar shows the branch and "1 changed in this task"; the handoff lists only the
    task's file and says your change was left as it was; Review changes shows both, grouped;

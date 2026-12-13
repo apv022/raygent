@@ -33,9 +33,10 @@ const state = {
   q: '',
   renaming: null,
   showArchived: false, // the list shows archived chats instead of the others
-  // The workspace in view. Chat: no tools at all, enforced by the agent. Coder: the agent's
-  // shell and files on the device it runs on.
-  mode: localStorage.getItem('raygent.mode') === 'coder' ? 'coder' : 'chat',
+  // The mode a new session starts in. Chat (the default): no tools at all, enforced by the
+  // agent. Coder: the agent's shell and files on the device it runs on, only ever chosen on
+  // purpose (New coding task, Continue in Coder). An open session keeps its own mode.
+  mode: 'chat',
   canvas: null, // { id, rev, meta, content, source } for an artifact, { changes: true, path, diff } for changes
   arts: [], // this session's artifacts
   ws: null, // the Coder working folder: raygent.workspace for the open session, or { error }
@@ -50,21 +51,22 @@ const isOpen = (k) => (state.open.has(k) ? raw('open') : '');
 
 function renderSessions() {
   const q = state.q.trim().toLowerCase();
-  const inMode = state.sessions.filter((s) => modeOf(s) === state.mode);
-  const nArchived = inMode.filter((s) => s.archived).length;
+  const nArchived = state.sessions.filter((s) => s.archived).length;
   if (!nArchived) state.showArchived = false;
-  const shown = inMode.filter((s) => !!s.archived === state.showArchived);
+  const shown = state.sessions.filter((s) => !!s.archived === state.showArchived);
   const list = q ? shown.filter((s) => (s.title || '').toLowerCase().includes(q)) : shown;
   const toggle = nArchived ? html`<button type="button" class="side-archived" data-show-archived>
-      <sol-icon name="${state.showArchived ? 'back' : 'folder'}"></sol-icon>${state.showArchived ? 'Back to the list' : `Archived (${nArchived})`}</button>` : '';
+      <sol-icon name="${state.showArchived ? 'back' : 'folder'}"></sol-icon>${state.showArchived ? 'Back to recent' : `Archived (${nArchived})`}</button>` : '';
+  $('recent-label').textContent = state.showArchived ? 'Archived' : 'Recent';
   if (!list.length) {
-    render($sessions, html`<p class="side-empty">${q ? 'Nothing matches.' : state.mode === 'chat' ? 'Your chats show up here.' : 'Your Coder tasks show up here.'}</p>${toggle}`);
+    render($sessions, html`<p class="side-empty">${q ? 'Nothing matches.' : 'Your chats and coding tasks show up here.'}</p>${toggle}`);
   } else {
     render($sessions, html`${list.map((s) => html`
       <div class="sess st-${s.state}" role="listitem" aria-current="${s.id === state.cur ? 'page' : 'false'}">
         ${state.renaming === s.id
-          ? html`<input class="rename" data-rename="${s.id}" value="${s.title || ''}" aria-label="Chat title">`
+          ? html`<input class="rename" data-rename="${s.id}" value="${s.title || ''}" aria-label="Title">`
           : html`<button type="button" class="sess-open" data-id="${s.id}" title="${listTime(s.updated)}${s.owner ? ' · ' + s.owner : ''}"><span class="sess-title">${s.title || 'Untitled'}</span>
+            ${modeOf(s) === 'coder' ? html`<span class="sess-mode">Coder</span>` : ''}
             ${s.state === 'running' || s.state === 'confirming' ? html`<span class="sess-dot" aria-label="${s.state === 'running' ? 'Working' : 'Waiting for you'}"></span>` : ''}</button>
             <button type="button" class="sess-more" data-menu="${s.id}" aria-label="More for ${s.title || 'this chat'}"><sol-icon name="more"></sol-icon></button>`}
       </div>`)}${toggle}`);
@@ -73,82 +75,102 @@ function renderSessions() {
   }
   const waiting = state.sessions.filter((s) => s.state === 'confirming').length;
   document.title = waiting ? `(${waiting}) Raygent` : 'Raygent';
-  renderModes();
 }
 
-// ---------- Chat and Coder ----------
-
-function renderModes() {
-  for (const b of document.querySelectorAll('.mode-tab')) {
-    const on = b.dataset.mode === state.mode;
-    b.setAttribute('aria-selected', on ? 'true' : 'false');
-    b.tabIndex = on ? 0 : -1;
-    const waiting = state.sessions.some((s) => modeOf(s) === b.dataset.mode && s.state === 'confirming');
-    b.classList.toggle('has-wait', waiting && !on);
-  }
-  $('new-label').textContent = state.mode === 'chat' ? 'New chat' : 'New Coder task';
-  $('search').placeholder = state.mode === 'chat' ? 'Search chats' : 'Search Coder tasks';
-  $app.dataset.mode = state.mode;
+// startNew opens an empty session in mode: Chat for New chat, Coder only from the handoff.
+function startNew(mode = 'chat') {
+  state.mode = mode;
+  if (state.cur) open(null);
+  else { closeCanvas(); renderAll(true); renderSessions(); }
+  if (mode === 'coder') { if (!state.settings) loadSettings(false); loadWorkspace(null); }
+  closeDrawer(false);
 }
-
-function setMode(m, { keepOpen = false } = {}) {
-  if (m !== 'chat' && m !== 'coder') return;
-  const changed = m !== state.mode;
-  state.mode = m;
-  localStorage.setItem('raygent.mode', m);
-  if (changed && !keepOpen && state.cur) open(null);
-  else { renderSessions(); renderHead(); renderSuggestions(); }
-  if (m === 'coder' && !state.settings) loadSettings(false);
-  if (m === 'coder' && !state.cur) loadWorkspace(null);
-}
-
-$('modes').addEventListener('click', (e) => {
-  const b = e.target.closest('[data-mode]');
-  if (b) setMode(b.dataset.mode);
-});
-$('modes').addEventListener('keydown', (e) => {
-  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-  e.preventDefault();
-  setMode(state.mode === 'chat' ? 'coder' : 'chat');
-  document.querySelector('.mode-tab[aria-selected="true"]')?.focus();
-});
 
 $sessions.addEventListener('click', (e) => {
   if (e.target.closest('[data-show-archived]')) { state.showArchived = !state.showArchived; renderSessions(); return; }
   const m = e.target.closest('[data-menu]');
   if (m) { e.stopPropagation(); showMenu(m, m.dataset.menu); return; }
   const b = e.target.closest('[data-id]');
-  if (b) open(b.dataset.id);
+  if (b) { open(b.dataset.id); closeDrawer(false); }
 });
 
-// ---------- rename, delete: the ⋯ menu ----------
+// ---------- menus: a chat's ⋯, the composer's +, artifacts ----------
+// One popup menu at a time. Items are { act, icon, label, danger, disabled }; a choice runs
+// menuAct(act, ctx). Arrow keys move, Escape closes and gives focus back to the opener.
 
 const $menu = $('menu');
-let menuFor = null;
-function showMenu(anchor, id) {
-  menuFor = id;
-  const archived = !!state.sessions.find((s) => s.id === id)?.archived;
-  render($menu, html`<button type="button" role="menuitem" data-act="rename"><sol-icon name="edit"></sol-icon>Rename</button>
-    <button type="button" role="menuitem" data-act="${archived ? 'unarchive' : 'archive'}"><sol-icon name="folder"></sol-icon>${archived ? 'Move back to the list' : 'Archive'}</button>
-    <button type="button" role="menuitem" data-act="delete" class="danger-item"><sol-icon name="trash"></sol-icon>Delete</button>`);
+let menuFor = null, menuCtx = null, menuAnchor = null;
+function popMenu(anchor, items, ctx = null, { above = false } = {}) {
+  menuCtx = ctx;
+  menuFor = ctx?.session || null;
+  menuAnchor = anchor;
+  render($menu, html`${items.map((it) => html`<button type="button" role="menuitem" data-act="${it.act}" data-arg="${it.arg ?? ''}"
+    class="${it.danger ? 'danger-item' : ''}" ${it.disabled ? raw('disabled') : ''}><sol-icon name="${it.icon}"></sol-icon><span>${it.label}</span></button>`)}`);
   const r = anchor.getBoundingClientRect();
   $menu.hidden = false;
-  const mw = $menu.offsetWidth;
-  $menu.style.left = Math.min(r.left, innerWidth - mw - 8) + 'px';
-  $menu.style.top = (r.bottom + 4) + 'px';
+  anchor.setAttribute('aria-expanded', 'true');
+  const mw = $menu.offsetWidth, mh = $menu.offsetHeight;
+  $menu.style.left = Math.max(8, Math.min(r.left, innerWidth - mw - 8)) + 'px';
+  const top = above || r.bottom + mh + 8 > innerHeight ? r.top - mh - 4 : r.bottom + 4;
+  $menu.style.top = Math.max(8, top) + 'px';
+  $menu.querySelector('button:not([disabled])')?.focus({ preventScroll: true });
 }
-function hideMenu() { $menu.hidden = true; menuFor = null; }
+function hideMenu(refocus = false) {
+  if ($menu.hidden) return;
+  $menu.hidden = true;
+  menuAnchor?.setAttribute('aria-expanded', 'false');
+  if (refocus && menuAnchor?.isConnected) menuAnchor.focus({ preventScroll: true });
+  menuFor = null;
+}
 document.addEventListener('click', (e) => { if (!$menu.hidden && !e.target.closest('#menu')) hideMenu(); }, true);
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideMenu(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$menu.hidden) { e.preventDefault(); e.stopImmediatePropagation(); hideMenu(true); } }, true);
+$menu.addEventListener('keydown', (e) => {
+  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+  e.preventDefault();
+  const items = [...$menu.querySelectorAll('button:not([disabled])')];
+  const i = items.indexOf(document.activeElement);
+  items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
+});
 $menu.addEventListener('click', (e) => {
   const b = e.target.closest('[data-act]');
-  if (!b || !menuFor) return;
-  const id = menuFor;
+  if (!b) return;
+  const ctx = menuCtx;
   hideMenu();
-  if (b.dataset.act === 'rename') { state.renaming = id; $app.dataset.side = 'open'; renderSessions(); }
-  if (b.dataset.act === 'delete') askDelete(id);
-  if (b.dataset.act === 'archive' || b.dataset.act === 'unarchive') archive(id, b.dataset.act === 'archive');
+  menuAct(b.dataset.act, ctx, b.dataset.arg);
 });
+
+// The ⋯ menu of a chat or a coding task: everything about this conversation.
+function showMenu(anchor, id) {
+  const s = state.sessions.find((x) => x.id === id);
+  const archived = !!s?.archived, coder = s ? modeOf(s) === 'coder' : false, here = id === state.cur;
+  const running = here && ['running', 'confirming'].includes(current().state);
+  const items = [{ act: 'rename', icon: 'edit', label: 'Rename' }];
+  if (here && state.arts.length) items.push({ act: 'artifacts', icon: 'grid', label: state.arts.length === 1 ? '1 artifact…' : `${state.arts.length} artifacts…` });
+  if (here && coder) items.push({ act: 'changes', icon: 'tag', label: 'Review changes' });
+  if (here && !coder) items.push({ act: 'continue-coder', icon: 'device', label: 'Continue in Coder…' });
+  if (here && !running && state.tl.lastSeq > 0) items.push({ act: 'skill', icon: 'bolt', label: 'Make a skill' });
+  items.push({ act: archived ? 'unarchive' : 'archive', icon: 'folder', label: archived ? 'Move back to recent' : 'Archive' });
+  items.push({ act: 'delete', icon: 'trash', label: 'Delete', danger: true });
+  popMenu(anchor, items, { session: id });
+}
+
+function menuAct(act, ctx, arg) {
+  const id = ctx?.session;
+  switch (act) {
+    case 'rename': state.renaming = id; openDrawer(); setSide('open'); renderSessions(); break;
+    case 'delete': askDelete(id); break;
+    case 'archive': case 'unarchive': archive(id, act === 'archive'); break;
+    case 'artifacts': showArtsMenu(menuAnchor || $who); break;
+    case 'art': openCanvas(arg); break;
+    case 'changes': openChanges(); break;
+    case 'continue-coder': openCoderDialog({ from: id }); break;
+    case 'skill': makeSkill(); break;
+    case 'attach': $('file-in').click(); break;
+    case 'use-art': showArtsMenu($('plus'), { attach: true }); break;
+    case 'attach-art': attachArtifact(arg); break;
+    case 'new-coder': openCoderDialog({}); break;
+  }
+}
 
 async function archive(id, on) {
   try {
@@ -203,21 +225,39 @@ $('del-ok').addEventListener('click', async () => {
   } catch (err) { fail(err); }
 });
 
-// ---------- sidebar ----------
+// ---------- history: a sidebar on wide screens, a drawer on phones ----------
 
+const PHONE = matchMedia('(max-width: 760px)');
 $app.dataset.side = localStorage.getItem('raygent.side') || 'open';
 function setSide(v) { $app.dataset.side = v; localStorage.setItem('raygent.side', v); }
-$('side-close').addEventListener('click', () => setSide('closed'));
-$('side-open').addEventListener('click', () => setSide('open'));
-$('side-new').addEventListener('click', () => { open(null); $text.focus(); });
+const drawerOpen = () => $app.dataset.drawer === 'open';
+function openDrawer() {
+  if (!PHONE.matches) { setSide('open'); return; }
+  $app.dataset.drawer = 'open';
+  $('scrim').hidden = false;
+  $('side-open').setAttribute('aria-expanded', 'true');
+  $('side').querySelector('#new')?.focus({ preventScroll: true });
+}
+function closeDrawer(refocus = true) {
+  if (!drawerOpen()) return false;
+  delete $app.dataset.drawer;
+  $('scrim').hidden = true;
+  $('side-open').setAttribute('aria-expanded', 'false');
+  if (refocus) $('side-open').focus({ preventScroll: true });
+  return true;
+}
+PHONE.addEventListener('change', () => closeDrawer(false));
+$('side-close').addEventListener('click', () => { if (!closeDrawer()) setSide('closed'); });
+$('side-open').addEventListener('click', () => { if (PHONE.matches) (drawerOpen() ? closeDrawer() : openDrawer()); else setSide($app.dataset.side === 'closed' ? 'open' : 'closed'); });
+$('scrim').addEventListener('click', () => closeDrawer());
+$('side').addEventListener('keydown', (e) => { if (e.key === 'Escape' && drawerOpen() && $menu.hidden) { e.preventDefault(); closeDrawer(); } });
+$('side-new').addEventListener('click', () => { startNew('chat'); $text.focus(); });
 $('search').addEventListener('input', (e) => { state.q = e.target.value; renderSessions(); });
 
 function listStream() {
   const es = new EventSource('/api/sessions/stream');
   es.addEventListener('sessions', (m) => {
     try { state.sessions = JSON.parse(m.data); } catch { return; }
-    const s = state.cur && state.sessions.find((x) => x.id === state.cur);
-    if (s && modeOf(s) !== state.mode) setMode(modeOf(s), { keepOpen: true });
     renderSessions();
     renderHead();
   });
@@ -253,25 +293,26 @@ function open(id) {
   if (!$('settings').hidden) { $('settings').hidden = true; $('chat').hidden = false; }
   if (id !== state.cur) { closeCanvas(); keepDraft(); restoreDraft(id); }
   state.cur = id;
-  const s = id && state.sessions.find((x) => x.id === id);
-  if (s && modeOf(s) !== state.mode) setMode(modeOf(s), { keepOpen: true });
   history.replaceState(null, '', id ? '#' + enc(id) : location.pathname);
-  $app.dataset.view = 'chat';
   renderSessions();
   follow(id);
   $text.focus({ preventScroll: true });
 }
 
-$('new').addEventListener('click', () => { open(null); $text.focus(); });
-$('back').addEventListener('click', () => { $app.dataset.view = 'list'; });
-// Android's Back button asks the page first (the APK calls this).
-// Transient things close first: an open menu, then the canvas, then settings, then the chat.
+$('new').addEventListener('click', () => { startNew('chat'); $text.focus(); });
+$('new-coder').addEventListener('click', () => openCoderDialog({}));
+// Android's Back button asks the page first (the APK calls this). Transient things close
+// first: a dialog, a menu, the history drawer, the canvas, settings; then a chat goes back to
+// a new one; only then does Back leave the app.
 globalThis.raygentBack = () => {
-  if (!$menu.hidden) { hideMenu(); return true; }
+  const dlg = document.querySelector('sol-dialog > dialog[open]');
+  if (dlg) { dlg.closest('sol-dialog').close(); return true; }
+  if (!$menu.hidden) { hideMenu(true); return true; }
   if (!$mm.hidden) { $mm.hidden = true; return true; }
+  if (closeDrawer()) return true;
   if (state.canvas) { closeCanvas(); return true; }
   if (!$('settings').hidden) { closeSettings(); return true; }
-  if ($app.dataset.view === 'chat' && getComputedStyle($('back')).display !== 'none') { $app.dataset.view = 'list'; return true; }
+  if (state.cur || state.mode !== 'chat') { startNew('chat'); return true; }
   return false;
 };
 
@@ -349,8 +390,9 @@ function curMode() { const i = info(); return state.cur && i ? modeOf(i) : state
 
 const RUN_LABEL = { running: 'Working', confirming: 'Waiting for you', idle: 'Ready', failed: 'Last task failed' };
 
-// The Coder header says where work happens, before and during a task: device, folder, model,
-// what the agent may do, and whether it is running.
+// The Coder strip: one quiet line that says where work happens and what the agent may do,
+// before and during a task: device, folder, branch and changes, permission, run state. A
+// waiting approval shows here too, so it is never out of sight.
 function renderCoderBar(c, mode) {
   const bar = $('coder-bar');
   if (mode !== 'coder') { bar.hidden = true; return; }
@@ -360,11 +402,10 @@ function renderCoderBar(c, mode) {
   const perm = !st ? '' : !st.shell ? 'No shell' : st.auto ? 'Shell, auto' : 'Shell, asks first';
   bar.hidden = false;
   render(bar, html`<span class="cb-item" title="Runs on"><sol-icon name="device"></sol-icon>${device}</span>
-    ${st?.workdir_now && !st.host ? html`<span class="cb-item cb-dir" title="Working folder"><sol-icon name="folder"></sol-icon><code>${st.workdir_now}</code></span>` : ''}
+    ${st?.workdir_now && !st.host ? html`<span class="cb-item cb-dir" title="Working folder: ${st.workdir_now}"><sol-icon name="folder"></sol-icon><code>${st.workdir_now}</code></span>` : ''}
     ${branchChip()}
-    <span class="cb-item" title="Model">${s.model_configured ? s.model : 'No model'}</span>
     ${perm ? html`<span class="cb-item" title="What the agent may do"><sol-icon name="lock"></sol-icon>${perm}</span>` : ''}
-    ${state.cur ? html`<span class="cb-item cb-state st-${c.state}">${RUN_LABEL[c.state] || c.state}</span>` : ''}`);
+    ${state.cur ? html`<span class="cb-item cb-state st-${c.state}" role="status">${RUN_LABEL[c.state] || c.state}</span>` : html`<span class="cb-item cb-state">Nothing runs until you send</span>`}`);
 }
 
 function renderHead() {
@@ -372,14 +413,14 @@ function renderHead() {
   const running = !!state.cur && (c.state === 'running' || c.state === 'confirming');
   $cancel.hidden = !running;
   $('send').hidden = running && !$text.value.trim();
-  $('draft').hidden = !state.cur || running || state.tl.lastSeq === 0;
   $app.dataset.state = state.cur ? c.state : 'new';
   const mode = curMode();
-  render($who, state.cur ? html`<button type="button" class="who-btn" data-menu-cur><span class="who-title">${c.title}</span><sol-icon name="chevron"></sol-icon></button>
-    <span class="tag mode-${mode}">${mode === 'chat' ? 'Chat' : 'Coder'}</span>${state.online ? '' : html`<span class="offline">Reconnecting…</span>`}` : html``);
-  $text.placeholder = !state.cur ? (mode === 'chat' ? 'Ask anything. Chat has no shell or files.' : 'Describe the project work') : running ? 'Add to the task; it reads this at its next step' : 'Reply to Raygent…';
-  $('arts-btn').hidden = !state.arts.length;
-  $('arts-btn').textContent = state.arts.length === 1 ? '1 artifact' : `${state.arts.length} artifacts`;
+  $app.dataset.mode = mode;
+  render($who, state.cur
+    ? html`<button type="button" class="who-btn" data-menu-cur aria-haspopup="menu" aria-label="${c.title}: more"><span class="who-title">${c.title}</span><sol-icon name="more"></sol-icon></button>
+      ${mode === 'coder' ? html`<span class="tag mode-coder">Coder</span>` : ''}${state.online ? '' : html`<span class="offline">Reconnecting…</span>`}`
+    : mode === 'coder' ? html`<span class="who-title">New coding task</span><span class="tag mode-coder">Coder</span>` : html`<span class="who-title who-quiet">Raygent</span>`);
+  $text.placeholder = !state.cur ? (mode === 'chat' ? 'Ask anything' : 'Describe the project work') : running ? 'Add to the task; it reads this at its next step' : mode === 'coder' ? 'Reply to the task…' : 'Reply to Raygent…';
   renderCoderBar(c, mode);
   const s = state.status;
   render($('model-chip'), html`${s?.model_configured ? s.model : 'Set up a model'}`);
@@ -428,9 +469,10 @@ function renderTimeline(forceBottom) {
   if (!tl.items.length) {
     render($timeline, state.cur
       ? html`<p class="quiet-line">Loading…</p>`
-      : html`<div class="hello">
-          <h2><span class="hello-beam" aria-hidden="true"></span>${greeting()}</h2>
-        </div>`);
+      : state.mode === 'coder'
+        ? html`<div class="hello"><h2>What should Coder work on?</h2>
+          <p class="why">A separate task with the shell and files above, under your rules. Nothing runs until you send.</p></div>`
+        : html`<div class="hello"><h2>${greeting()}</h2></div>`);
     renderSuggestions();
     return;
   }
@@ -490,7 +532,16 @@ function renderFiles() {
       <button type="button" data-unattach="${i}" aria-label="Remove ${f.name}">×</button></span>`)}
     ${state.files.length ? html`<span class="files-where why">${filesWhere()}</span>` : ''}`);
 }
-$('attach').addEventListener('click', () => $('file-in').click());
+// The composer's +: the secondary actions, in one menu.
+$('plus').addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (!$menu.hidden && menuAnchor === $('plus')) { hideMenu(); return; }
+  popMenu($('plus'), [
+    { act: 'attach', icon: 'file', label: 'Attach a file' },
+    { act: 'use-art', icon: 'grid', label: state.arts.length ? 'Use an artifact…' : 'Use an artifact (none in this chat)', disabled: !state.arts.length },
+    { act: 'new-coder', icon: 'device', label: 'New coding task…' },
+  ], null, { above: true });
+});
 $('file-in').addEventListener('change', async (e) => {
   for (const f of e.target.files) {
     if (f.size > 512 * 1024) { toast(`${f.name} is over 512 KB; put it in the working folder instead`, { kind: 'error' }); continue; }
@@ -515,7 +566,7 @@ function withFiles(text) {
 function renderSuggestions() {
   let box = $('suggest');
   if (!state.cur) {
-    if (!box) { box = document.createElement('div'); box.id = 'suggest'; box.className = 'suggest'; $('compose').after(box); }
+    if (!box) { box = document.createElement('div'); box.id = 'suggest'; box.className = 'suggest'; $('compose').before(box); }
     render(box, html`${SUGGESTIONS[state.mode].map((x) => html`<button type="button" class="suggestion" data-example="${x}">${x}</button>`)}`);
   } else if (box) box.remove();
 }
@@ -1000,30 +1051,37 @@ $('canvas-copy').addEventListener('click', async () => {
 $('canvas-use').addEventListener('click', () => {
   const c = state.canvas;
   if (!c || c.changes) return;
+  useInChat(c);
+  if (!WIDE.matches) closeCanvas();
+});
+function useInChat(c) {
   if (bytes(c.content) > 512 * 1024) { toast('This artifact is over 512 KB, too big to attach to a message.', { kind: 'error' }); return; }
   const name = artifactFileName(c.meta.title, c.meta.kind);
   state.files = state.files.filter((f) => f.name !== name);
   state.files.push({ name, text: c.content });
   renderFiles();
   renderHead();
-  if (!WIDE.matches) closeCanvas();
+  keepDraft();
   $text.focus();
   toast(`${name} (version ${c.rev}) is attached to your next message.`);
-});
+}
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && state.canvas && $menu.hidden && $mm.hidden) closeCanvas();
+  if (e.key === 'Escape' && state.canvas && $menu.hidden && $mm.hidden && !drawerOpen() && !document.querySelector('sol-dialog > dialog[open]')) closeCanvas();
 });
 
-$('arts-btn').addEventListener('click', (e) => {
-  e.stopPropagation();
-  menuFor = null;
-  render($menu, html`${[...state.arts].reverse().map((a) => html`<button type="button" role="menuitem" data-art-open="${a.id}">
-    <sol-icon name="${a.kind === 'html' ? 'grid' : 'file'}"></sol-icon>${a.title || 'Untitled'}</button>`)}`);
-  const r = e.currentTarget.getBoundingClientRect();
-  $menu.hidden = false;
-  $menu.style.left = Math.max(8, Math.min(r.left, innerWidth - $menu.offsetWidth - 8)) + 'px';
-  $menu.style.top = (r.bottom + 4) + 'px';
-});
+// showArtsMenu lists this chat's artifacts: to open one, or (from the +) to attach one to the
+// next message, exactly as Use in chat does.
+function showArtsMenu(anchor, { attach = false } = {}) {
+  const items = [...state.arts].reverse().map((a) => ({ act: attach ? 'attach-art' : 'art', arg: a.id, icon: a.kind === 'html' ? 'grid' : 'file', label: a.title || 'Untitled' }));
+  if (items.length) popMenu(anchor, items, null, { above: attach });
+}
+async function attachArtifact(id) {
+  try {
+    const out = await call('raygent.artifact', { id, rev: 0 });
+    useInChat({ id, rev: out.rev, meta: out.artifact, content: out.content });
+  } catch (err) { fail(err); }
+}
+
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-art-open]');
   if (!b) return;
@@ -1282,12 +1340,12 @@ document.addEventListener('keydown', (e) => {
   const mod = e.ctrlKey || e.metaKey;
   if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
     e.preventDefault();
-    if ($app.dataset.view === 'chat' && getComputedStyle($('back')).display !== 'none') $app.dataset.view = 'list';
+    if (PHONE.matches) openDrawer(); else setSide('open');
     $('search').focus();
     $('search').select();
     return;
   }
-  if (mod && e.shiftKey && e.key.toLowerCase() === 'o') { e.preventDefault(); open(null); $text.focus(); return; }
+  if (mod && e.shiftKey && e.key.toLowerCase() === 'o') { e.preventDefault(); startNew('chat'); $text.focus(); return; }
   if ((e.altKey && !mod) && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
     const list = [...$sessions.querySelectorAll('.sess-open[data-id]')].map((x) => x.dataset.id);
     if (!list.length) return;
@@ -1337,16 +1395,16 @@ async function loadStatus() {
 function showStatus() { openSettings(); }
 
 async function openSettings() {
+  closeDrawer(false);
+  closeCanvas();
   $('chat').hidden = true;
   $('settings').hidden = false;
-  $app.dataset.view = 'chat';
   await Promise.all([loadStatus(), loadSettings()]);
 }
 
 function closeSettings() {
   $('settings').hidden = true;
   $('chat').hidden = false;
-  if (getComputedStyle($('back')).display !== 'none') $app.dataset.view = 'list';
 }
 
 async function loadSettings(show = true) {
@@ -1602,17 +1660,108 @@ $('learned-body').addEventListener('click', async (e) => {
     loadLearned();
   } catch (err) { fail(err); }
 });
-$('draft').addEventListener('click', async () => {
+async function makeSkill() {
   if (!state.cur) return;
-  const b = $('draft');
-  b.disabled = true;
-  b.textContent = 'Drafting…';
+  toast('Drafting a skill from this chat…');
   try {
     const out = await call('raygent.draft_skill', { session: state.cur });
     toast(`Drafted the skill “${out.skill}”. Review it in Memory & skills.`);
     loadLearned();
-  } catch (err) { fail(err); } finally { b.disabled = false; b.textContent = 'Make a skill'; }
+  } catch (err) { fail(err); }
+}
+
+// ---------- the Coder handoff ----------
+// New coding task and Continue in Coder open the same dialog: it says what carries over (for a
+// chat, its title and last exchange as text; nothing else), asks for the device and folder,
+// and calls raygent.coder_prepare, which starts nothing. Then a separate, empty Coder task
+// opens with that first message in the composer; it runs only when you send it. A chosen
+// device that can't be reached is an error here, never a quiet switch to this device.
+
+const coderDlg = { from: null, draft: '' };
+async function openCoderDialog({ from = null }) {
+  hideMenu();
+  closeDrawer(false);
+  coderDlg.from = from;
+  coderDlg.draft = from ? '' : $text.value.trim();
+  const fromInfo = from && state.sessions.find((x) => x.id === from);
+  $('coder-dialog').querySelector('h2').textContent = from ? 'Continue in Coder' : 'New coding task';
+  $('cf-intro').textContent = 'Coder is a separate task that can use the shell and files of one folder on one device, under your rules. This chat stays as it is.';
+  $('cf-carry').textContent = from
+    ? `The title of “${fromInfo?.title || 'this chat'}” and its last exchange go into your first message as text, which you can edit before sending. No files, artifacts or permissions carry over.`
+    : coderDlg.draft ? 'Your draft goes into the first message; you can edit it before sending.' : 'Nothing: the task starts empty.';
+  const pre = $('cf-preview');
+  pre.hidden = true;
+  $('cf-error').hidden = true;
+  $('cf-open').disabled = false;
+  $('coder-dialog').show();
+  if (!state.settings) await loadSettings(false);
+  const st = state.settings || {};
+  render($('cf-device'), html`<option value="">This device${state.status?.node ? ` (${state.status.node})` : ''}</option>
+    ${(st.devices || []).map((d) => html`<option value="${d.id}" ${d.id === st.host ? raw('selected') : ''}>${d.name}${d.online ? '' : ' (offline)'}</option>`)}`);
+  $('cf-device').value = st.host || '';
+  $('cf-folder').value = st.workdir_now || '';
+  coderFields();
+  if (from) {
+    try {
+      const out = await call('raygent.coder_prepare', { session: from }, { dryRun: true });
+      pre.textContent = out.draft;
+      pre.hidden = !out.draft;
+    } catch { /* the preview is shown when the task opens */ }
+  }
+}
+
+function coderFields() {
+  const st = state.settings || {}, dev = $('cf-device').value;
+  const remote = dev !== '';
+  $('cf-folder-row').hidden = remote;
+  const perm = !st.shell ? 'no shell' : st.auto ? 'shell, auto mode' : 'shell, asks first';
+  $('cf-note').textContent = (remote
+    ? 'It works in the working folder set in Raygent on that device. '
+    : 'It works in this folder on this device. ') +
+    `Permission: ${perm}. ` + (dev !== (st.host || '') ? 'Changing the device also changes Run tasks on, for Chat too. ' : '') +
+    'Nothing runs until you send.';
+}
+$('cf-device').addEventListener('change', coderFields);
+$('cf-cancel').addEventListener('click', () => $('coder-dialog').close());
+
+$('coder-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const st = state.settings || {}, device = $('cf-device').value;
+  const args = { device };
+  if (device === '') args.folder = $('cf-folder').value.trim();
+  if (coderDlg.from) args.session = coderDlg.from;
+  if (coderDlg.draft) args.draft = coderDlg.draft;
+  $('cf-open').disabled = true;
+  $('cf-error').hidden = true;
+  try {
+    const out = await call('raygent.coder_prepare', args);
+    $('coder-dialog').close();
+    if (out.changed.includes('host')) {
+      // The agent this page talks to changed: reload, then open the task from here.
+      sessionStorage.setItem('raygent.coderDraft', JSON.stringify({ draft: out.draft }));
+      location.hash = '';
+      location.reload();
+      return;
+    }
+    await loadSettings(false);
+    enterCoder(out.draft, out);
+  } catch (err) {
+    $('cf-error').textContent = err?.message || String(err);
+    $('cf-error').hidden = false;
+    $('cf-open').disabled = false;
+    if (device !== (st.host || '')) loadSettings(false);
+  }
 });
+
+function enterCoder(draft, out) {
+  startNew('coder');
+  $text.value = draft || '';
+  autosize();
+  keepDraft();
+  renderHead();
+  $text.focus();
+  toast(`Coder is ready on ${out?.device_name || 'this device'}. Nothing runs until you send.`);
+}
 
 // ---------- start ----------
 
@@ -1626,6 +1775,12 @@ loadStatus().then((s) => {
     if (!s.model_configured) showStatus();
   }
 });
-if (state.mode === 'coder') loadSettings(false);
+{
+  const pending = sessionStorage.getItem('raygent.coderDraft');
+  if (pending) {
+    sessionStorage.removeItem('raygent.coderDraft');
+    try { const p = JSON.parse(pending); loadSettings(false).then(() => enterCoder(p.draft, { device_name: state.settings?.host_name })); } catch {}
+  }
+}
 restoreDraft(state.cur);
 if (state.cur) open(state.cur); else { renderAll(true); renderSessions(); if (state.mode === 'coder') loadWorkspace(null); }

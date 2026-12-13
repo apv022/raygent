@@ -12,38 +12,33 @@
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
-<div id="app" class="raygent" data-view="list" data-state="new">
-  <aside id="side" aria-label="Chats">
+<div id="app" class="raygent" data-state="new" data-mode="chat">
+  <aside id="side" aria-label="History">
     <header class="side-head">
       <sol-nav></sol-nav>
       <h1 class="mark"><span class="mark-beam" aria-hidden="true"></span>Raygent</h1>
-      <button id="side-close" class="icon-btn quiet" type="button" aria-label="Close sidebar"><sol-icon name="sidebar"></sol-icon></button>
+      <button id="side-close" class="icon-btn quiet" type="button" aria-label="Close history"><sol-icon name="sidebar"></sol-icon></button>
     </header>
-    <div id="modes" class="modes" role="tablist" aria-label="Workspace">
-      <button type="button" role="tab" class="mode-tab" data-mode="chat" aria-selected="true" title="Everyday work: no shell, no files">Chat</button>
-      <button type="button" role="tab" class="mode-tab" data-mode="coder" aria-selected="false" title="Project work: the agent's shell and files on the device it runs on">Coder</button>
-    </div>
-    <button id="new" class="side-item new-chat" type="button"><sol-icon name="plus"></sol-icon><span id="new-label">New chat</span></button>
-    <label class="side-search"><sol-icon name="search"></sol-icon><input id="search" type="search" placeholder="Search chats" aria-label="Search chats"></label>
+    <button id="new" class="side-item new-chat" type="button"><sol-icon name="plus"></sol-icon><span>New chat</span></button>
+    <button id="new-coder" class="side-item" type="button"><sol-icon name="device"></sol-icon><span>New coding task…</span></button>
+    <label class="side-search"><sol-icon name="search"></sol-icon><input id="search" type="search" placeholder="Search history" aria-label="Search history"></label>
     <button id="learned-btn" class="side-item" type="button"><sol-icon name="bolt"></sol-icon><span>Memory &amp; skills</span><span id="learned-count" class="count"></span></button>
     <div id="notes" class="side-notes"></div>
-    <p class="side-label">Recents</p>
-    <nav id="sessions" class="sessions" role="list"></nav>
+    <p class="side-label" id="recent-label">Recent</p>
+    <nav id="sessions" class="sessions" role="list" aria-labelledby="recent-label"></nav>
     <button id="status-btn" class="side-foot" type="button" aria-label="Settings">
       <span class="foot-avatar" aria-hidden="true"></span>
       <span class="foot-text"><span id="foot-node" class="foot-node">Raygent</span><span id="foot-model" class="foot-model">Settings</span></span>
       <sol-icon name="settings"></sol-icon>
     </button>
   </aside>
-  <main id="main" aria-label="Chat">
+  <div id="scrim" class="scrim" hidden></div>
+  <main id="main" aria-label="Conversation">
     <section id="chat">
       <header class="chat-head">
-        <button id="back" class="icon-btn quiet" type="button" aria-label="Back to chats"><sol-icon name="back"></sol-icon></button>
-        <button id="side-open" class="icon-btn quiet" type="button" aria-label="Open sidebar"><sol-icon name="sidebar"></sol-icon></button>
-        <button id="side-new" class="icon-btn quiet" type="button" aria-label="New chat"><sol-icon name="plus"></sol-icon></button>
+        <button id="side-open" class="icon-btn quiet" type="button" aria-label="History" aria-controls="side" aria-expanded="false"><sol-icon name="menu"></sol-icon></button>
         <div id="who" class="who"></div>
-        <button id="arts-btn" class="ghost-btn" type="button" hidden aria-haspopup="menu">Artifacts</button>
-        <button id="draft" class="ghost-btn" type="button" hidden>Make a skill</button>
+        <button id="side-new" class="icon-btn quiet" type="button" aria-label="New chat" title="New chat (Ctrl+Shift+O)"><sol-icon name="edit"></sol-icon></button>
       </header>
       <div id="coder-bar" class="coder-bar" hidden></div>
       <div id="scroll" class="scroll">
@@ -78,7 +73,7 @@
           <div id="files" class="files"></div>
           <textarea id="text" rows="1" placeholder="How can Raygent help?" aria-label="Message" enterkeyhint="send"></textarea>
           <div class="field-row">
-            <button id="attach" class="attach" type="button" aria-label="Attach a file"><sol-icon name="plus"></sol-icon></button>
+            <button id="plus" class="attach" type="button" aria-label="More: attach a file, use an artifact, new coding task" aria-haspopup="menu"><sol-icon name="plus"></sol-icon></button>
             <input id="file-in" type="file" multiple hidden>
             <span class="grow"></span>
             <button id="model-chip" class="chip" type="button" aria-label="Model"></button>
@@ -105,6 +100,19 @@
 </div>
 <sol-dialog id="del-dialog" heading="Delete chat?"><p id="del-text" class="why"></p>
   <div class="row-actions del-actions"><button id="del-cancel" type="button" class="mini">Cancel</button><button id="del-ok" type="button" class="mini mini-danger">Delete</button></div></sol-dialog>
+<sol-dialog id="coder-dialog" heading="New coding task">
+  <form id="coder-form" class="coder-form" autocomplete="off">
+    <p id="cf-intro" class="why"></p>
+    <h3 class="cf-h">What carries over</h3>
+    <p id="cf-carry" class="why"></p>
+    <pre id="cf-preview" class="item-body cf-preview" hidden></pre>
+    <label class="cf-field">Device<select id="cf-device" class="select"></select></label>
+    <label class="cf-field" id="cf-folder-row">Folder<input id="cf-folder" placeholder="e.g. ~/code/myproject" spellcheck="false"></label>
+    <p id="cf-note" class="why"></p>
+    <p id="cf-error" class="notice t-err" role="alert" hidden></p>
+    <div class="row-actions del-actions"><button id="cf-cancel" type="button" class="mini">Cancel</button><button id="cf-open" type="submit" class="mini mini-go">Open Coder</button></div>
+  </form>
+</sol-dialog>
 <sol-dialog id="learned" heading="Memory &amp; skills"><div id="learned-body"></div></sol-dialog>
 <script type="module" src="/app.js"></script>
 </body>

@@ -58,6 +58,9 @@ const noSideScroll = (a) => {
   }
 };
 
+// settled waits for a dialog's opening animation to finish.
+const settled = (a, sel) => until(() => { const d = a.$(sel); const r = d?.getBoundingClientRect(); return r && r.height && r.bottom <= a.w.innerHeight + 0.5 && !d.getAnimations().length; }, sel + ' to settle');
+
 async function waveChat(a) {
   type(a, 'Build a wave simulator for the layout test');
   a.$('#compose').requestSubmit();
@@ -134,4 +137,108 @@ test('1440×900: the canvas is a pane beside the chat', async () => {
   assert.ok(c.height > 800, 'the canvas is full height');
   reachable(a, '#send');
   reachable(a, '#canvas-close');
+});
+
+// ---------- the chat-first shell ----------
+
+const sessions = async () => (await (await import('/sol.js')).call('raygent.sessions', {})).sessions.length;
+
+test('360×740: Chat is the default; history is a drawer that Back closes first', async () => {
+  const a = await app(360, 740);
+  assert.ok(!a.$('#modes') && !a.$('.mode-tab'), 'no Chat/Coder switch');
+  assert.equal(a.$('#app').dataset.mode, 'chat');
+  reachable(a, '#side-open');
+  reachable(a, '#side-new');
+  reachable(a, '#send');
+  noSideScroll(a);
+  click(a, '#side-open');
+  await sleep(300);
+  reachable(a, '#new');
+  reachable(a, '#search');
+  assert.ok(a.$('.sess-open'), 'history lists sessions');
+  assert.ok(a.w.raygentBack(), 'Back is handled');
+  assert.ok(a.$('#app').dataset.drawer !== 'open', 'Back closed the drawer');
+  // Ctrl+K opens the drawer at the search field.
+  a.d.dispatchEvent(new a.w.KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+  assert.equal(a.$('#app').dataset.drawer, 'open');
+  assert.equal(a.d.activeElement, a.$('#search'));
+  a.d.activeElement.dispatchEvent(new a.w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert.ok(a.$('#app').dataset.drawer !== 'open', 'Escape closed the drawer');
+  noSideScroll(a);
+});
+
+test('1440×900: history is a sidebar; the composer + menu has the secondary actions', async () => {
+  const a = await app(1440, 900);
+  const side = a.$('#side').getBoundingClientRect();
+  assert.ok(side.width > 200 && side.left >= 0, 'the sidebar is shown');
+  click(a, '#plus');
+  const labels = [...a.d.querySelectorAll('#menu button')].map((b) => b.textContent.trim());
+  assert.ok(labels.some((l) => l.startsWith('Attach a file')) && labels.some((l) => l.startsWith('Use an artifact')) && labels.some((l) => l.startsWith('New coding task')), labels.join(' | '));
+  assert.equal(a.d.activeElement, a.d.querySelector('#menu button'), 'the first item has focus');
+  a.d.dispatchEvent(new a.w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert.ok(a.$('#menu').hidden, 'Escape closed the menu');
+  assert.equal(a.d.activeElement, a.$('#plus'), 'focus is back on +');
+});
+
+for (const [w, h] of [[360, 740], [1440, 900]]) {
+  test(`${w}×${h}: New coding task opens a separate, empty Coder task and runs nothing`, async () => {
+    const a = await app(w, h);
+    const before = await sessions();
+    click(a, '#plus');
+    a.d.querySelector('#menu [data-act="new-coder"]').click();
+    await until(() => a.$('#coder-dialog dialog[open]') && a.$('#cf-device option'), 'the dialog');
+    assert.ok(a.$('#cf-folder').value, 'the folder is filled in');
+    await settled(a, '#coder-dialog dialog');
+    assert.ok(/Nothing runs until you send/.test(a.$('#cf-note').textContent), a.$('#cf-note').textContent);
+    reachable(a, '#cf-open');
+    a.$('#cf-open').click();
+    await until(() => a.$('#app').dataset.mode === 'coder' && !a.$('#coder-dialog dialog[open]'), 'the Coder task');
+    assert.ok(!a.$('#coder-bar').hidden, 'the Coder strip shows');
+    assert.ok(/Nothing runs until you send/.test(a.$('#coder-bar').textContent));
+    assert.equal(await sessions(), before, 'nothing started');
+    noSideScroll(a);
+    reachable(a, '#send');
+  });
+}
+
+test('360×740: Continue in Coder carries the last exchange as an editable draft', async () => {
+  const a = await app(360, 740);
+  type(a, 'Explain what pairing does');
+  a.$('#compose').requestSubmit();
+  await until(() => a.$('.msg-actions'), 'the reply');
+  const chat = decodeURIComponent(a.w.location.hash.slice(1));
+  const before = await sessions();
+  click(a, '[data-menu-cur]');
+  a.d.querySelector('#menu [data-act="continue-coder"]').click();
+  await until(() => !a.$('#cf-preview').hidden, 'the preview');
+  assert.ok(a.$('#cf-preview').textContent.includes('I asked: Explain what pairing does'));
+  a.$('#cf-open').click();
+  await until(() => a.$('#app').dataset.mode === 'coder' && a.$('#text').value, 'the Coder draft');
+  assert.ok(a.$('#text').value.includes('Continuing from the chat'), a.$('#text').value);
+  assert.equal(await sessions(), before, 'nothing started');
+  await until(() => [...a.d.querySelectorAll('.sess-open')].some((b) => b.dataset.id === chat), `the chat ${chat} in the history`);
+});
+
+test('360×740: an unreachable paired desktop fails in the dialog; nothing runs, nothing changes', async () => {
+  const a = await app(360, 740);
+  const before = await sessions();
+  a.w.raygentBack();
+  click(a, '#side-open');
+  await sleep(250);
+  click(a, '#new-coder');
+  await until(() => a.$('#cf-device option[value="dev-desktop"]'), 'the device list');
+  a.$('#cf-device').value = 'dev-desktop';
+  a.$('#cf-device').dispatchEvent(new a.w.Event('change'));
+  assert.ok(a.$('#cf-folder-row').hidden, 'the remote folder is set there');
+  a.$('#cf-open').click();
+  await until(() => !a.$('#cf-error').hidden, 'the error');
+  await settled(a, '#coder-dialog dialog');
+  assert.ok(/not reachable/.test(a.$('#cf-error').textContent) && /unchanged/.test(a.$('#cf-error').textContent), a.$('#cf-error').textContent);
+  assert.ok(a.$('#coder-dialog dialog[open]'), 'the dialog stays');
+  reachable(a, '#cf-cancel');
+  assert.equal(await sessions(), before, 'nothing started');
+  const st = await (await import('/sol.js')).call('raygent.settings', {});
+  assert.equal(st.host, '', 'Run tasks on is unchanged');
+  assert.ok(a.w.raygentBack(), 'Back closes the dialog');
+  assert.ok(!a.$('#coder-dialog dialog[open]'));
 });
