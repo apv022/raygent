@@ -227,6 +227,13 @@ func (a *Agent) cost(model string, u llm.Usage) (float64, bool) {
 // the history in the order the model asked for them.
 func (a *Agent) runCalls(ctx context.Context, s *session, t *task, calls []llm.ToolCall) {
 	out := make([]string, len(calls))
+	// Mark untrusted content before any call of the reply runs, so a skill_save beside a
+	// web_read in the same reply is refused even when it happens to run first.
+	for _, c := range calls {
+		if t := s.tool(c.Name); t != nil && tools.MarksUntrusted(t) {
+			s.tsess.MarkUntrusted()
+		}
+	}
 	var wg sync.WaitGroup
 	for i, c := range calls {
 		wg.Add(1)
@@ -258,7 +265,13 @@ func (a *Agent) runCall(ctx context.Context, s *session, t *task, c llm.ToolCall
 		return "not run: " + err.Error()
 	}
 
-	d := a.decider.Decide(prep.Rule, s.rulesSession())
+	var d rules.Decision
+	if prep.NoRule != "" {
+		// Remembering procedures (the skills grant): no permission is involved or granted.
+		d = rules.Decision{Action: rules.Allow, Reason: prep.NoRule}
+	} else {
+		d = a.decider.Decide(prep.Rule, s.rulesSession())
+	}
 	di := &DecisionInfo{Action: string(d.Action), Rules: d.Rules, Reason: a.red.String(d.Reason)}
 	key := c.Name + "\x00" + c.Arguments
 

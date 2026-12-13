@@ -111,13 +111,10 @@ func logFiles(dir string) ([]logFile, error) {
 // toolsNamed returns the node's tools that the session was offered, in the
 // session's order. A tool this node no longer has is left out.
 func (a *Agent) toolsNamed(names []string) []tools.Tool {
-	all := a.tools.Available()
 	var out []tools.Tool
 	for _, n := range names {
-		for _, t := range all {
-			if t.Def().Name == n {
-				out = append(out, t)
-			}
+		if t := a.tools.Lookup(n); t != nil {
+			out = append(out, t)
 		}
 	}
 	return out
@@ -170,6 +167,16 @@ func (r *replay) entry(e entry) {
 		ev.Type, ev.Text = EvSessionTitle, e.Text
 	case entArchived:
 		s.info.Archived = e.Text == "archived"
+		return
+	case entGrants:
+		if e.Session != nil {
+			s.info.Grants = e.Session.Grants
+		}
+		r.toolNames = e.Tools
+		if e.Text != "" {
+			r.flushOutstanding()
+			s.history = append(s.history, llm.Message{Role: llm.RoleUser, Content: e.Text})
+		}
 		return
 	case entArtifact:
 		if e.Artifact == nil {

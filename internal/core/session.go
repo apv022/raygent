@@ -199,6 +199,10 @@ func (a *Agent) newSession(ns NewSession) (*session, error) {
 	if err != nil {
 		return nil, err
 	}
+	grants, err := tools.ParseGrants(ns.Grants)
+	if err != nil {
+		return nil, err
+	}
 	now := a.now()
 	s := &session{
 		a:    a,
@@ -209,6 +213,7 @@ func (a *Agent) newSession(ns NewSession) (*session, error) {
 			Owner:  a.node,
 			Origin: ns.Origin,
 			Mode:   mode,
+			Grants: grants,
 			State:  StateIdle,
 			// Replies are parsed for artifacts only in sessions that were offered the format.
 			Artifacts: a.arts != nil,
@@ -218,7 +223,7 @@ func (a *Agent) newSession(ns NewSession) (*session, error) {
 			Updated:   now,
 		},
 	}
-	s.tools = toolsFor(mode, a.tools.Available())
+	s.tools = a.toolsFor(mode, grants)
 	s.defs = tools.Defs(s.tools)
 	s.system = a.buildSystem(mode, s.tools)
 	s.tsess = a.tools.NewSession(string(s.info.ID), s.tainted)
@@ -236,14 +241,16 @@ func (a *Agent) newSession(ns NewSession) (*session, error) {
 	return s, nil
 }
 
-// toolsFor is the part of the node's tools a mode may use. Chat gets none: its context is the
-// conversation and what the owner attached. The loop refuses a call to any tool the session
-// was not offered, so this list is the enforcement, not a hint.
-func toolsFor(m Mode, all []tools.Tool) []tools.Tool {
-	if m == ModeChat {
-		return nil
+// toolsFor is the part of the node's tools a session may use. Chat gets none of the node's
+// tools (no shell, files, fetch or Sol calls): only the grants the owner turned on for it, each
+// a separately scoped tool. Coder gets the node's tools plus its grants. The loop refuses a call
+// to any tool the session was not offered, so this list is the enforcement, not a hint.
+func (a *Agent) toolsFor(m Mode, grants []string) []tools.Tool {
+	var out []tools.Tool
+	if m != ModeChat {
+		out = append(out, a.tools.Available()...)
 	}
-	return all
+	return append(out, a.tools.ForGrants(grants)...)
 }
 
 // title is the first line of the prompt, shortened.

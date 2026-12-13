@@ -15,6 +15,9 @@
 //	"marker"    run `touch LOCAL_MARKER` (must never appear when the chosen runner is offline)
 //	anything else: one plain answer
 //
+// Alfred-parity scripts (alfred.go), for Chat sessions with grants: "websearch", "inject",
+// "addtask", "addevent", "runpy", "bibtex", "csv to table", "widen".
+//
 // In Chat (no tools offered), "try shell" makes the model call shell anyway; the core must
 // refuse it. GET /calls answers {"chat_completions": n, "by_script": {...}}.
 package main
@@ -109,7 +112,11 @@ func (s *server) completions(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	tools := len(req.Tools) > 0
-	if !tools {
+	var ac *call
+	alfredAnswer := ""
+	if an, c, a, ok := alfred(req, last, steps); ok {
+		name, ac, alfredAnswer = an, c, a
+	} else if !tools {
 		name = "chat"
 		if strings.Contains(prompt, "try shell") {
 			name = "chat-shell"
@@ -138,6 +145,10 @@ func (s *server) completions(w http.ResponseWriter, r *http.Request) {
 		send(map[string]any{"choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}}})
 	}
 	switch {
+	case ac != nil:
+		toolCall(*ac)
+	case alfredAnswer != "":
+		answer(alfredAnswer)
 	case name == "chat-shell" && steps == 0:
 		toolCall(call{"shell", map[string]any{"command": "touch CHAT_MARKER"}})
 	case name == "chat-shell", name == "chat":

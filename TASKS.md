@@ -347,6 +347,11 @@ the agent. Confirm cleanup after an interrupted session. Synthetic data only.
 
 - [ ] Keep the Details panel's per-attempt trace. When HTTP is blocked by the HTTPS-only policy and an HTTPS request then fails to connect, distinguish those outcomes in the trace and say the specific site or service could not be reached; do not conclude that the web is unavailable.
 - [ ] Add a regression test with mocked responses covering a policy rejection, an HTTPS connection reset, and a successful fetch from another endpoint. Verify the summary and Details agree and that the agent never invents a result.
+  - Core side done: `fetch` and `web_read` say "not requested: plain http is blocked by the
+    https-only policy" for a policy rejection, and name the failure and the one host for a
+    connection failure ("connection reset by <host> … Only this site or service failed; other
+    sites may work"); `TestWebReadReportsFailuresAccurately` covers policy, reset and a good
+    endpoint. Open: summary-vs-Details agreement with a real model.
 
 ## Known failures
 
@@ -414,6 +419,47 @@ Use the app's trusted Sol link, not keys supplied to a model or mounted inside i
   duplicating real writes, verify restart and one delivery per run. Expired source auth must show
   an error and leave destinations untouched. Credential renewal is not part of this work.
   Keep Alfred and Matrix as fallback until Raygent delivers directly and the real workflow passes.
+### Status of slice 1 (in progress)
+
+- **Grants (built, Go-tested).** A conversation gets separately scoped tools, each an explicit
+  switch: `web_search`, `web_read`, `tasks`, `calendar`, `skills`, `run` (`raygent.start
+  {grants}`, `raygent.grant {session, grants}` between tasks, `raygent.grants` lists them with
+  whether each works here). Chat with grants gets exactly those tools and still no shell, files,
+  fetch or `sol_call`; Coder gets its node tools plus its grants. Grants are logged and survive a
+  reload; a change between tasks reaches the model as a note in the history. Unknown grants are
+  refused. Code: `internal/tools/grants.go`, `internal/core/grants.go`.
+- **Web.** `web_search` uses a provider interface (`internal/websearch`); the one provider is
+  SearXNG-compatible JSON (`[web] search_url`), no paid API; none configured fails clearly.
+  `web_read` GETs one page as text, public https only (loopback/private refused at connect time
+  unless listed in `[web] allow_local`), redirects reported, not followed. Both taint the session.
+- **Tasks/Calendar.** `tasks` and `calendar` run only `tasks.*` / `calendar.*` actions through
+  the core's Sol link (Sol's own approval policy applies); no key reaches the model or runner.
+- **Skills loop.** `skill_search`, `skill_read`, `skill_save`. A tested procedure (example input
+  and output required) is saved without asking: low-risk (uses nothing beyond `skills`/`run`)
+  goes straight to `skills/` with `status: draft` and is in the next session's index; anything
+  else goes to `skills-pending/` for review. Refused: secrets, and any session that read web
+  content (even in the same reply). A skill's `tools:` line never grants anything. Retiring a
+  stale unpinned skill moves it to `skills-archive/` and never overwrites an older archived copy;
+  restore refuses to overwrite. Memory (`memory/`), session logs, Sol records and skills stay
+  separate stores.
+- **Runner: BLOCKED on this machine.** `internal/runner` is the host's persistent rootless
+  Podman workbox (named `raygent-workbox`, Debian stable `python:3.13-slim`, no `--rm`, `podman
+  exec` per job, network off unless `[runner] network = true`, only the workbox folder
+  `SolDrive/Raygent/Workspace` mounted at /work, reset = remove and recreate). Unavailable means
+  a clear error and nothing runs anywhere. Tried 2026-12-13 with the static podman 6.2.1 in
+  `~/.local/opt/podman-static` (config in its `conf/`): `podman info` fails with `command
+  required for rootless mode with multiple IDs: exec: "newuidmap": executable file not found in
+  $PATH`; the single-uid fallback is blocked by the kernel: `unshare -Ur` gives `write failed
+  /proc/self/uid_map: Operation not permitted` (`kernel.apparmor_restrict_unprivileged_userns =
+  1`; AppArmor grants userns only to /usr/bin/podman and /usr/bin/crun). Needs APV: install the
+  distro `podman` and `uidmap` packages (sudo). Not built yet: rebuild recipe for package
+  changes, explicit host-mode override, Coder shell through the workbox.
+- **Schedules: FINDING, no scheduler exists.** The spec (section 4, `agent/schedules/*.toml`)
+  and `origin = "schedule"` in the rules exist, and `agent/schedules/` is created and protected,
+  but nothing reads it or fires a session (`grep -rn schedul --include=*.go`): the 02:00/03:00/
+  08:00 Alfred jobs can't be exercised. Per the brief this was not built. Alfred and Matrix stay
+  the fallback.
+
 - Use the existing OpenAI OAuth task after the core basic workflows are reliable; opt in only,
   separate Raygent memory from Codex history, never copy Codex credentials or silently fall
   back to paid API usage. No new sign-in, external sends, production jobs or release in testing.

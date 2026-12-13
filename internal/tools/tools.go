@@ -23,10 +23,12 @@ import (
 	"fmt"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/apv022/raygent/internal/llm"
 	"github.com/apv022/raygent/internal/rules"
+	"github.com/apv022/raygent/internal/runner"
 	"github.com/apv022/raygent/internal/sandbox"
 )
 
@@ -52,6 +54,9 @@ type Prepared struct {
 	Rule rules.Call
 	// Run performs the call. It must honour ctx cancellation.
 	Run func(ctx context.Context) Result
+	// NoRule, when set, says why this call needs no rules decision: it reads or writes only
+	// Raygent's own memory of procedures (the skills grant), which grants nothing.
+	NoRule string
 }
 
 // Tool is one tool offered to the model.
@@ -70,8 +75,9 @@ type Session struct {
 	// Tainted reports the session's current taint, for delegate.
 	Tainted func() bool
 
-	mu       sync.Mutex
-	shellDir string
+	mu        sync.Mutex
+	shellDir  string
+	untrusted atomic.Bool // a call of this session brings in untrusted content
 }
 
 // ShellDir returns the shell working directory remembered for the session.
@@ -144,6 +150,13 @@ type Config struct {
 
 	// Sol is the owner's Sol, for the sol_actions and sol_call tools; nil leaves them out.
 	Sol SolActions
+
+	// Web configures the web_search and web_read grants.
+	Web WebConfig
+	// Skills is where the skills grant finds and saves procedures; nil: unavailable.
+	Skills SkillStore
+	// Runner runs the run grant's jobs; nil: unavailable (never the host).
+	Runner runner.Runner
 }
 
 // FetchConfig configures fetch.
@@ -163,8 +176,9 @@ type FetchConfig struct {
 
 // Set is the tools of a node, in a fixed order so the prompt prefix is stable.
 type Set struct {
-	cfg   Config
-	tools []Tool
+	cfg    Config
+	tools  []Tool
+	grants map[string][]Tool
 }
 
 // NewSet builds the tool set for cfg.
@@ -199,6 +213,7 @@ func NewSet(cfg Config) *Set {
 	if cfg.Delegate != nil {
 		s.tools = append(s.tools, &delegateTool{fn: cfg.Delegate})
 	}
+	s.grants = newGrantTools(cfg)
 	return s
 }
 

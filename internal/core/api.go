@@ -71,6 +71,10 @@ type SessionInfo struct {
 	// Mode is chat or coder. Sessions from before modes load as coder and keep the tools
 	// their log recorded, never more.
 	Mode Mode `json:"mode,omitempty"`
+	// Grants are the tools the owner turned on for this conversation, each separately
+	// (tools.GrantNames: web_search, web_read, tasks, calendar, skills, run). A Chat with grants
+	// gets exactly those tools and still no shell or file tools.
+	Grants []string `json:"grants,omitempty"`
 	// Artifacts is set when the session was offered the artifact format (see artifacts.go);
 	// sessions without it never have their replies parsed for artifacts.
 	Artifacts bool `json:"artifacts,omitempty"`
@@ -199,7 +203,9 @@ type NewSession struct {
 	Prompt string `json:"prompt"`
 	Origin Origin `json:"origin"`
 	// Mode is chat or coder; empty is coder (see ParseMode).
-	Mode   Mode      `json:"mode,omitempty"`
+	Mode Mode `json:"mode,omitempty"`
+	// Grants turn on separately scoped tools for this conversation (see SessionInfo.Grants).
+	Grants []string  `json:"grants,omitempty"`
 	Parent SessionID `json:"parent,omitempty"`
 	// Tainted starts the session tainted (a child of a tainted session).
 	Tainted bool `json:"tainted,omitempty"`
@@ -246,6 +252,12 @@ type Workspaces interface {
 // artifacts and its tools; only lists leave it out. Cores that predate archiving lack it.
 type Archiver interface {
 	Archive(ctx context.Context, id SessionID, archived bool) error
+}
+
+// Granter changes a conversation's grants between tasks. The change is logged, the tools of
+// the next model call follow it, and nothing else about the session changes (its mode stays).
+type Granter interface {
+	SetGrants(ctx context.Context, id SessionID, grants []string) (SessionInfo, error)
 }
 
 // ErrNoWorkspace is returned for the working folder of a Chat session, which has none.

@@ -1,0 +1,282 @@
+// Package runner runs Python and approved utilities for the `run` grant inside the host's
+// workbox: one named, persistent, rootless Podman container per execution host (TASKS.md "Beta
+// 8 priority: persistent sandboxed workbox"). It is reused across conversations and restarts
+// (no --rm), so installed packages, caches and Python environments survive a stop/start; a job
+// is a `podman exec` in it, and cancelling ends the job, not the workbox. Reset removes and
+// recreates it.
+//
+// The only host folder mounted is the workbox's work directory (by default
+// SolDrive/Raygent/Workspace), at /work: scripts, inputs and outputs there sync with Sol; the
+// container's own filesystem stays on this device. The rules, memory, skills, home, secrets and
+// control sockets are never mounted. The network is off unless the owner turns it on.
+//
+// When Podman can't run here, the runner says so with the exact error and runs nothing: never
+// on the host, never on another machine.
+package runner
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Job is one run in the workbox.
+type Job struct {
+	// Language is "python" (the script runs with python3) or "sh" (an approved utility line).
+	Language string
+	Script   string
+	// Files are extra input files placed beside the script, name -> content.
+	Files   map[string]string
+	Timeout time.Duration
+}
+
+// Result is a finished job.
+type Result struct {
+	Output   string
+	ExitCode int
+	TimedOut bool
+	// Dir is the job's folder under the work directory, where its script and files stay.
+	Dir string
+}
+
+// Runner runs jobs.
+type Runner interface {
+	// Status is nil when jobs can run, else why not (the exact error).
+	Status(ctx context.Context) error
+	Run(ctx context.Context, j Job) (Result, error)
+}
+
+// ErrUnavailable wraps every "can't run here" answer.
+var ErrUnavailable = errors.New("the Podman workbox is unavailable; nothing was run (not on this host, not elsewhere)")
+
+// DefaultImage is Debian stable with Python.
+const DefaultImage = "docker.io/library/python:3.13-slim"
+
+// Podman is the rootless Podman workbox of this host.
+type Podman struct {
+	// Bin is the podman command; empty: RAYGENT_PODMAN, else "podman" on PATH.
+	Bin string
+	// Name is the workbox container's name; default "raygent-workbox".
+	Name string
+	// Image is the workbox image; default DefaultImage.
+	Image string
+	// WorkDir is the host folder mounted at /work (created if missing). Required to run.
+	WorkDir string
+	// Network turns the workbox's network on (the owner's explicit choice); default none.
+	Network bool
+	// Env is extra environment for podman itself (CONTAINERS_CONF and the like), never for jobs.
+	Env []string
+
+	mu     sync.Mutex
+	status error
+	ready  bool
+}
+
+func (p *Podman) bin() string {
+	if p.Bin != "" {
+		return p.Bin
+	}
+	if b := os.Getenv("RAYGENT_PODMAN"); b != "" {
+		return b
+	}
+	return "podman"
+}
+
+func (p *Podman) name() string {
+	if p.Name != "" {
+		return p.Name
+	}
+	return "raygent-workbox"
+}
+
+func (p *Podman) image() string {
+	if p.Image != "" {
+		return p.Image
+	}
+	return DefaultImage
+}
+
+func (p *Podman) podman(ctx context.Context, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, p.bin(), args...)
+	cmd.Env = append(os.Environ(), p.Env...)
+	return cmd.CombinedOutput()
+}
+
+// Status checks that rootless Podman works here (`podman info`). A failure is kept, so a
+// blocked host answers at once; Reset clears it.
+func (p *Podman) Status(ctx context.Context) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.statusLocked(ctx)
+}
+
+func (p *Podman) statusLocked(ctx context.Context) error {
+	if p.status != nil || p.ready {
+		return p.status
+	}
+	if _, err := exec.LookPath(p.bin()); err != nil {
+		p.status = fmt.Errorf("%w: %v", ErrUnavailable, err)
+		return p.status
+	}
+	if p.WorkDir == "" {
+		p.status = fmt.Errorf("%w: no work directory is set for the workbox", ErrUnavailable)
+		return p.status
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	out, err := p.podman(ctx, "info", "--format", "{{.Host.Security.Rootless}}")
+	if err != nil {
+		p.status = fmt.Errorf("%w: podman info: %s", ErrUnavailable, lastLine(out, err))
+		return p.status
+	}
+	if strings.TrimSpace(string(out)) != "true" {
+		p.status = fmt.Errorf("%w: podman is not rootless here; the workbox only uses rootless Podman", ErrUnavailable)
+	}
+	return p.status
+}
+
+// CreateArgs are the podman arguments that create the workbox (exported for tests).
+func (p *Podman) CreateArgs() []string {
+	net := "--network=none"
+	if p.Network {
+		net = "--network=pasta"
+	}
+	return []string{"create", "--name", p.name(), "--label", "app=raygent-workbox",
+		net, "--cap-drop=all", "--security-opt", "no-new-privileges",
+		"--pids-limit=1024", "--memory=2g", "--userns=keep-id",
+		"--env", "HOME=/work/.home", "--workdir", "/work",
+		"-v", p.WorkDir + ":/work:rw,Z",
+		p.image(), "sleep", "infinity"}
+}
+
+// ExecArgs run a job that lives in /work/<rel> (exported for tests).
+func (p *Podman) ExecArgs(rel string, j Job) []string {
+	cmd := []string{"python3", "main.py"}
+	if j.Language == "sh" {
+		cmd = []string{"sh", "main.sh"}
+	}
+	return append([]string{"exec", "-i", "--workdir", "/work/" + rel, p.name()}, cmd...)
+}
+
+// ensure creates the workbox if it doesn't exist and starts it if it is stopped. p.mu held.
+func (p *Podman) ensureLocked(ctx context.Context) error {
+	if err := p.statusLocked(ctx); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(p.WorkDir, 0o755); err != nil {
+		return err
+	}
+	if out, err := p.podman(ctx, "container", "exists", p.name()); err != nil {
+		var ee *exec.ExitError
+		if !errors.As(err, &ee) || ee.ExitCode() != 1 {
+			return fmt.Errorf("%w: podman container exists: %s", ErrUnavailable, lastLine(out, err))
+		}
+		if out, err := p.podman(ctx, p.CreateArgs()...); err != nil {
+			return fmt.Errorf("%w: creating the workbox: %s", ErrUnavailable, lastLine(out, err))
+		}
+	}
+	if out, err := p.podman(ctx, "start", p.name()); err != nil {
+		return fmt.Errorf("%w: starting the workbox: %s", ErrUnavailable, lastLine(out, err))
+	}
+	p.ready = true
+	return nil
+}
+
+// Reset removes the workbox; the next job creates a fresh one. The work directory is kept.
+func (p *Podman) Reset(ctx context.Context) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.status, p.ready = nil, false
+	if err := p.statusLocked(ctx); err != nil {
+		return err
+	}
+	out, err := p.podman(ctx, "rm", "-f", p.name())
+	if err != nil {
+		return fmt.Errorf("removing the workbox: %s", lastLine(out, err))
+	}
+	return nil
+}
+
+var safeName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
+// Run runs j in the workbox. Its script and files are written to .raygent-jobs/<id>/ in the work
+// directory first and stay there (they sync like everything else in it).
+func (p *Podman) Run(ctx context.Context, j Job) (Result, error) {
+	switch j.Language {
+	case "", "python":
+		j.Language = "python"
+	case "sh":
+	default:
+		return Result{}, fmt.Errorf("language %q is not offered (python or sh)", j.Language)
+	}
+	main := "main.py"
+	if j.Language == "sh" {
+		main = "main.sh"
+	}
+	for name := range j.Files {
+		if !safeName.MatchString(name) || name == main {
+			return Result{}, fmt.Errorf("file name %q is not allowed", name)
+		}
+	}
+	p.mu.Lock()
+	err := p.ensureLocked(ctx)
+	p.mu.Unlock()
+	if err != nil {
+		return Result{}, err
+	}
+	b := make([]byte, 4)
+	_, _ = rand.Read(b)
+	rel := filepath.ToSlash(filepath.Join(".raygent-jobs", time.Now().UTC().Format("20060102-150405")+"-"+hex.EncodeToString(b)))
+	dir := filepath.Join(p.WorkDir, rel)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return Result{}, err
+	}
+	if err := os.WriteFile(filepath.Join(dir, main), []byte(j.Script), 0o644); err != nil {
+		return Result{}, err
+	}
+	for name, body := range j.Files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			return Result{}, err
+		}
+	}
+	if j.Timeout <= 0 {
+		j.Timeout = 2 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(ctx, j.Timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, p.bin(), p.ExecArgs(rel, j)...)
+	cmd.Env = append(os.Environ(), p.Env...)
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	err = cmd.Run()
+	r := Result{Output: out.String(), Dir: rel}
+	var ee *exec.ExitError
+	switch {
+	case ctx.Err() == context.DeadlineExceeded:
+		r.TimedOut, r.ExitCode = true, -1
+	case errors.As(err, &ee):
+		r.ExitCode = ee.ExitCode()
+	case err != nil:
+		return r, err
+	}
+	return r, nil
+}
+
+func lastLine(out []byte, err error) string {
+	s := strings.TrimSpace(string(out))
+	if s == "" {
+		return err.Error()
+	}
+	lines := strings.Split(s, "\n")
+	return strings.TrimSpace(lines[len(lines)-1])
+}

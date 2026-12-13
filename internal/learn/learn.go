@@ -311,6 +311,9 @@ func (l *Learner) Act(name, action string) error {
 		if err := os.MkdirAll(l.path(to), 0o755); err != nil {
 			return err
 		}
+		if exists(l.path(to, name+".md")) {
+			return fmt.Errorf("%s/%s.md already exists; not overwriting it", to, name)
+		}
 		return os.Rename(src, l.path(to, name+".md"))
 	}
 	switch action {
@@ -327,7 +330,10 @@ func (l *Learner) Act(name, action string) error {
 		}
 		return fmt.Errorf("no pending skill %q", name)
 	case "archive":
-		return move("skills", "skills-archive")
+		if !exists(l.path("skills", name+".md")) {
+			return fmt.Errorf("no skill %q in skills/", name)
+		}
+		return l.archiveLocked(name)
 	case "restore":
 		u := l.usage()
 		st := u.Skills[name]
@@ -422,12 +428,25 @@ func (l *Learner) Maintain() {
 			}
 		}
 		if !last.IsZero() && l.now().Sub(last) > StaleAfter {
-			_ = os.MkdirAll(l.path("skills-archive"), 0o755)
-			if err := os.Rename(l.path("skills", n+".md"), l.path("skills-archive", n+".md")); err == nil {
+			if err := l.archiveLocked(n); err == nil {
 				l.log().Info("skill archived after going unused", "skill", n)
 			}
 		}
 	}
+}
+
+// archiveLocked moves skills/<n>.md into skills-archive/. An older archived copy of the same
+// name is kept: the new one gets a dated name, so retiring never overwrites the only copy.
+// l.mu must be held.
+func (l *Learner) archiveLocked(n string) error {
+	if err := os.MkdirAll(l.path("skills-archive"), 0o755); err != nil {
+		return err
+	}
+	dst := l.path("skills-archive", n+".md")
+	for i := 2; exists(dst); i++ {
+		dst = l.path("skills-archive", fmt.Sprintf("%s-%s-%d.md", n, l.now().UTC().Format("20060102"), i))
+	}
+	return os.Rename(l.path("skills", n+".md"), dst)
 }
 
 func (l *Learner) usageFile() string {
@@ -486,4 +505,142 @@ func writeFile(p, body string) error {
 		return err
 	}
 	return os.Rename(tmp, p)
+}
+
+// Drafts the agent saves itself (the skills grant): a procedure it just tested in a session.
+// A low-risk draft is saved straight into skills/ with "status: draft", so a later session
+// finds and reuses it without anyone being asked just to remember; anything else waits in
+// skills-pending/ for review. A skill never grants anything: its "tools" line only says what
+// the procedure needs, and a session without those grants still doesn't have them.
+
+// Draft is a procedure to remember.
+type Draft struct {
+	Name        string
+	Description string
+	Body        string
+	// Tools the procedure uses (grant names); informational, never a grant.
+	Tools []string
+	// Example is the worked case the procedure was tested on.
+	ExampleInput, ExampleOutput string
+	// Session is where it was learned, for the record.
+	Session string
+}
+
+// Saved says where a draft went.
+type Saved struct {
+	Name  string `json:"name"`
+	State string `json:"state"` // "draft" (active, usable now) or "pending" (waits for review)
+	Note  string `json:"note"`
+}
+
+// lowRiskTools are the grants a draft may use and still be saved without review: remembering
+// and the disposable runner, which can change nothing outside its container.
+var lowRiskTools = map[string]bool{"skills": true, "run": true}
+
+var secretLike = regexp.MustCompile(`(?i)(password|passwd|passphrase|secret|api[_-]?key|access[_-]?token|bearer|private key)\s*[:=]\s*\S+|-----BEGIN [A-Z ]*PRIVATE KEY-----|\bsk-[A-Za-z0-9_\-]{16,}|\bgh[pousr]_[A-Za-z0-9]{20,}`)
+
+// ErrSecret is returned for a draft that looks like it holds a secret.
+var ErrSecret = errors.New("refused: the skill looks like it contains a secret (password, key or token); skills hold procedures, never secrets")
+
+// SaveDraft records a tested procedure. The caller has already refused untrusted sessions.
+func (l *Learner) SaveDraft(d Draft) (Saved, error) {
+	name := slug(d.Name)
+	desc := strings.TrimSpace(d.Description)
+	body := strings.TrimSpace(d.Body)
+	switch {
+	case name == "":
+		return Saved{}, errors.New("a skill needs a name")
+	case body == "":
+		return Saved{}, errors.New("a skill needs a body: when to use it, then the steps")
+	case desc == "":
+		return Saved{}, errors.New("a skill needs a one-line description")
+	case len([]rune(desc)) > maxDescription:
+		return Saved{}, fmt.Errorf("the description is %d characters; at most %d", len([]rune(desc)), maxDescription)
+	case len(body) > maxSkillBody:
+		return Saved{}, fmt.Errorf("the body is %d bytes; at most %d", len(body), maxSkillBody)
+	case strings.TrimSpace(d.ExampleInput) == "" || strings.TrimSpace(d.ExampleOutput) == "":
+		return Saved{}, errors.New("save a skill only after testing it: give the example input and the output the procedure produced")
+	}
+	all := desc + "\n" + body + "\n" + d.ExampleInput + "\n" + d.ExampleOutput
+	if secretLike.MatchString(all) {
+		return Saved{}, ErrSecret
+	}
+	var tools []string
+	risky := []string{}
+	for _, t := range d.Tools {
+		t = strings.TrimSpace(strings.ToLower(t))
+		if t == "" {
+			continue
+		}
+		tools = append(tools, t)
+		if !lowRiskTools[t] {
+			risky = append(risky, t)
+		}
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, dir := range []string{"skills", "skills-pending"} {
+		if exists(l.path(dir, name+".md")) {
+			return Saved{}, fmt.Errorf("a skill named %q already exists (%s/); read it, or save under another name", name, dir)
+		}
+	}
+	doc := fmt.Sprintf("---\ndescription: %s\nstatus: draft\ncreated: %s\ntools: %s\nlearned_in: %s\n---\n\n%s\n\n## Tested on\n\nInput:\n\n```\n%s\n```\n\nOutput:\n\n```\n%s\n```\n",
+		desc, l.now().UTC().Format(time.DateOnly), strings.Join(tools, ", "), slug(d.Session), body,
+		strings.TrimSpace(d.ExampleInput), strings.TrimSpace(d.ExampleOutput))
+	if len(risky) > 0 {
+		if err := writeFile(l.path("skills-pending", name+".md"), doc); err != nil {
+			return Saved{}, err
+		}
+		return Saved{Name: name, State: "pending", Note: "it uses " + strings.Join(risky, ", ") + ", so it waits for the owner's review in Memory & skills before any session can use it"}, nil
+	}
+	if err := writeFile(l.path("skills", name+".md"), doc); err != nil {
+		return Saved{}, err
+	}
+	return Saved{Name: name, State: "draft", Note: "saved as a draft skill; later sessions find it with skill_search"}, nil
+}
+
+// Hit is a skill a search found.
+type Hit struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Status      string `json:"status,omitempty"` // "draft" for one the agent saved itself
+	Tools       string `json:"tools,omitempty"`
+}
+
+// Find returns active skills (drafts included) whose name or description holds every word of
+// query; an empty query lists them all. Pending, candidate and archived skills are never found.
+func (l *Learner) Find(query string, n int) []Hit {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	words := strings.Fields(strings.ToLower(query))
+	var out []Hit
+	for _, name := range names(l.path("skills")) {
+		b, _ := os.ReadFile(l.path("skills", name+".md"))
+		doc := string(b)
+		h := Hit{Name: name, Description: frontValue(doc, "description"), Status: frontValue(doc, "status"), Tools: frontValue(doc, "tools")}
+		hay := strings.ToLower(name + " " + strings.ReplaceAll(name, "-", " ") + " " + h.Description)
+		ok := true
+		for _, w := range words {
+			ok = ok && strings.Contains(hay, w)
+		}
+		if ok {
+			out = append(out, h)
+			if len(out) == n {
+				break
+			}
+		}
+	}
+	return out
+}
+
+// Load returns an active skill's text and counts the use.
+func (l *Learner) Load(name string) (string, error) {
+	name = slug(name)
+	p := l.path("skills", name+".md")
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return "", fmt.Errorf("no active skill %q (pending and archived skills are not loaded)", name)
+	}
+	l.Read(p)
+	return string(b), nil
 }

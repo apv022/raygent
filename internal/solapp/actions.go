@@ -9,6 +9,7 @@ import (
 	"github.com/apv022/raygent/internal/core"
 	"github.com/apv022/raygent/internal/learn"
 	"github.com/apv022/raygent/internal/llm"
+	"github.com/apv022/raygent/internal/tools"
 	"github.com/apv022/sol/sdk/go/sol"
 )
 
@@ -53,6 +54,8 @@ func (a *App) registerActions(act *sol.Actions) {
 	act.Handle("raygent.workspace", a.actWorkspace)
 	act.Handle("raygent.workspace_diff", a.actWorkspaceDiff)
 	act.Handle("raygent.coder_prepare", a.actCoderPrepare)
+	act.Handle("raygent.grants", a.actGrants)
+	act.Handle("raygent.grant", a.actGrant)
 }
 
 func (a *App) learning() (Learning, error) {
@@ -205,8 +208,9 @@ func (a *App) actAsk(ctx context.Context, c sol.Call) (any, error) {
 
 func (a *App) actStart(ctx context.Context, c sol.Call) (any, error) {
 	var in struct {
-		Prompt string `json:"prompt"`
-		Mode   string `json:"mode"`
+		Prompt string   `json:"prompt"`
+		Mode   string   `json:"mode"`
+		Grants []string `json:"grants"`
 	}
 	if err := c.Decode(&in); err != nil {
 		return nil, sol.Errorf("bad_request", "bad arguments")
@@ -219,10 +223,14 @@ func (a *App) actStart(ctx context.Context, c sol.Call) (any, error) {
 	if err != nil {
 		return nil, sol.Errorf("bad_request", err.Error())
 	}
+	grants, err := tools.ParseGrants(in.Grants)
+	if err != nil {
+		return nil, sol.Errorf("bad_request", err.Error())
+	}
 	if c.DryRun {
 		return map[string]any{"dry_run": true, "would": "start a session"}, nil
 	}
-	info, err := a.cfg.Core.Start(ctx, core.NewSession{Prompt: p, Origin: core.OriginClient, Mode: mode})
+	info, err := a.cfg.Core.Start(ctx, core.NewSession{Prompt: p, Origin: core.OriginClient, Mode: mode, Grants: grants})
 	if err != nil {
 		return nil, apiError(err)
 	}
@@ -469,6 +477,49 @@ func (a *App) actRename(ctx context.Context, c sol.Call) (any, error) {
 		return nil, sol.Errorf("bad_request", err.Error())
 	}
 	return map[string]any{"ok": true}, nil
+}
+
+// GrantLister reports which grants can work on the node, for the UI.
+type GrantLister interface {
+	GrantStatus(ctx context.Context) []tools.GrantInfo
+}
+
+func (a *App) actGrants(ctx context.Context, _ sol.Call) (any, error) {
+	gl, ok := a.cfg.Core.(GrantLister)
+	if !ok {
+		return map[string]any{"grants": []tools.GrantInfo{}, "note": "tools for conversations start once a model is set up"}, nil
+	}
+	return map[string]any{"grants": gl.GrantStatus(ctx)}, nil
+}
+
+func (a *App) actGrant(ctx context.Context, c sol.Call) (any, error) {
+	var in struct {
+		Session string   `json:"session"`
+		Grants  []string `json:"grants"`
+	}
+	if err := c.Decode(&in); err != nil {
+		return nil, sol.Errorf("bad_request", "bad arguments")
+	}
+	id, err := sessionArg(in.Session)
+	if err != nil {
+		return nil, err
+	}
+	gs, err := tools.ParseGrants(in.Grants)
+	if err != nil {
+		return nil, sol.Errorf("bad_request", err.Error())
+	}
+	g, ok := a.cfg.Core.(core.Granter)
+	if !ok {
+		return nil, sol.Errorf("not_implemented", "changing a conversation's tools isn't available here")
+	}
+	if c.DryRun {
+		return map[string]any{"dry_run": true, "would": "set the conversation's tools to " + strings.Join(gs, ", ")}, nil
+	}
+	info, err := g.SetGrants(ctx, id, gs)
+	if err != nil {
+		return nil, apiError(err)
+	}
+	return map[string]any{"ok": true, "info": info}, nil
 }
 
 func (a *App) actArchive(ctx context.Context, c sol.Call) (any, error) {

@@ -122,8 +122,10 @@ func (t *fetchTool) check(a *fetchArgs) (*url.URL, rules.Call, error) {
 	switch {
 	case u.Scheme == "https":
 	case u.Scheme == "http" && t.cfg.AllowHTTP:
+	case u.Scheme == "http":
+		return nil, rules.Call{}, fmt.Errorf("not requested: plain http is blocked by the https-only policy; try https://%s%s (this says nothing about whether the site is up)", u.Host, u.RequestURI())
 	default:
-		return nil, rules.Call{}, fmt.Errorf("scheme %q is not allowed (https only)", u.Scheme)
+		return nil, rules.Call{}, fmt.Errorf("not requested: scheme %q is not allowed (https only)", u.Scheme)
 	}
 	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
 	for _, d := range t.cfg.DenyHosts {
@@ -154,7 +156,7 @@ func (t *fetchTool) do(ctx context.Context, method string, u *url.URL, body stri
 	req.Header.Set("User-Agent", "raygent")
 	resp, err := t.client.Do(req)
 	if err != nil {
-		return errorf("%v", err)
+		return errorf("%s", reachError(u, err))
 	}
 	defer resp.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, t.cfg.MaxBody+1))

@@ -24,8 +24,11 @@ import (
 	"github.com/apv022/raygent/internal/llm"
 	"github.com/apv022/raygent/internal/logx"
 	"github.com/apv022/raygent/internal/rules"
+	"github.com/apv022/raygent/internal/runner"
 	"github.com/apv022/raygent/internal/sandbox"
 	"github.com/apv022/raygent/internal/sollink"
+	"github.com/apv022/raygent/internal/tools"
+	"github.com/apv022/raygent/internal/websearch"
 )
 
 // CoreOptions say how to build the real agent.
@@ -208,6 +211,16 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 		},
 	}
 	opts.Tools.WorkDir = ResolveWorkDir(o.Paths, o.WorkDir)
+	opts.Tools.Skills = b.Learner
+	opts.Tools.Runner = &runner.Podman{Image: l.cfg.Runner.Image, WorkDir: workboxDir(l.paths), Network: l.cfg.Runner.Network}
+	opts.Tools.Web.AllowLocal = l.cfg.Web.AllowLocal
+	if u := l.cfg.Web.SearchURL; u != "" {
+		p, err := websearch.NewSearXNG(u, tools.WebClient(opts.Tools.Web))
+		if err != nil {
+			return nil, fmt.Errorf("[web] %w", err)
+		}
+		opts.Tools.Web.Search = p
+	}
 	if o.Sol != nil {
 		link := o.Sol
 		// Auto mode: Sol actions run as the owner through `sol do` (no inbox approval), where
@@ -271,6 +284,15 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 	}
 	b.Agent = a
 	return b, nil
+}
+
+// workboxDir is the one host folder the workbox mounts: SolDrive/Raygent/Workspace when SolDrive
+// is on this disk (scripts and outputs sync), else workbox/ in the node-local state directory.
+func workboxDir(p config.Paths) string {
+	if d := config.SolDrive(); d != "" {
+		return filepath.Join(d, "Raygent", "Workspace")
+	}
+	return filepath.Join(p.StateDir, "workbox")
 }
 
 // cmdRun starts a session in the terminal, streams it, and answers

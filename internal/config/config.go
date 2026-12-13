@@ -34,6 +34,28 @@ type Config struct {
 	Prices map[string]Price `toml:"prices"`
 	// Hand maps a handed-over folder's name to its path (spec section 5).
 	Hand map[string]string `toml:"hand"`
+	// Web configures the web_search and web_read grants.
+	Web Web `toml:"web"`
+	// Runner configures the run grant's disposable Podman container.
+	Runner Runner `toml:"runner"`
+}
+
+// Web configures the web grants. There is no paid search API: search_url names a
+// SearXNG-compatible JSON endpoint (self-hosted, or a public instance the owner chooses).
+type Web struct {
+	SearchURL string `toml:"search_url"`
+	// AllowLocal lists addresses web_search and web_read may reach although they are loopback
+	// or private (and over plain http): a SearXNG on the owner's own network, or test servers.
+	AllowLocal []string `toml:"allow_local"`
+}
+
+// Runner configures the host's workbox (the run grant). The podman command comes from
+// RAYGENT_PODMAN or PATH.
+type Runner struct {
+	// Image is the workbox image; default Debian stable with Python (runner.DefaultImage).
+	Image string `toml:"image"`
+	// Network gives the workbox network access; off by default.
+	Network bool `toml:"network"`
 }
 
 // ModelConfig is one role's OpenAI-compatible endpoint.

@@ -38,6 +38,7 @@ const (
 	entTitle     = "title"     // Text: a new title the owner gave the session
 	entArtifact  = "artifact"  // Artifact: an artifact the model wrote, saved for the turn
 	entArchived  = "archived"  // Text: "archived" when the owner put the session away, "" when back
+	entGrants    = "grants"    // Session (its Grants), Tools: the owner changed the conversation's grants
 )
 
 // entry is one log line. Only the fields of its Type are set.

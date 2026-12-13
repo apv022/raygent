@@ -21,6 +21,7 @@ import (
 	"github.com/apv022/raygent/internal/remote"
 	"github.com/apv022/raygent/internal/solapp"
 	"github.com/apv022/raygent/internal/sollink"
+	"github.com/apv022/raygent/internal/tools"
 	"github.com/apv022/raygent/internal/workspace"
 	"github.com/apv022/sol/sdk/go/sol"
 )
@@ -344,6 +345,28 @@ func (h *hotCore) Events(ctx context.Context, id core.SessionID, after int64) (<
 }
 func (h *hotCore) Rename(ctx context.Context, id core.SessionID, title string) error {
 	return h.cur().Rename(ctx, id, title)
+}
+
+var _ core.Granter = (*hotCore)(nil)
+
+// SetGrants forwards to the current core; a remote desktop's agent doesn't take it yet.
+func (h *hotCore) SetGrants(ctx context.Context, id core.SessionID, grants []string) (core.SessionInfo, error) {
+	if g, ok := h.cur().(core.Granter); ok {
+		return g.SetGrants(ctx, id, grants)
+	}
+	return core.SessionInfo{}, errors.New("changing a conversation's tools isn't available here yet")
+}
+
+// GrantStatus says which grants work here; none until a model is set up.
+func (h *hotCore) GrantStatus(ctx context.Context) []tools.GrantInfo {
+	if a, ok := h.cur().(*core.Agent); ok {
+		return a.GrantStatus(ctx)
+	}
+	var out []tools.GrantInfo
+	for _, g := range tools.GrantNames {
+		out = append(out, tools.GrantInfo{Name: g, Label: tools.GrantLabels[g], Reason: "not available until a model is set up here"})
+	}
+	return out
 }
 
 var _ core.Archiver = (*hotCore)(nil)
