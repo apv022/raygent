@@ -314,6 +314,13 @@ the agent. Confirm cleanup after an interrupted session. Synthetic data only.
 12. Archive a chat from its ⋯ menu: it leaves the list, shows under "Archived (1)", opens and
    reads, and comes back with "Move back to the list".
 
+## Beta 8: bugs found in real-device testing
+
+- [ ] **Phone-to-laptop Raygent: missing `dial` scope.** The beta.7 bundled manifest and Raygent master omit `dial`, so the phone shows empty History and a remote prompt fails with “app's manifest lacks the dial scope” while the laptop is online. Fix the packaged/bundled manifest with the required least-privilege scope and verify the signed Android candidate can list/open a known laptop chat and send a harmless prompt to that laptop. Keep the explicit unavailable-device error and never silently execute locally.
+- [ ] **Raypass reference lost on model-only save.** With “Keep the key in Raypass” checked, saving settings with an empty API-key field can remove the existing reference; the next OpenAI request gets a 401 for missing credentials. Preserve the reference when changing the model on the same provider without re-entering the key, and require reauthorization before sending a key to a changed endpoint. Test after restart with synthetic credentials; never log or display them.
+- [ ] **GPT-6 Luna fails on Chat Completions with tools (HTTP 400).** For OpenAI Luna tool calls on that endpoint, send supported `reasoning_effort: "none"`; use an explicit Responses API option for OpenAI models that need reasoning and tools together. Do not inject provider-specific settings into unrelated OpenAI-compatible providers. Test the request shape with a mock provider and give an actionable compatibility error.
+- [ ] **Relative Calendar requests return old events.** For undated “next”/“upcoming” requests, ground the call in the device clock and timezone; start with Calendar's default agenda instead of inventing dates, filter out past events deterministically, and sort by start time. For “next exam,” match final/midterm as well as exam, expand the future window if needed, and say when no future match was found. Regression fixtures: a stale date range, a past event whose title says “exam,” and an upcoming event whose title only says “final.” Keep exact tool calls visible in Details.
+
 ## Report fetch failures accurately
 
 - [ ] Keep the Details panel's per-attempt trace. When HTTP is blocked by the HTTPS-only policy and an HTTPS request then fails to connect, distinguish those outcomes in the trace and say the specific site or service could not be reached; do not conclude that the web is unavailable.
