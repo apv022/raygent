@@ -81,6 +81,29 @@ Escape order, and draft/file retention. `make browser-test` now serves the app t
 Chromium mobile emulation): `p0-before-*` and `p0-after-*` in the chat-first/raygent folder.
 Not yet checked on a phone: the real soft keyboard, Android Back and the WebView's insets.
 
+## Actions for the Coder handoff and model discovery (built; UI next)
+
+- `raygent.coder_prepare {device?, folder?, session?, draft?}` readies a separate Coder task
+  and **starts nothing**. `device`: `""` for this device or a paired device's id (saved as
+  "Run tasks on", the same setting as Settings, so it applies to Chat too); `folder`: this
+  device's working folder (saved as the working folder; refused for a remote device, whose
+  folder is set there); `session`: a chat whose title and last exchange become the first
+  message, as text (nothing else carries over); `draft`: text appended. Answers `{device,
+  device_name, folder, remote, context, draft, changed, note}`. When the chosen device can't
+  be reached it fails with `unavailable` and the reason; it never offers this device instead.
+  Start the task with `raygent.start {prompt, mode: "coder"}`. Dry runs change nothing.
+- `raygent.models {role?, base_url?, key?}`: with `base_url`, that endpoint's advertised models
+  (GET /models only, no inference, nothing saved), tagged with `base_url` and `role`; `error`,
+  `unsupported` (404/405/501: enter the model by hand) and `auth` (401/403). Only a key typed
+  for this endpoint or a saved key whose saved endpoint is exactly `base_url` is sent
+  (`cli.ListModelsFor`). Without `base_url` it answers as before (the main model's endpoint).
+- `make dev` and `make browser-test` now have a settings panel (`internal/devserver`): an
+  in-memory panel over a disposable config, synthetic providers on loopback (A needs the
+  synthetic key, B is slow and keyless, one empty, one without a listing), and a synthetic paired
+  desktop that is always offline, so the unavailable path can be shown without Sol.
+- Tests: `TestListModelsForEachEndpointWithItsOwnKey`, `TestListModelsForFailures`,
+  `TestListModelsForConcurrentSwitch`, `TestModelDiscoveryPerEndpoint`, `TestCoderPrepare`.
+
 ## What works now (Chat, Coder and Canvas slice)
 
 - **Modes.** Every session is `chat` or `coder`, chosen when it starts and logged. Chat is

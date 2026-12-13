@@ -234,6 +234,13 @@ func (h *hotCore) Models(ctx context.Context) (string, []string, error) {
 	return b.Model, list, err
 }
 
+var _ solapp.ModelLister = (*hotCore)(nil)
+
+// ListModels lists an endpoint's models for the settings panel; see cli.ListModelsFor.
+func (h *hotCore) ListModels(ctx context.Context, role, baseURL, key string) ([]string, error) {
+	return cli.ListModelsFor(ctx, h.paths, role, baseURL, key)
+}
+
 func (h *hotCore) SetModel(_ context.Context, name string) error {
 	h.mu.RLock()
 	b := h.built
@@ -278,6 +285,28 @@ func (h *hotCore) Status(ctx context.Context) solapp.Status {
 	}
 	st := solapp.Status{ModelConfigured: true, Model: b.Model, Sandbox: b.Sandbox}
 	return st
+}
+
+var _ solapp.Reacher = (*hotCore)(nil)
+
+// Reachable says whether tasks can run now: always here, and on another device only when it
+// answers. An unavailable device is an error, never a reason to run here.
+func (h *hotCore) Reachable(ctx context.Context) error {
+	h.mu.RLock()
+	c := h.c
+	h.mu.RUnlock()
+	switch c := c.(type) {
+	case remote.Unavailable:
+		_, err := c.Start(ctx, core.NewSession{})
+		return err
+	case *remote.Client:
+		pctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		defer cancel()
+		if err := c.Ping(pctx); err != nil {
+			return fmt.Errorf("the agent on %s is not reachable now (%v); nothing runs on this device", c.Node(), err)
+		}
+	}
+	return nil
 }
 
 func (h *hotCore) Close() error {

@@ -21,6 +21,7 @@ import (
 	"github.com/apv022/raygent/internal/config"
 	"github.com/apv022/raygent/internal/core"
 	"github.com/apv022/raygent/internal/learn"
+	"github.com/apv022/raygent/internal/llm"
 	"github.com/apv022/raygent/internal/logx"
 	"github.com/apv022/raygent/internal/rules"
 	"github.com/apv022/raygent/internal/sandbox"
@@ -455,7 +456,13 @@ func listModels(ctx context.Context, base, key string) ([]string, error) {
 		return nil, fmt.Errorf("listing models: %w", err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
+		return nil, fmt.Errorf("%w (%s answered %s)", llm.ErrListUnsupported, req.URL.Host, resp.Status)
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return nil, fmt.Errorf("%w (%s answered %s)", llm.ErrListAuth, req.URL.Host, resp.Status)
+	default:
 		return nil, fmt.Errorf("listing models: %s answered %s", req.URL.Host, resp.Status)
 	}
 	var out struct {

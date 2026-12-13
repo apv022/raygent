@@ -5,6 +5,17 @@ package llm
 import (
 	"context"
 	"encoding/json"
+	"errors"
+)
+
+// Errors from listing an endpoint's models (GET /models), so a settings panel can say what to
+// do next.
+var (
+	// ErrListUnsupported: the endpoint has no models listing (404, 405 or 501); enter the
+	// model's name by hand.
+	ErrListUnsupported = errors.New("this endpoint doesn't list its models")
+	// ErrListAuth: the endpoint refused the request (401 or 403): no key, or the wrong one.
+	ErrListAuth = errors.New("the endpoint refused the key")
 )
 
 // Role of a message in the conversation.

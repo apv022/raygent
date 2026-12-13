@@ -2,11 +2,13 @@ package solapp
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
 	"github.com/apv022/raygent/internal/core"
 	"github.com/apv022/raygent/internal/learn"
+	"github.com/apv022/raygent/internal/llm"
 	"github.com/apv022/sol/sdk/go/sol"
 )
 
@@ -50,6 +52,7 @@ func (a *App) registerActions(act *sol.Actions) {
 	act.Handle("raygent.artifact_duplicate", a.actArtifactDuplicate)
 	act.Handle("raygent.workspace", a.actWorkspace)
 	act.Handle("raygent.workspace_diff", a.actWorkspaceDiff)
+	act.Handle("raygent.coder_prepare", a.actCoderPrepare)
 }
 
 func (a *App) learning() (Learning, error) {
@@ -515,10 +518,44 @@ func (a *App) actDelete(ctx context.Context, c sol.Call) (any, error) {
 	return map[string]any{"ok": true}, nil
 }
 
-func (a *App) actModels(ctx context.Context, _ sol.Call) (any, error) {
+// ModelLister lists the models of an endpoint that isn't saved yet, for the settings panel's
+// model picker. It must send only a key meant for that endpoint (key, typed for it, or a saved
+// key whose saved endpoint is baseURL), save nothing, and make no inference call. Errors wrap
+// llm.ErrListUnsupported or llm.ErrListAuth where they apply.
+type ModelLister interface {
+	ListModels(ctx context.Context, role, baseURL, key string) ([]string, error)
+}
+
+func (a *App) actModels(ctx context.Context, c sol.Call) (any, error) {
 	s, err := a.settings()
 	if err != nil {
 		return nil, err
+	}
+	var in struct {
+		Role    string `json:"role"`
+		BaseURL string `json:"base_url"`
+		Key     string `json:"key"`
+	}
+	if err := c.Decode(&in); err != nil {
+		return nil, sol.Errorf("bad_request", "bad arguments")
+	}
+	if in.BaseURL != "" {
+		ml, ok := s.(ModelLister)
+		if !ok {
+			return map[string]any{"base_url": in.BaseURL, "role": in.Role, "models": []string{}, "unsupported": true,
+				"error": "this agent can't list an endpoint's models; enter the model by hand"}, nil
+		}
+		list, err := ml.ListModels(ctx, in.Role, in.BaseURL, in.Key)
+		out := map[string]any{"base_url": in.BaseURL, "role": in.Role, "models": list}
+		if list == nil {
+			out["models"] = []string{}
+		}
+		if err != nil {
+			out["error"] = err.Error()
+			out["unsupported"] = errors.Is(err, llm.ErrListUnsupported)
+			out["auth"] = errors.Is(err, llm.ErrListAuth)
+		}
+		return out, nil
 	}
 	cur, list, err := s.Models(ctx)
 	out := map[string]any{"current": cur, "models": list}

@@ -8,6 +8,7 @@ import (
 	"context"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -33,11 +34,14 @@ type Options struct {
 // Server is a running dev UI.
 type Server struct {
 	http.Handler
-	dir string
+	// Providers are the synthetic model endpoints (loopback).
+	Providers Providers
+	dir       string
+	stop      func()
 }
 
-// Close removes the server's temporary data.
-func (s *Server) Close() error { return os.RemoveAll(s.dir) }
+// Close stops the synthetic providers and removes the server's temporary data.
+func (s *Server) Close() error { s.stop(); return os.RemoveAll(s.dir) }
 
 // New starts the scripted app. Serve its Handler on loopback only.
 func New(ctx context.Context, o Options) (*Server, error) {
@@ -52,16 +56,32 @@ func New(ctx context.Context, o Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	arts, err := artifact.Open(dir)
+	arts, err := artifact.Open(filepath.Join(dir, "artifacts"))
 	if err != nil {
 		os.RemoveAll(dir)
 		return nil, err
 	}
-	fc := fakecore.New("laptop", fakecore.Options{Delay: o.Delay, Seed: true, Artifacts: arts})
-	app := solapp.New(c, solapp.Config{Core: fc, Artifacts: artifact.Local{Store: arts}, Logf: o.Logf, Status: func(context.Context) solapp.Status {
-		return solapp.Status{ModelConfigured: true, Model: "demo-model", Sandbox: sandbox.Status{Available: true, Landlock: 4, NetNS: true, RootFS: "alpine-3.21"},
-			Note: o.Note}
-	}})
+	provs, stopProvs, err := startProviders()
+	if err != nil {
+		os.RemoveAll(dir)
+		return nil, err
+	}
+	set, err := newSettings(dir, provs)
+	if err != nil {
+		stopProvs()
+		os.RemoveAll(dir)
+		return nil, err
+	}
+	fc := devCore{fakecore.New("laptop", fakecore.Options{Delay: o.Delay, Seed: true, Artifacts: arts}), set}
+	app := solapp.New(c, solapp.Config{Core: fc, Artifacts: artifact.Local{Store: arts}, Logf: o.Logf, Settings: set, Setup: set.Setup,
+		Status: func(context.Context) solapp.Status {
+			note := o.Note
+			if name, on := set.remote(); on {
+				note = "Tasks run on " + name + ", which can't be reached from here. Nothing runs on this device; choose This device under Run tasks on to work here."
+			}
+			return solapp.Status{ModelConfigured: true, Model: "demo-model", Sandbox: sandbox.Status{Available: true, Landlock: 4, NetNS: true, RootFS: "alpine-3.21"},
+				Note: note}
+		}})
 	me.Install(m, app.Handler())
 	if err := app.Start(ctx); err != nil {
 		os.RemoveAll(dir)
@@ -80,5 +100,5 @@ func New(ctx context.Context, o Options) (*Server, error) {
 		r.Header.Set("Sol-Self", "1")
 		app.Handler().ServeHTTP(w, r)
 	})
-	return &Server{Handler: front, dir: dir}, nil
+	return &Server{Handler: front, dir: dir, stop: stopProvs, Providers: provs}, nil
 }
