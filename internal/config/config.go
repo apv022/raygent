@@ -60,6 +60,14 @@ type Runner struct {
 
 // ModelConfig is one role's OpenAI-compatible endpoint.
 type ModelConfig struct {
+	// Provider is "" (an OpenAI-compatible chat-completions endpoint and a key) or "chatgpt":
+	// opt-in "Sign in with ChatGPT", where the owner's plan pays through the Responses API.
+	// With chatgpt, base_url defaults to https://api.openai.com/v1 and key must be empty: the
+	// sign-in's tokens live in the node-local config directory, never in config.toml.
+	Provider string `toml:"provider"`
+	// Issuer is the sign-in issuer for provider "chatgpt" (default https://auth.openai.com);
+	// tests point it at a local mock.
+	Issuer  string `toml:"issuer"`
 	BaseURL string `toml:"base_url"`
 	Model   string `toml:"model"`
 	// Key names an entry in [keys] of the secrets file. Empty means no auth header.
@@ -71,6 +79,9 @@ type ModelConfig struct {
 	// InsecureHTTP allows plain http to a host other than loopback.
 	InsecureHTTP bool `toml:"insecure_http"`
 }
+
+// ProviderChatGPT is the "Sign in with ChatGPT" provider.
+const ProviderChatGPT = "chatgpt"
 
 // WantsStreamUsage reports whether to request usage in the stream.
 func (m ModelConfig) WantsStreamUsage() bool { return m.StreamUsage == nil || *m.StreamUsage }
@@ -124,6 +135,12 @@ func Load(path string) (*Config, error) {
 }
 
 func (c *Config) applyDefaults() {
+	for role, m := range c.Models {
+		if m.Provider == ProviderChatGPT && m.BaseURL == "" {
+			m.BaseURL = "https://api.openai.com/v1"
+			c.Models[role] = m
+		}
+	}
 	d := DefaultLimits
 	if c.Limits.MaxIterations == 0 {
 		c.Limits.MaxIterations = d.MaxIterations
@@ -175,6 +192,23 @@ func (m ModelConfig) validate() error {
 	if m.Model == "" {
 		return errors.New("model is required")
 	}
+	switch m.Provider {
+	case "":
+	case ProviderChatGPT:
+		if m.Key != "" {
+			return errors.New(`provider "chatgpt" uses the ChatGPT sign-in, not a key: remove key (no API key is used or fallen back to)`)
+		}
+		if m.Issuer != "" {
+			if u, err := url.Parse(m.Issuer); err != nil || u.Host == "" || (u.Scheme != "https" && !(u.Scheme == "http" && isLoopback(u.Hostname()))) {
+				return fmt.Errorf("issuer %q must be an https URL (or loopback http for tests)", m.Issuer)
+			}
+		}
+		if m.BaseURL == "" {
+			return nil
+		}
+	default:
+		return fmt.Errorf(`provider %q: want "" or "chatgpt"`, m.Provider)
+	}
 	if m.BaseURL == "" {
 		return errors.New("base_url is required")
 	}
@@ -222,12 +256,15 @@ func (c *Config) ProviderHosts() []string {
 	seen := map[string]bool{}
 	var out []string
 	for _, m := range c.Models {
-		u, err := url.Parse(m.BaseURL)
-		if err != nil || u.Hostname() == "" || seen[u.Hostname()] {
-			continue
+		// The ChatGPT sign-in's issuer holds the tokens' other end: fetch never reaches it either.
+		for _, raw := range []string{m.BaseURL, m.Issuer, map[bool]string{true: "https://auth.openai.com"}[m.Provider == ProviderChatGPT]} {
+			u, err := url.Parse(raw)
+			if raw == "" || err != nil || u.Hostname() == "" || seen[u.Hostname()] {
+				continue
+			}
+			seen[u.Hostname()] = true
+			out = append(out, u.Hostname())
 		}
-		seen[u.Hostname()] = true
-		out = append(out, u.Hostname())
 	}
 	sort.Strings(out)
 	return out

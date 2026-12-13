@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/apv022/raygent/internal/agentdir"
+	"github.com/apv022/raygent/internal/chatgpt"
 	"github.com/apv022/raygent/internal/config"
 	"github.com/apv022/raygent/internal/llm"
 	"github.com/apv022/raygent/internal/llm/openai"
@@ -52,6 +53,8 @@ commands:
   ask <prompt>         send one prompt to the main model and stream the answer
   tui [--dir DIR] [prompt]
                        the terminal UI (what plain raygent opens)
+  chatgpt login|status|logout
+                       opt-in: sign in with ChatGPT so your plan pays (no fallback)
   run [--dev-unsandboxed] [--auto] [prompt]
                        run the agent in this terminal: tools, rules, confirmations.
                        With no prompt, read prompts interactively.
@@ -139,6 +142,8 @@ func Run(ctx context.Context, args []string, env Env) int {
 		return report(env, cmdRun(ctx, g, cmdArgs, env))
 	case "tui":
 		return report(env, cmdTUI(ctx, g, cmdArgs, env))
+	case "chatgpt":
+		return report(env, cmdChatGPT(ctx, g, cmdArgs, env))
 	default:
 		if f, ok := env.Commands[cmd]; ok {
 			return report(env, f(ctx, Globals{Paths: g.paths, Verbose: g.verbose}, cmdArgs, env))
@@ -203,6 +208,7 @@ type loaded struct {
 	secrets *secrets.Secrets
 	red     *redact.Redactor
 	log     *slog.Logger
+	gpt     *chatgpt.Auth // the ChatGPT sign-in, when a role uses it
 }
 
 func load(g globals, env Env) (*loaded, error) {
@@ -272,7 +278,7 @@ func cmdAsk(ctx context.Context, g globals, args []string, env Env) error {
 	if err != nil {
 		return err
 	}
-	c, m, err := l.client(config.RoleMain)
+	c, m, err := l.model(config.RoleMain)
 	if err != nil {
 		return err
 	}

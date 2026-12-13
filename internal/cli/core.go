@@ -142,7 +142,7 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 		if m, ok := cache[role]; ok {
 			return m, nil
 		}
-		c, mc, err := l.client(role)
+		c, mc, err := l.model(role)
 		if err != nil {
 			return core.Model{}, err
 		}
@@ -176,12 +176,8 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 	}
 	b.listModels = func(ctx context.Context) ([]string, error) {
 		mu.Lock()
-		c, mc, err := l.client(config.RoleMain) // the same key lookup as model calls, Raypass included
-		mu.Unlock()
-		if err != nil {
-			return nil, err
-		}
-		return listModels(ctx, mc.BaseURL, c.APIKey)
+		defer mu.Unlock()
+		return l.listFor(ctx, config.RoleMain) // the same credentials as model calls, Raypass included
 	}
 	b.Learner = &learn.Learner{Dir: l.paths.AgentDir, StateDir: l.paths.StateDir, AutoApprove: o.Auto, Log: l.log, Model: func() (learn.Model, error) {
 		m, err := models(config.RoleCheap)

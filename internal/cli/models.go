@@ -41,7 +41,7 @@ func savedKeyFor(p config.Paths, role, base string) string {
 	}
 	for _, r := range roles {
 		m, ok := l.cfg.Models[r]
-		if !ok || normBase(m.BaseURL) != base {
+		if !ok || m.Provider != "" || normBase(m.BaseURL) != base {
 			continue
 		}
 		c, _, err := l.client(r)

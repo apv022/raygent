@@ -91,3 +91,26 @@ func TestResolvePaths(t *testing.T) {
 		t.Fatal("expected an invalid node name error")
 	}
 }
+
+func TestChatGPTProvider(t *testing.T) {
+	c, err := load(t, "[models.main]\nprovider = \"chatgpt\"\nmodel = \"gpt-x\"\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := c.Model(RoleMain); m.BaseURL != "https://api.openai.com/v1" {
+		t.Fatalf("base_url default: %q", m.BaseURL)
+	}
+	if got := strings.Join(c.ProviderHosts(), ","); got != "api.openai.com,auth.openai.com" {
+		t.Fatalf("fetch floor hosts: %s", got)
+	}
+	for name, body := range map[string]string{
+		"key":             "[models.main]\nprovider = \"chatgpt\"\nmodel = \"m\"\nkey = \"openai\"\n",
+		"unknown":         "[models.main]\nprovider = \"other\"\nbase_url = \"https://x/v1\"\nmodel = \"m\"\n",
+		"http issuer":     "[models.main]\nprovider = \"chatgpt\"\nmodel = \"m\"\nissuer = \"http://example.com\"\n",
+		"no base_url key": "[models.main]\nmodel = \"m\"\n",
+	} {
+		if _, err := load(t, body); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+}

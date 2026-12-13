@@ -1,0 +1,126 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strconv"
+	"time"
+
+	"github.com/apv022/raygent/internal/chatgpt"
+	"github.com/apv022/raygent/internal/config"
+	"github.com/apv022/raygent/internal/llm"
+	"github.com/apv022/raygent/internal/llm/openai"
+)
+
+// chatgptFile is the sign-in's tokens: node-local (ConfigDir), never synced, mode 0600.
+func chatgptFile(p config.Paths) string { return filepath.Join(p.ConfigDir, "chatgpt.json") }
+
+// chatgptAuth is the one sign-in of this process, so refreshes are serialized.
+func (l *loaded) chatgptAuth(issuer string) *chatgpt.Auth {
+	if l.gpt == nil || l.gpt.Issuer != issuer {
+		l.gpt = &chatgpt.Auth{Issuer: issuer, Path: chatgptFile(l.paths), OnSecret: func(s string) { l.red.Add(s) }}
+	}
+	return l.gpt
+}
+
+// model builds the model client for role, whichever provider it uses.
+func (l *loaded) model(role string) (llm.Client, config.ModelConfig, error) {
+	m, err := l.cfg.Model(role)
+	if err != nil {
+		return nil, m, err
+	}
+	if m.Provider == config.ProviderChatGPT {
+		return &chatgpt.Client{Auth: l.chatgptAuth(m.Issuer), API: m.BaseURL}, m, nil
+	}
+	return l.client(role)
+}
+
+// listFor lists role's models with the same credentials as its model calls.
+func (l *loaded) listFor(ctx context.Context, role string) ([]string, error) {
+	c, mc, err := l.model(role)
+	if err != nil {
+		return nil, err
+	}
+	if g, ok := c.(*chatgpt.Client); ok {
+		return g.Models(ctx)
+	}
+	return listModels(ctx, mc.BaseURL, c.(*openai.Client).APIKey)
+}
+
+const chatgptUsage = `usage: raygent chatgpt login [--port N, 0 = any free] | status [--json] | logout
+
+Opt-in "Sign in with ChatGPT": your ChatGPT plan pays for Raygent's model calls. Turn it on per
+role in config.toml with provider = "chatgpt" under [models.main]. Nothing falls back: if the
+plan refuses, the call fails and says why. No API key, no ChatGPT memories, no Codex sign-in
+are used or imported.`
+
+func cmdChatGPT(ctx context.Context, g globals, args []string, env Env) error {
+	if len(args) == 0 {
+		return usageError{chatgptUsage}
+	}
+	l, err := load(g, env)
+	if err != nil {
+		return err
+	}
+	issuer := ""
+	if m, err := l.cfg.Model(config.RoleMain); err == nil && m.Provider == config.ProviderChatGPT {
+		issuer = m.Issuer
+	}
+	a := l.chatgptAuth(issuer)
+	switch args[0] {
+	case "login":
+		port := 0
+		if len(args) == 3 && args[1] == "--port" {
+			if port, err = strconv.Atoi(args[2]); err != nil || port < 0 {
+				return usageError{chatgptUsage}
+			}
+			if port == 0 {
+				port = -1 // --port 0: any free port
+			}
+		} else if len(args) != 1 {
+			return usageError{chatgptUsage}
+		}
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+		defer cancel()
+		login, err := a.Begin(ctx, port)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(env.Stdout, "Open this address in a browser on this computer to sign in with ChatGPT:\n\n  %s\n\nWaiting for the answer on %s ...\n", login.URL, login.Redirect)
+		c, err := login.Wait(ctx)
+		if err != nil {
+			return errors.New(l.red.String(err.Error()))
+		}
+		fmt.Fprintf(env.Stdout, "Signed in with ChatGPT as %s. Plan usage granted. Tokens are kept in %s (this device only).\n", nonEmpty(c.Email, c.Account), chatgptFile(l.paths))
+		return nil
+	case "status":
+		st := a.Status()
+		if len(args) > 1 && args[1] == "--json" {
+			return json.NewEncoder(env.Stdout).Encode(st)
+		}
+		if !st.SignedIn {
+			fmt.Fprintln(env.Stdout, "Not signed in with ChatGPT.")
+			return nil
+		}
+		fmt.Fprintf(env.Stdout, "Signed in with ChatGPT as %s; plan usage %s; access renews automatically (current until %s).\n",
+			nonEmpty(st.Email, st.Account), map[bool]string{true: "granted", false: "NOT granted"}[st.Plan], st.Expiry.Local().Format(time.DateTime))
+		return nil
+	case "logout":
+		if err := a.Disconnect(ctx); err != nil {
+			return errors.New(l.red.String(err.Error()))
+		}
+		fmt.Fprintln(env.Stdout, "Signed out of ChatGPT; the sign-in was revoked and its tokens deleted.")
+		return nil
+	}
+	return usageError{chatgptUsage}
+}
+
+func nonEmpty(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}

@@ -384,6 +384,32 @@ out of shell environments, logs, memory, and sync. Do not copy existing Codex lo
 Official reference: [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source)
 and [Codex app-server](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server).
 
+### Status (2026-12-13): core and CLI built, mock-tested; no real sign-in yet
+
+- **Built:** `internal/chatgpt` (Auth: PKCE S256 loopback sign-in, first sign-in as
+  `dynamic_agent_client` with `agent_name_hint` and an opaque `urn:uuid` host id, the issued
+  client id saved and reused; ID token verified against the JWKS (iss, aud, exp, nonce); no
+  `chatgpt.tokens.use.direct` means nothing is saved; refresh serialized and rotating; the
+  "sign in again" refresh errors; Disconnect revokes then deletes. Client: Responses API,
+  `store:false`, `stream:true`, the answer counts only at `response.completed`, one refresh on
+  401, no retries, plan errors (`subscription_sharing_*`, unknown model) say what happened and
+  that no other model or paid API was used). Config: `[models.<role>] provider = "chatgpt"`
+  (opt-in; no `key` allowed; `base_url` defaults to api.openai.com/v1; `issuer` for tests).
+  The fetch floor now also covers the issuer's host. Tokens: `<config-dir>/chatgpt.json`
+  (0600, node-local, never in the synced brain) and handed to the redactor. CLI:
+  `raygent chatgpt login [--port N] | status [--json] | logout`. Local/API-key mode is unchanged
+  and stays the default.
+- **Tests (mock only, `internal/chatgpt/chatgptmock`):** `go test ./internal/chatgpt/
+  ./internal/cli/ -run ChatGPT ./internal/config/`: sign-in and client reuse, declined, scope
+  denied, bad nonce, text and tool calls, models list, expired access refresh and rotation,
+  four concurrent calls refresh once, revoked, unavailable model, quota 429, 503, no fallback
+  and exact call counts, disconnect revocation, CLI login/ask/status/logout, no token in output
+  or in the brain.
+- **Not done:** a Settings sign-in button and showing "ChatGPT plan" as the provider in the UI
+  (CLI only now); refresh serialization across processes (one process's mutex; TUI and web at
+  once could race a rotation, which then asks to sign in again); the one real eligible request
+  on APV's plan (needs APV's sign-in; never run by an agent); Codex app-server handoff.
+
 ## ChatGPT, Dot and Codex parity roadmap
 
 Aim for equivalent daily workflows rather than copying the UI or assuming provider accounts, memories, or quotas are shared. This is a roadmap, not a beta 8 release gate. Keep one chat-first UI, preserve the exact tool-call Details trace, and extend the existing voice, OAuth, and Alfred work above and below instead of rebuilding it.

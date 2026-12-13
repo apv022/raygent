@@ -30,7 +30,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -298,14 +297,7 @@ func modelHosts(c *config.Config) []string {
 	if c == nil {
 		return nil
 	}
-	var out []string
-	for _, m := range c.Models {
-		if u, err := url.Parse(m.BaseURL); err == nil && u.Hostname() != "" {
-			out = append(out, u.Hostname())
-		}
-	}
-	sort.Strings(out)
-	return out
+	return c.ProviderHosts()
 }
 
 // Close cancels every running task and waits for them to end.
