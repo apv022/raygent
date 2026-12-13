@@ -50,7 +50,20 @@ func (c *Client) http() *http.Client {
 }
 
 // Stream sends one model call. A refused access token is refreshed once; nothing else is retried.
+// A plan refusal or a lost sign-in is kept for Settings until a call succeeds.
 func (c *Client) Stream(ctx context.Context, req llm.Request, onEvent func(llm.Event)) (*llm.Response, error) {
+	resp, err := c.stream(ctx, req, onEvent)
+	var pe *PlanError
+	switch {
+	case err == nil:
+		c.Auth.note("")
+	case errors.As(err, &pe), errors.Is(err, ErrSignInAgain):
+		c.Auth.note(err.Error())
+	}
+	return resp, err
+}
+
+func (c *Client) stream(ctx context.Context, req llm.Request, onEvent func(llm.Event)) (*llm.Response, error) {
 	body, err := json.Marshal(encode(req))
 	if err != nil {
 		return nil, err

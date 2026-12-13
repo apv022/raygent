@@ -14,6 +14,7 @@ package solapp
 import (
 	"context"
 	"errors"
+	"github.com/apv022/raygent/internal/chatgpt"
 	"github.com/apv022/raygent/internal/remote"
 	"io/fs"
 	"net/http"
@@ -68,6 +69,28 @@ type SettingsPanel interface {
 	SetModel(ctx context.Context, name string) error
 	// Explain answers `raygent rules explain <line>`.
 	Explain(ctx context.Context, line string) (string, error)
+}
+
+// ChatGPTPanel is the optional "Sign in with ChatGPT" part of Settings (a SettingsPanel that
+// implements it shows the section). API-key setup stays separate; nothing falls back to a key.
+type ChatGPTPanel interface {
+	ChatGPTStatus(ctx context.Context) (ChatGPTState, error)
+	// ChatGPTLogin starts a browser sign-in and returns the address to open.
+	ChatGPTLogin(ctx context.Context) (string, error)
+	// ChatGPTWait returns when the sign-in in progress ends (or ctx does).
+	ChatGPTWait(ctx context.Context) (ChatGPTState, error)
+	ChatGPTLogout(ctx context.Context) error
+	// ChatGPTUse makes role (main or cheap) use the plan with model.
+	ChatGPTUse(ctx context.Context, role, model string) error
+}
+
+// ChatGPTState is the sign-in as Settings shows it. It never holds a token.
+type ChatGPTState struct {
+	chatgpt.Status
+	Roles      []string `json:"roles"`             // the roles that use the plan
+	Pending    bool     `json:"pending,omitempty"` // a browser sign-in is waiting
+	URL        string   `json:"url,omitempty"`     // its address, while pending
+	LoginError string   `json:"login_error,omitempty"`
 }
 
 // Learning is what the UI does with memory and skills.

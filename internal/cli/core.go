@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/apv022/raygent/internal/chatgpt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -63,6 +64,9 @@ type BuiltCore struct {
 	WorkDir string
 	Learner *learn.Learner
 	Sol     *sollink.Link // nil without Sol
+	// ChatGPT is the sign-in the model calls use when a role has provider "chatgpt" (nil
+	// otherwise): Settings signs in and out through it, so refreshes stay serialized.
+	ChatGPT *chatgpt.Auth
 
 	switchModel func(string) error
 	listModels  func(context.Context) ([]string, error)
@@ -151,7 +155,7 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 		return m, nil
 	}
 
-	b := &BuiltCore{Rules: eng, Config: l.cfg, Model: mainModel.Model, Auto: o.Auto}
+	b := &BuiltCore{Rules: eng, Config: l.cfg, Model: mainModel.Model, Auto: o.Auto, ChatGPT: l.gpt}
 	// SwitchModel changes the main model in config.toml and in the running agent: the next
 	// model call of every session uses it.
 	b.switchModel = func(name string) error {

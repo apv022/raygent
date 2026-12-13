@@ -421,8 +421,28 @@ and [Codex app-server](https://developers.openai.com/siwc/token-sharing-open-sou
   four concurrent calls refresh once, revoked, unavailable model, quota 429, 503, no fallback
   and exact call counts, disconnect revocation, CLI login/ask/status/logout, no token in output
   or in the brain.
-- **Not done:** a Settings sign-in button and showing "ChatGPT plan" as the provider in the UI
-  (CLI only now); refresh serialization across processes (one process's mutex; TUI and web at
+- **Settings (2026-12-13, mock-tested; live sign-in is APV's):** Settings > "Sign in with ChatGPT"
+  (actions `raygent.chatgpt`, `_login`, `_wait`, `_logout`, `_use`): sign in opens the browser
+  sign-in (loopback callback on this device, `chatgpt.Flow`), shows the account, whether plan usage
+  was granted and which roles use the plan, "Use for the main model" (`cli.SetupRoleChatGPT`: no
+  key in that role, never a fallback), Sign out (revoke + delete tokens; roles keep naming the plan
+  and fail with "sign in" rather than switch to a key), a failed sign-in, and the last plan
+  refusal or lost sign-in (`Auth` keeps it until a call succeeds, sign-in or sign-out). The
+  API-key Model form is separate and unchanged. With "Run tasks on" another device, the section
+  says to sign in there. Tests: `go test ./internal/devserver -run ChatGPT`; `make browser-test`
+  "Sign in with ChatGPT shows status, a plan refusal and sign-out; keys stay separate" at 360×740
+  and 1440×900 against `chatgptmock` (Firefox; the suite's only failure is the pre-existing CSP
+  report above). `make check` green.
+  **APV's real-account check (not run by an agent):** on a desktop at this commit, `make build`,
+  then `bin/raygent web` (or the Sol-installed package from `make package`), open the printed
+  link on the same computer, Settings > Sign in with ChatGPT, finish consent in that browser
+  (callback on 127.0.0.1:1455: nothing else, e.g. a Codex login, may hold that port). Expect
+  "Signed in as <you>. Plan usage granted." Type a model your plan lists, "Use for the main model",
+  send one harmless chat ("say hi") and check it answers and `bin/raygent chatgpt status` agrees.
+  Then Sign out and send another chat: it must fail with "sign in" and use no API key. Record
+  the commit, OS, plan tier and outcome here. Phone: the APK's WebView opens the sign-in in the
+  phone's browser and the callback is the phone's loopback; untested.
+- **Not done:** refresh serialization across processes (one process's mutex; TUI and web at
   once could race a rotation, which then asks to sign in again); the one real eligible request
   on APV's plan (needs APV's sign-in; never run by an agent); Codex app-server handoff.
 

@@ -89,7 +89,12 @@ func New(ctx context.Context, o Options) (*Server, error) {
 	}
 	bridge := http.StripPrefix("/_sol", memsol.NewServer(n))
 	tok := c.Token()
+	hooks := set.gpt.devHooks()
 	front := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/_dev/chatgpt/") {
+			hooks.ServeHTTP(w, r)
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/_sol/v1/") {
 			r.Header.Set("Authorization", "Bearer "+tok)
 			bridge.ServeHTTP(w, r)
@@ -100,5 +105,5 @@ func New(ctx context.Context, o Options) (*Server, error) {
 		r.Header.Set("Sol-Self", "1")
 		app.Handler().ServeHTTP(w, r)
 	})
-	return &Server{Handler: front, dir: dir, stop: stopProvs, Providers: provs}, nil
+	return &Server{Handler: front, dir: dir, stop: func() { set.gpt.close(); stopProvs() }, Providers: provs}, nil
 }

@@ -395,3 +395,62 @@ for (const [w, h] of [[360, 740], [1440, 900]]) {
     await until(() => /^(Web search · Tasks|2 tools)$/.test(a.$('#tools-chip').textContent.trim()), 'the open chat keeps its tools');
   });
 }
+
+// Sign in with ChatGPT, against the dev server's mock (its consent screen redirects straight
+// back to the loopback callback): status, use for the main model, a plan refusal shown as the
+// last problem, sign-out. The API-key form is untouched by the sign-in; this test puts main
+// back on provider A at the end, for the tests after it.
+for (const [w, h] of [[360, 740], [1440, 900]]) {
+  test(`${w}×${h}: Sign in with ChatGPT shows status, a plan refusal and sign-out; keys stay separate`, async () => {
+    const a = await settingsPage(w, h);
+    const { call } = await import('/sol.js');
+    const prov = (await call('raygent.settings', {})).dev_providers;
+    const sec = () => a.$('#gpt-sec');
+    await until(() => sec() && a.$('#gpt-sec [data-gpt-state="out"]'), 'the signed-out ChatGPT section');
+    assert.ok(/never falls back to an API key/.test(sec().textContent), sec().textContent);
+    // The browser sign-in: the page opens the mock's address; following it completes the
+    // loopback callback as a real browser would.
+    let opened = '';
+    a.w.open = (u) => { opened = u; fetch(u, { mode: 'no-cors' }).catch(() => {}); return null; };
+    const btn = a.$('[data-gpt="login"]');
+    btn.scrollIntoView({ block: 'nearest' });
+    reachable(a, '[data-gpt="login"]');
+    btn.click();
+    await until(() => opened, 'the sign-in page to open');
+    assert.ok(/\/api\/accounts\/authorize\?/.test(opened), opened);
+    assert.ok(/code_challenge_method=S256/.test(opened), opened);
+    await until(() => a.$('#gpt-sec [data-gpt-state="in"]'), 'signed in: ' + sec().textContent);
+    assert.ok(/Plan usage granted/.test(sec().textContent), sec().textContent);
+    assert.ok(/Not in use yet/.test(sec().textContent), sec().textContent);
+    // The API-key model form still shows provider A's model.
+    assert.equal(a.$('form.setup[data-role="main"] [name=model]').value, 'alpha-large');
+    // Use the plan for the main model.
+    const f = a.$('[data-gpt-use]');
+    f.querySelector('[name=model]').value = 'gpt-test';
+    f.requestSubmit();
+    await until(() => /In use for the main/.test(sec()?.textContent || ''), 'in use: ' + sec()?.textContent);
+    // The plan refuses (usage limit): the call fails with its reason; Settings shows it.
+    await fetch('/_dev/chatgpt/quota', { method: 'POST', body: JSON.stringify({ on: true }) });
+    const r = await (await fetch('/_dev/chatgpt/call', { method: 'POST' })).json();
+    assert.ok(/usage limit is reached/.test(r.error), r.error);
+    assert.ok(/no paid API or other model/.test(r.error), r.error);
+    a.$('#settings-back').click();
+    a.$('#status-btn').click();
+    await until(() => a.$('#gpt-sec [data-gpt-error="plan"]'), 'the plan problem');
+    assert.ok(/usage limit is reached/.test(a.$('#gpt-sec [data-gpt-error="plan"]').textContent), a.$('#gpt-sec [data-gpt-error="plan"]').textContent);
+    await fetch('/_dev/chatgpt/quota', { method: 'POST', body: JSON.stringify({ on: false }) });
+    // Sign out: revoked, tokens gone, the role says so instead of switching to a key.
+    const out = a.$('[data-gpt="logout"]');
+    out.scrollIntoView({ block: 'nearest' });
+    reachable(a, '[data-gpt="logout"]');
+    out.click();
+    await until(() => a.$('#gpt-sec [data-gpt-state="out"]'), 'signed out');
+    assert.ok(!a.$('#gpt-sec [data-gpt-error="plan"]'), 'the old problem is cleared by sign-out');
+    const after = await call('raygent.chatgpt', {});
+    assert.equal(after.signed_in, false);
+    assert.ok(after.roles.includes('main'), 'main still names the plan; it does not fall back to a key');
+    noSideScroll(a);
+    // Back to provider A for the tests that follow.
+    await call('raygent.setup', { role: 'main', base_url: prov.a, model: 'alpha-large' });
+  });
+}

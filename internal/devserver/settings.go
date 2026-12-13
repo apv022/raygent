@@ -84,6 +84,7 @@ type settings struct {
 	paths     config.Paths
 	providers Providers
 	fixture   string // the synthetic working folder
+	gpt       *devGPT
 
 	mu      sync.Mutex
 	shell   bool
@@ -105,7 +106,11 @@ func newSettings(dir string, p Providers) (*settings, error) {
 	if err := os.MkdirAll(fixture, 0o755); err != nil {
 		return nil, err
 	}
-	return &settings{paths: paths, providers: p, fixture: fixture, shell: true, agentMD: "# Synthetic AGENT.md\n"}, nil
+	gpt, err := newDevGPT(paths)
+	if err != nil {
+		return nil, err
+	}
+	return &settings{paths: paths, providers: p, fixture: fixture, gpt: gpt, shell: true, agentMD: "# Synthetic AGENT.md\n"}, nil
 }
 
 func (s *settings) model(role string) map[string]any {

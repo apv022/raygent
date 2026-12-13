@@ -91,6 +91,20 @@ type Auth struct {
 	mu    sync.Mutex // serializes refreshes and file writes
 	creds *Creds
 	disc  *discovery
+
+	lastMu  sync.Mutex
+	lastErr string    // the last plan refusal or lost sign-in, until a call succeeds
+	lastAt  time.Time // when
+}
+
+// note keeps msg as the last plan or sign-in problem ("" clears it).
+func (a *Auth) note(msg string) {
+	a.lastMu.Lock()
+	defer a.lastMu.Unlock()
+	a.lastErr, a.lastAt = msg, a.now()
+	if msg == "" {
+		a.lastAt = time.Time{}
+	}
 }
 
 type discovery struct {
@@ -194,6 +208,7 @@ func (a *Auth) secret(c Creds) {
 }
 
 func (a *Auth) saveLocked(c *Creds) error {
+	a.note("") // a new sign-in or a renewed one: an earlier "sign in again" is over
 	if err := os.MkdirAll(filepath.Dir(a.Path), 0o700); err != nil {
 		return err
 	}
@@ -600,6 +615,7 @@ func (a *Auth) Disconnect(ctx context.Context) error {
 		}
 	}
 	a.creds = nil
+	a.note("")
 	if rerr := os.Remove(a.Path); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
 		return rerr
 	}
@@ -616,15 +632,23 @@ type Status struct {
 	Email    string    `json:"email,omitempty"`
 	Expiry   time.Time `json:"expiry,omitzero"`
 	Plan     bool      `json:"plan_usage"` // chatgpt.tokens.use.direct granted
+	// LastError is the last plan refusal (a usage limit, say) or lost sign-in, until a call
+	// succeeds; LastErrorAt is when it happened.
+	LastError   string    `json:"last_error,omitempty"`
+	LastErrorAt time.Time `json:"last_error_at,omitzero"`
 }
 
 // Status reports the sign-in.
 func (a *Auth) Status() Status {
+	a.lastMu.Lock()
+	last, at := a.lastErr, a.lastAt
+	a.lastMu.Unlock()
 	c, err := a.Load()
 	if err != nil {
-		return Status{}
+		return Status{LastError: last, LastErrorAt: at}
 	}
-	return Status{SignedIn: true, Account: c.Account, Email: c.Email, Expiry: c.Expiry, Plan: slices.Contains(c.Scopes, ScopeDirect)}
+	return Status{SignedIn: true, Account: c.Account, Email: c.Email, Expiry: c.Expiry, Plan: slices.Contains(c.Scopes, ScopeDirect),
+		LastError: last, LastErrorAt: at}
 }
 
 func oneLine(s string) string {

@@ -41,6 +41,8 @@ type hotCore struct {
 	c        core.Core
 	built    *cli.BuiltCore
 	err      error
+
+	gpt gptState
 }
 
 // New builds the app's agent. Flags come from the environment (RAYGENT_DEV_UNSANDBOXED=1,

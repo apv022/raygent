@@ -56,6 +56,11 @@ func (a *App) registerActions(act *sol.Actions) {
 	act.Handle("raygent.coder_prepare", a.actCoderPrepare)
 	act.Handle("raygent.grants", a.actGrants)
 	act.Handle("raygent.grant", a.actGrant)
+	act.Handle("raygent.chatgpt", a.actChatGPT)
+	act.Handle("raygent.chatgpt_login", a.actChatGPTLogin)
+	act.Handle("raygent.chatgpt_wait", a.actChatGPTWait)
+	act.Handle("raygent.chatgpt_logout", a.actChatGPTLogout)
+	act.Handle("raygent.chatgpt_use", a.actChatGPTUse)
 }
 
 func (a *App) learning() (Learning, error) {
@@ -632,4 +637,80 @@ func (a *App) actSetModel(ctx context.Context, c sol.Call) (any, error) {
 		return nil, sol.Errorf("bad_request", err.Error())
 	}
 	return a.actStatus(ctx, c)
+}
+
+// chatgpt is the Settings panel's "Sign in with ChatGPT" part, when it has one.
+func (a *App) chatgpt() (ChatGPTPanel, error) {
+	g, ok := a.cfg.Settings.(ChatGPTPanel)
+	if !ok || a.cfg.Settings == nil {
+		return nil, sol.Errorf("not_implemented", "Sign in with ChatGPT is not available here")
+	}
+	return g, nil
+}
+
+func (a *App) actChatGPT(ctx context.Context, _ sol.Call) (any, error) {
+	g, err := a.chatgpt()
+	if err != nil {
+		return nil, err
+	}
+	st, err := g.ChatGPTStatus(ctx)
+	if err != nil {
+		return nil, sol.Errorf("unavailable", err.Error())
+	}
+	return st, nil
+}
+
+func (a *App) actChatGPTLogin(ctx context.Context, _ sol.Call) (any, error) {
+	g, err := a.chatgpt()
+	if err != nil {
+		return nil, err
+	}
+	u, err := g.ChatGPTLogin(ctx)
+	if err != nil {
+		return nil, sol.Errorf("unavailable", err.Error())
+	}
+	return map[string]string{"url": u}, nil
+}
+
+// chatgptWaitMax bounds one raygent.chatgpt_wait call; the UI calls again while pending.
+const chatgptWaitMax = 2 * time.Minute
+
+func (a *App) actChatGPTWait(ctx context.Context, _ sol.Call) (any, error) {
+	g, err := a.chatgpt()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, chatgptWaitMax)
+	defer cancel()
+	st, err := g.ChatGPTWait(ctx)
+	if err != nil {
+		return nil, sol.Errorf("unavailable", err.Error())
+	}
+	return st, nil
+}
+
+func (a *App) actChatGPTLogout(ctx context.Context, c sol.Call) (any, error) {
+	g, err := a.chatgpt()
+	if err != nil {
+		return nil, err
+	}
+	if err := g.ChatGPTLogout(ctx); err != nil {
+		return nil, sol.Errorf("unavailable", err.Error())
+	}
+	return a.actChatGPT(ctx, c)
+}
+
+func (a *App) actChatGPTUse(ctx context.Context, c sol.Call) (any, error) {
+	g, err := a.chatgpt()
+	if err != nil {
+		return nil, err
+	}
+	var in struct{ Role, Model string }
+	if err := c.Decode(&in); err != nil {
+		return nil, sol.Errorf("bad_request", "bad arguments")
+	}
+	if err := g.ChatGPTUse(ctx, in.Role, in.Model); err != nil {
+		return nil, sol.Errorf("bad_request", err.Error())
+	}
+	return a.actChatGPT(ctx, c)
 }

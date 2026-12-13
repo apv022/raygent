@@ -1532,6 +1532,7 @@ function closeSettings() {
 
 async function loadSettings(show = true) {
   try { state.settings = await call('raygent.settings', {}); } catch (e) { state.settings = null; }
+  await loadGPT();
   renderHead();
   if (!show) return;
   renderSettings();
@@ -1686,6 +1687,55 @@ $('settings-body').addEventListener('keydown', (e) => {
   if (pk && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); openPicker(pk.closest('form'), pk); }
 });
 
+// ---------- Sign in with ChatGPT (optional; API keys are set up in Model above) ----------
+
+// state.gpt: the sign-in as raygent.chatgpt reports it; null hides the section (not built
+// here), {error} says why it can't be used on this device.
+async function loadGPT() {
+  try { state.gpt = await call('raygent.chatgpt', {}); }
+  catch (e) { state.gpt = e && e.code === 'not_implemented' ? null : { error: e.message || String(e) }; }
+}
+
+function gptSection() {
+  const g = state.gpt;
+  if (!g) return '';
+  const when = (t) => t ? new Date(t).toLocaleString() : '';
+  const inUse = (g.roles || []).length
+    ? `In use for the ${g.roles.map((r) => r === 'main' ? 'main' : 'cheap').join(' and ')} model.`
+    : 'Not in use yet: the models above still use their own endpoints.';
+  let body;
+  if (g.error) {
+    body = html`<p class="why gpt-error" role="alert">${g.error}</p>`;
+  } else if (g.pending) {
+    body = html`<p class="why" data-gpt-state="pending">Waiting for you to finish signing in in the browser.</p>
+      <div class="row-actions"><a class="mini" href="${g.url}" target="_blank" rel="noopener noreferrer">Open the sign-in page again</a></div>`;
+  } else if (!g.signed_in) {
+    body = html`<p class="why" data-gpt-state="out">Not signed in.</p>
+      <div class="row-actions"><button type="button" class="save" data-gpt="login">Sign in with ChatGPT</button></div>`;
+  } else {
+    body = html`<p class="why" data-gpt-state="in">Signed in as <strong>${g.email || g.account || 'your ChatGPT account'}</strong>.
+        ${g.plan_usage ? 'Plan usage granted.' : 'Plan usage was NOT granted: sign out and sign in again, and allow it.'} ${inUse}</p>
+      <form class="explain" data-gpt-use><input name="model" aria-label="Model your plan offers" placeholder="Model your plan offers, e.g. gpt-5" value="${(g.roles || []).includes('main') ? (state.settings?.main?.model || '') : ''}" required>
+        <button type="submit" class="mini mini-go">Use for the main model</button></form>
+      <div class="row-actions"><button type="button" class="mini" data-gpt="logout">Sign out</button></div>`;
+  }
+  return html`<section class="sec" id="gpt-sec"><h2>Sign in with ChatGPT</h2>
+    <p class="why">Optional: your ChatGPT plan pays for Raygent's model calls instead of an API key. If the plan refuses a call (a usage limit, say), the call fails and says why; Raygent never falls back to an API key, a paid API or another model. Tokens stay on this device.</p>
+    ${body}
+    ${g.login_error ? html`<p class="why gpt-error" role="alert" data-gpt-error="login">Sign-in failed: ${g.login_error}</p>` : ''}
+    ${g.last_error ? html`<p class="why gpt-error" role="alert" data-gpt-error="plan">Last ChatGPT problem (${when(g.last_error_at)}): ${g.last_error}</p>` : ''}
+  </section>`;
+}
+
+// gptFollow waits for a browser sign-in to finish (each call returns within two minutes).
+async function gptFollow() {
+  for (let i = 0; i < 6 && state.gpt && state.gpt.pending; i++) {
+    try { state.gpt = await call('raygent.chatgpt_wait', {}); } catch (e) { state.gpt = { error: e.message || String(e) }; }
+    if (!$('settings').hidden) renderSettings();
+  }
+  if (state.gpt?.signed_in) { toast('Signed in with ChatGPT.'); await loadStatus(); }
+}
+
 function renderSettings() {
   const s = state.status || {}, st = state.settings;
   const sb = s.sandbox || {};
@@ -1715,6 +1765,7 @@ function renderSettings() {
       ${modelForm('cheap', st.cheap)}
     </section>
 
+    ${gptSection()}
 
     ${st.sol ? html`<section class="sec"><h2>Run tasks on</h2>
       <p class="why">Use the agent of another of your devices from here: it works with that device's shell, files and keys, and this screen follows along. Needs Raygent installed as a Sol app there.</p>
@@ -1820,6 +1871,25 @@ $('settings-body').addEventListener('click', async (e) => {
     if (sb.dataset.sol === 'on') RaygentAndroid.connectSol(); else RaygentAndroid.disconnectSol();
     return;
   }
+  const gb = e.target.closest('[data-gpt]');
+  if (gb) {
+    gb.disabled = true;
+    try {
+      if (gb.dataset.gpt === 'login') {
+        const { url } = await call('raygent.chatgpt_login', {});
+        window.open(url, '_blank', 'noopener');
+        await loadGPT();
+        renderSettings();
+        gptFollow();
+      } else {
+        state.gpt = await call('raygent.chatgpt_logout', {});
+        toast('Signed out of ChatGPT; the sign-in was revoked and its tokens deleted on this device.');
+        await loadStatus();
+        renderSettings();
+      }
+    } catch (err) { fail(err); await loadGPT(); renderSettings(); }
+    return;
+  }
   const tab = e.target.closest('[data-rulefile]');
   if (tab) { state.ruleSel = tab.dataset.rulefile; renderSettings(); return; }
   if (e.target.closest('[data-drop-cheap]')) {
@@ -1828,6 +1898,17 @@ $('settings-body').addEventListener('click', async (e) => {
 });
 
 $('settings-body').addEventListener('submit', async (e) => {
+  const gf = e.target.closest('[data-gpt-use]');
+  if (gf) {
+    e.preventDefault();
+    try {
+      state.gpt = await call('raygent.chatgpt_use', { role: 'main', model: new FormData(gf).get('model') });
+      toast('The main model now uses your ChatGPT plan. The agent restarted.');
+      await loadSettings();
+      await loadStatus();
+    } catch (err) { fail(err); }
+    return;
+  }
   e.preventDefault();
   const f = e.target, data = new FormData(f);
   const btn = f.querySelector('button[type=submit]');

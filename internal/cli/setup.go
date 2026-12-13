@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/apv022/raygent/internal/chatgpt"
 	"net/url"
 	"os"
 	"strings"
@@ -64,11 +65,34 @@ func setupRole(p config.Paths, role, baseURL, model, key, keyRef string) error {
 			return err
 		}
 	}
+	table := fmt.Sprintf("base_url = %q\nmodel = %q\n", baseURL, model)
+	keyName := role
+	if key == "" && !hasKey(p.Secrets, role) {
+		keyName = config.RoleMain
+	}
+	switch {
+	case keyRef != "":
+		table += fmt.Sprintf("key = %q\n", keyRef)
+	case key != "" || hasKey(p.Secrets, keyName):
+		table += fmt.Sprintf("key = %q\n", keyName)
+	}
+	if err := replaceRole(p, role, table); err != nil {
+		return err
+	}
+	if key != "" {
+		return secrets.SetKey(p.Secrets, keyName, strings.TrimSpace(key))
+	}
+	return nil
+}
+
+// replaceRole writes table as [models.<role>] in config.toml, replacing the old table, and
+// keeps the old file when the new one would not load.
+func replaceRole(p config.Paths, role, table string) error {
 	old, err := os.ReadFile(p.ConfigFile())
 	if err != nil {
 		return err
 	}
-	// Drop the existing [models.main] table: from its header to the next table header.
+	// Drop the existing table: from its header to the next table header.
 	var out []string
 	skip := false
 	for _, line := range strings.Split(string(old), "\n") {
@@ -80,18 +104,7 @@ func setupRole(p config.Paths, role, baseURL, model, key, keyRef string) error {
 			out = append(out, line)
 		}
 	}
-	body := strings.TrimRight(strings.Join(out, "\n"), "\n") + "\n\n[models." + role + "]\n" +
-		fmt.Sprintf("base_url = %q\nmodel = %q\n", baseURL, model)
-	keyName := role
-	if key == "" && !hasKey(p.Secrets, role) {
-		keyName = config.RoleMain
-	}
-	switch {
-	case keyRef != "":
-		body += fmt.Sprintf("key = %q\n", keyRef)
-	case key != "" || hasKey(p.Secrets, keyName):
-		body += fmt.Sprintf("key = %q\n", keyName)
-	}
+	body := strings.TrimRight(strings.Join(out, "\n"), "\n") + "\n\n[models." + role + "]\n" + table
 	if err := os.WriteFile(p.ConfigFile(), []byte(body), 0o644); err != nil {
 		return err
 	}
@@ -99,10 +112,52 @@ func setupRole(p config.Paths, role, baseURL, model, key, keyRef string) error {
 		_ = os.WriteFile(p.ConfigFile(), old, 0o644)
 		return fmt.Errorf("config.toml would not load after the change, so it was left as it was: %w", err)
 	}
-	if key != "" {
-		return secrets.SetKey(p.Secrets, keyName, strings.TrimSpace(key))
-	}
 	return nil
+}
+
+// SetupRoleChatGPT makes role use the ChatGPT sign-in (provider "chatgpt") with model. No key is
+// written or kept for the role: it never falls back to one. A role that already used the
+// sign-in keeps its issuer and endpoint (tests point them at a mock).
+func SetupRoleChatGPT(p config.Paths, role, model string) error {
+	return SetupRoleChatGPTAt(p, role, model, "", "")
+}
+
+// SetupRoleChatGPTAt is SetupRoleChatGPT with an issuer and endpoint (a mock's, in tests and
+// the dev server); empty keeps the role's own, else the defaults.
+func SetupRoleChatGPTAt(p config.Paths, role, model, issuer, api string) error {
+	p, err := config.ResolvePaths(p)
+	if err != nil {
+		return err
+	}
+	model = strings.TrimSpace(model)
+	if model == "" || strings.ContainsAny(model, "\"\n\\") {
+		return errors.New("give the model your ChatGPT plan offers, such as gpt-5")
+	}
+	if _, err := os.Stat(p.ConfigFile()); errors.Is(err, os.ErrNotExist) {
+		if err := cmdInit(globals{paths: p}, Env{Stdout: discard{}, Stderr: discard{}}); err != nil {
+			return err
+		}
+	}
+	table := fmt.Sprintf("provider = %q\nmodel = %q\n", config.ProviderChatGPT, model)
+	if issuer == "" || api == "" {
+		if c, err := config.Load(p.ConfigFile()); err == nil {
+			if m, err := c.Model(role); err == nil && m.Provider == config.ProviderChatGPT {
+				if issuer == "" {
+					issuer = m.Issuer
+				}
+				if api == "" && m.BaseURL != chatgpt.DefaultAPI {
+					api = m.BaseURL
+				}
+			}
+		}
+	}
+	if issuer != "" {
+		table += fmt.Sprintf("issuer = %q\n", issuer)
+	}
+	if api != "" {
+		table += fmt.Sprintf("base_url = %q\n", api)
+	}
+	return replaceRole(p, role, table)
 }
 
 // dropRole removes [models.<role>] from config.toml.

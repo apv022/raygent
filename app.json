@@ -69,6 +69,16 @@
      "input": {"type": "object", "required": ["path"], "properties": {"session": {"type": "string"}, "path": {"type": "string"}}}, "effect": "read"},
     {"name": "raygent.coder_prepare", "description": "Ready a separate Coder task without starting it: check (and set, when given) the device that runs tasks (device: \"\" for this one, or a device id) and this device's working folder (folder), and build a first message from a chat's last exchange (session) plus draft. Fails with the reason when the chosen device can't be reached; never runs anything here instead. Start the task with raygent.start, mode coder.",
      "input": {"type": "object", "properties": {"device": {"type": "string"}, "folder": {"type": "string"}, "session": {"type": "string"}, "draft": {"type": "string"}}}, "effect": "write", "approval": "agents"},
+    {"name": "raygent.chatgpt", "description": "The optional Sign in with ChatGPT: whether this device is signed in (account, plan usage granted), which model roles use the plan, a sign-in in progress, and the last plan refusal (a usage limit, say) or lost sign-in. Never a token.",
+     "input": {"type": "object"}, "effect": "read"},
+    {"name": "raygent.chatgpt_login", "description": "Start signing in with ChatGPT in a browser on this device; returns the address to open. Nothing uses the plan until a role is switched to it (raygent.chatgpt_use).",
+     "input": {"type": "object"}, "effect": "write", "approval": "agents"},
+    {"name": "raygent.chatgpt_wait", "description": "Wait (up to two minutes) for the sign-in in progress to finish, then report as raygent.chatgpt does.",
+     "input": {"type": "object"}, "effect": "read"},
+    {"name": "raygent.chatgpt_logout", "description": "Sign out of ChatGPT on this device: revoke the sign-in and delete its tokens. Roles that use the plan then fail until you sign in again; none switches to an API key.",
+     "input": {"type": "object"}, "effect": "write", "approval": "agents"},
+    {"name": "raygent.chatgpt_use", "description": "Make a model role (main, default, or cheap) use the ChatGPT plan with model. Its API-key settings are replaced; it never falls back to a key or another model.",
+     "input": {"type": "object", "required": ["model"], "properties": {"role": {"type": "string", "enum": ["main", "cheap"]}, "model": {"type": "string"}}}, "effect": "write", "approval": "agents"},
     {"name": "raygent.status", "description": "This node's name, whether the sandbox is available, and whether a model is configured.",
      "input": {"type": "object"}, "effect": "read", "columns": ["node", "version", "model_configured"]}
   ]

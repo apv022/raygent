@@ -26,6 +26,16 @@ func (l *loaded) chatgptAuth(issuer string) *chatgpt.Auth {
 	return l.gpt
 }
 
+// ChatGPTAuth is a sign-in for paths when no running core has one (nothing uses the provider
+// yet): Settings signs in with it before a role is switched to "chatgpt".
+func ChatGPTAuth(p config.Paths, issuer string) (*chatgpt.Auth, error) {
+	p, err := config.ResolvePaths(p)
+	if err != nil {
+		return nil, err
+	}
+	return &chatgpt.Auth{Issuer: issuer, Path: chatgptFile(p)}, nil
+}
+
 // model builds the model client for role, whichever provider it uses.
 func (l *loaded) model(role string) (llm.Client, config.ModelConfig, error) {
 	m, err := l.cfg.Model(role)
