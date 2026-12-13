@@ -22,6 +22,7 @@ import (
 	"github.com/apv022/raygent/internal/solapp"
 	"github.com/apv022/raygent/internal/sollink"
 	"github.com/apv022/raygent/internal/workspace"
+	"github.com/apv022/sol/sdk/go/sol"
 )
 
 // hotCore is the agent the app serves. Until a model is set up it is a scripted demo with a
@@ -57,10 +58,21 @@ func New(_ context.Context, paths config.Paths, link *sollink.Link, extraArgs ..
 // Rebuild refreshes the active core after settings change.
 func (h *hotCore) Rebuild() error {
 	// Another of my devices runs the agent for this one (the phone using the desktop).
-	if st := cli.LoadSettings(h.paths); st.Host != "" && h.sol != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		me, err := h.sol.API().WhoAmI(ctx)
-		cancel()
+	// A saved choice is never ignored: without Sol the chosen device can't be reached, and
+	// tasks fail instead of running here.
+	if st := cli.LoadSettings(h.paths); st.Host != "" {
+		name := st.HostName
+		if name == "" {
+			name = st.Host
+		}
+		var me sol.WhoAmI
+		err := errors.New("Sol is not connected; tasks are set to run on " + name)
+		if h.sol != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			me, err = h.sol.API().WhoAmI(ctx)
+			cancel()
+		}
+		st.HostName = name
 		if err == nil {
 			client := remote.NewClient(remote.Dialer(h.sol.API(), me.Person.ID, st.Host), st.HostName)
 			h.mu.Lock()

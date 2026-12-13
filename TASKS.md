@@ -126,7 +126,11 @@ Not yet checked on a phone: the real soft keyboard, Android Back and the WebView
   pause, reset) as an artifact.
 - **Unavailable paired desktop.** When "Run tasks on" names a device this one can't set up, the
   core is `remote.Unavailable`: every call fails with the reason, nothing runs here, and the
-  status banner says so. A Chat request to a desktop too old for modes is cancelled and
+  status banner says so. This includes having no Sol connection at all at startup or after
+  a settings change ("Sol is not connected; tasks are set to run on <device>"): before, a saved
+  host with no Sol fell through to the local agent (found by the tester). Chat and Coder alike;
+  `TestSavedHostWithoutSolNeverRunsHere` counts zero calls to a local provider. The terminal
+  commands (`raygent tui`, `raygent run`) still run on the machine you type them on. A Chat request to a desktop too old for modes is cancelled and
   deleted there and fails on the phone.
 
 - **Chat daily use.** Edit on your own message puts its text and attached files back in the

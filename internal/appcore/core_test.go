@@ -3,7 +3,10 @@ package appcore
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/apv022/raygent/internal/artifact"
@@ -57,5 +60,46 @@ func TestChosenDesktopUnavailableNeverRunsHere(t *testing.T) {
 	}
 	if list, err := h.ArtifactList(ctx, ""); err == nil || len(list) != 0 || !strings.Contains(err.Error(), "desktop") {
 		t.Fatalf("artifacts with the desktop unavailable: %v %v", list, err)
+	}
+}
+
+// A saved "Run tasks on" device with no Sol at all (not installed, not running, or not yet
+// connected at startup) must not fall back to the local agent, even with a working local
+// model: Chat and Coder both fail with the reason and the local provider is never called.
+func TestSavedHostWithoutSolNeverRunsHere(t *testing.T) {
+	var calls atomic.Int32
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		http.Error(w, "no", http.StatusTeapot)
+	}))
+	defer provider.Close()
+	dir := t.TempDir()
+	paths := config.Paths{AgentDir: dir + "/agent", ConfigDir: dir + "/config", StateDir: dir + "/state", Node: "phone"}
+	if err := cli.SetupRole(paths, config.RoleMain, provider.URL, "synthetic-model", "synthetic-key"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cli.SaveSettings(paths, cli.Settings{Host: "dev-desktop", HostName: "desktop"}); err != nil {
+		t.Fatal(err)
+	}
+	h, status, err := New(context.Background(), paths, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	if _, ok := h.c.(remote.Unavailable); !ok || h.built != nil {
+		t.Fatalf("core is %T, built %v: tasks would run here", h.c, h.built != nil)
+	}
+	ctx := context.Background()
+	for _, mode := range []core.Mode{core.ModeChat, core.ModeCoder} {
+		_, err := h.Start(ctx, core.NewSession{Prompt: "touch marker", Origin: core.OriginClient, Mode: mode})
+		if err == nil || !strings.Contains(err.Error(), "Sol is not connected") || !strings.Contains(err.Error(), "desktop") {
+			t.Fatalf("%s start: %v", mode, err)
+		}
+	}
+	if st := status(ctx); !strings.Contains(st.Note, "Nothing runs on this device") || !strings.Contains(st.Note, "desktop") {
+		t.Fatalf("status note: %q", st.Note)
+	}
+	if n := calls.Load(); n != 0 {
+		t.Fatalf("the local provider got %d calls", n)
 	}
 }
