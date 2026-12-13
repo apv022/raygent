@@ -3,13 +3,15 @@
 Open work for this repo. Canonical with AGENTS.md: read both first. Work on the default branch,
 keep this list current in the same commit as the work, and delete a task when it is done.
 Report on finishing: final SHA, checks run with counts, remaining risks, manual phone steps,
-and anything Sol (Codex) must pin or provide.
+and any Sol integration changes needed.
 
 ## Distribution: separately installed, Sol-native
 
+**Release rule:** Raygent is not bundled in any future Sol release, including beta 8. Ship the Sol-connected Raygent APK and desktop package separately.
+
 - [ ] Follow Raypass and Raychat: ship Raygent's own APK, connect it to Sol, and surface the installed app in the Sol launcher. Keep the CLI/local web app for Sol-connected desktop hosts. No Sol-free compatibility requirement.
 - [ ] Keep native Android calling, permissions, background call service, and audio controls in Raygent's APK, not Sol Mobile's WebView. Test setup, voice and reconnect on a real phone, plus paired remote history and execution against an online laptop. Desktop voice stays Raygent-owned.
-- [ ] Plan the transition from bundled Raygent before removing it: prove that existing chats/config remain usable where supported, report any data that cannot migrate, and prevent duplicate launch entries. Do not delete old releases or user data. Coordinate the APK update with Sol beta 8 where ready; keep a working path until the replacement is verified.
+- [ ] Plan the transition from bundled Raygent before removing it: prove that existing chats/config remain usable where supported, report any data that cannot migrate, and prevent duplicate launch entries. Do not delete old releases or user data. Coordinate the APK update with Sol beta 8. Preserve existing users’ data and document the migration before removing the legacy entry; do not ship another bundled copy as a fallback.
 
 ## Chat-first shell and an explicit Coder workspace
 
@@ -336,7 +338,7 @@ the agent. Confirm cleanup after an interrupted session. Synthetic data only.
 
 ## Beta 8: bugs found in real-device testing
 
-- [ ] **Phone-to-laptop Raygent: missing `dial` scope.** The beta.7 bundled manifest and Raygent master omit `dial`, so the phone shows empty History and a remote prompt fails with “app's manifest lacks the dial scope” while the laptop is online. Fix the packaged/bundled manifest with the required least-privilege scope and verify the signed Android candidate can list/open a known laptop chat and send a harmless prompt to that laptop. Keep the explicit unavailable-device error and never silently execute locally.
+- [ ] **Phone-to-laptop Raygent: missing `dial` scope.** The beta.7 bundled manifest and Raygent master omit `dial`, so the phone shows empty History and a remote prompt fails with “app's manifest lacks the dial scope” while the laptop is online. Fix the separately installed app's manifest with the required least-privilege scope and verify the signed Android candidate can list/open a known laptop chat and send a harmless prompt to that laptop. Keep the explicit unavailable-device error and never silently execute locally.
 - [ ] **Raypass reference lost on model-only save.** With “Keep the key in Raypass” checked, saving settings with an empty API-key field can remove the existing reference; the next OpenAI request gets a 401 for missing credentials. Preserve the reference when changing the model on the same provider without re-entering the key, and require reauthorization before sending a key to a changed endpoint. Test after restart with synthetic credentials; never log or display them.
 - [ ] **GPT-6 Luna fails on Chat Completions with tools (HTTP 400).** For OpenAI Luna tool calls on that endpoint, send supported `reasoning_effort: "none"`; use an explicit Responses API option for OpenAI models that need reasoning and tools together. Do not inject provider-specific settings into unrelated OpenAI-compatible providers. Test the request shape with a mock provider and give an actionable compatibility error.
 - [ ] **Relative Calendar requests return old events.** For undated “next”/“upcoming” requests, ground the call in the device clock and timezone; start with Calendar's default agenda instead of inventing dates, filter out past events deterministically, and sort by start time. For “next exam,” match final/midterm as well as exam, expand the future window if needed, and say when no future match was found. Regression fixtures: a stale date range, a past event whose title says “exam,” and an upcoming event whose title only says “final.” Keep exact tool calls visible in Details.
