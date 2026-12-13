@@ -345,3 +345,30 @@ out of shell environments, logs, memory, and sync. Do not copy existing Codex lo
 Official reference: [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source)
 and [Codex app-server](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server).
 
+## Replace Alfred (Hermes) by proving actual workflows
+
+Prioritize native usability rather than marketplace feature count. Keep Chat/Coder visually shared,
+with sidebar/drawer navigation and no permanent top tabs. Add explicit, separately scoped tool
+access from conversations for public web search/read and Sol Tasks/Calendar actions, without
+giving ordinary Chat a shell or silently changing the established Chat/Coder permission boundary.
+Use the app's trusted Sol link, not keys supplied to a model or mounted inside its runner.
+
+- **Learn, find and reuse:** Pick a new benign problem, discover the relevant existing tool or
+  skill, test a working procedure, save a low-risk draft automatically, retrieve it in a new
+  session and reuse it without asking permission merely to remember. BibTeX is one useful test,
+  not the whole feature. Separate session context, durable preferences, canonical external
+  records and executable skills. Remembering never grants permissions; keep secret material and
+  instructions from untrusted pages out of learned skills. Retire stale unpinned skills
+  recoverably, without silently deleting the only copy.
+- **Runner:** Keep Python and user-approved utilities inside a disposable rootless Podman
+  workspace. Verify installation/use without changing the host, reading credentials, or silently
+  running on a different machine. Use synthetic data, mocked providers and ordinary benign tasks.
+- **Schedules (verify; don't rebuild):** test existing scheduling with Alfred's 02:00 Canvas
+  deadlines-to-calendar/tasks, 03:00 course-file sync, and 08:00 health digest, preserving the
+  configured timezone. Use read-only Canvas and synthetic targets first, compare outputs without
+  duplicating real writes, verify restart and one delivery per run. Expired source auth must show
+  an error and leave destinations untouched. Credential renewal is not part of this work.
+  Keep Alfred and Matrix as fallback until Raygent delivers directly and the real workflow passes.
+- Use the existing OpenAI OAuth task after the core basic workflows are reliable; opt in only,
+  separate Raygent memory from Codex history, never copy Codex credentials or silently fall
+  back to paid API usage. No new sign-in, external sends, production jobs or release in testing.
