@@ -5,6 +5,28 @@ keep this list current in the same commit as the work, and delete a task when it
 Report on finishing: final SHA, checks run with counts, remaining risks, manual phone steps,
 and anything Sol (Codex) must pin or provide.
 
+## Settings: discover and pick a model per provider
+
+The conversation model menu already uses `raygent.models`, but Settings only offers a main-role
+datalist from the currently configured endpoint. Changing the provider or entering a custom API
+should not require memorizing an exact model ID.
+
+- In Settings, offer a keyboard- and touch-friendly model dropdown with search, loading,
+  empty/error states, a Refresh or Load models action for a newly entered endpoint, and an
+  explicit Enter manually fallback. Cover main and cheap model forms and preserve the option
+  for cheap to inherit main.
+- Fetch only the selected endpoint's advertised model IDs through the existing authenticated
+  provider path (OpenAI-compatible models listing), including explicitly configured local/self-hosted
+  providers. Use only credentials intended for that endpoint: a saved key for the matching saved
+  endpoint or a newly entered key for this selection. Never list by sending an existing key to a
+  different endpoint, persist the draft just to list models, log keys, or make a paid inference call.
+- Refresh when the selection changes, discard late responses for prior endpoint/role selections,
+  keep a saved model if the listing is unavailable or omits it, and never silently select or save
+  a different model. Reuse the existing conversation picker UI/logic where it fits; no dependencies.
+- Test with synthetic providers: different catalogs, custom endpoint, missing/invalid key,
+  unsupported listing, empty/error responses, stale responses, and manual fallback on phone
+  and desktop. Keep existing chat model switching behavior unchanged.
+
 Last verified: the commit that adds Copy as patch (see `git log -1 -- TASKS.md`).
 `make check` green; `make build` and `make package` ok; `make browser-test` passes 13/13 with
 `SOL_BROWSER=<headless Chromium>` (Firefox can't be downloaded in the cloud sandbox). The UI was
