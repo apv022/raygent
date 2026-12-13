@@ -336,6 +336,9 @@ func (a *Agent) Start(ctx context.Context, ns NewSession) (SessionInfo, error) {
 	if err != nil {
 		return SessionInfo{}, err
 	}
+	if s.info.Mode != ModeChat {
+		a.recordBaseline(s.info.ID) // before the task can touch anything
+	}
 	a.mu.Lock()
 	a.sessions[s.info.ID] = s
 	a.mu.Unlock()

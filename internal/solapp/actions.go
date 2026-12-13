@@ -46,6 +46,8 @@ func (a *App) registerActions(act *sol.Actions) {
 	act.Handle("raygent.artifact", a.actArtifact)
 	act.Handle("raygent.artifact_save", a.actArtifactSave)
 	act.Handle("raygent.artifact_restore", a.actArtifactRestore)
+	act.Handle("raygent.workspace", a.actWorkspace)
+	act.Handle("raygent.workspace_diff", a.actWorkspaceDiff)
 }
 
 func (a *App) learning() (Learning, error) {

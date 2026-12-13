@@ -58,9 +58,14 @@ Tests: `TestChatOffersNoToolsAndRefusesCalls`, `TestCoderIsTheDefaultAndKeepsToo
    its own. Standalone and `make dev` already run previews.
 2. **Real-browser check.** Install a browser for `make browser-test` (needs APV's yes) and run
    the manual smoke checklist below on desktop Firefox/Chromium.
-3. **Coder daily use.** Git branch and dirty state in the Coder bar (needs a small read-only
-   status action); diff view (old/new, hunks, binary) that separates pre-existing changes;
-   handoff summary at the end of a run; never auto-commit, discard or push.
+3. **Coder daily use.** Backend done: every Coder session records its working folder at start
+   (`internal/workspace`: branch, commit and a fingerprint per changed file, no contents, in the
+   session's state folder, deleted with it); actions `raygent.workspace` and
+   `raygent.workspace_diff` (read-only, git with optional locks, fsmonitor, external diff and
+   textconv off; only listed changes can be diffed; diffs redacted) work locally and through the
+   remote protocol (`workspace`, `workspace_diff`; an older desktop says to update). Coder's
+   prompt leaves commit, push, discard and reset to the owner. Next: the UI (branch in the Coder
+   bar, changes pane with diffs, handoff card at the end of a run).
 4. **Chat daily use.** Edit and resend without losing the prior turn; rename/archive in the
    menu; keyboard navigation; attachments that show name, type, size and where they go
    (today: text files up to 512 KB, inlined into the prompt); images gated on the model.

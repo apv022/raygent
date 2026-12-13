@@ -21,6 +21,7 @@ import (
 	"github.com/apv022/raygent/internal/remote"
 	"github.com/apv022/raygent/internal/solapp"
 	"github.com/apv022/raygent/internal/sollink"
+	"github.com/apv022/raygent/internal/workspace"
 )
 
 // hotCore is the agent the app serves. Until a model is set up it is a scripted demo with a
@@ -312,6 +313,24 @@ func (h *hotCore) Wait(ctx context.Context, id core.SessionID) (string, error) {
 
 // Artifacts is this node's artifact store (nil if it could not be opened).
 func (h *hotCore) Artifacts() *artifact.Store { return h.arts }
+
+var _ core.Workspaces = (*hotCore)(nil)
+
+// Workspace forwards to the current core, local or remote.
+func (h *hotCore) Workspace(ctx context.Context, id core.SessionID) (workspace.Status, error) {
+	if w, ok := h.cur().(core.Workspaces); ok {
+		return w.Workspace(ctx, id)
+	}
+	return workspace.Status{Files: []workspace.File{}, Note: "Set up a model to work in a folder."}, nil
+}
+
+// WorkspaceDiff forwards to the current core, local or remote.
+func (h *hotCore) WorkspaceDiff(ctx context.Context, id core.SessionID, path string) (workspace.FileDiff, error) {
+	if w, ok := h.cur().(core.Workspaces); ok {
+		return w.WorkspaceDiff(ctx, id, path)
+	}
+	return workspace.FileDiff{}, workspace.ErrNotChanged
+}
 
 // Learning: memory and skills of the real agent (nil-safe until a model is set up).
 

@@ -55,6 +55,10 @@
      "input": {"type": "object", "required": ["content"], "properties": {"id": {"type": "string"}, "parent": {"type": "integer"}, "session": {"type": "string"}, "title": {"type": "string"}, "kind": {"type": "string", "enum": ["html", "markdown"]}, "content": {"type": "string"}, "note": {"type": "string"}}}, "effect": "write", "approval": "agents"},
     {"name": "raygent.artifact_restore", "description": "Make a new revision of an artifact with the content of an older one.",
      "input": {"type": "object", "required": ["id", "rev"], "properties": {"id": {"type": "string"}, "rev": {"type": "integer"}}}, "effect": "write", "approval": "agents"},
+    {"name": "raygent.workspace", "description": "The working folder of a Coder session (or, with no session, the folder new Coder sessions use): repository, branch, commit and changed files, each marked as changed by the session's task or already changed when it started. Read-only.",
+     "input": {"type": "object", "properties": {"session": {"type": "string"}}}, "effect": "read"},
+    {"name": "raygent.workspace_diff", "description": "The diff against the last commit of one changed file of a Coder session's working folder. Only files the workspace lists can be read.",
+     "input": {"type": "object", "required": ["path"], "properties": {"session": {"type": "string"}, "path": {"type": "string"}}}, "effect": "read"},
     {"name": "raygent.status", "description": "This node's name, whether the sandbox is available, and whether a model is configured.",
      "input": {"type": "object"}, "effect": "read", "columns": ["node", "version", "model_configured"]}
   ]

@@ -9,6 +9,8 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"github.com/apv022/raygent/internal/workspace"
 )
 
 // SessionID identifies a session on every node: "<node>-<random>".
@@ -225,3 +227,15 @@ type Core interface {
 	// Delete stops a session's task and removes the session and its logs for good.
 	Delete(ctx context.Context, id SessionID) error
 }
+
+// Workspaces is implemented by a Core that can show a Coder session's working folder: its
+// repository, branch and changed files, each marked as changed by the session's task or already
+// changed when it started, and the diff of one changed file. Both only read. An empty id reads
+// the folder new Coder sessions would use, without the comparison.
+type Workspaces interface {
+	Workspace(ctx context.Context, id SessionID) (workspace.Status, error)
+	WorkspaceDiff(ctx context.Context, id SessionID, path string) (workspace.FileDiff, error)
+}
+
+// ErrNoWorkspace is returned for the working folder of a Chat session, which has none.
+var ErrNoWorkspace = fmt.Errorf("chat sessions have no working folder")

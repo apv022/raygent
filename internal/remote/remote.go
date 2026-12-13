@@ -17,11 +17,17 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/apv022/raygent/internal/core"
+	"github.com/apv022/raygent/internal/workspace"
 	"github.com/apv022/sol/sdk/go/sol"
 )
+
+// errNoWorkspaces is what a host without working-folder support answers; a client also maps an
+// older host's "unknown request" to it.
+var errNoWorkspaces = errors.New("the agent on that device can't show its working folder yet (update Raygent there)")
 
 // Path is where a host listens for dials.
 const Path = "/_raygent/remote"
@@ -119,6 +125,15 @@ func serve(ctx context.Context, c core.Core, q request) (any, error) {
 		return nil, c.Rename(ctx, q.ID, q.Text)
 	case "delete":
 		return nil, c.Delete(ctx, q.ID)
+	case "workspace", "workspace_diff":
+		w, ok := c.(core.Workspaces)
+		if !ok {
+			return nil, errNoWorkspaces
+		}
+		if q.M == "workspace" {
+			return w.Workspace(ctx, q.ID)
+		}
+		return w.WorkspaceDiff(ctx, q.ID, q.Text)
 	}
 	return nil, fmt.Errorf("unknown request %q", q.M)
 }
@@ -188,6 +203,27 @@ func (c *Client) call(ctx context.Context, q request, out any) error {
 }
 
 func (c *Client) Node() string { return c.node }
+
+var _ core.Workspaces = (*Client)(nil)
+
+// Workspace reads a session's working folder on the host.
+func (c *Client) Workspace(ctx context.Context, id core.SessionID) (st workspace.Status, err error) {
+	err = oldHost(c.call(ctx, request{M: "workspace", ID: id}, &st))
+	return st, err
+}
+
+// WorkspaceDiff reads one changed file's diff on the host.
+func (c *Client) WorkspaceDiff(ctx context.Context, id core.SessionID, path string) (d workspace.FileDiff, err error) {
+	err = oldHost(c.call(ctx, request{M: "workspace_diff", ID: id, Text: path}, &d))
+	return d, err
+}
+
+func oldHost(err error) error {
+	if err != nil && (strings.HasPrefix(err.Error(), "unknown request") || err.Error() == errNoWorkspaces.Error()) {
+		return errNoWorkspaces
+	}
+	return err
+}
 
 // Start starts a session on the host. The host's core enforces the mode; a Chat request
 // answered by a host that does not know modes (it would run a full-tool session) is stopped
@@ -313,3 +349,10 @@ func (u Unavailable) Events(context.Context, core.SessionID, int64) (<-chan core
 func (u Unavailable) Wait(context.Context, core.SessionID) (string, error) { return "", u.err() }
 func (u Unavailable) Rename(context.Context, core.SessionID, string) error { return u.err() }
 func (u Unavailable) Delete(context.Context, core.SessionID) error         { return u.err() }
+
+func (u Unavailable) Workspace(context.Context, core.SessionID) (workspace.Status, error) {
+	return workspace.Status{}, u.err()
+}
+func (u Unavailable) WorkspaceDiff(context.Context, core.SessionID, string) (workspace.FileDiff, error) {
+	return workspace.FileDiff{}, u.err()
+}
