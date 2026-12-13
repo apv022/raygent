@@ -57,6 +57,20 @@ final class Backend {
         return c.getApplicationContext().getSharedPreferences("sol", Context.MODE_PRIVATE);
     }
 
+    /**
+     * The scopes Raygent asks Sol for. "dial" opens the agent on another of the person's devices
+     * (History and tasks on a computer); a registration made without it is connected again.
+     */
+    static final String[] SCOPES = {"actions", "inbox", "people", "dial"};
+
+    /** Whether the saved registration predates a scope in SCOPES (connect again to fix it). */
+    static boolean needsReconnect(Context c) {
+        if (!connected(c)) return false;
+        java.util.List<String> got = java.util.Arrays.asList(prefs(c).getString("scopes", "").split(","));
+        for (String s : SCOPES) if (!got.contains(s)) return true;
+        return false;
+    }
+
     /** Whether Raygent is connected to Sol on this phone. */
     static boolean connected(Context c) {
         return prefs(c).getString("api", null) != null && prefs(c).getString("token", null) != null;

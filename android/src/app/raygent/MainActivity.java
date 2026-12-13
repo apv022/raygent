@@ -126,6 +126,8 @@ public class MainActivity extends Activity implements Backend.Listener, VoiceSer
     final class AndroidBridge {
         @JavascriptInterface
         public boolean solConnected() { return Backend.connected(MainActivity.this); }
+        @JavascriptInterface
+        public boolean solNeedsReconnect() { return Backend.needsReconnect(MainActivity.this); }
 
         @JavascriptInterface
         public void connectSol() { runOnUiThread(new Runnable() { public void run() { connect(); } }); }
@@ -200,7 +202,7 @@ public class MainActivity extends Activity implements Backend.Listener, VoiceSer
                 .putExtra("app_id", "raygent")
                 .putExtra("name", "Raygent")
                 .putExtra("description", "Your agent: uses your Sol apps, reads its memory and skills from SolDrive, and tells you when a task needs you.")
-                .putExtra("scopes", new String[]{"actions", "inbox", "people"});
+                .putExtra("scopes", Backend.SCOPES);
         try {
             startActivityForResult(i, CONNECT);
         } catch (ActivityNotFoundException e) {
@@ -216,7 +218,8 @@ public class MainActivity extends Activity implements Backend.Listener, VoiceSer
         String api = data == null ? null : data.getStringExtra("api");
         String id = data == null ? null : data.getStringExtra("app_id");
         if (res == RESULT_OK && token != null && api != null && api.startsWith("http://127.0.0.1:") && (id == null || id.equals("raygent"))) {
-            Backend.prefs(this).edit().putString("api", api).putString("token", token).apply();
+            Backend.prefs(this).edit().putString("api", api).putString("token", token)
+                    .putString("scopes", String.join(",", Backend.SCOPES)).apply();
             restartBackend();
             return;
         }

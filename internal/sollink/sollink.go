@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -51,11 +52,28 @@ func (l *Link) API() sol.API { return l.api }
 // terminalManifest is what Raygent registers as when it runs outside Sol.
 const terminalManifest = `{"id": "raygent-terminal", "name": "Raygent (terminal)", "version": "0.1.0",
  "description": "Raygent running in a terminal: uses your Sol apps' actions and posts to your inbox.",
- "icon": "agent", "scopes": ["actions", "inbox", "people"], "runs_on": ["any"], "actions": []}`
+ "icon": "agent", "scopes": ["actions", "inbox", "people", "dial"], "runs_on": ["any"], "actions": []}`
 
 type saved struct {
 	API   string `json:"api"`
 	Token string `json:"token"`
+}
+
+// terminalScopes are the scopes terminalManifest asks for.
+func terminalScopes() []string {
+	var m struct{ Scopes []string }
+	_ = json.Unmarshal([]byte(terminalManifest), &m)
+	return m.Scopes
+}
+
+// hasScopes reports whether granted holds every scope in want.
+func hasScopes(granted, want []string) bool {
+	for _, w := range want {
+		if !slices.Contains(granted, w) {
+			return false
+		}
+	}
+	return true
 }
 
 // Connect returns a Link for a program Sol did not start: the saved registration in
@@ -67,12 +85,14 @@ func Connect(ctx context.Context, configDir string) (*Link, error) {
 		if json.Unmarshal(b, &s) == nil && s.Token != "" {
 			if c, err := sol.New(s.API, s.Token); err == nil {
 				cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-				_, werr := c.WhoAmI(cctx)
+				me, werr := c.WhoAmI(cctx)
 				cancel()
-				if werr == nil {
+				// A registration from an older Raygent (before "dial") is made again, so the
+				// scopes Raygent needs now are granted.
+				if werr == nil && hasScopes(me.App.Scopes, terminalScopes()) {
 					return &Link{api: c, Self: "raygent-terminal"}, nil
 				}
-				if !errors.Is(werr, sol.ErrUnauthorized) {
+				if werr != nil && !errors.Is(werr, sol.ErrUnauthorized) {
 					return nil, fmt.Errorf("sol: %w", werr) // not running, most likely
 				}
 			}

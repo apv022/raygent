@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/apv022/raygent/internal/remote"
 	"io"
 	"net/http"
 	"strconv"
@@ -101,7 +102,7 @@ func (a *App) streamEvents(w http.ResponseWriter, r *http.Request) {
 // again whenever it changes.
 func (a *App) streamSessions(w http.ResponseWriter, r *http.Request) {
 	list, err := a.cfg.Core.Sessions(r.Context())
-	if err != nil {
+	if err != nil && remote.Kind(err) == "" {
 		sol.WriteError(w, apiError(err))
 		return
 	}
@@ -110,6 +111,18 @@ func (a *App) streamSessions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var last []byte
+	// The chosen device can't be listed: say why (permission or reachability) instead of
+	// showing an empty history, and keep trying.
+	sendErr := func(err error) bool {
+		b, _ := json.Marshal(map[string]string{"kind": remote.Kind(err), "message": err.Error()})
+		if bytes.Equal(b, last) {
+			return true
+		}
+		last = b
+		_, werr := fmt.Fprintf(w, "event: sessions_error\ndata: %s\n\n", b)
+		fl.Flush()
+		return werr == nil
+	}
 	send := func(list []core.SessionInfo) bool {
 		if list == nil {
 			list = []core.SessionInfo{}
@@ -123,7 +136,11 @@ func (a *App) streamSessions(w http.ResponseWriter, r *http.Request) {
 		fl.Flush()
 		return err == nil
 	}
-	if !send(list) {
+	if err != nil {
+		if !sendErr(err) {
+			return
+		}
+	} else if !send(list) {
 		return
 	}
 	poll := time.NewTicker(sessionsPoll)
@@ -135,6 +152,12 @@ func (a *App) streamSessions(w http.ResponseWriter, r *http.Request) {
 		case <-poll.C:
 			list, err := a.cfg.Core.Sessions(r.Context())
 			if err != nil {
+				if remote.Kind(err) != "" {
+					if !sendErr(err) {
+						return
+					}
+					continue
+				}
 				a.logf("raygent: sessions: %v", err)
 				continue
 			}

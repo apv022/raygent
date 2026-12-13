@@ -193,7 +193,7 @@ func (c *Client) call(ctx context.Context, q request, out any) error {
 	}
 	conn, err := c.dial(ctx)
 	if err != nil {
-		return fmt.Errorf("the agent on %s is not reachable: %w", c.node, err)
+		return hostErr(c.node, err)
 	}
 	defer conn.Close()
 	if dl, ok := ctx.Deadline(); ok {
@@ -204,7 +204,7 @@ func (c *Client) call(ctx context.Context, q request, out any) error {
 	}
 	line, err := bufio.NewReader(conn).ReadBytes('\n')
 	if err != nil {
-		return fmt.Errorf("the agent on %s did not answer: %w", c.node, err)
+		return &HostError{Kind: KindUnavailable, Node: c.node, Err: fmt.Errorf("it did not answer: %w", err)}
 	}
 	var a answer
 	if err := json.Unmarshal(line, &a); err != nil {
@@ -315,7 +315,7 @@ func (c *Client) Delete(ctx context.Context, id core.SessionID) error {
 func (c *Client) Events(ctx context.Context, id core.SessionID, after int64) (<-chan core.Event, error) {
 	conn, err := c.dial(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("the agent on %s is not reachable: %w", c.node, err)
+		return nil, hostErr(c.node, err)
 	}
 	if err := writeLine(conn, request{M: "events", ID: id, After: after}); err != nil {
 		conn.Close()
@@ -357,8 +357,17 @@ type Unavailable struct {
 var _ core.Core = Unavailable{}
 
 func (u Unavailable) err() error {
-	return fmt.Errorf("the agent on %s is not reachable (%v); nothing runs on this device. Choose This device under Run tasks on to work here", u.Name, u.Cause)
+	he := hostErr(u.Name, u.Cause).(*HostError)
+	return &unavailableErr{he}
 }
+
+// unavailableErr adds where to change the device to a HostError.
+type unavailableErr struct{ *HostError }
+
+func (e *unavailableErr) Error() string {
+	return e.HostError.Error() + ". Choose This device under Run tasks on to work here"
+}
+func (e *unavailableErr) Unwrap() error { return e.HostError }
 
 func (u Unavailable) Node() string { return u.Name }
 func (u Unavailable) Start(context.Context, core.NewSession) (core.SessionInfo, error) {

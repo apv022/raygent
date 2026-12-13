@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"github.com/apv022/raygent/internal/remote"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -405,3 +407,55 @@ func TestManifestMatchesHandlers(t *testing.T) {
 		}
 	}
 }
+
+// hostDown is a core whose chosen device can't be listed.
+type hostDown struct {
+	*fakecore.Core
+	err error
+}
+
+func (h hostDown) Sessions(context.Context) ([]core.SessionInfo, error) { return nil, h.err }
+
+// History says why the chosen device can't be listed (permission or reachability) instead of
+// showing an empty list.
+func TestSessionsStreamHostError(t *testing.T) {
+	for kind, cause := range map[string]error{
+		remote.KindDenied:      &sol.Error{Code: "forbidden", Message: "the app's manifest lacks the dial scope"},
+		remote.KindUnavailable: &sol.Error{Code: "unavailable", Message: "no known way to reach that device"},
+	} {
+		n := memsol.New()
+		p := n.AddPerson("Alice")
+		down := remote.NewClient(func(context.Context) (net.Conn, error) { return nil, cause }, "laptop")
+		app := New(p.Devices[0].Client(raygent.AppID), Config{Core: hostDown{fakecore.New("phone", fakecore.Options{}), mustErr(down.Sessions(context.Background()))},
+			Status: func(context.Context) Status { return Status{} }})
+		if err := app.Start(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		srv := httptest.NewServer(app.Handler())
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		resp := sseGet(t, ctx, srv.URL+"/api/sessions/stream", self)
+		if resp.StatusCode != 200 {
+			t.Fatalf("%s: status %d", kind, resp.StatusCode)
+		}
+		sc := bufio.NewScanner(resp.Body)
+		var event, data string
+		for sc.Scan() && data == "" {
+			l := sc.Text()
+			if strings.HasPrefix(l, "event: ") {
+				event = l[7:]
+			}
+			if strings.HasPrefix(l, "data: ") {
+				data = l[6:]
+			}
+		}
+		var got struct{ Kind, Message string }
+		_ = json.Unmarshal([]byte(data), &got)
+		if event != "sessions_error" || got.Kind != kind || !strings.Contains(got.Message, "laptop") {
+			t.Fatalf("%s: event %q data %s", kind, event, data)
+		}
+		cancel()
+		srv.Close()
+	}
+}
+
+func mustErr(_ []core.SessionInfo, err error) error { return err }

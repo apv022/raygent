@@ -6,7 +6,7 @@
   "exec": "raygent",
   "ui": "/",
   "icon": "icon.svg",
-  "scopes": ["actions", "inbox", "people"],
+  "scopes": ["actions", "inbox", "people", "dial"],
   "runs_on": ["any"],
   "actions": [
     {"name": "raygent.ask", "description": "Give the agent a task and wait for its final answer. Starts a new session. A task that needs a confirmation waits until you answer it in Raygent.",

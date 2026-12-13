@@ -103,3 +103,28 @@ func TestSavedHostWithoutSolNeverRunsHere(t *testing.T) {
 		t.Fatalf("the local provider got %d calls", n)
 	}
 }
+
+// A registration without the dial scope (Raygent from before beta 8) can't reach the chosen
+// laptop: that shows as a permission problem before any call, and nothing runs here.
+func TestNoDialScopeIsDeniedNeverRunsHere(t *testing.T) {
+	dir := t.TempDir()
+	paths := config.Paths{AgentDir: dir + "/agent", ConfigDir: dir + "/config", StateDir: dir + "/state", Node: "phone"}
+	if err := cli.SaveSettings(paths, cli.Settings{Host: "dev-laptop", HostName: "laptop"}); err != nil {
+		t.Fatal(err)
+	}
+	me := memsol.New().AddPerson("me")
+	m, err := sol.ParseManifest([]byte(`{"id":"raygent","version":"1","exec":"external","scopes":["actions","inbox","people"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	me.Install(m, nil)
+	h, _, _ := New(context.Background(), paths, sollink.FromAPI(me.Client("raygent"), "raygent"))
+	defer h.Close()
+	if _, ok := h.c.(remote.Unavailable); !ok || h.built != nil {
+		t.Fatalf("core is %T: tasks would run here", h.c)
+	}
+	_, err = h.Sessions(context.Background())
+	if remote.Kind(err) != remote.KindDenied || !strings.Contains(err.Error(), "dial") {
+		t.Fatalf("sessions: kind %q, %v", remote.Kind(err), err)
+	}
+}

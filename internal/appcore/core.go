@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -74,6 +75,11 @@ func (h *hotCore) Rebuild() error {
 			cancel()
 		}
 		st.HostName = name
+		if err == nil && !slices.Contains(me.App.Scopes, "dial") {
+			// An older registration: Sol would refuse every call to the chosen device. Say so
+			// now, as a permission problem, instead of an empty history.
+			err = &sol.Error{Code: "forbidden", Message: "the app's manifest lacks the dial scope"}
+		}
 		if err == nil {
 			client := remote.NewClient(remote.Dialer(h.sol.API(), me.Person.ID, st.Host), st.HostName)
 			h.mu.Lock()

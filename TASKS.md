@@ -338,7 +338,23 @@ the agent. Confirm cleanup after an interrupted session. Synthetic data only.
 
 ## Beta 8: bugs found in real-device testing
 
-- [ ] **Phone-to-laptop Raygent: missing `dial` scope.** The beta.7 bundled manifest and Raygent master omit `dial`, so the phone shows empty History and a remote prompt fails with “app's manifest lacks the dial scope” while the laptop is online. Fix the separately installed app's manifest with the required least-privilege scope and verify the signed Android candidate can list/open a known laptop chat and send a harmless prompt to that laptop. Keep the explicit unavailable-device error and never silently execute locally.
+- [ ] **Phone-to-laptop Raygent: missing `dial` scope.** *Fixed in source and unit-tested (2026-12-13, see the commit that adds this note); APK proof blocked on Sol.*
+  Fix: app.json, the terminal link and the APK's Connect ask for `dial`. A registration without it
+  (from whoami's scopes) is made again on desktop; the APK shows "Reconnect to Sol" (Settings and in
+  History). With `dial` missing, the chosen device fails up front as a permission problem; nothing
+  runs here. Remote errors are typed (`remote.HostError`: denied | unavailable) and History streams
+  `sessions_error` instead of looking empty; an empty host stays "Your chats … show up here".
+  Tests: `go test ./internal/remote -run TestHistoryDeniedUnavailableEmpty`, `./internal/appcore -run
+  TestNoDialScopeIsDeniedNeverRunsHere`, `./internal/solapp -run TestSessionsStreamHostError`,
+  `./internal/sollink -run TestConnectRegistersAgainWithoutDial`; `make check` green; x86_64 debug APK
+  builds. `make browser-test` (Firefox): ui/test 15 pass, ui/test/shell 19/20 — the failing one is a
+  CSP `style-src-elem inline` report that fails identically on unmodified a65ccac (pre-existing, open).
+  **Blocked:** Sol main still bundles Raygent under the id `raygent`, so the APK's Connect gets
+  "conflict: raygent is the id of a Sol app". The beta 7 report came from that bundled copy (its
+  manifest lacks dial). Next: Sol drops the builtin (Sol TASKS, Raygent as an external Sol app), then
+  on the emulator: phone APK connects, lists/opens a known laptop chat, sends a harmless prompt,
+  and laptop offline / dial denied show their own errors.
+  Original report: The beta.7 bundled manifest and Raygent master omit `dial`, so the phone shows empty History and a remote prompt fails with “app's manifest lacks the dial scope” while the laptop is online. Fix the separately installed app's manifest with the required least-privilege scope and verify the signed Android candidate can list/open a known laptop chat and send a harmless prompt to that laptop. Keep the explicit unavailable-device error and never silently execute locally.
 - [ ] **Raypass reference lost on model-only save.** With “Keep the key in Raypass” checked, saving settings with an empty API-key field can remove the existing reference; the next OpenAI request gets a 401 for missing credentials. Preserve the reference when changing the model on the same provider without re-entering the key, and require reauthorization before sending a key to a changed endpoint. Test after restart with synthetic credentials; never log or display them.
 - [ ] **GPT-6 Luna fails on Chat Completions with tools (HTTP 400).** For OpenAI Luna tool calls on that endpoint, send supported `reasoning_effort: "none"`; use an explicit Responses API option for OpenAI models that need reasoning and tools together. Do not inject provider-specific settings into unrelated OpenAI-compatible providers. Test the request shape with a mock provider and give an actionable compatibility error.
 - [ ] **Relative Calendar requests return old events.** For undated “next”/“upcoming” requests, ground the call in the device clock and timezone; start with Calendar's default agenda instead of inventing dates, filter out past events deterministically, and sort by start time. For “next exam,” match final/midterm as well as exam, expand the future window if needed, and say when no future match was found. Regression fixtures: a stale date range, a past event whose title says “exam,” and an upcoming event whose title only says “final.” Keep exact tool calls visible in Details.

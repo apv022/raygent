@@ -14,6 +14,7 @@ package solapp
 import (
 	"context"
 	"errors"
+	"github.com/apv022/raygent/internal/remote"
 	"io/fs"
 	"net/http"
 	"strings"
@@ -205,6 +206,12 @@ func (a *App) buildHandler() http.Handler {
 // apiError turns an error from the core into a Sol API error. The core has no error
 // vocabulary of its own yet, so an unknown session is recognised by its message.
 func apiError(err error) error {
+	switch remote.Kind(err) { // the full sentence: which device, and why nothing ran here
+	case remote.KindDenied:
+		return sol.Errorf("forbidden", err.Error())
+	case remote.KindUnavailable:
+		return sol.Errorf("unavailable", err.Error())
+	}
 	var se *sol.Error
 	if errors.As(err, &se) {
 		return se

@@ -16,6 +16,7 @@ const $who = $('who'), $text = $('text'), $cancel = $('cancel'), $notes = $('not
 
 const state = {
   sessions: [],
+  sessionsErr: null,
   cur: decodeURIComponent(location.hash.slice(1)) || null, // session id; null = a new chat
   tl: new Timeline(),
   gen: 0,
@@ -63,7 +64,13 @@ function renderSessions() {
   const toggle = nArchived ? html`<button type="button" class="side-archived" data-show-archived>
       <sol-icon name="${state.showArchived ? 'back' : 'folder'}"></sol-icon>${state.showArchived ? 'Back to recent' : `Archived (${nArchived})`}</button>` : '';
   $('recent-label').textContent = state.showArchived ? 'Archived' : 'Recent';
-  if (!list.length) {
+  const err = state.sessionsErr;
+  if (err && !list.length) {
+    const fix = err.kind === 'denied' && globalThis.RaygentAndroid
+      ? html`<button type="button" class="mini" data-sol-reconnect>Reconnect to Sol</button>` : '';
+    render($sessions, html`<div class="side-error" role="alert" data-kind="${err.kind}"><strong>${err.kind === 'denied' ? 'Not allowed' : 'Device unavailable'}</strong>
+      <p>${err.message}</p>${fix}</div>`);
+  } else if (!list.length) {
     render($sessions, html`<p class="side-empty">${q ? 'Nothing matches.' : 'Your chats and coding tasks show up here.'}</p>${toggle}`);
   } else {
     render($sessions, html`${list.map((s) => html`
@@ -93,6 +100,7 @@ function startNew(mode = 'chat') {
 }
 
 $sessions.addEventListener('click', (e) => {
+  if (e.target.closest('[data-sol-reconnect]')) { RaygentAndroid.connectSol(); return; }
   if (e.target.closest('[data-show-archived]')) { state.showArchived = !state.showArchived; renderSessions(); return; }
   const m = e.target.closest('[data-menu]');
   if (m) { e.stopPropagation(); showMenu(m, m.dataset.menu); return; }
@@ -266,6 +274,14 @@ function listStream() {
   const es = new EventSource('/api/sessions/stream');
   es.addEventListener('sessions', (m) => {
     try { state.sessions = JSON.parse(m.data); } catch { return; }
+    state.sessionsErr = null;
+    renderSessions();
+    renderHead();
+  });
+  // The device that runs tasks can't be listed: permission or reachability, never "no chats".
+  es.addEventListener('sessions_error', (m) => {
+    try { state.sessionsErr = JSON.parse(m.data); } catch { return; }
+    state.sessions = [];
     renderSessions();
     renderHead();
   });
@@ -1682,7 +1698,10 @@ function renderSettings() {
   const rf = st.rules.find((r) => r.name === sel);
   render($('settings-body'), html`
     ${globalThis.RaygentAndroid ? html`<section class="sec"><h2>Sol on this phone</h2>
-      ${RaygentAndroid.solConnected()
+      ${RaygentAndroid.solConnected() && RaygentAndroid.solNeedsReconnect && RaygentAndroid.solNeedsReconnect()
+        ? html`<p class="why">Connected, but Sol has not allowed Raygent to reach your other devices yet, so chats and tasks on your computers can't be opened from this phone. Reconnect and allow it.</p>
+          <div class="row-actions"><button type="button" class="save" data-sol="on">Reconnect to Sol</button><button type="button" class="mini" data-sol="off">Disconnect</button></div>`
+        : RaygentAndroid.solConnected()
         ? html`<p class="why">Connected. Raygent uses your Sol apps, reads its memory, skills and settings from SolDrive, and gets its key from Raypass.</p>
           <div class="row-actions"><button type="button" class="mini" data-sol="off">Disconnect</button></div>`
         : html`<p class="why">Connect to Sol to share your computers' memory, skills and key, use your Sol apps as tools, and get notices in Sol.</p>

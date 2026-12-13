@@ -87,6 +87,9 @@ sol-toast, sol-toast .toast { pointer-events: none; }
 .side-label { margin: 18px 10px 4px; color: var(--ink-2); font-size: .75rem; font-weight: 600; }
 .sessions { flex: 1; overflow-y: auto; margin: 0 -4px; padding: 0 4px 8px; }
 .side-empty { margin: 6px 10px; color: var(--ink-3); font-size: var(--t-small); }
+.side-error { margin: 6px 10px; font-size: var(--t-small); color: var(--ink-2); }
+.side-error p { margin: 4px 0 8px; overflow-wrap: anywhere; }
+.side-error[data-kind="denied"] strong, .side-error[data-kind="unavailable"] strong { color: var(--danger, var(--ink)); }
 .side-archived { display: flex; align-items: center; gap: 8px; width: calc(100% - 8px); margin: 10px 4px 4px; padding: 8px 10px; border: 0; border-top: 1px solid var(--rule); border-radius: 0; background: none; color: var(--ink-2); font: inherit; font-size: var(--t-small); text-align: left; cursor: pointer; }
 .side-archived:hover { color: var(--ink); }
 .sess { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; border: 0; border-radius: 10px; background: none; text-align: start; cursor: pointer; }
