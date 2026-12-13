@@ -131,7 +131,7 @@ sol-icon { width: 18px; height: 18px; }
 
 /* turns */
 .turn + .turn { margin-top: 28px; }
-.msg-user { display: flex; justify-content: flex-end; margin-bottom: 16px; }
+.msg-user { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; margin-bottom: 16px; }
 .bubble { max-width: 85%; padding: 10px 16px; border-radius: 18px; background: var(--paper); white-space: pre-wrap; overflow-wrap: anywhere; }
 .reply > * + * { margin-top: 12px; }
 .md { overflow-wrap: anywhere; }
@@ -370,6 +370,10 @@ sol-icon { width: 18px; height: 18px; }
 .files:empty { display: none; }
 .file-pill { display: inline-flex; align-items: center; gap: 6px; max-width: 220px; padding: 4px 6px 4px 10px; border: 1px solid var(--rule); border-radius: 10px; background: var(--paper); font-size: .8125rem; }
 .file-pill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-pill sol-icon { width: 14px; height: 14px; flex: none; color: var(--ink-2); }
+.file-size { flex: none; color: var(--ink-3); font-size: .75rem; }
+.files-where { flex-basis: 100%; margin: 0; font-size: .75rem; }
+.sent-files { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 85%; }
 .file-pill button { padding: 0 4px; border: 0; background: none; color: var(--ink-2); cursor: pointer; }
 
 /* ---------- dropdowns ---------- */

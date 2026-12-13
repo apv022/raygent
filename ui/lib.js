@@ -387,3 +387,42 @@ export function handoff(ws) {
   }
   return { lines: out, files: [...g.task, ...g.both] };
 }
+
+// ---------- attachments ----------
+// Attached text files travel inside the prompt, before the message, as
+// "File: <name>" and a fenced block. The fence is longer than any run of backticks in the file,
+// so a file that contains a code fence can't end its block early.
+
+export function fileBlock(name, text) {
+  const runs = text.match(/`+/g) || [];
+  const fence = '`'.repeat(Math.max(3, ...runs.map((r) => r.length + 1)));
+  return `File: ${name}\n${fence}\n${text}\n${fence}`;
+}
+
+// splitAttachments takes the file blocks off the front of a prompt, so the timeline can show
+// them as files and Edit can put them back as attachments.
+export function splitAttachments(prompt) {
+  const files = [];
+  let rest = prompt;
+  for (;;) {
+    const m = /^File: ([^\n]+)\n(`{3,})\n/.exec(rest);
+    if (!m) break;
+    const body = rest.slice(m[0].length);
+    const close = '\n' + m[2] + '\n';
+    let end = body.indexOf(close);
+    let after;
+    if (end >= 0) after = body.slice(end + close.length);
+    else if (body.endsWith('\n' + m[2])) { end = body.length - m[2].length - 1; after = ''; }
+    else break;
+    files.push({ name: m[1], text: body.slice(0, end) });
+    rest = after.replace(/^\n/, '');
+  }
+  return { files, text: rest };
+}
+
+// fileSize says how big a file is, in words for people.
+export function fileSize(n) {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10 * 1024 ? 1 : 0)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}

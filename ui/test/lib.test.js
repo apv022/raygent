@@ -1,7 +1,7 @@
 // Tests for ui/lib.js: the timeline reducer, the markdown renderer and helpers. Run with
 // `make browser-test` (headless Firefox, no Node).
 import { test, assert } from '/kit/testing.js';
-import { Timeline, markdown, modeOf, artifactFileName, speakable, diffLines, changeGroups, taskChangeCount, handoff } from '../lib.js';
+import { Timeline, markdown, modeOf, artifactFileName, speakable, diffLines, changeGroups, taskChangeCount, handoff, fileBlock, splitAttachments, fileSize } from '../lib.js';
 
 const ev = (seq, type, extra = {}) => ({ seq, type, time: '2026-12-13T00:00:00Z', ...extra });
 
@@ -100,4 +100,23 @@ test('the handoff says only what the folder shows', () => {
   assert.ok(moved.includes('1 file that had changes before is back to the last commit.'), moved);
   assert.equal(handoff({ repo: '', files: [] }), null, 'no repository, no handoff');
   assert.equal(handoff({ repo: '/w', files: [], since: { unreadable: true } }), null, 'no starting point, no handoff');
+});
+
+test('attached files round-trip through the prompt', () => {
+  const tricky = 'before\n```js\nx()\n```\nafter';
+  const prompt = [fileBlock('a.md', tricky), fileBlock('b.txt', 'plain')].join('\n\n') + '\n\nWhat do these say?';
+  const { files, text } = splitAttachments(prompt);
+  assert.equal(files.length, 2);
+  assert.equal(files[0].name, 'a.md');
+  assert.equal(files[0].text, tricky, 'a file with its own code fence stays whole');
+  assert.equal(files[1].text, 'plain');
+  assert.equal(text, 'What do these say?');
+  // The old format, three backticks, still reads.
+  const old = splitAttachments('File: n.txt\n```\nhello\n```\n\nsummarise');
+  assert.equal(old.files[0].text, 'hello');
+  assert.equal(old.text, 'summarise');
+  assert.deepEqual(splitAttachments('File: but no fence').files, []);
+  assert.equal(fileSize(900), '900 B');
+  assert.equal(fileSize(2048), '2.0 KB');
+  assert.equal(fileSize(300 * 1024), '300 KB');
 });

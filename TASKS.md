@@ -5,13 +5,14 @@ keep this list current in the same commit as the work, and delete a task when it
 Report on finishing: final SHA, checks run with counts, remaining risks, manual phone steps,
 and anything Sol (Codex) must pin or provide.
 
-Last verified: the commit that adds the Coder changes view (see `git log -1 -- TASKS.md`).
-`make check` green; `make build` and `make package` ok; `make browser-test` passes 10/10 with
+Last verified: the commit that adds Chat edit, file pills and keys (see `git log -1 -- TASKS.md`).
+`make check` green; `make build` and `make package` ok; `make browser-test` passes 11/11 with
 `SOL_BROWSER=<headless Chromium>` (Firefox can't be downloaded in the cloud sandbox). The UI was
 also driven in real headless Chromium against `make dev` with puppeteer (scratch script, not in
 the repo) at 1280 and 420 px: Coder bar branch chip, a run with a confirmation, the handoff,
 the changes pane, a text diff, a binary file, Escape; Chat: the wave artifact runs in its
-sandbox with an opaque origin, can't fetch the app or the network and can't open pop-ups.
+sandbox with an opaque origin, can't fetch the app or the network and can't open pop-ups; attach a file, send, Edit, and the
+three shortcuts.
 Voice was driven in jsdom with stubbed speech. Nothing ran on a phone or as an APK.
 
 ## What works now (Chat, Coder and Canvas slice)
@@ -42,6 +43,11 @@ Voice was driven in jsdom with stubbed speech. Nothing ran on a phone or as an A
   status banner says so. A Chat request to a desktop too old for modes is cancelled and
   deleted there and fails on the phone.
 
+- **Chat daily use.** Edit on your own message puts its text and attached files back in the
+  composer; sending makes a new turn and the earlier one stays. Attached files show as pills
+  with name and size, say which device's model reads them, and show as pills in the sent
+  message instead of pasted text. Keys: Ctrl/Cmd+K search, Ctrl/Cmd+Shift+O new chat,
+  Alt+Up/Down move between chats. Rename was already in the ⋯ menu.
 - **Coder changes.** Each Coder session records its working folder when it starts
   (`internal/workspace`: branch, commit and a fingerprint per changed file, no contents; kept in
   the session's state folder and deleted with it). The Coder bar shows the branch and how many
@@ -79,9 +85,8 @@ speakable, diff lines, change groups, handoff).
 3. **Coder, next steps.** A per-session repository picker (today it is the node's working
    folder, recorded per session); show the branch and changes for a session on a paired desktop
    in a real two-device test; optional "copy as patch".
-4. **Chat daily use.** Edit and resend without losing the prior turn; rename/archive in the
-   menu; keyboard navigation; attachments that show name, type, size and where they go
-   (today: text files up to 512 KB, inlined into the prompt); images gated on the model.
+4. **Chat daily use, what's left.** Archive for chats (needs a core flag kept in the log, so old
+   sessions stay readable) and images, offered only when the model says it takes them.
 5. **Typed artifact creation by the real agent.** A Chat-safe way for the model to save an
    artifact (a typed reply format the core parses, not a tool with side effects), plus
    export/duplicate and an explicit "Send to Raygent".
@@ -146,6 +151,8 @@ the agent. Confirm cleanup after an interrupted session. Synthetic data only.
    file. The bar shows the branch and "1 changed in this task"; the handoff lists only the
    task's file and says your change was left as it was; Review changes shows both, grouped;
    diffs render; nothing was committed (`git log` unchanged).
+10. Chat: attach a text file, send, then Edit. The text and the file come back; send again and
+   both turns stay. Ctrl/Cmd+K, Ctrl/Cmd+Shift+O and Alt+Up/Down do what they say.
 
 ## Known failures
 

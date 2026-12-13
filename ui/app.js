@@ -6,7 +6,7 @@ import { toast } from '/kit/kit.js';
 import {
   Timeline, markdown, listTime, clock, fmtMillis, usageLine, prettyArgs, callSummary,
   answerLabel, sendsOnKey, modeOf, artifactFileName, speakable,
-  diffLines, changeGroups, taskChangeCount, statusWord, handoff,
+  diffLines, changeGroups, taskChangeCount, statusWord, handoff, fileBlock, splitAttachments, fileSize,
 } from '/lib.js';
 
 const $ = (id) => document.getElementById(id);
@@ -394,19 +394,29 @@ function renderTimeline(forceBottom) {
     const last = i === ts.length - 1;
     const text = t.parts.filter((p) => p.kind === 'assistant').map((p) => p.text).join('\n\n');
     return html`<section class="turn">
-      ${t.user ? html`<div class="msg-user"><div class="bubble">${t.user.text}</div></div>` : ''}
+      ${t.user ? userHTML(t.user.text) : ''}
       <div class="reply">
         ${t.parts.map(partHTML)}
         ${last && live && tl.state === 'running' ? html`<div class="working" aria-label="Working"><span class="working-beam"></span>Working…</div>` : ''}
         ${!(last && live) && (text || t.calls.length) ? html`<div class="msg-actions">
           ${text ? html`<button type="button" class="act" data-copy-text="${text}" aria-label="Copy"><sol-icon name="copy"></sol-icon></button>` : ''}
-          ${t.user ? html`<button type="button" class="act" data-retry="${t.user.text}" aria-label="Retry"><sol-icon name="refresh"></sol-icon></button>` : ''}
+          ${t.user ? html`<button type="button" class="act" data-retry="${t.user.text}" aria-label="Retry"><sol-icon name="refresh"></sol-icon></button>
+            <button type="button" class="act" data-edit="${t.user.text}" aria-label="Edit and send again"><sol-icon name="edit"></sol-icon></button>` : ''}
           ${t.calls.length ? html`<details class="details" data-key="det-${i}" ${isOpen('det-' + i)}><summary>Details</summary>${detailsHTML(t)}</details>` : ''}
         </div>` : ''}
       </div>
     </section>`;
   })}${!live && curMode() === 'coder' ? handoffHTML() : ''}`);
   if (forceBottom || near) $scroll.scrollTop = $scroll.scrollHeight;
+}
+
+// userHTML shows a prompt with its attached files as files, not as pasted text.
+function userHTML(prompt) {
+  const { files, text } = splitAttachments(prompt);
+  return html`<div class="msg-user">
+    ${files.length ? html`<div class="sent-files">${files.map((f) => html`<span class="file-pill" title="${f.name}"><sol-icon name="file"></sol-icon><span>${f.name}</span><span class="file-size">${fileSize(bytes(f.text))}</span></span>`)}</div>` : ''}
+    ${text ? html`<div class="bubble">${text}</div>` : ''}
+  </div>`;
 }
 
 function greeting() {
@@ -417,8 +427,21 @@ function greeting() {
 // ---------- attachments: text files go into the message ----------
 
 state.files = [];
+const bytes = (t) => new TextEncoder().encode(t).length;
+
+// Where attached files go, said before sending: into the message, as text, to the model on the
+// device that runs the session.
+function filesWhere() {
+  const s = state.status || {}, st = state.settings, i = info();
+  const device = i?.owner || (st?.host ? st.host_name || 'your other device' : s.node || 'this device');
+  return `They go into your message as text, to the model on ${device}.`;
+}
+
 function renderFiles() {
-  render($('files'), html`${state.files.map((f, i) => html`<span class="file-pill"><span>${f.name}</span><button type="button" data-unattach="${i}" aria-label="Remove ${f.name}">×</button></span>`)}`);
+  render($('files'), html`${state.files.map((f, i) => html`<span class="file-pill" title="${f.name}, ${fileSize(bytes(f.text))} of text">
+      <sol-icon name="file"></sol-icon><span>${f.name}</span><span class="file-size">${fileSize(bytes(f.text))}</span>
+      <button type="button" data-unattach="${i}" aria-label="Remove ${f.name}">×</button></span>`)}
+    ${state.files.length ? html`<span class="files-where why">${filesWhere()}</span>` : ''}`);
 }
 $('attach').addEventListener('click', () => $('file-in').click());
 $('file-in').addEventListener('change', async (e) => {
@@ -438,7 +461,7 @@ $('files').addEventListener('click', (e) => {
 });
 function withFiles(text) {
   if (!state.files.length) return text;
-  const parts = state.files.map((f) => `File: ${f.name}\n\`\`\`\n${f.text}\n\`\`\``);
+  const parts = state.files.map((f) => fileBlock(f.name, f.text));
   state.files = [];
   renderFiles();
   return parts.join('\n\n') + '\n\n' + text;
@@ -560,6 +583,19 @@ document.addEventListener('click', async (e) => {
   if (cc) { copy(cc.closest('.codeblock').querySelector('code').textContent, cc); return; }
   const ct = e.target.closest('[data-copy-text]');
   if (ct) { copy(ct.dataset.copyText, ct); return; }
+  const ed = e.target.closest('[data-edit]');
+  if (ed) {
+    // Edit sends a new message; the earlier turn stays where it is, so nothing is lost.
+    const { files, text } = splitAttachments(ed.dataset.edit);
+    state.files = files;
+    renderFiles();
+    $text.value = text;
+    autosize();
+    $text.focus();
+    $text.setSelectionRange(text.length, text.length);
+    toast('Edit it and send. It goes as a new message; the earlier one stays above.');
+    return;
+  }
   const rt = e.target.closest('[data-retry]');
   if (rt && state.cur) {
     try { await call('raygent.prompt', { session: state.cur, text: rt.dataset.retry }); } catch (err) { fail(err); }
@@ -1097,6 +1133,28 @@ function autosize() {
 }
 $text.addEventListener('input', () => { autosize(); renderHead(); });
 $text.addEventListener('keydown', (e) => { if (sendsOnKey(e)) { e.preventDefault(); $('compose').requestSubmit(); } });
+
+// Keyboard: Ctrl/Cmd+K search, Ctrl/Cmd+Shift+O new chat or task, Alt+Up/Down the previous or
+// next chat in the list.
+document.addEventListener('keydown', (e) => {
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    if ($app.dataset.view === 'chat' && getComputedStyle($('back')).display !== 'none') $app.dataset.view = 'list';
+    $('search').focus();
+    $('search').select();
+    return;
+  }
+  if (mod && e.shiftKey && e.key.toLowerCase() === 'o') { e.preventDefault(); open(null); $text.focus(); return; }
+  if ((e.altKey && !mod) && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+    const list = [...$sessions.querySelectorAll('.sess-open[data-id]')].map((x) => x.dataset.id);
+    if (!list.length) return;
+    e.preventDefault();
+    const i = list.indexOf(state.cur);
+    const next = e.key === 'ArrowUp' ? (i <= 0 ? list.length - 1 : i - 1) : (i < 0 || i >= list.length - 1 ? 0 : i + 1);
+    open(list[next]);
+  }
+});
 
 $('compose').addEventListener('submit', async (e) => {
   e.preventDefault();
