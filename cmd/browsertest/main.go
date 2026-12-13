@@ -8,7 +8,8 @@
 //	go run ./cmd/browsertest              # every */test/index.html under the repo
 //	go run ./cmd/browsertest sdk/js/test  # selected suites
 //
-// The browser is $SOL_BROWSER, else ~/.local/opt/firefox/firefox, else firefox on PATH.
+// The browser is $SOL_BROWSER, else ~/.local/opt/firefox/firefox, else firefox, chromium or
+// chromium-browser on PATH. A browser whose file name contains "chrom" gets Chromium's flags.
 package main
 
 import (
@@ -45,7 +46,24 @@ func browser() (string, error) {
 			return p, nil
 		}
 	}
-	return exec.LookPath("firefox")
+	var err error
+	for _, name := range []string{"firefox", "chromium", "chromium-browser"} {
+		var p string
+		if p, err = exec.LookPath(name); err == nil {
+			return p, nil
+		}
+	}
+	return "", err
+}
+
+// browserArgs opens url headless in a fresh profile. Chromium runs without its sandbox, which
+// containers and root need; the pages are this repository's own test suites.
+func browserArgs(bin, profile, url string) []string {
+	if strings.Contains(strings.ToLower(filepath.Base(bin)), "chrom") {
+		return []string{"--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run",
+			"--no-default-browser-check", "--user-data-dir=" + profile, url}
+	}
+	return []string{"--headless", "--no-remote", "--profile", profile, url}
 }
 
 func suites(args []string) ([]string, error) {
@@ -139,7 +157,7 @@ func runSuite(bin, addr, suite string, results chan string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	url := "http://" + addr + "/" + suite + "/index.html"
-	cmd := exec.CommandContext(ctx, bin, "--headless", "--no-remote", "--profile", profile, url)
+	cmd := exec.CommandContext(ctx, bin, browserArgs(bin, profile, url)...)
 	cmd.Env = append(os.Environ(), "MOZ_HEADLESS=1")
 	if err := cmd.Start(); err != nil {
 		return "", err

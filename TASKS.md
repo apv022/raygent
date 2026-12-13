@@ -5,12 +5,14 @@ keep this list current in the same commit as the work, and delete a task when it
 Report on finishing: final SHA, checks run with counts, remaining risks, manual phone steps,
 and anything Sol (Codex) must pin or provide.
 
-Last verified: the commit that adds this file's "Chat, Coder and Canvas" section (see
-`git log -1 -- TASKS.md`). `make check` green, 99 Go tests; `make build` and `make package` ok;
-`make browser-test` not run (see Known failures). The UI flow was also driven in jsdom against
-`make dev` (not a real browser): Chat/Coder tabs, the wave artifact card, canvas open, source
-toggle, Back closes, reopen, restore, the Android source-only path, and voice calls with
-stubbed speech.
+Last verified: the commit that adds the Coder changes view (see `git log -1 -- TASKS.md`).
+`make check` green; `make build` and `make package` ok; `make browser-test` passes 10/10 with
+`SOL_BROWSER=<headless Chromium>` (Firefox can't be downloaded in the cloud sandbox). The UI was
+also driven in real headless Chromium against `make dev` with puppeteer (scratch script, not in
+the repo) at 1280 and 420 px: Coder bar branch chip, a run with a confirmation, the handoff,
+the changes pane, a text diff, a binary file, Escape; Chat: the wave artifact runs in its
+sandbox with an opaque origin, can't fetch the app or the network and can't open pop-ups.
+Voice was driven in jsdom with stubbed speech. Nothing ran on a phone or as an APK.
 
 ## What works now (Chat, Coder and Canvas slice)
 
@@ -40,12 +42,28 @@ stubbed speech.
   status banner says so. A Chat request to a desktop too old for modes is cancelled and
   deleted there and fails on the phone.
 
+- **Coder changes.** Each Coder session records its working folder when it starts
+  (`internal/workspace`: branch, commit and a fingerprint per changed file, no contents; kept in
+  the session's state folder and deleted with it). The Coder bar shows the branch and how many
+  files this task changed; the handoff card under the last turn says, from the folder as it is
+  now, what the task changed, which earlier changes it left alone or changed again, and whether
+  the branch moved (else "Nothing was committed"). "Review changes" opens the changes pane in the
+  canvas: files grouped by origin, unified diffs with +/- counts, binary and long-diff notices.
+  Read-only actions `raygent.workspace`, `raygent.workspace_diff` (git with optional locks,
+  fsmonitor, external diff and textconv off; only listed changes can be diffed; diffs redacted),
+  also over the remote protocol, where an older desktop says to update. The Coder prompt leaves
+  commit, push, discard and reset to the owner.
+
 Tests: `TestChatOffersNoToolsAndRefusesCalls`, `TestCoderIsTheDefaultAndKeepsTools`,
 `TestOldSessionsLoadAsCoderWithoutGainingTools`, `TestRevisionsAreImmutableAndPersist`,
 `TestLimitsAndBadInput`, `TestArtifactActionsAndRevisions`, `TestArtifactViewIsIsolated`,
 `TestModeArgument`, `TestChosenDesktopUnavailableNeverRunsHere`,
-`TestUnavailableDesktopFailsClearly`, `TestChatIsNotWidenedByAnOldDesktop`; browser suite
-`ui/test/lib.test.js` (timeline, artifact cards, markdown escaping, modes, file names).
+`TestUnavailableDesktopFailsClearly`, `TestChatIsNotWidenedByAnOldDesktop`,
+`internal/workspace` (status, baseline origins, diffs, cuts, repository config can't run
+commands), `TestCoderWorkspaceSeparatesTaskChanges`, `TestWorkspaceComesFromTheDesktop`,
+`TestOlderDesktopSaysWorkspaceIsUnavailable`, `TestWorkspaceActions`; browser suite
+`ui/test/lib.test.js` (timeline, artifact cards, markdown escaping, modes, file names,
+speakable, diff lines, change groups, handoff).
 
 ## Next, in order
 
@@ -56,16 +74,11 @@ Tests: `TestChatOffersNoToolsAndRefusesCalls`, `TestCoderIsTheDefaultAndKeepsToo
    Proposed contract: for a response whose CSP starts with `sandbox` without
    `allow-same-origin` and sets `connect-src 'none'`, Sol keeps the app's policy instead of
    its own. Standalone and `make dev` already run previews.
-2. **Real-browser check.** Install a browser for `make browser-test` (needs APV's yes) and run
-   the manual smoke checklist below on desktop Firefox/Chromium.
-3. **Coder daily use.** Backend done: every Coder session records its working folder at start
-   (`internal/workspace`: branch, commit and a fingerprint per changed file, no contents, in the
-   session's state folder, deleted with it); actions `raygent.workspace` and
-   `raygent.workspace_diff` (read-only, git with optional locks, fsmonitor, external diff and
-   textconv off; only listed changes can be diffed; diffs redacted) work locally and through the
-   remote protocol (`workspace`, `workspace_diff`; an older desktop says to update). Coder's
-   prompt leaves commit, push, discard and reset to the owner. Next: the UI (branch in the Coder
-   bar, changes pane with diffs, handoff card at the end of a run).
+2. **Real-browser check on APV's machines.** Run the manual smoke checklist below in desktop
+   Firefox (Arch) and on the phone. `cmd/browsertest` now also takes Chromium.
+3. **Coder, next steps.** A per-session repository picker (today it is the node's working
+   folder, recorded per session); show the branch and changes for a session on a paired desktop
+   in a real two-device test; optional "copy as patch".
 4. **Chat daily use.** Edit and resend without losing the prior turn; rename/archive in the
    menu; keyboard navigation; attachments that show name, type, size and where they go
    (today: text files up to 512 KB, inlined into the prompt); images gated on the model.
@@ -129,11 +142,15 @@ the agent. Confirm cleanup after an interrupted session. Synthetic data only.
 6. Coder tab: only Coder tasks; the Coder bar shows device, folder, model, permission.
 7. Start a Coder task: tool steps and confirmations work as before.
 8. Narrow window or phone: Back closes the canvas first, then the chat.
+9. Coder in a real repository with an uncommitted change of your own: start a task that edits a
+   file. The bar shows the branch and "1 changed in this task"; the handoff lists only the
+   task's file and says your change was left as it was; Review changes shows both, grouped;
+   diffs render; nothing was committed (`git log` unchanged).
 
 ## Known failures
 
-`make browser-test` can't run in the cloud sandbox: no Firefox (installing one needs APV's
-yes). `ui/test/` is the first suite; it was checked under Node with a shim, not a browser.
+In the cloud sandbox Mozilla's download hosts are blocked, so `make browser-test` runs with
+headless Chromium (`SOL_BROWSER=/path/to/chromium`) instead of Firefox.
 
 ## Parked
 

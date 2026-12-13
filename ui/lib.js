@@ -328,3 +328,62 @@ export function speakable(md, max = 1200) {
   }
   return t;
 }
+
+// ---------- the Coder workspace ----------
+
+// diffLines splits a unified diff into lines the changes pane can colour.
+export function diffLines(text) {
+  if (!text) return [];
+  const lines = text.endsWith('\n') ? text.slice(0, -1).split('\n') : text.split('\n');
+  return lines.map((l) => {
+    if (l.startsWith('@@')) return { kind: 'hunk', text: l };
+    if (l.startsWith('+++') || l.startsWith('---') || l.startsWith('diff ') || l.startsWith('index ') ||
+      l.startsWith('similarity ') || l.startsWith('rename ') || l.startsWith('new file') || l.startsWith('deleted file')) return { kind: 'meta', text: l };
+    if (l.startsWith('+')) return { kind: 'add', text: l };
+    if (l.startsWith('-')) return { kind: 'del', text: l };
+    if (l.startsWith('\\')) return { kind: 'meta', text: l };
+    return { kind: 'ctx', text: l };
+  });
+}
+
+// changeGroups sorts a workspace's files by where their change came from. Without a starting
+// point (no session, or one from before Raygent recorded it) everything is in `all`.
+export function changeGroups(ws) {
+  const g = { task: [], both: [], before: [], all: [] };
+  for (const f of ws?.files || []) (g[f.origin] || g.all).push(f);
+  return g;
+}
+
+// taskChangeCount is what the Coder bar counts: the task's own changes when a starting point
+// exists, else every change.
+export function taskChangeCount(ws) {
+  const g = changeGroups(ws);
+  return ws?.since && !ws.since.unreadable ? g.task.length + g.both.length : (ws?.files || []).length;
+}
+
+const STATUS_WORD = { modified: 'changed', added: 'added', deleted: 'deleted', renamed: 'renamed', copied: 'copied',
+  typechange: 'type changed', untracked: 'new', conflict: 'conflict' };
+export const statusWord = (s) => STATUS_WORD[s] || s;
+
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+// handoff turns a session's workspace into the plain sentences of the end-of-run summary.
+// It reports only what the folder shows now, never a guess about what the model meant.
+export function handoff(ws) {
+  if (!ws || !ws.repo || !ws.since || ws.since.unreadable) return null;
+  const g = changeGroups(ws);
+  const out = [];
+  const where = ws.branch ? `On ${ws.branch}` : 'On a detached HEAD';
+  out.push(ws.head ? `${where} at ${ws.head.slice(0, 7)}.` : `${where}, before the first commit.`);
+  const mine = g.task.length + g.both.length;
+  out.push(mine ? `${plural(mine, 'file', 'files')} changed in this task.` : 'No files are changed by this task.');
+  if (g.both.length) out.push(`${plural(g.both.length, 'file', 'files')} already had your changes and ${g.both.length === 1 ? 'was' : 'were'} changed again.`);
+  if (g.before.length) out.push(`${plural(g.before.length, 'earlier change', 'earlier changes')} ${g.before.length === 1 ? 'was' : 'were'} left as ${g.before.length === 1 ? 'it was' : 'they were'}.`);
+  if (ws.since.cleaned?.length) out.push(`${plural(ws.since.cleaned.length, 'file', 'files')} that had changes before ${ws.since.cleaned.length === 1 ? 'is' : 'are'} back to the last commit.`);
+  if (ws.since.head_moved) {
+    out.push(`The branch moved during this task (${(ws.since.head || 'none').slice(0, 7)} to ${(ws.head || 'none').slice(0, 7)}), so something committed, checked out or reset.`);
+  } else {
+    out.push('Nothing was committed.');
+  }
+  return { lines: out, files: [...g.task, ...g.both] };
+}

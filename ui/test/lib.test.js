@@ -1,7 +1,7 @@
 // Tests for ui/lib.js: the timeline reducer, the markdown renderer and helpers. Run with
 // `make browser-test` (headless Firefox, no Node).
 import { test, assert } from '/kit/testing.js';
-import { Timeline, markdown, modeOf, artifactFileName, speakable } from '../lib.js';
+import { Timeline, markdown, modeOf, artifactFileName, speakable, diffLines, changeGroups, taskChangeCount, handoff } from '../lib.js';
 
 const ev = (seq, type, extra = {}) => ({ seq, type, time: '2026-12-13T00:00:00Z', ...extra });
 
@@ -55,4 +55,49 @@ test('speakable keeps code, tables and links on screen', () => {
   assert.ok(s.includes('Run make check'), s);
   assert.ok(s.includes('code on the screen') && s.includes('table on the screen') && s.includes('the docs'), s);
   assert.ok(speakable('word. '.repeat(400)).endsWith('The rest is on the screen.'));
+});
+
+const ws = (extra = {}) => ({
+  dir: '/w', repo: '/w', branch: 'main', head: '4f2c1a9e0b7d',
+  files: [
+    { path: 'a.go', status: 'modified', origin: 'task' },
+    { path: 'n.go', status: 'untracked', origin: 'task' },
+    { path: 'b.md', status: 'modified', origin: 'both' },
+    { path: 'c.png', status: 'modified', origin: 'before' },
+  ],
+  since: { time: '2026-12-13T00:00:00Z', head: '4f2c1a9e0b7d', branch: 'main' },
+  ...extra,
+});
+
+test('diff lines are classified', () => {
+  const kinds = diffLines('--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n ctx\n-old\n+new\n\\ No newline at end of file\n').map((l) => l.kind);
+  assert.deepEqual(kinds, ['meta', 'meta', 'hunk', 'ctx', 'del', 'add', 'meta']);
+  assert.deepEqual(diffLines(''), []);
+});
+
+test('changes are grouped by where they came from', () => {
+  const g = changeGroups(ws());
+  assert.equal(g.task.length, 2);
+  assert.equal(g.both.length, 1);
+  assert.equal(g.before.length, 1);
+  assert.equal(taskChangeCount(ws()), 3, 'the bar counts the task\'s own changes');
+  const plain = { repo: '/w', files: [{ path: 'a', status: 'modified' }, { path: 'b', status: 'deleted' }] };
+  assert.equal(changeGroups(plain).all.length, 2);
+  assert.equal(taskChangeCount(plain), 2, 'without a starting point every change counts');
+});
+
+test('the handoff says only what the folder shows', () => {
+  const h = handoff(ws());
+  const text = h.lines.join(' ');
+  assert.ok(text.includes('On main at 4f2c1a9.'), text);
+  assert.ok(text.includes('3 files changed in this task.'), text);
+  assert.ok(text.includes('1 file already had your changes and was changed again.'), text);
+  assert.ok(text.includes('1 earlier change was left as it was.'), text);
+  assert.ok(text.includes('Nothing was committed.'), text);
+  assert.equal(h.files.length, 3);
+  const moved = handoff(ws({ head: '9999999aaaa', since: { head: '4f2c1a9e0b7d', head_moved: true, cleaned: ['tmp.txt'] } })).lines.join(' ');
+  assert.ok(moved.includes('The branch moved during this task (4f2c1a9 to 9999999)') && !moved.includes('Nothing was committed'), moved);
+  assert.ok(moved.includes('1 file that had changes before is back to the last commit.'), moved);
+  assert.equal(handoff({ repo: '', files: [] }), null, 'no repository, no handoff');
+  assert.equal(handoff({ repo: '/w', files: [], since: { unreadable: true } }), null, 'no starting point, no handoff');
 });

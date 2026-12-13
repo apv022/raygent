@@ -6,6 +6,7 @@ import { toast } from '/kit/kit.js';
 import {
   Timeline, markdown, listTime, clock, fmtMillis, usageLine, prettyArgs, callSummary,
   answerLabel, sendsOnKey, modeOf, artifactFileName, speakable,
+  diffLines, changeGroups, taskChangeCount, statusWord, handoff,
 } from '/lib.js';
 
 const $ = (id) => document.getElementById(id);
@@ -34,8 +35,9 @@ const state = {
   // The workspace in view. Chat: no tools at all, enforced by the agent. Coder: the agent's
   // shell and files on the device it runs on.
   mode: localStorage.getItem('raygent.mode') === 'coder' ? 'coder' : 'chat',
-  canvas: null, // { id, rev, meta, content, source } while the canvas is open
+  canvas: null, // { id, rev, meta, content, source } for an artifact, { changes: true, path, diff } for changes
   arts: [], // this session's artifacts
+  ws: null, // the Coder working folder: raygent.workspace for the open session, or { error }
 };
 
 const fail = (e) => toast(e?.message || String(e), { kind: 'error' });
@@ -91,6 +93,7 @@ function setMode(m, { keepOpen = false } = {}) {
   if (changed && !keepOpen && state.cur) open(null);
   else { renderSessions(); renderHead(); renderSuggestions(); }
   if (m === 'coder' && !state.settings) loadSettings(false);
+  if (m === 'coder' && !state.cur) loadWorkspace(null);
 }
 
 $('modes').addEventListener('click', (e) => {
@@ -240,10 +243,12 @@ function follow(id) {
   state.open = new Set();
   state.online = true;
   state.arts = [];
+  state.ws = null;
   renderAll(true);
-  if (!id) return;
+  if (!id) { if (curMode() === 'coder') loadWorkspace(null); return; }
   const gen = state.gen;
   loadArts(id);
+  if (curMode() === 'coder') loadWorkspace(id);
   let wait = 500;
   const connect = () => {
     if (gen !== state.gen) return;
@@ -256,6 +261,7 @@ function follow(id) {
       try { ev = JSON.parse(m.data); } catch { return; }
       if (state.tl.apply(ev)) {
         if (ev.type === 'artifact') loadArts(id);
+        if ((ev.type === 'done' || ev.type === 'error' || (ev.type === 'tool_result' && state.canvas?.changes)) && curMode() === 'coder') wsSoon(id);
         voiceSaw(id, ev);
         schedule();
       }
@@ -308,6 +314,7 @@ function renderCoderBar(c, mode) {
   bar.hidden = false;
   render(bar, html`<span class="cb-item" title="Runs on"><sol-icon name="device"></sol-icon>${device}</span>
     ${st?.workdir_now && !st.host ? html`<span class="cb-item cb-dir" title="Working folder"><sol-icon name="folder"></sol-icon><code>${st.workdir_now}</code></span>` : ''}
+    ${branchChip()}
     <span class="cb-item" title="Model">${s.model_configured ? s.model : 'No model'}</span>
     ${perm ? html`<span class="cb-item" title="What the agent may do"><sol-icon name="lock"></sol-icon>${perm}</span>` : ''}
     ${state.cur ? html`<span class="cb-item cb-state st-${c.state}">${RUN_LABEL[c.state] || c.state}</span>` : ''}`);
@@ -398,7 +405,7 @@ function renderTimeline(forceBottom) {
         </div>` : ''}
       </div>
     </section>`;
-  })}`);
+  })}${!live && curMode() === 'coder' ? handoffHTML() : ''}`);
   if (forceBottom || near) $scroll.scrollTop = $scroll.scrollHeight;
 }
 
@@ -624,6 +631,8 @@ function closeCanvas() {
 function renderCanvas() {
   const c = state.canvas;
   if (!c) return;
+  if (c.changes) { renderChanges(); return; }
+  for (const id of ['canvas-rev', 'canvas-source', 'canvas-download']) $(id).hidden = false;
   const m = c.meta, html_ = m.kind === 'html';
   $('canvas-title').textContent = m.title || 'Untitled';
   $('canvas-kind').textContent = html_ ? 'HTML' : 'Markdown';
@@ -665,7 +674,7 @@ addEventListener('message', (e) => {
 
 function downloadArtifact() {
   const c = state.canvas;
-  if (!c) return;
+  if (!c || c.changes) return;
   const blob = new Blob([c.content], { type: c.meta.kind === 'html' ? 'text/html' : 'text/markdown' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -676,13 +685,146 @@ function downloadArtifact() {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
+// ---------- the Coder workspace: branch, changes and diffs ----------
+// Everything here only reads the folder (raygent.workspace, raygent.workspace_diff), on whichever
+// device runs the session. Raygent never commits, discards or pushes from this view.
+
+let wsGen = 0;
+async function loadWorkspace(id) {
+  const gen = ++wsGen;
+  try {
+    const ws = await call('raygent.workspace', id ? { session: id } : {});
+    if (gen !== wsGen || state.cur !== id) return;
+    state.ws = ws;
+  } catch (err) {
+    if (gen !== wsGen || state.cur !== id) return;
+    state.ws = { error: err?.message || String(err), files: [] };
+  }
+  renderHead();
+  renderTimeline(false);
+  if (state.canvas?.changes) renderCanvas();
+}
+
+let wsTimer = 0;
+function wsSoon(id) {
+  clearTimeout(wsTimer);
+  wsTimer = setTimeout(() => { if (state.cur === id) loadWorkspace(id); }, 400);
+}
+
+function branchChip() {
+  const ws = state.ws;
+  if (!ws) return '';
+  if (ws.error) return html`<span class="cb-item" title="${ws.error}"><sol-icon name="alert"></sol-icon>Changes unavailable</span>`;
+  if (!ws.repo) return ws.note ? html`<span class="cb-item" title="${ws.note}"><sol-icon name="info"></sol-icon>Not a git repository</span>` : '';
+  const n = taskChangeCount(ws);
+  const what = ws.since && !ws.since.unreadable ? (n ? `${n} changed in this task` : 'no changes in this task') : (n ? `${n} changed` : 'clean');
+  return html`<button type="button" class="cb-item cb-branch" data-changes title="Show changes">
+    <sol-icon name="tag"></sol-icon><span class="cb-br">${ws.branch || (ws.head ? 'detached ' + ws.head.slice(0, 7) : 'no commits')}</span>
+    <span class="cb-count ${n ? 'has' : ''}">${what}${ws.more ? '+' : ''}</span></button>`;
+}
+
+// handoffHTML is the end-of-run summary under the last Coder turn: what the folder shows now,
+// compared with how the task found it.
+function handoffHTML() {
+  if (!state.cur || state.tl.lastSeq === 0) return '';
+  const h = handoff(state.ws);
+  if (!h) return '';
+  const shown = h.files.slice(0, 6);
+  return html`<section class="handoff" aria-label="Handoff">
+    <div class="handoff-head"><sol-icon name="check"></sol-icon><strong>Handoff</strong><span class="why">as the folder is now</span></div>
+    <p>${h.lines.join(' ')}</p>
+    ${shown.length ? html`<ul class="handoff-files">${shown.map((f) => html`<li><button type="button" class="linkish" data-diff="${f.path}"><code>${f.path}</code></button> <span class="why">${statusWord(f.status)}</span></li>`)}
+      ${h.files.length > shown.length ? html`<li class="why">and ${h.files.length - shown.length} more</li>` : ''}</ul>` : ''}
+    <div class="row-actions"><button type="button" class="mini mini-go" data-changes>Review changes</button></div>
+  </section>`;
+}
+
+async function openChanges(path = null) {
+  if (!state.canvas?.changes) state.canvas = { changes: true, path: null, diff: null };
+  $canvas.hidden = false;
+  $app.dataset.canvas = 'open';
+  if (!state.ws) await loadWorkspace(state.cur);
+  if (path) await showDiff(path);
+  else renderCanvas();
+  renderTimeline(false);
+  $('canvas-close').focus({ preventScroll: true });
+}
+
+async function showDiff(path) {
+  const c = state.canvas;
+  if (!c?.changes) return;
+  c.path = path;
+  c.diff = { loading: true };
+  renderCanvas();
+  try {
+    const d = await call('raygent.workspace_diff', state.cur ? { session: state.cur, path } : { path });
+    if (state.canvas !== c || c.path !== path) return;
+    c.diff = d;
+  } catch (err) {
+    if (state.canvas !== c || c.path !== path) return;
+    c.diff = { error: err?.message || String(err) };
+  }
+  renderCanvas();
+  $cbody.querySelector('.diff-view')?.scrollIntoView({ block: 'nearest' });
+}
+
+const ORIGIN_GROUPS = [
+  ['task', 'Changed in this task'],
+  ['both', 'Changed before and again in this task'],
+  ['before', 'Already changed before this task'],
+  ['all', 'Changed since the last commit'],
+];
+
+function renderChanges() {
+  const c = state.canvas, ws = state.ws;
+  $('canvas-title').textContent = 'Changes';
+  $('canvas-kind').textContent = ws?.branch || 'Coder';
+  for (const id of ['canvas-rev', 'canvas-restore', 'canvas-source', 'canvas-download']) $(id).hidden = true;
+  if (!ws) { render($cbody, html`<p class="quiet-line art-note">Loading…</p>`); return; }
+  if (ws.error || !ws.repo) {
+    render($cbody, html`<p class="notice t-warn art-note">${ws.error || ws.note || 'No repository here.'}</p>`);
+    return;
+  }
+  const g = changeGroups(ws);
+  const d = c.diff;
+  render($cbody, html`<div class="changes">
+    <p class="why changes-where"><code>${ws.repo}</code>${ws.head ? html` · ${ws.head.slice(0, 7)}` : ''}${ws.since?.unreadable ? ' · this session has no starting point, so earlier changes are mixed in' : ''}</p>
+    ${ws.files.length ? '' : html`<p class="quiet-line">No changes since the last commit.</p>`}
+    ${ORIGIN_GROUPS.filter(([k]) => g[k].length).map(([k, label]) => html`<h3 class="changes-group">${label} <span class="why">${g[k].length}</span></h3>
+      <ul class="changes-list">${g[k].map((f) => html`<li><button type="button" class="change ${c.path === f.path ? 'is-open' : ''}" data-diff="${f.path}" aria-current="${c.path === f.path ? 'true' : 'false'}">
+        <span class="change-st st-${f.status}">${statusWord(f.status)}</span><code class="change-path">${f.path}</code>${f.from ? html`<span class="why">from ${f.from}</span>` : ''}</button></li>`)}</ul>`)}
+    ${ws.more ? html`<p class="why">Only the first ${ws.files.length} changes are listed.</p>` : ''}
+    ${ws.since?.cleaned?.length ? html`<p class="why">Back to the last commit since the task started: ${ws.since.cleaned.join(', ')}</p>` : ''}
+    ${d ? html`<div class="diff-view" aria-label="Diff of ${c.path}">
+      <div class="diff-head"><code>${c.path}</code>${d.added || d.removed ? html`<span class="diff-n"><span class="diff-plus">+${d.added}</span> <span class="diff-minus">−${d.removed}</span></span>` : ''}</div>
+      ${d.loading ? html`<p class="quiet-line">Loading…</p>`
+        : d.error ? html`<p class="notice t-warn">${d.error}</p>`
+        : d.binary ? html`<p class="why">Binary file; there's no text diff to show.</p>`
+        : !d.text ? html`<p class="why">No text changes.</p>`
+        : html`${d.origin === 'both' ? html`<p class="why">This file had your changes before the task too; the diff shows everything since the last commit.</p>` : ''}
+          <pre class="diff">${diffLines(d.text).map((l) => html`<span class="dl dl-${l.kind}">${l.text || ' '}</span>`)}</pre>
+          ${d.truncated ? html`<p class="why">The diff is cut here because it is long.</p>` : ''}`}
+    </div>` : ''}
+    <div class="row-actions"><button type="button" class="mini" data-ws-refresh>Refresh</button></div>
+    <p class="why">Raygent doesn't commit, discard or push; that stays with you.</p>
+  </div>`);
+}
+
+document.addEventListener('click', (e) => {
+  const ch = e.target.closest('[data-changes]');
+  if (ch) { openChanges(); return; }
+  const df = e.target.closest('[data-diff]');
+  if (df) { if (state.canvas?.changes) showDiff(df.dataset.diff); else openChanges(df.dataset.diff); return; }
+  if (e.target.closest('[data-ws-refresh]')) loadWorkspace(state.cur);
+});
+
 $('canvas-close').addEventListener('click', closeCanvas);
 $('canvas-download').addEventListener('click', downloadArtifact);
-$('canvas-source').addEventListener('click', () => { if (state.canvas) { state.canvas.source = !state.canvas.source; renderCanvas(); } });
-$('canvas-rev').addEventListener('change', (e) => { if (state.canvas) openCanvas(state.canvas.id, +e.target.value); });
+$('canvas-source').addEventListener('click', () => { if (state.canvas && !state.canvas.changes) { state.canvas.source = !state.canvas.source; renderCanvas(); } });
+$('canvas-rev').addEventListener('change', (e) => { if (state.canvas && !state.canvas.changes) openCanvas(state.canvas.id, +e.target.value); });
 $('canvas-restore').addEventListener('click', async () => {
   const c = state.canvas;
-  if (!c) return;
+  if (!c || c.changes) return;
   try {
     const out = await call('raygent.artifact_restore', { id: c.id, rev: c.rev });
     toast(`Restored version ${c.rev} as version ${out.artifact.rev}.`);
@@ -1283,4 +1425,4 @@ loadStatus().then((s) => {
   }
 });
 if (state.mode === 'coder') loadSettings(false);
-if (state.cur) open(state.cur); else { renderAll(true); renderSessions(); }
+if (state.cur) open(state.cur); else { renderAll(true); renderSessions(); if (state.mode === 'coder') loadWorkspace(null); }
