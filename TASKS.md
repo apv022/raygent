@@ -305,3 +305,26 @@ headless Chromium (`SOL_BROWSER=/path/to/chromium`) instead of Firefox.
 ## Parked
 
 The `sandbox` branch is unreviewed WIP from a stopped run: review or drop it.
+
+## OpenAI OAuth: optional ChatGPT plan usage
+
+Add an opt-in **Sign in with ChatGPT** provider using the official open-source/self-hosted
+ChatGPT plan usage flow and its eligible Responses API route. This is not an API-key shortcut.
+Keep local models as a first-class default, and don't silently fall back to a metered API or another
+model when sign-in, scope, model entitlement, or plan usage fails. Display which provider is being
+used, make disconnect/revocation clear, and distinguish an advertised model from verified access.
+Use the documented consent and token lifecycle; keep OAuth credentials in the trusted runtime,
+out of shell environments, logs, memory, and sync. Do not copy existing Codex login tokens.
+
+- **Memory boundary:** Raygent owns and selects the session context, durable memory, and skills it
+  sends. Plan authorization does not import ChatGPT memories or existing Codex chats.
+- **Separate optional Codex handoff:** if using Codex app-server, launch a bounded task with the
+  user's selected workspace and explicit handoff context. Resume prior Codex history only when
+  the user chooses that existing thread; do not silently attach it to a new Raygent chat.
+- **Acceptance:** verify one eligible request on the owner's current plan after user sign-in; with
+  mocked auth, cover denied scopes, expired/revoked access, refresh, unavailable model and quota
+  errors. Confirm local mode still works and no API-key charges occur on fallback.
+
+Official reference: [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source)
+and [Codex app-server](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server).
+
