@@ -314,6 +314,11 @@ the agent. Confirm cleanup after an interrupted session. Synthetic data only.
 12. Archive a chat from its ⋯ menu: it leaves the list, shows under "Archived (1)", opens and
    reads, and comes back with "Move back to the list".
 
+## Report fetch failures accurately
+
+- [ ] Keep the Details panel's per-attempt trace. When HTTP is blocked by the HTTPS-only policy and an HTTPS request then fails to connect, distinguish those outcomes in the trace and say the specific site or service could not be reached; do not conclude that the web is unavailable.
+- [ ] Add a regression test with mocked responses covering a policy rejection, an HTTPS connection reset, and a successful fetch from another endpoint. Verify the summary and Details agree and that the agent never invents a result.
+
 ## Known failures
 
 In the cloud sandbox Mozilla's download hosts are blocked, so `make browser-test` runs with
