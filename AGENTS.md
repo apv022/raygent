@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Raygent is APV's personal AI agent (Go): a terminal UI, a web UI, an Android APK and a Sol app.
+Raygent is APV's Sol-native personal AI agent (Go). The supported product is Raygent inside Sol on desktop and Sol Mobile. The CLI and local web UI remain useful for development and Sol hosts; a Sol-free end-user product is not a compatibility target.
 Read [docs/SPEC.md](docs/SPEC.md) (the design) and [docs/BUILD-PLAN.md](docs/BUILD-PLAN.md) first.
 Default branch: `master`. The `m0-skeleton` branch name is old; everything on it is merged.
 
@@ -12,7 +12,7 @@ make build         # bin/raygent
 make dev           # local dev server
 make browser-test  # UI tests in a headless browser
 make package       # the Sol app package
-make apk           # the Android APK
+make apk           # legacy standalone Android build; not the Sol release path
 ```
 
 ## Rules
@@ -24,14 +24,13 @@ make apk           # the Android APK
    must never be reachable from the shell. The `sandbox` branch on GitHub (an egress proxy and
    seccomp filter, unfinished and unreviewed) is parked: don't block features on it, and don't
    merge it without APV's go-ahead.
-3. **Priorities:** Sol integration first (it is the differentiator; Raygent must still work
-   without Sol). Skills and memory are the main feature. Auto mode is the default; permission UX
+3. **Priorities:** Build for Sol. Standalone use without Sol is not a requirement. Skills and memory are the main feature. Auto mode is the default; permission UX
    matters less. The UI must look better than Raychat's.
 4. **The brain syncs, the rest stays local.** AGENT.md, memory/, skills/, rules/ and config.toml
    live in `~/SolDrive/Raygent`. Session logs, metrics, outputs, secrets and settings stay on the
    node. Ignore SolDrive conflict copies ("name (conflict from X date).md"). Never share that folder.
 5. **Keys in Raypass,** encrypted and on every device. Never logged.
-6. Releases: tag `v*` → `release.yml` builds binaries and the APK. CI must be green first.
+6. Releases: Sol pins a tested Raygent commit and ships it in the desktop and Android bundles. A separate Raygent APK or tag is not required. Keep historical downloads intact; only publish a standalone build on explicit APV direction. CI must be green first.
 
 ## Status (2026-12-13)
 
