@@ -29,6 +29,23 @@ unavailable paired host (no local execution fallback). Keep real data, keys, pro
 repos and deployments out of the smoke. Report exact SHA, outcomes, and emulator vs real
 phone coverage.
 
+## End-to-end Coder proof (for a read-only tester)
+
+`make coder-smoke` (scripts/coder-smoke.sh) runs the REAL core (`raygent web --dev-unsandboxed`,
+RAYGENT_SOL=off) against `cmd/raygent-mockllm`, a scripted OpenAI-compatible model, on a fresh
+synthetic git repo in a temp dir. Ports 18150 (web) and 18160 (mock); override with WEB_PORT and
+MOCK_PORT. No paid calls, no real key, no Sol; it stops what it starts and deletes the temp dir.
+Checks, each printed PASS/FAIL: Chat refuses a shell call the model makes anyway; Coder lists,
+reads, edits README.md and runs `sh test.sh`, and `raygent.workspace_diff` shows the change; a
+confirm rule (rules/gate.toml in the temp agent dir) stops a write and `raygent.confirm` with
+`deny` keeps it unwritten; `raygent.cancel` stops a running `sleep 300`; with
+`save_settings {"host":{"id":"desk-offline",...}}` every start fails with "nothing runs on this
+device", the mock counts zero new calls and no marker file appears. `KEEP=1 make coder-smoke`
+leaves both servers up and prints the browser sign-in link for clicking through the UI.
+Mock scripts by prompt word: smoke, approval, long, marker; "try shell" in Chat. The UI-only
+dev server (`make dev`) is still fakecore with scripted events; it is not this proof.
+Verified 2026-12-13: 6/6 PASS. Not covered: a real paired desktop over Sol (needs two devices).
+
 ## Flat surfaces (deslop)
 
 Raygent's surfaces are flat: no drop shadow on the composer (one quiet border, the input

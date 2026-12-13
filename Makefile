@@ -4,7 +4,7 @@ EXE := $(shell $(GO) env GOEXE)
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X github.com/apv022/raygent/internal/version.Version=$(VERSION)
 
-.PHONY: check build dev browser-test package apk clean
+.PHONY: check build dev browser-test coder-smoke package apk clean
 
 # gofmt + go vet + tests with -race. Must pass before a change is done.
 check:
@@ -18,6 +18,10 @@ build:
 # The UI against an in-memory Sol and a scripted fake core (no model, no daemon).
 dev:
 	$(GO) run ./cmd/raygent-dev
+
+# The end-to-end Coder proof on the real core with a scripted mock model (scripts/coder-smoke.sh).
+coder-smoke:
+	scripts/coder-smoke.sh
 
 # Every */test/index.html in headless Firefox ($$SOL_BROWSER, else ~/.local/opt/firefox).
 browser-test:
