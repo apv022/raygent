@@ -17,7 +17,9 @@ type fakeAgenda struct {
 	calls []string
 }
 
-func (f *fakeAgenda) Search(context.Context, string, int) ([]sollink.ActionInfo, error) { return nil, nil }
+func (f *fakeAgenda) Search(context.Context, string, int) ([]sollink.ActionInfo, error) {
+	return nil, nil
+}
 
 func (f *fakeAgenda) Call(_ context.Context, action string, args json.RawMessage, _ string, _ time.Duration) (json.RawMessage, error) {
 	f.calls = append(f.calls, action+" "+string(args))
