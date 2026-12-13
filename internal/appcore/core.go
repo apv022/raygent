@@ -305,7 +305,20 @@ func (h *hotCore) Rename(ctx context.Context, id core.SessionID, title string) e
 	return h.cur().Rename(ctx, id, title)
 }
 func (h *hotCore) Delete(ctx context.Context, id core.SessionID) error {
-	return h.cur().Delete(ctx, id)
+	h.mu.RLock()
+	c, remoteOn := h.c, h.remoteOn
+	h.mu.RUnlock()
+	if err := c.Delete(ctx, id); err != nil {
+		return err
+	}
+	// The session's artifacts go with it, on the device that holds both: here, or (through
+	// the other device's own Delete) there.
+	if remoteOn == "" && h.arts != nil {
+		if err := h.arts.DeleteSession(string(id)); err != nil {
+			log.Printf("artifacts of a deleted session not removed: %v", err)
+		}
+	}
+	return nil
 }
 func (h *hotCore) Wait(ctx context.Context, id core.SessionID) (string, error) {
 	return h.cur().Wait(ctx, id)
@@ -313,6 +326,69 @@ func (h *hotCore) Wait(ctx context.Context, id core.SessionID) (string, error) {
 
 // Artifacts is this node's artifact store (nil if it could not be opened).
 func (h *hotCore) Artifacts() *artifact.Store { return h.arts }
+
+var _ artifact.Source = (*hotCore)(nil)
+
+// artSource is where artifacts are: the other device's when tasks run there (the artifacts
+// are made where the session runs), else this device's store.
+func (h *hotCore) artSource() (artifact.Source, error) {
+	h.mu.RLock()
+	c, remoteOn := h.c, h.remoteOn
+	h.mu.RUnlock()
+	if remoteOn != "" {
+		if src, ok := c.(artifact.Source); ok {
+			return src, nil
+		}
+		return nil, errors.New("artifacts on " + remoteOn + " can't be reached from here")
+	}
+	if h.arts == nil {
+		return nil, errors.New("artifacts are not available on this device")
+	}
+	return artifact.Local{Store: h.arts}, nil
+}
+
+func (h *hotCore) ArtifactList(ctx context.Context, session string) ([]artifact.Meta, error) {
+	src, err := h.artSource()
+	if err != nil {
+		return nil, err
+	}
+	return src.ArtifactList(ctx, session)
+}
+func (h *hotCore) ArtifactContent(ctx context.Context, id string, rev int) (artifact.Meta, []byte, error) {
+	src, err := h.artSource()
+	if err != nil {
+		return artifact.Meta{}, nil, err
+	}
+	return src.ArtifactContent(ctx, id, rev)
+}
+func (h *hotCore) ArtifactCreate(ctx context.Context, n artifact.New) (artifact.Meta, error) {
+	src, err := h.artSource()
+	if err != nil {
+		return artifact.Meta{}, err
+	}
+	return src.ArtifactCreate(ctx, n)
+}
+func (h *hotCore) ArtifactSave(ctx context.Context, id string, content []byte, parent int, note string) (artifact.Meta, error) {
+	src, err := h.artSource()
+	if err != nil {
+		return artifact.Meta{}, err
+	}
+	return src.ArtifactSave(ctx, id, content, parent, note)
+}
+func (h *hotCore) ArtifactRestore(ctx context.Context, id string, rev int) (artifact.Meta, error) {
+	src, err := h.artSource()
+	if err != nil {
+		return artifact.Meta{}, err
+	}
+	return src.ArtifactRestore(ctx, id, rev)
+}
+func (h *hotCore) ArtifactDuplicate(ctx context.Context, id string, rev int) (artifact.Meta, error) {
+	src, err := h.artSource()
+	if err != nil {
+		return artifact.Meta{}, err
+	}
+	return src.ArtifactDuplicate(ctx, id, rev)
+}
 
 var _ core.Workspaces = (*hotCore)(nil)
 

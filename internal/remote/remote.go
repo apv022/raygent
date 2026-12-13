@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/apv022/raygent/internal/artifact"
 	"github.com/apv022/raygent/internal/core"
 	"github.com/apv022/raygent/internal/workspace"
 	"github.com/apv022/sol/sdk/go/sol"
@@ -40,6 +41,7 @@ type request struct {
 	New      *core.NewSession `json:"new,omitempty"`
 	ConfirmA core.Answer      `json:"answer,omitempty"`
 	ConfirmI string           `json:"confirm,omitempty"`
+	Art      *artReq          `json:"art,omitempty"`
 }
 
 type answer struct {
@@ -134,6 +136,12 @@ func serve(ctx context.Context, c core.Core, q request) (any, error) {
 			return w.Workspace(ctx, q.ID)
 		}
 		return w.WorkspaceDiff(ctx, q.ID, q.Text)
+	case "art_list", "art_content", "art_create", "art_save", "art_restore", "art_duplicate":
+		src, ok := c.(artifact.Source)
+		if !ok || q.Art == nil {
+			return nil, errNoArtifacts
+		}
+		return serveArtifact(ctx, src, q.M, *q.Art)
 	}
 	return nil, fmt.Errorf("unknown request %q", q.M)
 }

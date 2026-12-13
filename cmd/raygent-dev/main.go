@@ -55,7 +55,7 @@ func run(ctx context.Context, addr string, delay time.Duration, note string) err
 		return err
 	}
 	fc := fakecore.New("laptop", fakecore.Options{Delay: delay, Seed: true, Artifacts: arts})
-	app := solapp.New(c, solapp.Config{Core: fc, Artifacts: arts, Logf: log.Printf, Status: func(context.Context) solapp.Status {
+	app := solapp.New(c, solapp.Config{Core: fc, Artifacts: artifact.Local{Store: arts}, Logf: log.Printf, Status: func(context.Context) solapp.Status {
 		return solapp.Status{ModelConfigured: true, Model: "demo-model", Sandbox: sandbox.Status{Available: true, Landlock: 4, NetNS: true, RootFS: "alpine-3.21"},
 			Note: note}
 	}})

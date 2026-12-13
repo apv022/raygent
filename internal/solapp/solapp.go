@@ -93,8 +93,9 @@ type Config struct {
 	Settings SettingsPanel
 	// Learning is the agent's memory and skills; nil hides them.
 	Learning Learning
-	// Artifacts is this node's artifact store; nil answers not_implemented.
-	Artifacts *artifact.Store
+	// Artifacts is where the UI's artifacts are: this node's store (artifact.Local), or the
+	// app's core, which reaches the desktop's when tasks run there. nil answers not_implemented.
+	Artifacts artifact.Source
 	// Logf receives diagnostics; nil discards them. Never given session content.
 	Logf func(format string, args ...any)
 }

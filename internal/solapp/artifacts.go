@@ -30,7 +30,7 @@ const artifactCSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsa
 // blocked by the page that embeds it.
 const appCSP = "frame-src 'self'; object-src 'none'"
 
-func (a *App) store() (*artifact.Store, error) {
+func (a *App) store() (artifact.Source, error) {
 	if a.cfg.Artifacts == nil {
 		return nil, sol.Errorf("not_implemented", "artifacts are not available here")
 	}
@@ -56,7 +56,7 @@ func (a *App) actArtifacts(ctx context.Context, c sol.Call) (any, error) {
 	if err := c.Decode(&in); err != nil {
 		return nil, sol.Errorf("bad_request", "bad arguments")
 	}
-	list, err := st.List(in.Session)
+	list, err := st.ArtifactList(ctx, in.Session)
 	if err != nil {
 		return nil, sol.Errorf("internal", err.Error())
 	}
@@ -75,7 +75,7 @@ func (a *App) actArtifact(ctx context.Context, c sol.Call) (any, error) {
 	if err := c.Decode(&in); err != nil {
 		return nil, sol.Errorf("bad_request", "bad arguments")
 	}
-	m, b, err := st.Content(in.ID, in.Rev)
+	m, b, err := st.ArtifactContent(ctx, in.ID, in.Rev)
 	if err != nil {
 		return nil, artifactError(err)
 	}
@@ -111,13 +111,13 @@ func (a *App) actArtifactSave(ctx context.Context, c sol.Call) (any, error) {
 	}
 	var m artifact.Meta
 	if in.ID != "" {
-		m, err = st.Save(in.ID, []byte(in.Content), in.Parent, in.Note)
+		m, err = st.ArtifactSave(ctx, in.ID, []byte(in.Content), in.Parent, in.Note)
 	} else {
 		info, serr := a.cfg.Core.Session(ctx, core.SessionID(in.Session))
 		if serr != nil {
 			return nil, apiError(serr)
 		}
-		m, err = st.Create(artifact.New{Session: string(info.ID), Owner: info.Owner, Title: in.Title, Kind: artifact.Kind(in.Kind), Content: []byte(in.Content)})
+		m, err = st.ArtifactCreate(ctx, artifact.New{Session: string(info.ID), Owner: info.Owner, Title: in.Title, Kind: artifact.Kind(in.Kind), Content: []byte(in.Content)})
 	}
 	if err != nil {
 		return nil, artifactError(err)
@@ -140,7 +140,7 @@ func (a *App) actArtifactRestore(ctx context.Context, c sol.Call) (any, error) {
 	if c.DryRun {
 		return map[string]any{"dry_run": true, "would": "restore a revision as a new one"}, nil
 	}
-	m, err := st.Restore(in.ID, in.Rev)
+	m, err := st.ArtifactRestore(ctx, in.ID, in.Rev)
 	if err != nil {
 		return nil, artifactError(err)
 	}
@@ -162,7 +162,7 @@ func (a *App) actArtifactDuplicate(ctx context.Context, c sol.Call) (any, error)
 	if c.DryRun {
 		return map[string]any{"dry_run": true, "would": "copy an artifact into a new one"}, nil
 	}
-	m, err := st.Duplicate(in.ID, in.Rev)
+	m, err := st.ArtifactDuplicate(ctx, in.ID, in.Rev)
 	if err != nil {
 		return nil, artifactError(err)
 	}
@@ -183,7 +183,7 @@ func (a *App) viewArtifact(w http.ResponseWriter, r *http.Request) {
 		sol.WriteError(w, sol.Errorf("bad_request", "bad revision"))
 		return
 	}
-	m, b, err := st.Content(r.PathValue("id"), rev)
+	m, b, err := st.ArtifactContent(r.Context(), r.PathValue("id"), rev)
 	if err != nil {
 		sol.WriteError(w, artifactError(err))
 		return

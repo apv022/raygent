@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/apv022/raygent/internal/artifact"
 	"github.com/apv022/raygent/internal/cli"
 	"github.com/apv022/raygent/internal/config"
 	"github.com/apv022/raygent/internal/core"
@@ -46,5 +47,15 @@ func TestChosenDesktopUnavailableNeverRunsHere(t *testing.T) {
 	}
 	if st := status(ctx); !strings.Contains(st.Note, "Nothing runs on this device") {
 		t.Fatalf("status note: %q", st.Note)
+	}
+	// Artifacts are the desktop's too: the phone's own store is never used in its place.
+	if h.arts == nil {
+		t.Fatal("the phone's store didn't open")
+	}
+	if _, err := h.arts.Create(artifact.New{Session: "phone-1", Title: "local", Kind: artifact.Markdown, Content: []byte("x")}); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := h.ArtifactList(ctx, ""); err == nil || len(list) != 0 || !strings.Contains(err.Error(), "desktop") {
+		t.Fatalf("artifacts with the desktop unavailable: %v %v", list, err)
 	}
 }

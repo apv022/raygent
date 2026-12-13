@@ -479,8 +479,10 @@ func (a *App) actDelete(ctx context.Context, c sol.Call) (any, error) {
 	if err := a.cfg.Core.Delete(ctx, id); err != nil {
 		return nil, sol.Errorf("bad_request", err.Error())
 	}
-	if a.cfg.Artifacts != nil {
-		if err := a.cfg.Artifacts.DeleteSession(string(id)); err != nil {
+	// A plain store is cleaned here; the app's core cleans its own when it deletes the session,
+	// on whichever device holds it.
+	if st, ok := a.cfg.Artifacts.(interface{ DeleteSession(string) error }); ok {
+		if err := st.DeleteSession(string(id)); err != nil {
 			a.logf("artifacts of a deleted session not removed: %v", err)
 		}
 	}

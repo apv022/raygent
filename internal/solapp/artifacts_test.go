@@ -26,7 +26,7 @@ func newArtEnv(t *testing.T) (*env, *artifact.Store) {
 	n := memsol.New()
 	p := n.AddPerson("Alice")
 	fc := fakecore.New("laptop", fakecore.Options{Artifacts: st})
-	app := New(p.Devices[0].Client(raygent.AppID), Config{Core: fc, Artifacts: st})
+	app := New(p.Devices[0].Client(raygent.AppID), Config{Core: fc, Artifacts: artifact.Local{Store: st}})
 	if err := app.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}

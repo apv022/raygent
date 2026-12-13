@@ -5,7 +5,7 @@ keep this list current in the same commit as the work, and delete a task when it
 Report on finishing: final SHA, checks run with counts, remaining risks, manual phone steps,
 and anything Sol (Codex) must pin or provide.
 
-Last verified: the commit where the agent saves artifacts from its replies (see `git log -1 -- TASKS.md`).
+Last verified: the commit where the phone reaches the desktop's artifacts (see `git log -1 -- TASKS.md`).
 `make check` green; `make build` and `make package` ok; `make browser-test` passes 12/12 with
 `SOL_BROWSER=<headless Chromium>` (Firefox can't be downloaded in the cloud sandbox). The UI was
 also driven in real headless Chromium against `make dev` with puppeteer (scratch script, not in
@@ -38,6 +38,11 @@ Voice was driven in jsdom with stubbed speech. Nothing ran on a phone or as an A
   one-line mention instead. Chat and Coder both have it. Sessions from before carry no
   `artifacts` flag and are never parsed. A block that can't be saved stays, with a note. The
   UI folds blocks away: "Writing …" while one streams, then the card.
+- **Artifacts across devices.** With "Run tasks on" a desktop, the phone's artifact actions go
+  to the desktop over the remote protocol (`art_list`, `art_content`, `art_create`, `art_save`,
+  `art_restore`, `art_duplicate`), where the artifacts are made; the phone's own store is never
+  used in their place. An older desktop answers "update Raygent there"; an unreachable one
+  fails with the reason. Deleting a session removes its artifacts on the device that holds it.
 - **Duplicate and Use in chat.** Canvas buttons: Duplicate copies the shown version into a new
   artifact with its own history; Use in chat attaches the shown version to the next message as
   a file (the same path as a file from disk, 512 KB limit), so nothing goes until you send.
@@ -82,7 +87,8 @@ Tests: `TestChatOffersNoToolsAndRefusesCalls`, `TestCoderIsTheDefaultAndKeepsToo
 commands), `TestCoderWorkspaceSeparatesTaskChanges`, `TestWorkspaceComesFromTheDesktop`,
 `TestOlderDesktopSaysWorkspaceIsUnavailable`, `TestWorkspaceActions`, `TestParseArtifacts`,
 `TestRepliesSaveArtifacts`, `TestOldSessionsAreNotParsedForArtifacts`,
-`TestAnArtifactThatCantBeSavedSaysSo`; browser suite
+`TestAnArtifactThatCantBeSavedSaysSo`, `TestArtifactsComeFromTheDesktop`,
+`TestOlderDesktopSaysArtifactsAreUnavailable`; browser suite
 `ui/test/lib.test.js` (timeline, artifact cards, markdown escaping, modes, file names,
 speakable, diff lines, change groups, handoff, attachments, artifact folding).
 
@@ -99,15 +105,14 @@ speakable, diff lines, change groups, handoff, attachments, artifact folding).
    Firefox (Arch) and on the phone. `cmd/browsertest` now also takes Chromium.
 3. **Coder, next steps.** A per-session repository picker (today it is the node's working
    folder, recorded per session); show the branch and changes for a session on a paired desktop
-   in a real two-device test; optional "copy as patch".
+   in a real two-device test, and the desktop's artifacts from the phone; optional "copy as
+   patch".
 4. **Chat daily use, what's left.** Archive for chats (needs a core flag kept in the log, so old
    sessions stay readable) and images, offered only when the model says it takes them.
 5. **Artifacts, next steps.** Check the format with real models (does each one write closed
    blocks and keep titles for revisions?) and tune the prompt line if not. Rename an
    artifact from the canvas (the store has Rename; no action yet).
-6. **Artifacts across devices.** On the phone with "Run tasks on" a desktop, the desktop's
-   artifacts aren't reachable yet: add `artifacts`/`artifact` to the remote protocol.
-7. **Android preview.** Run HTML only once frames can be kept from the bridge
+6. **Android preview.** Run HTML only once frames can be kept from the bridge
    (`WebViewCompat.addWebMessageListener` with an origin allow-list needs androidx, which the
    build doesn't have: ask). Check that Download works in the WebView (DownloadListener).
 
