@@ -13,7 +13,9 @@ var _ core.Workspaces = (*Core)(nil)
 // demoDiffs are the scripted working folder's changes: synthetic, so `make dev` shows the
 // Coder bar, the changes view and the handoff without touching a real repository.
 var demoDiffs = []workspace.FileDiff{
-	{Path: "store/cache.go", Status: "modified", Origin: workspace.OriginTask, Text: `--- a/store/cache.go
+	{Path: "store/cache.go", Status: "modified", Origin: workspace.OriginTask, Text: `diff --git a/store/cache.go b/store/cache.go
+index 3b18e51..a1c0f2d 100644
+--- a/store/cache.go
 +++ b/store/cache.go
 @@ -18,9 +18,13 @@ func (c *Cache) Get(key string) (Item, bool) {
  	c.mu.Lock()
@@ -30,7 +32,9 @@ var demoDiffs = []workspace.FileDiff{
  	return it, true
  }
 `},
-	{Path: "store/cache_test.go", Status: "untracked", Origin: workspace.OriginTask, Text: `--- /dev/null
+	{Path: "store/cache_test.go", Status: "untracked", Origin: workspace.OriginTask, Text: `diff --git a/store/cache_test.go b/store/cache_test.go
+new file mode 100644
+--- /dev/null
 +++ b/store/cache_test.go
 @@ -0,0 +1,9 @@
 +package store
@@ -43,7 +47,9 @@ var demoDiffs = []workspace.FileDiff{
 +	}
 +}
 `},
-	{Path: "NOTES.md", Status: "modified", Origin: workspace.OriginBefore, Text: `--- a/NOTES.md
+	{Path: "NOTES.md", Status: "modified", Origin: workspace.OriginBefore, Text: `diff --git a/NOTES.md b/NOTES.md
+index 9d1c2aa..5e07b31 100644
+--- a/NOTES.md
 +++ b/NOTES.md
 @@ -1,3 +1,4 @@
  # Notes

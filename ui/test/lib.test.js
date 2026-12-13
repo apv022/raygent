@@ -1,7 +1,7 @@
 // Tests for ui/lib.js: the timeline reducer, the markdown renderer and helpers. Run with
 // `make browser-test` (headless Firefox, no Node).
 import { test, assert } from '/kit/testing.js';
-import { Timeline, markdown, modeOf, artifactFileName, speakable, diffLines, changeGroups, taskChangeCount, handoff, fileBlock, splitAttachments, fileSize, artifactSegments } from '../lib.js';
+import { Timeline, markdown, modeOf, artifactFileName, speakable, diffLines, changeGroups, taskChangeCount, handoff, fileBlock, splitAttachments, fileSize, artifactSegments, patchOf } from '../lib.js';
 
 const ev = (seq, type, extra = {}) => ({ seq, type, time: '2026-12-13T00:00:00Z', ...extra });
 
@@ -138,4 +138,15 @@ test('artifact blocks in a reply fold away, and a streaming one says what is bei
   assert.equal(artifactSegments('```python\nprint(1)\n```').length, 1, 'ordinary code stays text');
   assert.ok(speakable(reply).includes('Wave is on the screen'));
   assert.ok(!speakable(reply).includes('<p>'));
+});
+
+test('a patch holds the text diffs and names what it leaves out', () => {
+  const p = patchOf([
+    { path: 'a.go', text: 'diff --git a/a.go b/a.go\n@@ -1 +1 @@\n-x\n+y' },
+    { path: 'logo.png', binary: true },
+    { path: 'big.txt', text: '@@', truncated: true },
+    { path: 'new.txt', text: '--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1,1 @@\n+hi\n' },
+  ]);
+  assert.equal(p.text, 'diff --git a/a.go b/a.go\n@@ -1 +1 @@\n-x\n+y\n--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1,1 @@\n+hi\n');
+  assert.deepEqual(p.skipped, ['logo.png', 'big.txt']);
 });

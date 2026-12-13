@@ -215,3 +215,46 @@ func TestRepositoryConfigCannotRunCommands(t *testing.T) {
 		t.Fatal("reading the workspace ran a command from the repository's config")
 	}
 }
+
+// The diffs joined as the UI's "copy as patch" does apply with git apply to a clean checkout.
+func TestDiffsJoinIntoAPatchThatApplies(t *testing.T) {
+	dir := repo(t)
+	clean := t.TempDir()
+	run(t, clean, "clone", "-q", dir, ".")
+	write(t, dir, "a.txt", "one\n2\nthree\nfour\n")
+	if err := os.Remove(filepath.Join(dir, "b.txt")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, "sub/new.go", "package c\n\nfunc New() {}\n")
+	run(t, dir, "mv", "old.txt", "renamed.txt")
+	ctx := context.Background()
+	st, err := Read(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var patch strings.Builder
+	for _, f := range st.Files {
+		d, err := Diff(ctx, st, f.Path)
+		if err != nil || d.Binary || d.Truncated {
+			t.Fatalf("%s: %+v %v", f.Path, d, err)
+		}
+		patch.WriteString(d.Text)
+		if !strings.HasSuffix(d.Text, "\n") {
+			patch.WriteString("\n")
+		}
+	}
+	p := filepath.Join(t.TempDir(), "x.patch")
+	if err := os.WriteFile(p, []byte(patch.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run(t, clean, "apply", p)
+	for name, want := range map[string]string{"a.txt": "one\n2\nthree\nfour\n", "sub/new.go": "package c\n\nfunc New() {}\n", "renamed.txt": "rename me\n"} {
+		b, err := os.ReadFile(filepath.Join(clean, name))
+		if err != nil || string(b) != want {
+			t.Errorf("%s after apply: %q %v", name, b, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(clean, "b.txt")); err == nil {
+		t.Error("b.txt was not deleted by the patch")
+	}
+}

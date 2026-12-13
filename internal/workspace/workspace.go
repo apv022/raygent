@@ -375,7 +375,12 @@ func wholeFile(repo, rel string, d FileDiff) (FileDiff, error) {
 		lines = nil
 	}
 	var w strings.Builder
-	fmt.Fprintf(&w, "--- /dev/null\n+++ b/%s\n", rel)
+	// A git-style header, so the diffs of a whole change set join into one patch git apply takes.
+	mode := "100644"
+	if fi.Mode()&0o111 != 0 {
+		mode = "100755"
+	}
+	fmt.Fprintf(&w, "diff --git a/%s b/%s\nnew file mode %s\n--- /dev/null\n+++ b/%s\n", rel, rel, mode, rel)
 	if len(lines) > 0 {
 		fmt.Fprintf(&w, "@@ -0,0 +1,%d @@\n", len(lines))
 	}

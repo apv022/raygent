@@ -5,8 +5,8 @@ keep this list current in the same commit as the work, and delete a task when it
 Report on finishing: final SHA, checks run with counts, remaining risks, manual phone steps,
 and anything Sol (Codex) must pin or provide.
 
-Last verified: the commit that adds Archive (see `git log -1 -- TASKS.md`).
-`make check` green; `make build` and `make package` ok; `make browser-test` passes 12/12 with
+Last verified: the commit that adds Copy as patch (see `git log -1 -- TASKS.md`).
+`make check` green; `make build` and `make package` ok; `make browser-test` passes 13/13 with
 `SOL_BROWSER=<headless Chromium>` (Firefox can't be downloaded in the cloud sandbox). The UI was
 also driven in real headless Chromium against `make dev` with puppeteer (scratch script, not in
 the repo) at 1280 and 420 px: Coder bar branch chip, a run with a confirmation, the handoff,
@@ -14,7 +14,8 @@ the changes pane, a text diff, a binary file, Escape; Chat: the wave artifact ru
 sandbox with an opaque origin, can't fetch the app or the network and can't open pop-ups; attach
 a file, send, Edit, and the three shortcuts; an artifact streaming as "Writing …", folded once
 saved, Duplicate, and Use in chat (closes the sheet at 420 px, stays beside the chat at 1280);
-Archive, the Archived list, opening an archived chat, a reload, and Move back.
+Archive, the Archived list, opening an archived chat, a reload, and Move back; Coder's Copy as
+patch (task files only, git headers) at both widths.
 Voice was driven in jsdom with stubbed speech. Nothing ran on a phone or as an APK.
 
 ## What works now (Chat, Coder and Canvas slice)
@@ -93,9 +94,9 @@ commands), `TestCoderWorkspaceSeparatesTaskChanges`, `TestWorkspaceComesFromTheD
 `TestRepliesSaveArtifacts`, `TestOldSessionsAreNotParsedForArtifacts`,
 `TestAnArtifactThatCantBeSavedSaysSo`, `TestArtifactsComeFromTheDesktop`,
 `TestOlderDesktopSaysArtifactsAreUnavailable`, `TestArchiveIsKeptInTheLog`,
-`TestArchiveOnTheDesktop`; browser suite
+`TestArchiveOnTheDesktop`, `TestDiffsJoinIntoAPatchThatApplies`; browser suite
 `ui/test/lib.test.js` (timeline, artifact cards, markdown escaping, modes, file names,
-speakable, diff lines, change groups, handoff, attachments, artifact folding).
+speakable, diff lines, change groups, handoff, attachments, artifact folding, patches).
 
 ## Next, in order
 
@@ -110,8 +111,7 @@ speakable, diff lines, change groups, handoff, attachments, artifact folding).
    Firefox (Arch) and on the phone. `cmd/browsertest` now also takes Chromium.
 3. **Coder, next steps.** A per-session repository picker (today it is the node's working
    folder, recorded per session); show the branch and changes for a session on a paired desktop
-   in a real two-device test, and the desktop's artifacts from the phone; optional "copy as
-   patch".
+   in a real two-device test, and the desktop's artifacts from the phone.
 4. **Chat images.** Attach images only when the model says it takes them (needs a capability
    flag per model; today attachments are text files).
 5. **Artifacts, next steps.** Check the format with real models (does each one write closed
@@ -129,6 +129,11 @@ a normal turn in the open session, or a new session in the current mode, so Chat
 have no tools; the reply is read aloud through `speakable()` (code, tables and links stay on
 screen and are named). In Coder, a confirmation is announced and answered on screen.
 
+- **Copy as patch.** In the changes pane, "Copy this task's changes as a patch" puts the task's
+  own files (not ones you had changed before it) on the clipboard as one patch, or downloads
+  it where there's no clipboard. Untracked files get git headers so the joined diffs apply;
+  binary and cut files are named, not dropped silently. `TestDiffsJoinIntoAPatchThatApplies`
+  runs `git apply` on a clean clone.
 - **Android:** `VoiceService`, a foreground service of type `microphone`, runs only while a call
   the person started is on, with an ongoing call notification (`Notification.CallStyle` on
   Android 12+, a plain one with End on 8 to 11) and Mute. Permissions added: `RECORD_AUDIO`
@@ -175,7 +180,8 @@ the agent. Confirm cleanup after an interrupted session. Synthetic data only.
 9. Coder in a real repository with an uncommitted change of your own: start a task that edits a
    file. The bar shows the branch and "1 changed in this task"; the handoff lists only the
    task's file and says your change was left as it was; Review changes shows both, grouped;
-   diffs render; nothing was committed (`git log` unchanged).
+   diffs render; nothing was committed (`git log` unchanged). Copy this task's changes as a
+   patch, then in a clean clone `git apply` it: it applies, and your own change isn't in it.
 10. Chat: attach a text file, send, then Edit. The text and the file come back; send again and
    both turns stay. Ctrl/Cmd+K, Ctrl/Cmd+Shift+O and Alt+Up/Down do what they say.
 11. With a real model in Chat: "make me a small HTML timer page". The page's code doesn't show

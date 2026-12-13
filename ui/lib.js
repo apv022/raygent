@@ -458,3 +458,17 @@ export function fileSize(n) {
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10 * 1024 ? 1 : 0)} KB`;
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
+
+/**
+ * patchOf joins file diffs (raygent.workspace_diff answers) into one patch for git apply.
+ * Binary files, cut diffs and files with no text can't go in a patch; they are listed in
+ * skipped so the owner is told, never silently dropped.
+ */
+export function patchOf(diffs) {
+  const parts = [], skipped = [];
+  for (const d of diffs) {
+    if (!d || d.error || d.binary || d.truncated || !d.text) { if (d) skipped.push(d.path); continue; }
+    parts.push(d.text.endsWith('\n') ? d.text : d.text + '\n');
+  }
+  return { text: parts.join(''), skipped };
+}

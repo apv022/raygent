@@ -6,7 +6,7 @@ import { toast } from '/kit/kit.js';
 import {
   Timeline, markdown, listTime, clock, fmtMillis, usageLine, prettyArgs, callSummary,
   answerLabel, sendsOnKey, modeOf, artifactFileName, speakable, artifactSegments,
-  diffLines, changeGroups, taskChangeCount, statusWord, handoff, fileBlock, splitAttachments, fileSize,
+  diffLines, changeGroups, taskChangeCount, statusWord, handoff, fileBlock, splitAttachments, fileSize, patchOf,
 } from '/lib.js';
 
 const $ = (id) => document.getElementById(id);
@@ -842,6 +842,35 @@ const ORIGIN_GROUPS = [
   ['all', 'Changed since the last commit'],
 ];
 
+// copyPatch puts the task's own changes (not the ones that were there before it) on the
+// clipboard as one patch; where the clipboard can't be written it downloads the file instead.
+async function copyPatch() {
+  const g = changeGroups(state.ws || { files: [] }), id = state.cur, files = g.task;
+  if (!files.length) return;
+  const diffs = await Promise.all(files.slice(0, 100).map(async (f) => {
+    try { return { ...(await call('raygent.workspace_diff', id ? { session: id, path: f.path } : { path: f.path })), path: f.path }; }
+    catch (err) { return { path: f.path, error: err?.message || String(err) }; }
+  }));
+  const { text, skipped } = patchOf(diffs);
+  if (files.length > 100) skipped.push(`${files.length - 100} more`);
+  if (!text) { toast(`Nothing to put in a patch: ${skipped.join(', ')} can't be written as text.`, { kind: 'error' }); return; }
+  let left = skipped.length ? ` Left out (binary or too long): ${skipped.join(', ')}.` : '';
+  if (g.both.length) left += ` ${g.both.length === 1 ? 'One file' : `${g.both.length} files`} you had changed before the task ${g.both.length === 1 ? 'isn\'t' : 'aren\'t'} in it.`;
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(`Copied a patch of ${files.length - skipped.length} file${files.length - skipped.length === 1 ? '' : 's'}. Apply it with git apply.${left}`);
+  } catch {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type: 'text/x-diff' }));
+    a.download = 'raygent-changes.patch';
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    toast(`The clipboard isn't available here, so the patch was downloaded.${left}`);
+  }
+}
+
 function renderChanges() {
   const c = state.canvas, ws = state.ws;
   $('canvas-title').textContent = 'Changes';
@@ -872,7 +901,8 @@ function renderChanges() {
           <pre class="diff">${diffLines(d.text).map((l) => html`<span class="dl dl-${l.kind}">${l.text || ' '}</span>`)}</pre>
           ${d.truncated ? html`<p class="why">The diff is cut here because it is long.</p>` : ''}`}
     </div>` : ''}
-    <div class="row-actions"><button type="button" class="mini" data-ws-refresh>Refresh</button></div>
+    <div class="row-actions"><button type="button" class="mini" data-ws-refresh>Refresh</button>
+      ${g.task.length ? html`<button type="button" class="mini" data-ws-patch>Copy this task's changes as a patch</button>` : ''}</div>
     <p class="why">Raygent doesn't commit, discard or push; that stays with you.</p>
   </div>`);
 }
@@ -883,6 +913,7 @@ document.addEventListener('click', (e) => {
   const df = e.target.closest('[data-diff]');
   if (df) { if (state.canvas?.changes) showDiff(df.dataset.diff); else openChanges(df.dataset.diff); return; }
   if (e.target.closest('[data-ws-refresh]')) loadWorkspace(state.cur);
+  if (e.target.closest('[data-ws-patch]')) copyPatch();
 });
 
 $('canvas-close').addEventListener('click', closeCanvas);
