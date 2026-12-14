@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/apv022/raygent/internal/core"
 	"github.com/apv022/raygent/internal/fakecore"
 )
 
@@ -117,21 +118,20 @@ func TestReaderTwoCoresOneClientConcurrentReconnect(t *testing.T) {
 
 	// Concurrent turns on both cores while the client keeps reading, and one fetch fails.
 	var wg sync.WaitGroup
-	for i := 0; i < 3; i++ {
-		wg.Add(2)
-		go func() {
-			defer wg.Done()
-			_ = laptop.Prompt(ctx, a.ID, "and the budget")
-			_, _ = laptop.Wait(ctx, a.ID)
-			_, _ = la.Migrate(ctx, laptop)
-		}()
-		go func() {
-			defer wg.Done()
-			_ = desktop.Prompt(ctx, b.ID, "and the battery")
-			_, _ = desktop.Wait(ctx, b.ID)
-			_, _ = lb.Migrate(ctx, desktop)
-		}()
+	turns := func(c *fakecore.Core, l *Lib, id core.SessionID, text string) {
+		defer wg.Done()
+		for i := 0; i < 3; i++ { // one turn at a time per session; the two cores run concurrently
+			if err := c.Prompt(ctx, id, text); err != nil {
+				t.Error(err)
+				return
+			}
+			_, _ = c.Wait(ctx, id)
+			_, _ = l.Migrate(ctx, c)
+		}
 	}
+	wg.Add(2)
+	go turns(laptop, la, a.ID, "and the budget")
+	go turns(desktop, lb, b.ID, "and the battery")
 	for i := 0; i < 5; i++ {
 		_, _ = r.Open(ctx, string(a.ID)) // reads racing the writers: never a torn or doubled message
 	}
