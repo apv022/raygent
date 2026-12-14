@@ -438,6 +438,15 @@ the agent. Confirm cleanup after an interrupted session. Synthetic data only.
 
 ## Beta 8: bugs found in real-device testing
 
+- [ ] **Android: Raygent could not save a model key through Raypass.** APV reports
+  `raypass.add` does not work from the standalone Android app. Verify the exact failure
+  using a synthetic key; absence of a CLI/shell on Android is a hypothesis, not a diagnosis.
+  Use Sol's scoped Android app-to-app action path instead of requiring a shell. Distinguish
+  unavailable app/scope, locked vault, and a failed write; verify read-back and keep local
+  key handling separate from anchor-hosted models. For a selected anchor, configure its
+  own key there without copying/exporting phone secrets or silently changing billing.
+
+
 - [ ] **Standalone Android beta 6: calls fail to capture the mic.** APV reports that a call
   in the separate Raygent APK shows a microphone error and does not hear them even with
   ChatGPT closed. Plain Luna chat worked on the same phone. Exact error wording not captured.
