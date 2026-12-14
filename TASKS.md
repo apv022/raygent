@@ -525,6 +525,17 @@ The shipped beta still needs these changes.
   Verify lock/sleep/reconnect notifications and link routing against the new remote host and
   user-owned Sol file flow once available. Preserve prior mic and remote-stream bug reports.
 
+## SolCrypt integration migration
+
+- [ ] Move the vault integration from `raypass.*` to `solcrypt.*` after SolCrypt exposes the
+  tested new actions. Discover supported actions before writing; keep reading old
+  `raypass:<item>` references and accept the old settings field during rollout. New settings
+  use SolCrypt and preserve the key reference on model-only saves. Resolve an old reference
+  against the same migrated vault; do not create another secret. Do not retry a write through
+  the old name on a timeout, unknown result, locked vault, or denied scope. Keep grants and
+  approval behavior intact with no silent widening. Test old/new Raygent and provider
+  versions, list/get/add, frozen old vault, and key-migration rollback with synthetic keys.
+
 ## Beta 9: artifacts are the user's Sol files
 
 - [ ] **Save to Sol Drive is a first-class artifact action.** For a document, image, report,
