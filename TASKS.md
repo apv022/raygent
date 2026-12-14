@@ -836,6 +836,11 @@ Check the clickable path, remote approval and HTML chooser on actual hardware.
   an ordinary click or tap. Test Wiki's Special:Random with click, keyboard and touch. Keep
   preview isolation intact: no arbitrary pop-ups, app-origin access, or automatic navigation.
 
+## Desktop Canvas save and shared chat deletion (2026-12-14)
+
+- [ ] **Desktop: Save to Drive fails for a Markdown Canvas.** APV saw “could not check for an existing file: sol do: sol: not_found: no such file or folder”. A separate HTML artifact saved from Android. Reproduce with signed/release-equivalent Raygent beta 7 and Sol beta 9, against real Files with a disposable Drive. Check whether a missing target file or destination folder is being treated as a fatal preflight, versus a missing action or wrong path; do not swallow unrelated errors. Verify Markdown and HTML save, missing destination creation, duplicate names without overwrite, reopen from Files, and clear failures.
+- [ ] **Phone-deleted chats still appear on desktop as Library copies.** APV cleared the phone sidebar, but the desktop still opens those transcripts and identifies them as library-only. Determine whether delete affects only a runner or whether a library delete fails to sync/cache invalidation. Make “Delete everywhere” vs any local-only removal clear; a confirmed shared delete must propagate and not reappear after a refresh, restart, or offline peer reconnect. Use disposable chats on two paired clients; assert saved Drive artifacts and unrelated chats survive. No cookies reset or bulk deletion of user data as a fix.
+
 ## Beta 9: interactive Canvas preview on Android
 
 **Physical Android repro (APV, 2026-12-14):** For an HTML Canvas generated on a paired desktop, **Save to Drive** succeeds and Files shows its source, but Raygent’s **Open in browser** launches a `content://app.raygent.…` URL and the browser reports `ERR_FILE_NOT_FOUND`. The artifact is not proven missing. Check the read-only URI handoff, handler compatibility and preview file lifetime. Reproduce using a disposable HTML demo with a working interactive control on a real phone. If the browser cannot open the preview, offer an explicit download or tested isolated viewer. Do not expose previews publicly or relax isolation from chats and credentials.
