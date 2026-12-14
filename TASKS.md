@@ -112,6 +112,16 @@ notes as beta 8 history. No fixes, builds, or releases were made in this documen
   shell call, with loopback-only exposure by default. Reject out-of-range ports before launch.
   Verify a benign script/preview in one normal flow and capture why the simple job sent ~25k input
   tokens per model call; trim irrelevant context without losing essential tool or safety state.
+- [ ] **Make Sol onboarding feel like one flow.** APV reports the current Raygent setup feels
+  disjointed; the exact sticking point is not yet verified. On first launch, detect an already
+  paired Sol install and take the user directly to one clearly explained connection approval.
+  If Sol is missing or unpaired, guide install/pair and resume the same setup when the user returns.
+  After approval, identify the compatible runner (prefer the available configured anchor; ask if
+  ambiguous), show where prompts will run, and offer a first prompt. Reuse a runner already
+  configured rather than asking for a model key again. Explain denied, offline, and incompatible
+  states with a specific next action; never silently run locally or skip authorization. Test fresh,
+  already-paired, denied-then-retry, and offline-anchor flows on a real phone. Count the taps and
+  app switches from first launch to first successful reply.
 - [ ] **Discover Raygent runners and diagnose remote prompting.** Discover compatible Raygent
   instances on paired Sol devices automatically and prefer a reachable, configured anchor on
   fresh setup; preserve explicit choices. APV's phone said the laptop doesn't support streams,
