@@ -7,7 +7,7 @@ and any Sol integration changes needed.
 
 ## Beta 9 working pass (2026-12-13): checkpoints
 
-Previous checkpoint dfdf107; slice 1 = 245df71, slice 2 = 9ed1c29, slice 3 = a5cc846, slice 4 = bb23ea8, slice 5a = 8fb0fe5, slice 5b = 1bcc3a4, slice 6a = 5af6428, slice 6b = c6b9c6f, slice 7 = cadd6f9, slice 5c = 26462ff, round-2 slice A = (this commit). Each slice below is a local commit (not pushed). Checks per slice:
+Previous checkpoint dfdf107; slice 1 = 245df71, slice 2 = 9ed1c29, slice 3 = a5cc846, slice 4 = bb23ea8, slice 5a = 8fb0fe5, slice 5b = 1bcc3a4, slice 6a = 5af6428, slice 6b = c6b9c6f, slice 7 = cadd6f9, slice 5c = 26462ff, round-2 slice A = ce8f4d6, slice B = (this commit). Each slice below is a local commit (not pushed). Checks per slice:
 `make check` green; `make browser-test` = ui/test pass, ui/test/shell 21/22 (the one failure is
 the pre-existing CSP `style-src-elem inline` report, identical on unmodified master).
 
@@ -167,6 +167,19 @@ the pre-existing CSP `style-src-elem inline` report, identical on unmodified mas
   shell test x2 sizes (devserver has a fixed fake library). Remaining: continuing a library chat
   under the same chat id on a different runner needs a core feature (seed a session with a given
   id) so history is not split; library chat delete/rename from a client; real Files run.
+- **Round 2, slice B: Regular Chat basic shell in the workbox (done; fail-closed + exact args tested; real Podman isolation UNVERIFIED, this VM refuses user namespaces).**
+  The `run` grant (label now "Shell and Python") is the Chat shell: sh or Python in the persistent
+  rootless workbox (`internal/runner`), optional `project` subfolder of SolDrive/Raygent/Workspace
+  (validated: relative, plain names, no hidden/`..`, <=4 deep, links refused with Lstat; created
+  only after Podman is known to work). No folder picker, no mode switch. It is a default grant of a
+  new Chat only where Podman works (`chatDefaults`; `grants: []` still turns it off), still goes
+  through the rules as a `shell` call (so confirmations/denies apply). Mounts: exactly one,
+  Workspace at /work (TestExactWorkboxArgs asserts the full create argv: network none, cap-drop
+  all, no-new-privileges, one -v; no home, vault, tokens, rules, memory). Fail closed:
+  TestMissingPodmanFailsAndRunsNothing, TestProjectRefusesLinksAndFailsClosedBeforeCreatingAnything,
+  core TestRunGrantFailsClearlyWhenPodmanCant. Needs a real run on a host with rootless Podman:
+  image pull, `--userns=keep-id` ownership of Workspace files, Z label, persistence across restart,
+  a preview port (slice C).
 - **Slice 5c, managed previews and request size (package done and tested; not wired as a tool).**
   `internal/preview`: Start returns only after an HTTP answer (optionally containing an expected
   string, e.g. the page title); a timeout, an early exit, a 5xx or a wrong page is a failure

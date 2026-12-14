@@ -221,11 +221,14 @@ func TestChatDefaultsAreWebOnlyAndOnlyWhereTheyWork(t *testing.T) {
 		}
 		return out
 	}
-	if got := chatDefaults(st("web_search", "web_read", "tasks", "run")); strings.Join(got, ",") != "web_search,web_read" {
+	if got := chatDefaults(st("web_search", "web_read", "tasks", "run")); strings.Join(got, ",") != "web_search,web_read,run" {
 		t.Fatalf("all working: %v", got)
 	}
-	if got := chatDefaults(st("web_read", "tasks")); strings.Join(got, ",") != "web_read" {
+	if got := chatDefaults(st("web_read", "tasks", "calendar", "skills")); strings.Join(got, ",") != "web_read" {
 		t.Fatalf("no search provider: %v", got)
+	}
+	if got := chatDefaults(st("web_search", "web_read")); strings.Join(got, ",") != "web_search,web_read" {
+		t.Fatalf("no Podman means no shell: %v", got)
 	}
 	if got := chatDefaults(st()); len(got) != 0 {
 		t.Fatalf("nothing works: %v", got)

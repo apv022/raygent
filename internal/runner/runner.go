@@ -38,6 +38,9 @@ type Job struct {
 	// Files are extra input files placed beside the script, name -> content.
 	Files   map[string]string
 	Timeout time.Duration
+	// Project is an optional subfolder of the work directory the job runs in (a relative path,
+	// no "..", no hidden or job-internal folders, no links). Empty: the job's own folder.
+	Project string
 }
 
 // Result is a finished job.
@@ -165,7 +168,13 @@ func (p *Podman) ExecArgs(rel string, j Job) []string {
 	if j.Language == "sh" {
 		cmd = []string{"sh", "main.sh"}
 	}
-	return append([]string{"exec", "-i", "--workdir", "/work/" + rel, p.name()}, cmd...)
+	wd := "/work/" + rel
+	if j.Project != "" {
+		// Run in the project folder; the script itself stays in its job folder.
+		cmd[1] = "/work/" + rel + "/" + cmd[1]
+		wd = "/work/" + j.Project
+	}
+	return append([]string{"exec", "-i", "--workdir", wd, p.name()}, cmd...)
 }
 
 // ensure creates the workbox if it doesn't exist and starts it if it is stopped. p.mu held.
@@ -228,11 +237,21 @@ func (p *Podman) Run(ctx context.Context, j Job) (Result, error) {
 			return Result{}, fmt.Errorf("file name %q is not allowed", name)
 		}
 	}
+	project, err := cleanProject(j.Project)
+	if err != nil {
+		return Result{}, err
+	}
+	j.Project = project
 	p.mu.Lock()
-	err := p.ensureLocked(ctx)
+	err = p.ensureLocked(ctx)
 	p.mu.Unlock()
 	if err != nil {
 		return Result{}, err
+	}
+	if j.Project != "" {
+		if err := p.makeProject(j.Project); err != nil {
+			return Result{}, err
+		}
 	}
 	b := make([]byte, 4)
 	_, _ = rand.Read(b)
@@ -270,6 +289,46 @@ func (p *Podman) Run(ctx context.Context, j Job) (Result, error) {
 		return r, err
 	}
 	return r, nil
+}
+
+// cleanProject validates a project subfolder: relative, plain names, at most 4 levels, nothing
+// hidden (so never .raygent-jobs or .home) and no "..".
+func cleanProject(p string) (string, error) {
+	p = strings.Trim(strings.TrimSpace(p), "/")
+	if p == "" {
+		return "", nil
+	}
+	parts := strings.Split(p, "/")
+	if len(parts) > 4 {
+		return "", fmt.Errorf("project %q is nested too deep", p)
+	}
+	for _, c := range parts {
+		if !safeName.MatchString(c) || strings.HasPrefix(c, ".") {
+			return "", fmt.Errorf("project %q: folder names are plain letters, digits, dot-inside, dash or underscore", p)
+		}
+	}
+	return strings.Join(parts, "/"), nil
+}
+
+// makeProject creates the project folder inside the work directory, refusing any link on the
+// way (the folder syncs, so a peer could have planted one to point outside it).
+func (p *Podman) makeProject(rel string) error {
+	cur := p.WorkDir
+	for _, c := range strings.Split(rel, "/") {
+		cur = filepath.Join(cur, c)
+		fi, err := os.Lstat(cur)
+		switch {
+		case os.IsNotExist(err):
+			if err := os.Mkdir(cur, 0o755); err != nil {
+				return err
+			}
+		case err != nil:
+			return err
+		case fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir():
+			return fmt.Errorf("project %q: %s is not a plain folder", rel, c)
+		}
+	}
+	return nil
 }
 
 func lastLine(out []byte, err error) string {

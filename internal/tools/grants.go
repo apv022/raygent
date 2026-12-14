@@ -58,7 +58,7 @@ var GrantLabels = map[string]string{
 	GrantTasks:     "Tasks",
 	GrantCalendar:  "Calendar",
 	GrantSkills:    "Skills",
-	GrantRun:       "Run Python",
+	GrantRun:       "Shell and Python",
 }
 
 // ParseGrants checks and orders grant names; an unknown name is an error, never ignored.
@@ -702,11 +702,12 @@ type runTool struct{ cfg Config }
 func (t *runTool) Def() llm.Tool {
 	return llm.Tool{
 		Name:        "run",
-		Description: "Run a Python script (or a sh line of approved utilities) in this host's workbox container: no network, no access to the owner's files beyond its Workspace folder.",
+		Description: "A basic shell in this host's workbox container: run a sh script or a Python script. It is persistent (installed packages stay), has no network unless the owner turned it on, and sees only the Workspace folder (SolDrive/Raygent/Workspace) at /work; nothing else of the owner's. Optionally work in a project subfolder of it.",
 		Parameters: schema(map[string]any{
 			"language": map[string]any{"type": "string", "enum": []string{"python", "sh"}, "description": "Default python"},
 			"script":   str("The program"),
 			"files":    map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "Input files beside the script, name -> text"},
+			"project":  map[string]any{"type": "string", "description": "Optional project subfolder of the Workspace to run in, e.g. wave-demo (created if missing)"},
 		}, "script"),
 	}
 }
@@ -716,6 +717,7 @@ func (t *runTool) Prepare(_ *Session, args string) (*Prepared, error) {
 		Language string            `json:"language"`
 		Script   string            `json:"script"`
 		Files    map[string]string `json:"files"`
+		Project  string            `json:"project"`
 	}
 	if err := decode(args, &a); err != nil {
 		return nil, err
@@ -729,7 +731,7 @@ func (t *runTool) Prepare(_ *Session, args string) (*Prepared, error) {
 		if t.cfg.Runner == nil {
 			return errorf("%v: no runner is configured", runner.ErrUnavailable)
 		}
-		r, err := t.cfg.Runner.Run(ctx, runner.Job{Language: a.Language, Script: a.Script, Files: a.Files})
+		r, err := t.cfg.Runner.Run(ctx, runner.Job{Language: a.Language, Script: a.Script, Files: a.Files, Project: a.Project})
 		if err != nil {
 			return errorf("%v", err)
 		}

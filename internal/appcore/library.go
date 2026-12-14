@@ -137,7 +137,7 @@ func (h *hotCore) defaultChatGrants(ctx context.Context) []string {
 func chatDefaults(status []tools.GrantInfo) []string {
 	var out []string
 	for _, g := range status {
-		if g.Available && (g.Name == tools.GrantWebSearch || g.Name == tools.GrantWebRead) {
+		if g.Available && (g.Name == tools.GrantWebSearch || g.Name == tools.GrantWebRead || g.Name == tools.GrantRun) {
 			out = append(out, g.Name)
 		}
 	}
