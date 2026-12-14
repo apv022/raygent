@@ -410,6 +410,17 @@ the agent. Confirm cleanup after an interrupted session. Synthetic data only.
 12. Archive a chat from its ⋯ menu: it leaves the list, shows under "Archived (1)", opens and
    reads, and comes back with "Move back to the list".
 
+## Beta 9: use the Raygent-capable anchor as the suggested default
+
+- [ ] On a fresh phone setup with no explicit runner preference, detect paired anchors and
+  prefer the one reachable anchor that advertises a compatible, configured Raygent service.
+  Show the chosen host plainly. Persist an explicit choice (including This device); never
+  silently switch an existing conversation's host. If multiple anchors qualify, ask which.
+- [ ] Do not assume every Sol anchor can run Raygent. If the chosen anchor is offline or
+  incompatible, keep the selected target visible, explain the problem, and wait for an
+  explicit switch rather than sending prompts to another machine or billing source. Test
+  old Sol, missing Raygent, working anchor, reconnect, and explicit override.
+
 ## Beta 9: interactive Canvas preview on Android
 
 - [ ] In the standalone APK, give interactive artifacts a one-tap **Open in browser**
