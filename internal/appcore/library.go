@@ -2,15 +2,18 @@ package appcore
 
 import (
 	"context"
+	"errors"
 	"log"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/apv022/raygent/internal/chatlib"
 	"github.com/apv022/raygent/internal/config"
 	"github.com/apv022/raygent/internal/core"
+	"github.com/apv022/raygent/internal/solapp"
 	"github.com/apv022/raygent/internal/tools"
 )
 
@@ -139,4 +142,85 @@ func chatDefaults(status []tools.GrantInfo) []string {
 		}
 	}
 	return out
+}
+
+// Library reads the shared chat library for the UI: straight from SolDrive when it is on this
+// disk, otherwise through the Files app into a local copy that stays readable offline.
+func (h *hotCore) Library() solapp.Library { return libraryView{h} }
+
+type libraryView struct{ h *hotCore }
+
+const libraryTimeout = 25 * time.Second
+
+func (v libraryView) source() (disk *chatlib.Lib, rd *chatlib.Reader, err error) {
+	h := v.h
+	if root := h.chatsRoot(); root != "" {
+		l, err := chatlib.Open(root, "reader")
+		return l, nil, err
+	}
+	if h.sol == nil {
+		return nil, nil, errors.New("the chat library needs Raygent connected to Sol")
+	}
+	h.libMu.Lock()
+	defer h.libMu.Unlock()
+	if h.reader == nil {
+		p, err := config.ResolvePaths(h.paths)
+		if err != nil || p.StateDir == "" {
+			return nil, nil, errors.New("no place to keep the library copy")
+		}
+		h.reader, err = chatlib.NewReader(chatlib.NewFiles(h.sol, h.sol.API()), "Raygent/Chats", filepath.Join(p.StateDir, "library-cache"))
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	return nil, h.reader, nil
+}
+
+func (v libraryView) Chats(ctx context.Context) (solapp.LibraryList, error) {
+	disk, rd, err := v.source()
+	if err != nil {
+		return solapp.LibraryList{}, err
+	}
+	if disk != nil {
+		cs, err := disk.Chats()
+		return solapp.LibraryList{Chats: cs}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, libraryTimeout)
+	defer cancel()
+	out := solapp.LibraryList{}
+	if err := rd.Refresh(ctx); err != nil {
+		out.Stale, out.Error = true, err.Error()
+	}
+	cs, err := rd.Cached().Chats()
+	out.Chats = cs
+	return out, err
+}
+
+func (v libraryView) Chat(ctx context.Context, id string) (solapp.LibraryChat, error) {
+	disk, rd, err := v.source()
+	if err != nil {
+		return solapp.LibraryChat{}, err
+	}
+	out := solapp.LibraryChat{}
+	lib := disk
+	if disk != nil {
+		out.Messages, err = disk.Messages(id)
+	} else {
+		ctx, cancel := context.WithTimeout(ctx, libraryTimeout)
+		defer cancel()
+		lib = rd.Cached()
+		out.Messages, err = rd.Open(ctx, id)
+		if err != nil && len(out.Messages) > 0 {
+			out.Stale, out.Error, err = true, err.Error(), nil
+		}
+	}
+	if err != nil {
+		return out, err
+	}
+	m, ok := lib.Meta(id)
+	if !ok {
+		return out, errors.New("no such chat in the library")
+	}
+	out.Chat = m
+	return out, nil
 }

@@ -64,7 +64,7 @@ func (f *fakeFiles) Call(_ context.Context, action string, args json.RawMessage,
 		for _, n := range names {
 			list = append(list, map[string]any{"name": n, "type": "dir"})
 		}
-		return out(list)
+		return out(map[string]any{"path": "", "here": map[string]any{"type": "dir"}, "entries": list})
 	case "files.stat":
 		if c, ok := f.files[in.Path]; ok {
 			return out(map[string]any{"type": "file", "size": len(c), "path": in.Path})

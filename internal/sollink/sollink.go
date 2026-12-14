@@ -309,7 +309,8 @@ func (l *Link) PullFolder(ctx context.Context, remote, local string) (int, error
 		}
 		for _, r := range rows {
 			rel := strings.TrimPrefix(strings.TrimPrefix(r.Path, remote), "/")
-			if rel == "" || strings.Contains(rel, "..") || r.Copy {
+			// Chats/ is the shared chat library: read through its own reader, not part of the brain.
+			if rel == "" || strings.Contains(rel, "..") || r.Copy || rel == "Chats" || strings.HasPrefix(rel, "Chats/") {
 				continue
 			}
 			switch {
@@ -377,7 +378,7 @@ func mustJSON(v any) json.RawMessage {
 func unwrap(raw json.RawMessage) json.RawMessage {
 	var env map[string]json.RawMessage
 	if json.Unmarshal(raw, &env) == nil {
-		for _, k := range []string{"result", "output", "items", "files"} {
+		for _, k := range []string{"result", "output", "entries", "items", "files"} {
 			if v, ok := env[k]; ok {
 				return v
 			}

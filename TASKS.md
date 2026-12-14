@@ -7,7 +7,7 @@ and any Sol integration changes needed.
 
 ## Beta 9 working pass (2026-12-13): checkpoints
 
-Previous checkpoint dfdf107; slice 1 = 245df71, slice 2 = 9ed1c29, slice 3 = a5cc846, slice 4 = bb23ea8, slice 5a = 8fb0fe5, slice 5b = 1bcc3a4, slice 6a = 5af6428, slice 6b = c6b9c6f, slice 7 = cadd6f9. Each slice below is a local commit (not pushed). Checks per slice:
+Previous checkpoint dfdf107; slice 1 = 245df71, slice 2 = 9ed1c29, slice 3 = a5cc846, slice 4 = bb23ea8, slice 5a = 8fb0fe5, slice 5b = 1bcc3a4, slice 6a = 5af6428, slice 6b = c6b9c6f, slice 7 = cadd6f9, slice 5c = 26462ff, round-2 slice A = (this commit). Each slice below is a local commit (not pushed). Checks per slice:
 `make check` green; `make browser-test` = ui/test pass, ui/test/shell 21/22 (the one failure is
 the pre-existing CSP `style-src-elem inline` report, identical on unmodified master).
 
@@ -149,6 +149,24 @@ the pre-existing CSP `style-src-elem inline` report, identical on unmodified mas
   inbox notices promptly with the screen locked and opens the right chat (needs a real phone and
   Sol's side), and dedupe across the inbox and an open chat. If Sol cannot deliver them reliably,
   the UI should say so; not yet shown.
+- **Round 2, slice A: chat library reader and UI (done; fake-Files and browser tested; no real Files app or phone).**
+  `chatlib.Reader` mirrors `Raygent/Chats` through Files only (`files.list` exact shape
+  `{path, here, entries[]}` and Sol blob fetch, never a local path) into `<state>/library-cache`:
+  `Refresh` = chat list + metas (meta re-fetched only when its blob changed), `Open(chat)` = new
+  immutable message files only; strict names, conflict copies and foreign messages ignored; a failed
+  refresh keeps the copy and reports the error (stale). Actions `raygent.library` and
+  `raygent.library_chat` (read-only, `solapp.Library`, `appcore` picks SolDrive-on-disk else the
+  Reader). UI: library chats the selected runner doesn't have are listed with a Library tag
+  (also when the runner is offline or denied), open read-only from the library
+  (`libraryTimeline`: one item per stable id), and sending starts a NEW chat on the runner with
+  the earlier messages as quoted context (`libraryPrompt`, no replay, no grants). Also fixed:
+  `sollink.PullFolder` and `drive` now parse the real `{entries}` list (the brain pull on a phone
+  would have read nothing), and the brain pull skips `Chats/`. Tests: chatlib
+  TestReaderTwoCoresOneClientConcurrentReconnect, TestReaderIgnoresStrayFiles; appcore
+  TestClientReadsTheLibraryThroughFilesAndKeepsItOffline (memsol fake Files app); lib.test.js 2;
+  shell test x2 sizes (devserver has a fixed fake library). Remaining: continuing a library chat
+  under the same chat id on a different runner needs a core feature (seed a session with a given
+  id) so history is not split; library chat delete/rename from a client; real Files run.
 - **Slice 5c, managed previews and request size (package done and tested; not wired as a tool).**
   `internal/preview`: Start returns only after an HTTP answer (optionally containing an expected
   string, e.g. the page title); a timeout, an early exit, a 5xx or a wrong page is a failure

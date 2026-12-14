@@ -292,3 +292,12 @@ func (l *Lib) Messages(chat string) ([]Message, error) {
 	})
 	return out, nil
 }
+
+// Meta returns the merged meta of one chat (false when there is none or it was deleted).
+func (l *Lib) Meta(chat string) (Meta, bool) {
+	if !chatRE.MatchString(chat) {
+		return Meta{}, false
+	}
+	m, ok := l.mergedMeta(chat)
+	return m, ok && !m.Deleted
+}

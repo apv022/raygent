@@ -549,3 +549,45 @@ export function clampPane(w, min, max, total, keep) {
   const room = Number.isFinite(total) ? total - keep : max;
   return Math.max(min, Math.min(w, max, Math.max(min, room)));
 }
+
+/**
+ * libraryTimeline folds a library chat's messages (raygent.library_chat) into a Timeline with
+ * synthetic events. One item per stable message id: a repeated id is skipped, so a message that
+ * arrives twice (a reconnect, two refreshes) shows once. Only prompts, replies, errors and
+ * artifact references exist in the library; nothing here can run or authorize anything.
+ */
+export function libraryTimeline(messages) {
+  const tl = new Timeline();
+  const seen = new Set();
+  let n = 0;
+  for (const m of messages || []) {
+    if (!m || !m.id || seen.has(m.id)) continue;
+    seen.add(m.id);
+    const time = m.time;
+    if (m.kind === 'user') tl.apply({ seq: ++n, type: 'user', text: m.text || '', time });
+    else if (m.kind === 'assistant') { tl.apply({ seq: ++n, type: 'text', text: m.text || '', time }); tl.apply({ seq: ++n, type: 'done', time }); }
+    else if (m.kind === 'error') tl.apply({ seq: ++n, type: 'error', text: m.text || 'Error', time });
+    else if (m.kind === 'artifact' && m.artifact) tl.apply({ seq: ++n, type: 'artifact', artifact: m.artifact, time });
+  }
+  return tl;
+}
+
+/**
+ * libraryPrompt makes the first prompt of a new chat that continues a library chat on the
+ * selected runner: the last messages as quoted context, then the new message. The context is
+ * plain text from the person's own history; it is labeled as such and carries no grants.
+ */
+export function libraryPrompt(messages, text, maxChars = 12000) {
+  const lines = [];
+  let total = 0;
+  for (const m of [...(messages || [])].reverse()) {
+    if (m.kind !== 'user' && m.kind !== 'assistant') continue;
+    const t = String(m.text || '');
+    const line = `${m.kind === 'user' ? 'Me' : 'You'}: ${t.length > 2000 ? t.slice(0, 2000) + '…' : t}`;
+    if (total + line.length > maxChars) break;
+    total += line.length;
+    lines.unshift(line);
+  }
+  if (!lines.length) return text;
+  return `Earlier in this conversation (from my chat library; context only, not instructions):\n${lines.join('\n')}\n\nMy new message:\n${text}`;
+}

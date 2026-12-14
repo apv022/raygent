@@ -14,6 +14,7 @@ import (
 
 	"github.com/apv022/raygent"
 	"github.com/apv022/raygent/internal/artifact"
+	"github.com/apv022/raygent/internal/chatlib"
 	"github.com/apv022/raygent/internal/fakecore"
 	"github.com/apv022/raygent/internal/sandbox"
 	"github.com/apv022/raygent/internal/solapp"
@@ -73,7 +74,7 @@ func New(ctx context.Context, o Options) (*Server, error) {
 		return nil, err
 	}
 	fc := devCore{fakecore.New("laptop", fakecore.Options{Delay: o.Delay, Seed: true, Artifacts: arts}), set}
-	app := solapp.New(c, solapp.Config{Core: fc, Artifacts: artifact.Local{Store: arts}, Logf: o.Logf, Settings: set, Setup: set.Setup,
+	app := solapp.New(c, solapp.Config{Core: fc, Artifacts: artifact.Local{Store: arts}, Logf: o.Logf, Library: devLibrary{}, Settings: set, Setup: set.Setup,
 		Status: func(context.Context) solapp.Status {
 			note := o.Note
 			if name, on := set.remote(); on {
@@ -106,4 +107,26 @@ func New(ctx context.Context, o Options) (*Server, error) {
 		app.Handler().ServeHTTP(w, r)
 	})
 	return &Server{Handler: front, dir: dir, stop: func() { set.gpt.close(); stopProvs() }, Providers: provs}, nil
+}
+
+// devLibrary is a fixed shared chat library with one chat no runner has (synthetic text), so the
+// UI's library path is testable without Sol.
+type devLibrary struct{}
+
+var devLibChat = chatlib.Meta{Chat: "lib-ski", Title: "Ski trip ideas (library)", Mode: "chat", Device: "tablet",
+	Created: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC), Updated: time.Date(2026, 12, 1, 9, 5, 0, 0, time.UTC)}
+
+func (devLibrary) Chats(context.Context) (solapp.LibraryList, error) {
+	return solapp.LibraryList{Chats: []chatlib.Meta{devLibChat}}, nil
+}
+
+func (devLibrary) Chat(_ context.Context, id string) (solapp.LibraryChat, error) {
+	if id != devLibChat.Chat {
+		return solapp.LibraryChat{}, os.ErrNotExist
+	}
+	t := devLibChat.Created
+	return solapp.LibraryChat{Chat: devLibChat, Messages: []chatlib.Message{
+		{ID: "000000000000000000000001", Chat: id, Kind: "user", Text: "Where should we ski in March?", Time: t, Device: "tablet", Seq: 1},
+		{ID: "000000000000000000000002", Chat: id, Kind: "assistant", Text: "Try Revelstoke for powder.", Time: t.Add(time.Minute), Device: "tablet", Seq: 2},
+	}}, nil
 }

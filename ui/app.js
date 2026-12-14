@@ -7,7 +7,7 @@ import {
   Timeline, markdown, listTime, clock, fmtMillis, usageLine, prettyArgs, callSummary,
   answerLabel, sendsOnKey, modeOf, artifactFileName, speakable, voiceErrorPlan, runnerLabel, clampPane, artifactSegments,
   diffLines, changeGroups, taskChangeCount, statusWord, handoff, fileBlock, splitAttachments, fileSize, patchOf,
-  Catalogs, pickerOptions, normBase,
+  Catalogs, pickerOptions, normBase, libraryTimeline, libraryPrompt,
 } from '/lib.js';
 import { pickEngine, hear, recognitionError } from '/speech.js';
 
@@ -18,6 +18,9 @@ const $who = $('who'), $text = $('text'), $cancel = $('cancel'), $notes = $('not
 const state = {
   sessions: [],
   sessionsErr: null,
+  sessionsLoaded: false,
+  lib: { chats: [], stale: false, error: '', loaded: false }, // the shared chat library (Drive), read whatever runner is selected
+  libChat: null, // the open chat when it is only in the library: { id, title, messages, stale, error }
   cur: decodeURIComponent(location.hash.slice(1)) || null, // session id; null = a new chat
   tl: new Timeline(),
   gen: 0,
@@ -51,21 +54,34 @@ const state = {
 
 const fail = (e) => toast(e?.message || String(e), { kind: 'error' });
 const enc = encodeURIComponent;
-const info = () => state.sessions.find((s) => s.id === state.cur) || null;
+// Chats that are in the shared library but not on the selected runner (a runner that is offline,
+// another device's chat). A chat the runner has is shown from the runner, never twice.
+function libOnly() {
+  const have = new Set(state.sessions.map((s) => s.id));
+  return state.lib.chats.filter((c) => !have.has(c.chat)).map((c) => ({
+    id: c.chat, title: c.title, updated: c.updated, archived: !!c.archived, owner: c.device, mode: c.mode, state: 'idle', library: true,
+  }));
+}
+const allSessions = () => state.sessions.concat(libOnly()).sort((a, b) => Date.parse(b.updated || 0) - Date.parse(a.updated || 0));
+const info = () => allSessions().find((s) => s.id === state.cur) || null;
 const isOpen = (k) => (state.open.has(k) ? raw('open') : '');
 
 // ---------- chats ----------
 
 function renderSessions() {
   const q = state.q.trim().toLowerCase();
-  const nArchived = state.sessions.filter((s) => s.archived).length;
+  const every = allSessions();
+  const nArchived = every.filter((s) => s.archived).length;
   if (!nArchived) state.showArchived = false;
-  const shown = state.sessions.filter((s) => !!s.archived === state.showArchived);
+  const shown = every.filter((s) => !!s.archived === state.showArchived);
   const list = q ? shown.filter((s) => (s.title || '').toLowerCase().includes(q)) : shown;
   const toggle = nArchived ? html`<button type="button" class="side-archived" data-show-archived>
       <sol-icon name="${state.showArchived ? 'back' : 'folder'}"></sol-icon>${state.showArchived ? 'Back to recent' : `Archived (${nArchived})`}</button>` : '';
   $('recent-label').textContent = state.showArchived ? 'Archived' : 'Recent';
   const err = state.sessionsErr;
+  const note = err ? html`<div class="side-error" role="alert" data-kind="${err.kind}"><strong>${err.kind === 'denied' ? 'Not allowed' : 'Device unavailable'}</strong>
+      <p>${err.message} Showing your chat library.</p></div>`
+    : state.lib.stale ? html`<p class="side-empty" role="status">Showing the last copy of your library${state.lib.error ? ': ' + state.lib.error : ''}.</p>` : '';
   if (err && !list.length) {
     const fix = err.kind === 'denied' && globalThis.RaygentAndroid
       ? html`<button type="button" class="mini" data-sol-reconnect>Reconnect to Sol</button>` : '';
@@ -74,14 +90,14 @@ function renderSessions() {
   } else if (!list.length) {
     render($sessions, html`<p class="side-empty">${q ? 'Nothing matches.' : 'Your chats and coding tasks show up here.'}</p>${toggle}`);
   } else {
-    render($sessions, html`${list.map((s) => html`
+    render($sessions, html`${list.length && err ? note : state.lib.stale ? note : ''}${list.map((s) => html`
       <div class="sess st-${s.state}" role="listitem" aria-current="${s.id === state.cur ? 'page' : 'false'}">
         ${state.renaming === s.id
           ? html`<input class="rename" data-rename="${s.id}" value="${s.title || ''}" aria-label="Title">`
-          : html`<button type="button" class="sess-open" data-id="${s.id}" title="${listTime(s.updated)}${s.owner ? ' · ' + s.owner : ''}"><span class="sess-title">${s.title || 'Untitled'}</span>
+          : html`<button type="button" class="sess-open" data-id="${s.id}" title="${listTime(s.updated)}${s.owner ? ' · ' + s.owner : ''}${s.library ? ' · in your library' : ''}"><span class="sess-title">${s.title || 'Untitled'}</span>
             ${modeOf(s) === 'coder' ? html`<span class="sess-mode">Coder</span>` : ''}
             ${s.state === 'running' || s.state === 'confirming' ? html`<span class="sess-dot" aria-label="${s.state === 'running' ? 'Working' : 'Waiting for you'}"></span>` : ''}</button>
-            <button type="button" class="sess-more" data-menu="${s.id}" aria-label="More for ${s.title || 'this chat'}"><sol-icon name="more"></sol-icon></button>`}
+            ${s.library ? html`<span class="sess-mode" title="Read from your chat library">Library</span>` : html`<button type="button" class="sess-more" data-menu="${s.id}" aria-label="More for ${s.title || 'this chat'}"><sol-icon name="more"></sol-icon></button>`}`}
       </div>`)}${toggle}`);
     const r = $sessions.querySelector('[data-rename]');
     if (r) { r.focus(); r.select(); }
@@ -276,6 +292,10 @@ function listStream() {
   es.addEventListener('sessions', (m) => {
     try { state.sessions = JSON.parse(m.data); } catch { return; }
     state.sessionsErr = null;
+    state.sessionsLoaded = true;
+    libraryTick('ok');
+    // The runner has this chat after all (it came online): follow it there, not from the library.
+    if (state.libChat && state.sessions.some((s) => s.id === state.cur)) follow(state.cur);
     renderSessions();
     renderHead();
   });
@@ -283,9 +303,61 @@ function listStream() {
   es.addEventListener('sessions_error', (m) => {
     try { state.sessionsErr = JSON.parse(m.data); } catch { return; }
     state.sessions = [];
+    state.sessionsLoaded = true;
+    libraryTick(state.sessionsErr?.kind || 'error');
     renderSessions();
     renderHead();
   });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) loadLibrary(); });
+}
+
+// ---------- the shared chat library ----------
+// Chats live in SolDrive/Raygent/Chats whichever device runs them. This device reads them
+// through the app (Files actions and blobs on a phone), keeps the last copy for offline, and
+// lists the ones the selected runner doesn't have. Reading never runs or resumes anything.
+
+let libKey = '', libBusy = false;
+function libraryTick(key) { if (key !== libKey) { libKey = key; loadLibrary(); } }
+async function loadLibrary() {
+  if (libBusy) return;
+  libBusy = true;
+  try {
+    const r = await call('raygent.library', {});
+    state.lib = { chats: r.chats || [], stale: !!r.stale, error: r.error || '', loaded: true };
+  } catch (e) {
+    // No library here (not_implemented) or the Drive can't be read: keep what we have.
+    if (state.lib.chats.length) state.lib = { ...state.lib, stale: true, error: e?.message || '' };
+  } finally { libBusy = false; }
+  renderSessions();
+  renderHead();
+  if (state.cur && !state.libChat && state.sessionsLoaded && !state.sessions.some((s) => s.id === state.cur) && libOnly().some((s) => s.id === state.cur)) follow(state.cur);
+}
+
+async function followLibrary(id) {
+  const gen = state.gen;
+  const meta = libOnly().find((s) => s.id === id);
+  state.libChat = { id, title: meta?.title || 'Chat', messages: [], stale: false, error: '' };
+  renderLibNote();
+  try {
+    const r = await call('raygent.library_chat', { chat: id });
+    if (gen !== state.gen) return;
+    state.libChat = { id, title: r.chat?.title || state.libChat.title, messages: r.messages || [], stale: !!r.stale, error: r.error || '' };
+    state.tl = libraryTimeline(state.libChat.messages);
+    state.tl.title = state.libChat.title;
+  } catch (e) {
+    if (gen !== state.gen) return;
+    state.libChat.error = e?.message || 'Could not read this chat';
+    fail(e);
+  }
+  renderLibNote();
+  renderAll(true);
+}
+
+function renderLibNote() {
+  const n = $('lib-note'), c = state.libChat;
+  n.hidden = !c;
+  if (!c) return;
+  n.textContent = `This chat is in your library, not on the device that runs your tasks. Sending starts a new chat there that includes this conversation.${c.stale ? ' Showing the last copy read: the Drive can\'t be reached now.' : ''}${c.error && !c.stale ? ' ' + c.error : ''}`;
 }
 
 // ---------- one chat ----------
@@ -357,7 +429,10 @@ function follow(id) {
   state.online = true;
   state.arts = [];
   state.ws = null;
+  state.libChat = null;
+  renderLibNote();
   renderAll(true);
+  if (id && !state.sessions.some((s) => s.id === id) && libOnly().some((s) => s.id === id)) { followLibrary(id); return; }
   if (!id) { if (curMode() === 'coder') loadWorkspace(null); return; }
   const gen = state.gen;
   loadArts(id);
@@ -442,7 +517,8 @@ function renderHead() {
   $app.dataset.state = state.cur ? c.state : 'new';
   const mode = curMode();
   $app.dataset.mode = mode;
-  render($who, state.cur
+  render($who, state.libChat ? html`<span class="who-title">${c.title}</span><span class="tag">Library</span>`
+    : state.cur
     ? html`<button type="button" class="who-btn" data-menu-cur aria-haspopup="menu" aria-label="${c.title}: more"><span class="who-title">${c.title}</span><sol-icon name="more"></sol-icon></button>
       ${mode === 'coder' ? html`<span class="tag mode-coder">Coder</span>` : ''}${state.online ? '' : html`<span class="offline">Reconnecting…</span>`}`
     : mode === 'coder' ? html`<span class="who-title">New coding task</span><span class="tag mode-coder">Coder</span>` : html`<span class="who-title who-quiet">Raygent</span>`);
@@ -1591,8 +1667,11 @@ $('compose').addEventListener('submit', async (e) => {
   const text = withFiles($text.value.trim() || 'Have a look at the attached file.');
   state.sending = true;
   try {
-    if (!state.cur) {
-      const out = await call('raygent.start', { prompt: text, mode: state.mode, ...(state.grants ? { grants: state.grants } : {}) });
+    if (!state.cur || state.libChat) {
+      // A library-only chat continues as a new chat on the selected runner (no replay: the
+      // earlier messages go in as quoted context).
+      const prompt = state.libChat ? libraryPrompt(state.libChat.messages, text) : text;
+      const out = await call('raygent.start', { prompt, mode: state.libChat ? 'chat' : state.mode, ...(state.grants ? { grants: state.grants } : {}) });
       if (out.info && !state.sessions.some((x) => x.id === out.info.id)) state.sessions.unshift(out.info);
       $text.value = '';
       clearDraft();

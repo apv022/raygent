@@ -124,6 +124,9 @@ type Config struct {
 	// Drive saves an artifact into the owner's Sol Drive through the Files app's actions
 	// (sollink.Link); nil answers not_implemented.
 	Drive drive.Actions
+	// Library reads the shared chat library (SolDrive/Raygent/Chats), whichever runner is
+	// selected; nil answers not_implemented. Reading never runs, resumes or authorizes anything.
+	Library Library
 	// Logf receives diagnostics; nil discards them. Never given session content.
 	Logf func(format string, args ...any)
 }

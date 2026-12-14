@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/apv022/raygent/internal/artifact"
+	"github.com/apv022/raygent/internal/chatlib"
 	"github.com/apv022/raygent/internal/cli"
 	"github.com/apv022/raygent/internal/config"
 	"github.com/apv022/raygent/internal/core"
@@ -40,7 +41,9 @@ type hotCore struct {
 	remoteOn string // the device whose agent this one uses; "" runs its own
 	c        core.Core
 	built    *cli.BuiltCore
-	lib      *library // mirrors local chats into the shared library; nil when remote or no SolDrive
+	libMu    sync.Mutex
+	reader   *chatlib.Reader // the library copy made through Files, for a device without SolDrive on disk
+	lib      *library        // mirrors local chats into the shared library; nil when remote or no SolDrive
 	err      error
 
 	gpt gptState

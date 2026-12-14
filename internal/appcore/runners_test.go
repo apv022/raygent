@@ -5,12 +5,15 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/apv022/raygent/internal/chatlib"
 	"github.com/apv022/raygent/internal/cli"
 	"github.com/apv022/raygent/internal/config"
 	"github.com/apv022/raygent/internal/core"
@@ -226,5 +229,130 @@ func TestChatDefaultsAreWebOnlyAndOnlyWhereTheyWork(t *testing.T) {
 	}
 	if got := chatDefaults(st()); len(got) != 0 {
 		t.Fatalf("nothing works: %v", got)
+	}
+}
+
+// installFiles puts a fake Files app on the person's Sol: files.list answers the real shape
+// ({path, here, entries}) with blob hashes of the bytes it stored through Sol's blob API.
+func installFiles(t *testing.T, me *memsol.Person, drive string, down *atomic.Bool) {
+	t.Helper()
+	m, err := sol.ParseManifest([]byte(`{"id":"files","name":"Files","version":"1","exec":"files","scopes":["actions"],
+ "actions":[{"name":"files.list","description":"List","input":{"type":"object"},"effect":"read"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	act := sol.NewActions(m)
+	files := me.Client("files")
+	act.Handle("files.list", func(ctx context.Context, c sol.Call) (any, error) {
+		if down.Load() {
+			return nil, sol.Errorf("unavailable", "Drive offline")
+		}
+		var in struct{ Path string }
+		_ = c.Decode(&in)
+		ents, err := os.ReadDir(filepath.Join(drive, filepath.FromSlash(in.Path)))
+		if err != nil {
+			return nil, sol.Errorf("not_found", "no such folder")
+		}
+		out := []map[string]any{}
+		for _, e := range ents {
+			row := map[string]any{"name": e.Name(), "path": in.Path + "/" + e.Name(), "type": "file"}
+			if e.IsDir() {
+				row["type"] = "dir"
+			} else {
+				f, _ := os.Open(filepath.Join(drive, in.Path, e.Name()))
+				bi, err := files.PutBlob(ctx, f, e.Name())
+				f.Close()
+				if err != nil {
+					return nil, err
+				}
+				row["blob"], row["size"] = bi.Hash, bi.Size
+			}
+			out = append(out, row)
+		}
+		return map[string]any{"path": in.Path, "here": map[string]any{"type": "dir"}, "entries": out}, nil
+	})
+	mux := http.NewServeMux()
+	mux.Handle("POST /_sol/actions/", act)
+	me.Install(m, mux)
+}
+
+// A phone (no SolDrive on disk, no agent) lists and opens chats written by two other devices,
+// through Files actions and blobs only; offline it still shows what it read; a later turn
+// merges in without duplicates.
+func TestClientReadsTheLibraryThroughFilesAndKeepsItOffline(t *testing.T) {
+	ctx := context.Background()
+	drive := t.TempDir()
+	root := filepath.Join(drive, "Raygent", "Chats")
+	laptop := fakecore.New("laptop", fakecore.Options{Delay: time.Millisecond})
+	desktop := fakecore.New("desktop", fakecore.Options{Delay: time.Millisecond})
+	mk := func(c *fakecore.Core, p string) core.SessionInfo {
+		i, err := c.Start(ctx, core.NewSession{Prompt: p, Mode: core.ModeChat, Origin: core.OriginClient})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = c.Wait(ctx, i.ID)
+		return i
+	}
+	a, b := mk(laptop, "plan the trip"), mk(desktop, "compare phones")
+	ll, _ := chatlib.Open(root, "laptop")
+	ld, _ := chatlib.Open(root, "desktop")
+	if _, err := ll.Migrate(ctx, laptop); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ld.Migrate(ctx, desktop); err != nil {
+		t.Fatal(err)
+	}
+
+	me := memsol.New().AddPerson("me")
+	var down atomic.Bool
+	installFiles(t, me, drive, &down)
+	m, _ := sol.ParseManifest([]byte(`{"id":"raygent","version":"1","exec":"external","scopes":["actions","inbox","people"]}`))
+	me.Install(m, nil)
+	dir := t.TempDir() // a phone: the brain is its own state directory, no SolDrive on disk
+	h := &hotCore{paths: config.Paths{AgentDir: dir, StateDir: dir, ConfigDir: dir + "/config", Node: "phone"}, sol: sollink.FromAPI(me.Client("raygent"), "raygent"), c: noRunner("none")}
+	lib := h.Library()
+
+	list, err := lib.Chats(ctx)
+	if err != nil || list.Stale || len(list.Chats) != 2 {
+		t.Fatalf("chats: %+v %v", list, err)
+	}
+	ch, err := lib.Chat(ctx, string(a.ID))
+	if err != nil || len(ch.Messages) != 2 || ch.Chat.Title == "" {
+		t.Fatalf("chat: %+v %v", ch, err)
+	}
+
+	down.Store(true) // the Drive can't be read: what was read stays, marked stale
+	list, err = lib.Chats(ctx)
+	if err != nil || !list.Stale || len(list.Chats) != 2 || list.Error == "" {
+		t.Fatalf("offline chats: %+v %v", list, err)
+	}
+	ch, err = lib.Chat(ctx, string(a.ID))
+	if err != nil || !ch.Stale || len(ch.Messages) != 2 {
+		t.Fatalf("offline chat: %+v %v", ch, err)
+	}
+	if _, err := lib.Chat(ctx, string(b.ID)); err == nil {
+		t.Fatal("a chat never read shouldn't appear from nowhere offline")
+	}
+
+	// Back online after the laptop took another turn, twice exported: one new pair, no repeats.
+	down.Store(false)
+	_ = laptop.Prompt(ctx, a.ID, "and the budget")
+	_, _ = laptop.Wait(ctx, a.ID)
+	for i := 0; i < 2; i++ {
+		_, _ = ll.Migrate(ctx, laptop)
+	}
+	ch, err = lib.Chat(ctx, string(a.ID))
+	if err != nil || ch.Stale || len(ch.Messages) != 4 {
+		t.Fatalf("after reconnect: %d msgs stale=%v %v", len(ch.Messages), ch.Stale, err)
+	}
+	seen := map[string]bool{}
+	for _, x := range ch.Messages {
+		if seen[x.ID] {
+			t.Fatal("duplicate", x.ID)
+		}
+		seen[x.ID] = true
+	}
+	if ch, err = lib.Chat(ctx, string(b.ID)); err != nil || len(ch.Messages) != 2 {
+		t.Fatalf("second chat: %+v %v", ch, err)
 	}
 }

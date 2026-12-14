@@ -143,15 +143,17 @@ func folderFor(ctx context.Context, a Actions, r Request) (folder string, create
 		want = "downloads"
 	}
 	var root struct {
-		Items []entry `json:"items"`
+		Entries []entry `json:"entries"` // the Files app's list shape
+		Items   []entry `json:"items"`
 	}
 	var list []entry
-	if err := call(ctx, a, "files.list", map[string]any{"path": ""}, &list); err != nil {
-		// Some Files builds wrap the list in an object.
-		if err2 := call(ctx, a, "files.list", map[string]any{"path": ""}, &root); err2 != nil || root.Items == nil {
+	if err := call(ctx, a, "files.list", map[string]any{"path": ""}, &root); err != nil {
+		// An older build answered a bare array.
+		if err2 := call(ctx, a, "files.list", map[string]any{"path": ""}, &list); err2 != nil {
 			return "", false, wrap("could not read your Drive", err)
 		}
-		list = root.Items
+	} else {
+		list = append(root.Entries, root.Items...)
 	}
 	for _, e := range list {
 		if e.Type == "dir" && strings.EqualFold(e.Name, want) {

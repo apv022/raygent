@@ -1,7 +1,7 @@
 // Tests for ui/lib.js: the timeline reducer, the markdown renderer and helpers. Run with
 // `make browser-test` (headless Firefox, no Node).
 import { test, assert } from '/kit/testing.js';
-import { Timeline, markdown, modeOf, artifactFileName, speakable, voiceErrorPlan, runnerLabel, clampPane, diffLines, changeGroups, taskChangeCount, handoff, fileBlock, splitAttachments, fileSize, artifactSegments, patchOf, Catalogs, pickerOptions } from '../lib.js';
+import { Timeline, markdown, modeOf, artifactFileName, speakable, voiceErrorPlan, runnerLabel, clampPane, diffLines, changeGroups, taskChangeCount, handoff, fileBlock, splitAttachments, fileSize, artifactSegments, patchOf, Catalogs, pickerOptions, libraryTimeline, libraryPrompt } from '../lib.js';
 
 const ev = (seq, type, extra = {}) => ({ seq, type, time: '2026-12-13T00:00:00Z', ...extra });
 
@@ -216,4 +216,30 @@ test('pane widths are clamped so the chat stays usable', () => {
   assert.equal(clampPane(400, 200, 480, 900, 560), 340, 'a narrow window leaves 560px for the chat');
   assert.equal(clampPane(400, 200, 480, 600, 560), 200, 'never below the minimum');
   assert.equal(clampPane('abc', 200, 480, 1440, 560), 200);
+});
+
+test('a library chat shows each stable message once, in order', () => {
+  const msgs = [
+    { id: 'a1', kind: 'user', text: 'plan the trip', time: 't1' },
+    { id: 'a2', kind: 'assistant', text: 'Here is a plan', time: 't2' },
+    { id: 'a2', kind: 'assistant', text: 'Here is a plan', time: 't2' }, // the same message read twice
+    { id: 'a3', kind: 'artifact', artifact: { id: 'a-0123456789abcdef', rev: 1, title: 'Plan', kind: 'markdown' }, time: 't3' },
+    { id: 'a4', kind: 'error', text: 'model unreachable', time: 't4' },
+    { id: 'a5', kind: 'user', text: 'and the budget', time: 't5' },
+  ];
+  const tl = libraryTimeline(msgs);
+  assert.deepEqual(tl.items.map((i) => i.kind), ['user', 'assistant', 'artifact', 'notice', 'user']);
+  assert.equal(tl.items[1].text, 'Here is a plan');
+  assert.equal(tl.state, 'idle', 'a library chat never shows as running');
+  assert.equal(libraryTimeline([]).items.length, 0);
+});
+
+test('continuing a library chat quotes it as context and is bounded', () => {
+  const msgs = [{ id: '1', kind: 'user', text: 'hi' }, { id: '2', kind: 'assistant', text: 'hello' }, { id: '3', kind: 'error', text: 'x' }];
+  const p = libraryPrompt(msgs, 'and now?');
+  assert.ok(p.includes('Me: hi') && p.includes('You: hello') && p.endsWith('and now?'));
+  assert.ok(!p.includes('x\n'), 'errors are not context');
+  assert.equal(libraryPrompt([], 'plain'), 'plain');
+  const big = Array.from({ length: 50 }, (_, i) => ({ id: 'm' + i, kind: 'user', text: 'y'.repeat(1900) }));
+  assert.ok(libraryPrompt(big, 'z').length < 13500);
 });

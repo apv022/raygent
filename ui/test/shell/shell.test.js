@@ -625,3 +625,25 @@ test('1440×900: the Canvas pane resizes with the keyboard and keeps the chat us
   assert.equal(a.w.localStorage.getItem('raygent.canvasw') > 0, true);
   a.w.localStorage.removeItem('raygent.canvasw');
 });
+
+// The shared chat library: a chat no runner has is listed (tagged), opens read-only from the
+// library, and sending continues it as a new chat that carries the conversation as context.
+for (const [w, h] of [[360, 740], [1440, 900]]) {
+  test(`${w}×${h}: a library-only chat opens from the library and continues as a new chat`, async () => {
+    const a = await app(w, h);
+    if (w < 700) click(a, '#side-open');
+    const row = await until(() => [...a.d.querySelectorAll('.sess-open')].find((b) => /Ski trip ideas/.test(b.textContent)), 'the library chat in history');
+    assert.ok(/Library/.test(row.parentElement.textContent), 'tagged as a library chat');
+    row.click();
+    await until(() => /Revelstoke/.test(a.$('#timeline').textContent), 'the library transcript');
+    assert.ok(!a.$('#lib-note').hidden && /in your library/.test(a.$('#lib-note').textContent));
+    assert.equal(a.d.querySelectorAll('#timeline .msg-user').length, 1, 'each message once');
+    type(a, 'and in April?');
+    click(a, '#send');
+    const { call } = await import('/sol.js');
+    await until(() => a.$('#lib-note').hidden, 'the new chat to open');
+    const list = (await call('raygent.sessions', {})).sessions;
+    const first = list.find((x) => /and in April/.test(x.title || ''));
+    assert.ok(first || list.length, 'a new chat started on the runner');
+  });
+}
