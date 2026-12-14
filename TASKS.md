@@ -7,7 +7,7 @@ and any Sol integration changes needed.
 
 ## Beta 9 working pass (2026-12-13): checkpoints
 
-Previous checkpoint dfdf107; slice 1 = 245df71, slice 2 = 9ed1c29, slice 3 = a5cc846, slice 4 = bb23ea8, slice 5a = 8fb0fe5, slice 5b = 1bcc3a4, slice 6a = 5af6428, slice 6b = c6b9c6f. Each slice below is a local commit (not pushed). Checks per slice:
+Previous checkpoint dfdf107; slice 1 = 245df71, slice 2 = 9ed1c29, slice 3 = a5cc846, slice 4 = bb23ea8, slice 5a = 8fb0fe5, slice 5b = 1bcc3a4, slice 6a = 5af6428, slice 6b = c6b9c6f, slice 7 = cadd6f9. Each slice below is a local commit (not pushed). Checks per slice:
 `make check` green; `make browser-test` = ui/test pass, ui/test/shell 21/22 (the one failure is
 the pre-existing CSP `style-src-elem inline` report, identical on unmodified master).
 
@@ -149,6 +149,22 @@ the pre-existing CSP `style-src-elem inline` report, identical on unmodified mas
   inbox notices promptly with the screen locked and opens the right chat (needs a real phone and
   Sol's side), and dedupe across the inbox and an open chat. If Sol cannot deliver them reliably,
   the UI should say so; not yet shown.
+- **Slice 5c, managed previews and request size (package done and tested; not wired as a tool).**
+  `internal/preview`: Start returns only after an HTTP answer (optionally containing an expected
+  string, e.g. the page title); a timeout, an early exit, a 5xx or a wrong page is a failure
+  that stops the process and says why ("timeout is not success", the wave-demo failure); ports
+  outside 1024-65535, reserved ones (Sol's, Raygent's) and ones another preview holds are
+  rejected before any launch; URLs are loopback only; with no Launcher it fails closed. Tests:
+  6 in internal/preview (-race -count=3). Needs: a Launcher that runs the command in the Podman
+  workbox with a loopback-published port (the workbox's network is `none` today, so a preview
+  needs a deliberate, owner-visible network mode), a `preview_start/stop` tool or `run`
+  extension, and Coder-side permission rules. Request size, measured with the mock
+  (TestRequestSizeReport): the fixed prefix (system + tool definitions) is ~150 tokens for Chat
+  with no tools, ~390 with web grants, ~1.2k with every grant, so the ~25k input per call in
+  APV's wave-demo is not the prefix; it must be history (the model's whole HTML replayed on
+  every call, plus tool outputs). Next: reproduce with the wave prompt on the mock Coder and
+  log input tokens per call, then stub already-executed large tool-call arguments and
+  artifact bodies in the history (compact.go already stubs old outputs).
 
 
 ## Distribution: separately installed, Sol-native

@@ -436,3 +436,24 @@ func TestGrantChangesDuringATask(t *testing.T) {
 		t.Fatalf("after the next turn: %+v", got)
 	}
 }
+
+// TestRequestSizeReport prints what each model call carries before any history: the system
+// prompt and the tool definitions, in bytes (about 4 per token). It guards a budget so a new
+// tool or a longer prompt can't quietly make every call heavier.
+func TestRequestSizeReport(t *testing.T) {
+	env := &grantEnv{}
+	sc := &script{steps: []func(llm.Request) llm.Response{say("a"), say("b"), say("c")}}
+	a := newGrantAgent(t, sc, env)
+	startWait(t, a, NewSession{Prompt: "hi", Mode: ModeChat})
+	startWait(t, a, NewSession{Prompt: "hi", Mode: ModeChat, Grants: []string{"web_search", "web_read"}})
+	startWait(t, a, NewSession{Prompt: "hi", Mode: ModeChat, Grants: tools.GrantNames})
+	for i, name := range []string{"chat, no tools", "chat, web grants", "chat, every grant"} {
+		r := sc.reqs[i]
+		defs, _ := json.Marshal(r.Tools)
+		sys := len(r.Messages[0].Content)
+		t.Logf("%-20s system %5d B + tools %5d B = ~%d tokens before history", name, sys, len(defs), (sys+len(defs))/4)
+		if sys+len(defs) > 8_000 {
+			t.Errorf("%s: %d bytes of fixed prefix", name, sys+len(defs))
+		}
+	}
+}
