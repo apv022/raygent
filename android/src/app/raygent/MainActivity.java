@@ -175,6 +175,16 @@ public class MainActivity extends Activity implements Backend.Listener, VoiceSer
                     }).show());
         }
 
+        @JavascriptInterface public void openFile(String route) {
+            if (!route.startsWith("#/") || route.length() > 4096) return;
+            runOnUiThread(() -> {
+                Intent i = new Intent().setClassName(SOL_PACKAGE, "app.sol.MainActivity")
+                        .putExtra("url", "http://files.localhost:7777/" + route);
+                try { startActivity(i); }
+                catch (ActivityNotFoundException e) { android.widget.Toast.makeText(MainActivity.this, "Sol unavailable", 0).show(); }
+            });
+        }
+
         @JavascriptInterface public void openLink(String url) {
             Uri u = Uri.parse(url);
             if (!"https".equals(u.getScheme()) || u.getHost() == null || u.getUserInfo() != null) return;

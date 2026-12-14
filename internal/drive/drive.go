@@ -8,6 +8,7 @@ package drive
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -187,6 +188,9 @@ func exclusiveSupported(ctx context.Context, a Actions) bool {
 
 // Save writes r into the Drive and confirms it.
 func Save(ctx context.Context, a Actions, r Request) (Saved, error) {
+	if !exclusiveSupported(ctx, a) {
+		return Saved{}, &Error{Msg: "Update Files or reconnect to verify create-only writes. Nothing was saved.", Retry: true}
+	}
 	folder, made, err := folderFor(ctx, a, r)
 	if err != nil {
 		return Saved{}, err
@@ -203,7 +207,7 @@ func Save(ctx context.Context, a Actions, r Request) (Saved, error) {
 			made = true
 		}
 	}
-	excl := exclusiveSupported(ctx, a)
+
 	base := FileName(r.Title, r.Ext)
 	for n := 1; n <= 50; n++ {
 		name := base
@@ -220,9 +224,7 @@ func Save(ctx context.Context, a Actions, r Request) (Saved, error) {
 			return Saved{}, wrap("could not check for an existing file", err)
 		}
 		in := map[string]any{"path": p, "text": r.Text}
-		if excl {
-			in["exclusive"] = true
-		}
+		in["exclusive"] = true
 		var w struct {
 			Path string `json:"path"`
 			Blob string `json:"blob"`
@@ -233,7 +235,10 @@ func Save(ctx context.Context, a Actions, r Request) (Saved, error) {
 			if isCode(err, "conflict") {
 				continue // someone made it in between: the next name
 			}
-			return Saved{}, wrap("could not save the file", err)
+			if isCode(err, "forbidden") {
+				return Saved{}, wrap("could not save the file", err)
+			}
+			return Saved{}, &Error{Msg: "Save unconfirmed. Check the destination and pending approvals before retrying.", Err: err}
 		}
 		if w.Path == "" {
 			w.Path = p
@@ -249,6 +254,10 @@ func Save(ctx context.Context, a Actions, r Request) (Saved, error) {
 		}
 		if got.Type != "file" || got.Size != int64(len(r.Text)) {
 			return Saved{}, &Error{Msg: fmt.Sprintf("the save was not confirmed: %s is %d bytes, expected %d", w.Path, got.Size, len(r.Text))}
+		}
+		want := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(r.Text)))
+		if w.Path != p || got.Blob != want || w.Blob != want {
+			return Saved{}, &Error{Msg: "Save not confirmed. The path or contents changed. Check Files before retrying."}
 		}
 		link := w.URL
 		if link == "" {

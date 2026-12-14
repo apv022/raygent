@@ -771,6 +771,13 @@ TestVaultTransitionNoReplay covers both providers. Reauthorize new actions delib
 
 ## Beta 9: artifacts are the user's Sol files
 
+Local two-daemon drill: a synthetic remote Chat generated Wave simulator.html on the
+host. The phone received the original chat ID once after two task notice sends.
+After explicit Files approvals, deleting the chat and removing both Raygent registrations,
+the other device reopened documents/Wave simulator.html via files.read and all 3,629
+bytes matched. Save now requires create-only Files and verifies SHA-256 on read-back.
+Check the clickable path, remote approval and HTML chooser on actual hardware.
+
 - [ ] **Save to Sol Drive is a first-class artifact action.** For a document, image, report,
   or HTML artifact, let the user save it into their own Drive from the chat or say where it
   should go. On an authorized save, have Raygent call the scoped Sol Files action exposed by

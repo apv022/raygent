@@ -2,7 +2,9 @@ package drive
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"sort"
 	"strings"
 	"sync"
@@ -67,7 +69,7 @@ func (f *fakeFiles) Call(_ context.Context, action string, args json.RawMessage,
 		return out(map[string]any{"path": "", "here": map[string]any{"type": "dir"}, "entries": list})
 	case "files.stat":
 		if c, ok := f.files[in.Path]; ok {
-			return out(map[string]any{"type": "file", "size": len(c), "path": in.Path})
+			return out(map[string]any{"type": "file", "size": len(c), "blob": fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(c))), "path": in.Path})
 		}
 		if f.dirs[in.Path] {
 			return out(map[string]any{"type": "dir", "path": in.Path})
@@ -89,7 +91,7 @@ func (f *fakeFiles) Call(_ context.Context, action string, args json.RawMessage,
 			text = text[:len(text)/2]
 		}
 		f.files[in.Path] = text
-		return out(map[string]any{"path": in.Path, "blob": "b-" + in.Path, "size": len(text), "url": "#/" + strings.ToLower(in.Path)})
+		return out(map[string]any{"path": in.Path, "blob": fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(text))), "size": len(text), "url": "#/" + strings.ToLower(in.Path)})
 	}
 	return nil, sol.Errorf("not_found", "unknown action")
 }
@@ -148,7 +150,7 @@ func TestCollisionNeverOverwrites(t *testing.T) {
 }
 
 // A file that appears between the check and the write: with "exclusive" the write is refused and
-// the next name is used; without it (an older Files) Raygent still never picked a taken name.
+// the next name is used. Without it an older Files cannot safely create the document.
 func TestRaceUsesExclusiveWhenSupported(t *testing.T) {
 	f := newFake()
 	f.dirs["documents"] = true
@@ -167,7 +169,7 @@ func TestRaceUsesExclusiveWhenSupported(t *testing.T) {
 		t.Fatal("exclusive not detected")
 	}
 	got, err = Save(context.Background(), old, Request{Title: "Plain", Ext: "md", Text: "x", Purpose: Document})
-	if err != nil || got.Path != "documents/Plain.md" {
+	if err == nil || got.Path != "" || len(old.files) != 0 {
 		t.Fatalf("%+v %v", got, err)
 	}
 }

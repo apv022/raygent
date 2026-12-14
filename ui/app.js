@@ -1038,6 +1038,7 @@ function closeCanvas() {
 function renderCanvas() {
   const c = state.canvas;
   if (!c) return;
+  $('canvas-saved').hidden = true;
   if (c.changes) { renderChanges(); return; }
   for (const id of ['canvas-rev', 'canvas-source', 'canvas-download', 'canvas-copy', 'canvas-use', 'canvas-drive']) $(id).hidden = false;
   const m = c.meta, html_ = m.kind === 'html';
@@ -1307,9 +1308,25 @@ $('canvas-drive').addEventListener('click', async () => {
   b.disabled = true;
   try {
     const out = await call('raygent.artifact_to_drive', { id: c.id, rev: c.rev });
-    toast(`Saved to your Drive: ${out.saved.path}`);
-  } catch (err) { fail(err); }
-  b.disabled = false;
+    const { path, link } = out.saved;
+    toast(`Saved to your Drive: ${path}`);
+    if (typeof link !== 'string' || !link.startsWith('#/')) return;
+    let url = '';
+    if (!ANDROID) {
+      try {
+        const nav = await (await fetch('/_sol/nav')).json();
+        const target = new URL(nav.apps.find((x) => x.id === 'files').url);
+        if (target.hostname === 'files.localhost' && target.protocol === 'http:') { target.hash = link; url = target.href; }
+      } catch { /* the path remains useful when nav is unavailable */ }
+    }
+    if (state.canvas !== c) return;
+    const saved = $('canvas-saved');
+    saved.hidden = false;
+    render(saved, html`Saved · ${url ? html`<a href="${url}" rel="noopener noreferrer" target="_blank">${path}</a>`
+      : ANDROID ? html`<button class="mini" type="button">Open in Files · ${path}</button>` : path}`);
+    const openFile = saved.querySelector('button');
+    if (openFile) openFile.onclick = () => RaygentAndroid.openFile(link);
+  } catch (err) { fail(err); } finally { b.disabled = false; }
 });
 $('canvas-copy').addEventListener('click', async () => {
   const c = state.canvas;

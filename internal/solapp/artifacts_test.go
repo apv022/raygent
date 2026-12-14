@@ -2,7 +2,9 @@ package solapp
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -192,6 +194,10 @@ type memDrive struct {
 	err   error
 }
 
+func (m *memDrive) Catalog(context.Context) ([]sol.ActionSpec, error) {
+	return []sol.ActionSpec{{Name: "files.write", Input: &sol.Schema{Properties: map[string]*sol.Schema{"exclusive": {Type: "boolean"}}}}}, nil
+}
+
 func (m *memDrive) Call(_ context.Context, action string, args json.RawMessage, _ string, _ time.Duration) (json.RawMessage, error) {
 	if m.err != nil {
 		return nil, m.err
@@ -208,7 +214,7 @@ func (m *memDrive) Call(_ context.Context, action string, args json.RawMessage, 
 		return out(l)
 	case "files.stat":
 		if c, ok := m.files[in.Path]; ok {
-			return out(map[string]any{"type": "file", "size": len(c)})
+			return out(map[string]any{"type": "file", "size": len(c), "blob": fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(c)))})
 		}
 		if m.dirs[in.Path] {
 			return out(map[string]any{"type": "dir"})
@@ -219,7 +225,7 @@ func (m *memDrive) Call(_ context.Context, action string, args json.RawMessage, 
 		return out(map[string]any{})
 	case "files.write":
 		m.files[in.Path] = in.Text
-		return out(map[string]any{"path": in.Path, "size": len(in.Text), "url": "#/" + strings.ToLower(in.Path)})
+		return out(map[string]any{"path": in.Path, "size": len(in.Text), "blob": fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(in.Text))), "url": "#/" + strings.ToLower(in.Path)})
 	}
 	return nil, sol.Errorf("not_found", "unknown action")
 }
