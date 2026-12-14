@@ -126,7 +126,7 @@ func (a *Agent) callModel(ctx context.Context, s *session, t *task, m Model) (ll
 	s.mu.Lock()
 	msgs := make([]llm.Message, 0, len(s.history)+1)
 	msgs = append(msgs, llm.Message{Role: llm.RoleSystem, Content: s.system})
-	msgs = append(msgs, s.history...)
+	msgs = append(msgs, trimView(s.system, s.history)...)
 	s.tmu.RLock()
 	defs := s.defs
 	s.tmu.RUnlock()

@@ -7,7 +7,7 @@ and any Sol integration changes needed.
 
 ## Beta 9 working pass (2026-12-13): checkpoints
 
-Previous checkpoint dfdf107; slice 1 = 245df71, slice 2 = 9ed1c29, slice 3 = a5cc846, slice 4 = bb23ea8, slice 5a = 8fb0fe5, slice 5b = 1bcc3a4, slice 6a = 5af6428, slice 6b = c6b9c6f, slice 7 = cadd6f9, slice 5c = 26462ff, round-2 slice A = ce8f4d6, slice B = f916305, slice C = (this commit). Each slice below is a local commit (not pushed). Checks per slice:
+Previous checkpoint dfdf107; slice 1 = 245df71, slice 2 = 9ed1c29, slice 3 = a5cc846, slice 4 = bb23ea8, slice 5a = 8fb0fe5, slice 5b = 1bcc3a4, slice 6a = 5af6428, slice 6b = c6b9c6f, slice 7 = cadd6f9, slice 5c = 26462ff, round-2 slice A = ce8f4d6, slice B = f916305, slice C = 358718f (+ test fix fe9667d), slice D = (this commit). Each slice below is a local commit (not pushed). Checks per slice:
 `make check` green; `make browser-test` = ui/test pass, ui/test/shell 21/22 (the one failure is
 the pre-existing CSP `style-src-elem inline` report, identical on unmodified master).
 
@@ -194,6 +194,21 @@ the pre-existing CSP `style-src-elem inline` report, identical on unmodified mas
   TestPreviewContainerArgsAndFailClosed (exact argv). Needs real rootless Podman: pasta publishing
   to loopback, `--userns=keep-id` read of Workspace, `podman stop` on Stop, and the Chat UI link
   (no UI link/open button yet: slice 5).
+- **Round 2, slice D: context trimming (done; measured with the scripted mock model, not a real provider).**
+  `core/trim.go` `trimView` shortens only the copy sent to the model (history, log, replay,
+  taint, grants, approvals untouched; messages never dropped, so tool calls and results stay
+  paired and arguments stay valid JSON): before the current prompt, tool results >600 B become
+  stubs, tool-call arguments >1.5 KB become `{"trimmed":...}`, older replies >12 KB keep head
+  and tail; the newest long reply stays whole (nothing reads artifacts back, so "make the waves
+  blue" still has the page). Inside one task nothing changes until ~12k tokens, then all but the
+  last 6 messages are shortened (kept part never starts with an orphan result). The stale
+  boundary is stable during a task so provider prefix caching still works. Numbers: wave-like
+  history (4 x 27 KB tool args + 4 x 6 KB outputs + a 27 KB reply + follow-up) ~35.8k tokens
+  before, ~6.1k after (83% less); end to end TestFollowUpRequestIsTrimmedButHistoryIsWhole:
+  stored history ~31.5k tokens, request ~12.3k by JSON bytes/4 (inflated by escaping; ~7.9k by
+  the 4 B estimate). Not measured: a real provider's token counts, or quality loss on long
+  tasks (a model that needs an old tool output must re-run the tool). Next: a `trim` limit in
+  config (off switch) and the real wave-demo repro on a real model to compare input tokens.
 - **Slice 5c, managed previews and request size (package done and tested; not wired as a tool).**
   `internal/preview`: Start returns only after an HTTP answer (optionally containing an expected
   string, e.g. the page title); a timeout, an early exit, a 5xx or a wrong page is a failure
