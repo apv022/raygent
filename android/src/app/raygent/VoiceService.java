@@ -52,7 +52,8 @@ public class VoiceService extends Service {
     private final Handler main = new Handler(Looper.getMainLooper());
     private SpeechRecognizer rec;
     private TextToSpeech tts;
-    private boolean ttsReady, muted, listening;
+    private boolean ttsReady, muted, listening, onDevice;
+    private int failures; // recognizer failures in a row
     private String pendingSpeech;
 
     static void addListener(Listener l) { synchronized (listeners) { if (!listeners.contains(l)) listeners.add(l); } }
@@ -62,7 +63,14 @@ public class VoiceService extends Service {
     static boolean running() { return current != null; }
 
     /** Starts a call. The caller has checked that the person granted RECORD_AUDIO. */
-    static void start(Context c) { c.startForegroundService(new Intent(c, VoiceService.class)); }
+    static void start(Context c) {
+        try {
+            c.startForegroundService(new Intent(c, VoiceService.class));
+        } catch (RuntimeException e) {
+            // Android 12+ refuses a foreground service started while the app isn't visible.
+            fail(VoiceFailure.serviceStart(e));
+        }
+    }
 
     static void stop(Context c) { c.stopService(new Intent(c, VoiceService.class)); }
 
@@ -74,6 +82,17 @@ public class VoiceService extends Service {
     }
     interface Call { void run(VoiceService s); }
 
+    /** Tells the page what failed and which part (permission, service, capture, recognizer, tts). */
+    static void fail(VoiceFailure f) {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("type", "error").put("kind", f.kind).put("text", f.text).put("fatal", f.action == VoiceFailure.Action.FATAL);
+        } catch (JSONException e) {
+            return;
+        }
+        send(o.toString());
+    }
+
     private static void emit(String type, String key, String value) {
         JSONObject o = new JSONObject();
         try {
@@ -82,7 +101,10 @@ public class VoiceService extends Service {
         } catch (JSONException e) {
             return;
         }
-        String json = o.toString();
+        send(o.toString());
+    }
+
+    private static void send(String json) {
         List<Listener> ls;
         synchronized (listeners) { ls = new ArrayList<>(listeners); }
         for (Listener l : ls) l.voiceEvent(json);
@@ -96,18 +118,19 @@ public class VoiceService extends Service {
         ch.setSound(null, null);
         ch.setShowBadge(false);
         nm.createNotificationChannel(ch);
-        Notification n = notification();
-        try {
-            if (Build.VERSION.SDK_INT >= 30) startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
-            else startForeground(ID, n);
-        } catch (RuntimeException e) {
-            // No microphone permission, or Android refused a microphone service from the background.
-            emit("error", "text", "Android didn't allow the call to start: " + e.getMessage());
+        // The microphone permission first: a microphone service started without it throws.
+        if (checkSelfPermission(RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            fail(VoiceFailure.permissionDenied(false));
             stopSelf();
             return;
         }
-        if (checkSelfPermission(RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            emit("error", "text", "Raygent doesn't have the microphone permission.");
+        try {
+            Notification n = notification();
+            if (Build.VERSION.SDK_INT >= 30) startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
+            else startForeground(ID, n);
+        } catch (RuntimeException e) {
+            // Android refused a microphone service (not visible, or the permission went away).
+            fail(VoiceFailure.serviceStart(e));
             stopSelf();
             return;
         }
@@ -115,15 +138,17 @@ public class VoiceService extends Service {
         tts = new TextToSpeech(this, new TextToSpeech.OnInitListener() {
             public void onInit(int status) {
                 ttsReady = status == TextToSpeech.SUCCESS;
-                if (!ttsReady) { emit("error", "text", "This phone has no text-to-speech voice set up."); return; }
-                tts.setLanguage(Locale.getDefault());
+                if (!ttsReady) { fail(VoiceFailure.ttsMissing()); return; }
+                int lang = tts.setLanguage(Locale.getDefault());
+                if (lang == TextToSpeech.LANG_MISSING_DATA || lang == TextToSpeech.LANG_NOT_SUPPORTED) fail(VoiceFailure.ttsLanguage());
                 if (pendingSpeech != null) { String t = pendingSpeech; pendingSpeech = null; speak(t); }
             }
         });
         tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
             @Override public void onStart(String id) {}
             @Override public void onDone(String id) { emit("spoken", null, null); }
-            @Override public void onError(String id) { emit("spoken", null, null); }
+            @Override public void onError(String id) { fail(VoiceFailure.ttsFailed(-1)); emit("spoken", null, null); }
+            @Override public void onError(String id, int code) { fail(VoiceFailure.ttsFailed(code)); emit("spoken", null, null); }
         });
         emit("started", null, null);
     }
@@ -168,24 +193,81 @@ public class VoiceService extends Service {
     void listen() {
         if (muted || listening) return;
         if (tts != null) tts.stop();
-        if (rec == null) {
-            if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
-                rec = SpeechRecognizer.createOnDeviceSpeechRecognizer(this);
-                emit("engine", "value", "on-device");
-            } else {
-                rec = SpeechRecognizer.createSpeechRecognizer(this);
-                emit("engine", "value", "system");
-            }
-            rec.setRecognitionListener(new Heard());
-        }
+        if (rec == null && !makeRecognizer(Build.VERSION.SDK_INT >= 31)) return;
         Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
                 .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName());
         listening = true;
-        rec.startListening(i);
+        try {
+            rec.startListening(i);
+        } catch (RuntimeException e) {
+            listening = false;
+            recognizerFailed(5);
+            return;
+        }
         emit("listening", null, null);
+    }
+
+    /** Builds the recognizer: on-device when asked and offered, else the phone's regular one. */
+    private boolean makeRecognizer(boolean preferOnDevice) {
+        try {
+            if (preferOnDevice && Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) {
+                rec = SpeechRecognizer.createOnDeviceSpeechRecognizer(this);
+                onDevice = true;
+                emit("engine", "value", "on-device");
+            } else if (SpeechRecognizer.isRecognitionAvailable(this)) {
+                rec = SpeechRecognizer.createSpeechRecognizer(this);
+                onDevice = false;
+                emit("engine", "value", "system");
+            } else {
+                fail(VoiceFailure.noRecognizer());
+                stopSelf();
+                return false;
+            }
+        } catch (RuntimeException e) {
+            fail(VoiceFailure.noRecognizer());
+            stopSelf();
+            return false;
+        }
+        rec.setRecognitionListener(new Heard());
+        return true;
+    }
+
+    private void releaseRecognizer() {
+        if (rec != null) { rec.cancel(); rec.destroy(); rec = null; }
+        listening = false;
+    }
+
+    /** One place for recognizer errors: say what failed, then retry, fall back or end the call. */
+    private void recognizerFailed(int err) {
+        listening = false;
+        VoiceFailure f = VoiceFailure.recognizer(err, onDevice);
+        switch (f.action) {
+            case QUIET:
+                failures = 0;
+                emit("silence", "text", "");
+                return;
+            case FALLBACK:
+                fail(f);
+                releaseRecognizer();
+                if (makeRecognizer(false)) emit("retry", null, null);
+                return;
+            case RETRY:
+                if (VoiceFailure.retryAgain(++failures)) {
+                    fail(f);
+                    releaseRecognizer(); // a fresh recognizer clears busy and client errors
+                    emit("retry", null, null);
+                    return;
+                }
+                fail(new VoiceFailure(f.kind, VoiceFailure.Action.FATAL, f.text.replace("Trying again.", "It kept failing, so the call ended.")));
+                stopSelf();
+                return;
+            default:
+                fail(f);
+                stopSelf();
+        }
     }
 
     void stopListening() {
@@ -214,23 +296,19 @@ public class VoiceService extends Service {
         @Override
         public void onPartialResults(Bundle b) {
             String t = first(b);
-            if (t != null) emit("partial", "text", t);
+            if (t != null) { failures = 0; emit("partial", "text", t); }
         }
 
         @Override
         public void onResults(Bundle b) {
             listening = false;
+            failures = 0;
             String t = first(b);
             emit("final", "text", t == null ? "" : t);
         }
 
         @Override
-        public void onError(int err) {
-            listening = false;
-            // Silence or nothing understood: the page simply listens again.
-            boolean quiet = err == SpeechRecognizer.ERROR_NO_MATCH || err == SpeechRecognizer.ERROR_SPEECH_TIMEOUT;
-            emit(quiet ? "silence" : "error", "text", quiet ? "" : "Speech recognition failed (" + err + ").");
-        }
+        public void onError(int err) { recognizerFailed(err); }
 
         private String first(Bundle b) {
             ArrayList<String> r = b == null ? null : b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
@@ -241,9 +319,8 @@ public class VoiceService extends Service {
     @Override
     public void onDestroy() {
         if (current == this) current = null;
-        if (rec != null) { rec.cancel(); rec.destroy(); rec = null; }
+        releaseRecognizer();
         if (tts != null) { tts.stop(); tts.shutdown(); tts = null; }
-        listening = false;
         emit("ended", null, null);
         super.onDestroy();
     }

@@ -5,6 +5,33 @@ keep this list current in the same commit as the work, and delete a task when it
 Report on finishing: final SHA, checks run with counts, remaining risks, manual phone steps,
 and any Sol integration changes needed.
 
+## Beta 9 working pass (2026-12-13): checkpoints
+
+Previous checkpoint dfdf107. Each slice below is a local commit (not pushed). Checks per slice:
+`make check` green; `make browser-test` = ui/test pass, ui/test/shell 21/22 (the one failure is
+the pre-existing CSP `style-src-elem inline` report, identical on unmodified master).
+
+- **Slice 1, Android call mic failures (done in source, device-unverified).** Failures are now
+  classified in `VoiceFailure.java` (no Android classes; `android/test.sh` runs
+  `VoiceFailureTest` with plain javac, 21 checks) and sent to the page as `{type:error, kind,
+  text, fatal}` with kind permission | service | capture | recognizer | tts. Fixes found by
+  reading: (1) the microphone permission is checked before `startForeground` (a microphone FGS
+  without it throws; the old message blamed Android); (2) `startForegroundService` refused on
+  Android 12+/14 (app not visible) was an uncaught crash, now a "service" error; (3) any
+  recognizer error other than no-match/timeout was "Speech recognition failed (N)" and the page
+  retried every 1.5 s forever, so a missing language model on the on-device recognizer
+  (ERROR_LANGUAGE_NOT_SUPPORTED/UNAVAILABLE) looped silently: it now falls back to the phone's
+  regular recognizer with the engine label, other errors retry at most 3 times on a fresh
+  recognizer (clears CLIENT/BUSY), then end the call with the reason; INSUFFICIENT_PERMISSIONS
+  ends it at once pointing to Settings; (4) denied vs blocked ("don't ask again") are told
+  apart; (5) TTS missing/language/utterance errors are notes that keep the call; (6) Disconnect
+  from Sol stops a running call; the service already releases recognizer, TTS and the mic in
+  onDestroy (End, notification End, swipe away). Page side: `voiceErrorPlan` in ui/lib.js
+  (browser test). Emulator (API 34 x86_64, debug build, no signing): APK built against the real
+  android.jar, installs and launches; the image has TTS but no speech recognizer, so the real
+  recognizer paths could not run there. Still needs a physical phone: grant, deny, block,
+  recognizer on a different language, call interrupted by a phone call, mic released on End.
+
 ## Distribution: separately installed, Sol-native
 
 **Release rule:** Raygent is not bundled in any future Sol release, including beta 8. Ship the Sol-connected Raygent APK and desktop package separately.

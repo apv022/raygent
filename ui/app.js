@@ -5,7 +5,7 @@ import { call, html, raw, render } from '/sol.js';
 import { toast } from '/kit/kit.js';
 import {
   Timeline, markdown, listTime, clock, fmtMillis, usageLine, prettyArgs, callSummary,
-  answerLabel, sendsOnKey, modeOf, artifactFileName, speakable, artifactSegments,
+  answerLabel, sendsOnKey, modeOf, artifactFileName, speakable, voiceErrorPlan, artifactSegments,
   diffLines, changeGroups, taskChangeCount, statusWord, handoff, fileBlock, splitAttachments, fileSize, patchOf,
   Catalogs, pickerOptions, normBase,
 } from '/lib.js';
@@ -1311,7 +1311,14 @@ globalThis.raygentVoice = (json) => {
     case 'silence': if (voice.phase === 'listening') listen(); break;
     case 'spoken': if (voice.phase === 'speaking') listen(); break;
     case 'muted': voice.muted = e.value === 'true'; if (voice.phase === 'speaking' || voice.phase === 'thinking') renderCall(); else listen(); break;
-    case 'error': toast(e.text || 'Voice call error', { kind: 'error' }); if (!voice.on) callEnded(); else if (voice.phase === 'listening') setTimeout(listen, 1500); break;
+    case 'error': {
+      const plan = voiceErrorPlan(e, voice.on);
+      toast(plan.text, { kind: 'error' });
+      if (plan.note) { voice.note = plan.text; renderCall(); }
+      if (!voice.on) callEnded(); // the call never started: nothing to end, nothing to retry
+      break; // a fatal error is followed by "ended"; the service sends "retry" when listening again is worth it
+    }
+    case 'retry': if (voice.on && voice.phase === 'listening') setTimeout(listen, 800); break;
     case 'ended': callEnded(); break;
   }
 };

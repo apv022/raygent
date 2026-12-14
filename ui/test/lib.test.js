@@ -1,7 +1,7 @@
 // Tests for ui/lib.js: the timeline reducer, the markdown renderer and helpers. Run with
 // `make browser-test` (headless Firefox, no Node).
 import { test, assert } from '/kit/testing.js';
-import { Timeline, markdown, modeOf, artifactFileName, speakable, diffLines, changeGroups, taskChangeCount, handoff, fileBlock, splitAttachments, fileSize, artifactSegments, patchOf, Catalogs, pickerOptions } from '../lib.js';
+import { Timeline, markdown, modeOf, artifactFileName, speakable, voiceErrorPlan, diffLines, changeGroups, taskChangeCount, handoff, fileBlock, splitAttachments, fileSize, artifactSegments, patchOf, Catalogs, pickerOptions } from '../lib.js';
 
 const ev = (seq, type, extra = {}) => ({ seq, type, time: '2026-12-13T00:00:00Z', ...extra });
 
@@ -185,4 +185,19 @@ test('picker options keep the saved model and offer what was typed', () => {
   assert.deepEqual(pickerOptions([], 'saved-1').map((o) => o.id), ['saved-1'], 'a failed listing keeps it');
   assert.deepEqual(pickerOptions(['x-1', 'y-1'], '', 'x').map((o) => o.id), ['x-1', 'x']);
   assert.ok(pickerOptions(['x-1'], '', 'my-model').at(-1).typed);
+});
+
+test('voice errors name the part that failed and only fatal ones end the call', () => {
+  const perm = voiceErrorPlan({ kind: 'permission', text: 'Allow it in Settings.', fatal: true }, false);
+  assert.ok(perm.text.startsWith('Microphone permission: '));
+  assert.ok(perm.over);
+  assert.equal(voiceErrorPlan({ kind: 'service', text: 'x', fatal: true }, false).text.slice(0, 13), 'Call service:');
+  assert.equal(voiceErrorPlan({ kind: 'capture', text: 'x' }, true).text.slice(0, 11), 'Microphone:');
+  const rec = voiceErrorPlan({ kind: 'recognizer', text: 'busy. Trying again.' }, true);
+  assert.ok(rec.text.startsWith('Speech recognition: '));
+  assert.ok(!rec.over, 'a retryable recognizer error keeps the call');
+  const tts = voiceErrorPlan({ kind: 'tts', text: 'no voice' }, true);
+  assert.ok(!tts.over && tts.note, 'a missing voice is a note, not the end');
+  assert.ok(voiceErrorPlan({ kind: 'recognizer', text: 'x', fatal: true }, true).over);
+  assert.ok(voiceErrorPlan({ text: '' }, true).text.startsWith('Voice call: '), 'an unclassified error still reads');
 });

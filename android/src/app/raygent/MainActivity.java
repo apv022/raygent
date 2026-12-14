@@ -159,6 +159,7 @@ public class MainActivity extends Activity implements Backend.Listener, VoiceSer
         public void disconnectSol() {
             runOnUiThread(new Runnable() {
                 public void run() {
+                    VoiceService.stop(MainActivity.this); // a call never outlives the connection it talks through
                     Backend.prefs(MainActivity.this).edit().remove("api").remove("token").apply();
                     restartBackend();
                 }
@@ -179,7 +180,7 @@ public class MainActivity extends Activity implements Backend.Listener, VoiceSer
         super.onRequestPermissionsResult(req, perms, res);
         if (req != MIC) return;
         if (res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED) VoiceService.start(this);
-        else voiceEvent("{\"type\":\"error\",\"text\":\"Voice calls need the microphone. You can allow it in Android's settings for Raygent.\"}");
+        else VoiceService.fail(VoiceFailure.permissionDenied(!shouldShowRequestPermissionRationale(VoiceService.RECORD_AUDIO)));
     }
 
     /** Forwards a call event to the page. The JSON comes from VoiceService, never from the page. */
