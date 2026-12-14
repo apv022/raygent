@@ -7,7 +7,7 @@ and any Sol integration changes needed.
 
 ## Beta 9 working pass (2026-12-13): checkpoints
 
-Previous checkpoint dfdf107; slice 1 = 245df71, slice 2 = 9ed1c29. Each slice below is a local commit (not pushed). Checks per slice:
+Previous checkpoint dfdf107; slice 1 = 245df71, slice 2 = 9ed1c29, slice 3 = a5cc846. Each slice below is a local commit (not pushed). Checks per slice:
 `make check` green; `make browser-test` = ui/test pass, ui/test/shell 21/22 (the one failure is
 the pre-existing CSP `style-src-elem inline` report, identical on unmodified master).
 
@@ -69,6 +69,24 @@ the pre-existing CSP `style-src-elem inline` report, identical on unmodified mas
   shell still bundles libraygent.so as its UI server (it no longer builds an agent). Sol-side
   authorization: grants stay Sol's (dial scope, `caller.Self`); provider keys never leave the
   host. Revocation proof (a revoked client stops) needs two real Sol nodes.
+- **Slice 4, one synced chat library (writer side done and tested; reader/UI not wired).**
+  `internal/chatlib`: `<brain>/Chats/<chat>/m/<id>.json` one immutable file per message
+  (created with link(), never overwritten), `meta.<device>.json` one per device (title, mode,
+  archived, deleted tombstone; newest `updated` wins, earliest `created`). IDs are derived from
+  device+session+seq, so re-export, reconnect or two concurrent exporters cannot duplicate;
+  strict names mean sync conflict copies and stray files are ignored; user prompts, finished
+  replies, errors and artifact references only (no tool calls/output, reasoning, confirmations,
+  grants, usage, tokens, jobs or leases). `appcore` mirrors the local agent's sessions on start
+  (existing chats are migrated, originals untouched) and each session's turns as they finish,
+  only when the brain is in SolDrive (AgentDir != StateDir); remote-run devices write nothing.
+  Tests: TestTwoCoresOneFolderNoDuplicates (two fakecores, concurrent repeated migration, third
+  device reads), TestOfflineEditsMergeWithoutLoss (offline edits, both-way merge, rename and
+  delete), TestNoSecretsNoToolOutputAndStrictNames, TestLocalChatsAreMirroredIntoTheLibrary
+  (all pass with -race -count=3..5). Not done: the UI/phone does not read the library yet (a phone
+  has no SolDrive on disk, so it needs Sol Files `files.list/read` on `Raygent/Chats`, a read-only
+  `raygent.library` action, and a session list that merges library chats the host no longer
+  has); Sol Drive's own conflict behavior for same-path files was not exercised (the design avoids
+  it by never writing a path twice); import of retired Android chats stays gated on Sol.
 
 
 ## Distribution: separately installed, Sol-native

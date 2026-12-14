@@ -40,6 +40,7 @@ type hotCore struct {
 	remoteOn string // the device whose agent this one uses; "" runs its own
 	c        core.Core
 	built    *cli.BuiltCore
+	lib      *library // mirrors local chats into the shared library; nil when remote or no SolDrive
 	err      error
 
 	gpt gptState
@@ -61,6 +62,7 @@ func New(_ context.Context, paths config.Paths, link *sollink.Link, extraArgs ..
 
 // Rebuild refreshes the active core after settings change.
 func (h *hotCore) Rebuild() error {
+	h.stopLibrary() // restarted below when this device runs its own agent
 	// Another of my devices runs the agent for this one (the phone using the desktop).
 	// A saved choice is never ignored: without Sol the chosen device can't be reached, and
 	// tasks fail instead of running here.
@@ -146,6 +148,7 @@ func (h *hotCore) Rebuild() error {
 		_ = h.built.Agent.Close()
 	}
 	h.c, h.built, h.err = b.Agent, b, nil
+	go h.startLibrary(b.Agent)
 	return nil
 }
 
@@ -347,6 +350,7 @@ func (h *hotCore) Reachable(ctx context.Context) error {
 }
 
 func (h *hotCore) Close() error {
+	h.stopLibrary()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.built != nil {
@@ -359,10 +363,18 @@ func (h *hotCore) cur() core.Core { h.mu.RLock(); defer h.mu.RUnlock(); return h
 
 func (h *hotCore) Node() string { return h.cur().Node() }
 func (h *hotCore) Start(ctx context.Context, s core.NewSession) (core.SessionInfo, error) {
-	return h.cur().Start(ctx, s)
+	info, err := h.cur().Start(ctx, s)
+	if err == nil {
+		h.mirrored(info.ID)
+	}
+	return info, err
 }
 func (h *hotCore) Prompt(ctx context.Context, id core.SessionID, text string) error {
-	return h.cur().Prompt(ctx, id, text)
+	err := h.cur().Prompt(ctx, id, text)
+	if err == nil {
+		h.mirrored(id)
+	}
+	return err
 }
 func (h *hotCore) Cancel(ctx context.Context, id core.SessionID) error {
 	return h.cur().Cancel(ctx, id)

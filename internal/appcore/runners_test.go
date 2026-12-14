@@ -167,3 +167,41 @@ func settingsHost(id, name string) solapp.SettingsChange {
 	}{id, name}
 	return c
 }
+
+// A chat on the local agent is mirrored into Raygent/Chats of the synced brain folder as it
+// happens; the session log stays where it was.
+func TestLocalChatsAreMirroredIntoTheLibrary(t *testing.T) {
+	paths := phonePaths(t)
+	fc := fakecore.New("laptop", fakecore.Options{Delay: time.Millisecond})
+	h := &hotCore{paths: paths, c: fc}
+	old, err := fc.Start(context.Background(), core.NewSession{Prompt: "before the library", Mode: core.ModeChat, Origin: core.OriginClient})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.startLibrary(fc)
+	defer h.stopLibrary()
+	info, err := h.Start(context.Background(), core.NewSession{Prompt: "after the library", Mode: core.ModeChat, Origin: core.OriginClient})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib, err := chatlibOpen(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for _, id := range []core.SessionID{old.ID, info.ID} {
+		for {
+			m, _ := lib.Messages(string(id))
+			if len(m) == 2 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("chat %s has %d messages in the library", id, len(m))
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	if list, _ := fc.Sessions(context.Background()); len(list) != 2 {
+		t.Fatal("originals changed")
+	}
+}
