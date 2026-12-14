@@ -6,30 +6,38 @@
 <img src="https://img.shields.io/badge/deps-stdlib%20%2B%202-18212c" alt="dependencies">
 </p>
 
-Raygent is a personal AI agent you run yourself. Give it a task, such as "run the tests and fix
-whatever fails", and it works through it with a shell and file tools while you watch each step.
-It learns as it goes: facts about you and your projects become **memory**, and procedures it
-repeats become **skills** you approve with one click. It runs on any OpenAI-compatible model
-(OpenRouter, OpenAI, a local server) and on your phone.
+Raygent is a self-hosted personal assistant for Sol. Ask it to summarize a document, make a
+study guide, turn a plan into tasks, or build an interactive Canvas. It can use your Sol apps
+with the permissions you grant, and remember useful context and reusable skills. Start in Chat.
+Coding is optional: use Raygent for small scripts or edits, or delegate larger jobs to Codex or
+Claude Code.
 
 <p align="center"><img src="docs/img/session-light.png" alt="A task in Raygent: each step on a beam, a refused write, and a confirmation" width="100%"></p>
 
-## Install
+## Get started
+
+**Desktop with Sol:** With Sol running, build and register the app from a Raygent source checkout:
+
+```sh
+make package && sol app install build/raygent-app
+```
+
+Then open **Raygent** in the Sol sidebar. The source checkout above is only for building the
+desktop package. It is not a folder you have to choose to use Raygent. Regular Chat does not
+require a project or Git repository. On a supported host, its sandboxed tools use Raygent's
+own `SolDrive/Raygent/Workspace`; choose a project only when the job needs one.
+
+**Android:** Install `raygent.apk` from the [latest release](https://github.com/apv022/raygent/releases/latest),
+connect it to Sol, and use a paired laptop or anchor running Raygent. Configure your model on the
+execution host. Raygent supports OpenAI-compatible endpoints, including local models.
+
+**Optional CLI:** The current curl installer installs the standalone binary on Linux and macOS.
+It does **not** add Raygent to the Sol sidebar. Use the desktop package above for that.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/apv022/raygent/master/install.sh | sh
-cd ~/code/myproject
-raygent              # the terminal UI, working in this folder
-raygent web          # or the web UI (prints a sign-in link)
+raygent web
 ```
-
-The first run asks for a model: any OpenAI-compatible endpoint and its key (OpenAI,
-OpenRouter, a local server). One static binary, no runtime to install. Linux and macOS, x86-64
-and ARM. Like opencode, it works where you start it and gets out of your way: the shell is on and
-it doesn't stop to ask. Switch either off in Settings.
-
-**Android:** `raygent.apk` from the [latest release](https://github.com/apv022/raygent/releases/latest).
-**Sol:** `make package && sol app install build/raygent-app`; under Sol it works in `~/SolDrive`.
 
 ## What it does
 
@@ -40,7 +48,7 @@ it doesn't stop to ask. Switch either off in Settings.
 | **Memory** | After each task a background pass with your cheap model saves durable facts to `memory/`, one subject per file. The next session starts with a digest of them. |
 | **Skills** | A procedure seen twice becomes a draft skill; approve it and it's in the next session's index. **Make a skill** turns any finished task into one now. Skills unused for 30 days are archived unless pinned. |
 | **Terminal UI** | `raygent` opens a full-screen UI: the conversation, a bordered input, and a status line with model, context and cost. Esc stops, Ctrl+P switches sessions, `/skill`, `/memory`, `/help`. |
-| **Settings** | Model and cheap model, shell and auto mode, working folder, `AGENT.md` and the rules files, all from the web UI. |
+| **Settings** | Model, optional background model, and tool permissions in the web UI. Project selection is for scoped work, not a first-run step. |
 | **Rules** | Open by default. Add deny or ask rules by tool, command, path or host if you want them; the agent can never read its own key or rewrite its own rules. |
 | **Small context** | A stable prompt prefix for provider caching, outputs capped with the full text saved, and old turns compacted into a summary. |
 
@@ -52,13 +60,13 @@ it doesn't stop to ask. Switch either off in Settings.
 ## Terminal
 
 ```sh
-raygent                                   # full-screen UI in this folder
+raygent                                   # optional terminal UI
 raygent --dir ~/code/app "fix the build"  # start with a task
 raygent run "update the README"           # plain output, for scripts
 raygent rules explain write ~/.ssh/config
 ```
 
-## In a container (optional)
+## Legacy standalone container launcher (optional)
 
 ```sh
 scripts/raygent-box.sh ~/code/myproject           # terminal
@@ -116,15 +124,14 @@ JavaScript with no build step. Fonts: Instrument Sans and Martian Mono (SIL OFL)
 Raygent is a Sol-native agent. With [Sol](https://github.com/apv022/sol):
 
 - **One brain on every device.** Memory, skills, rules and settings live in `~/SolDrive/Raygent`
-  and sync. The API key can live in Raypass, encrypted, so no device stores it in the clear.
+  and sync. Keep provider credentials on the execution host, not in the synced workspace.
 - **Your Sol apps are its tools.** Messages, files, notes, tasks, calendar, passwords: the agent
   finds the action and calls it. In auto mode it acts as you; otherwise Sol asks in your inbox.
 - **It tells you.** A task that needs you, fails, or finishes after a while lands in your Sol inbox.
 - **The phone drives the desktop.** Connect the app to Sol, pick "Run tasks on: desktop", and your
   phone shows the desktop's sessions while the desktop does the work.
 
-`make package && sol app install build/raygent-app` installs it as a Sol app on a computer.
-See [docs/SPEC.md](docs/SPEC.md) for the design.
+See [Get started](#get-started) for installation and [docs/SPEC.md](docs/SPEC.md) for the design.
 
 ## Native coding sessions
 
