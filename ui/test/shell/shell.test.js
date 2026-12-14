@@ -647,3 +647,20 @@ for (const [w, h] of [[360, 740], [1440, 900]]) {
     assert.ok(first || list.length, 'a new chat started on the runner');
   });
 }
+
+test('360×740: monochrome light, dark and Follow Sol', async () => {
+  localStorage.removeItem('raygent.appearance');
+  const a = await app(360, 740);
+  click(a, '#status-btn');
+  const picker = await until(() => a.$('[data-appearance-choice]'), 'appearance picker');
+  const root = a.d.documentElement;
+  const choose = (id) => { picker.value = id; picker.dispatchEvent(new a.w.Event('change', { bubbles: true })); };
+  const colour = () => a.w.getComputedStyle(root).getPropertyValue('--beam').trim();
+  assert.equal(picker.value, 'auto');
+  choose('light'); assert.equal(colour(), '#111');
+  choose('dark'); assert.equal(colour(), '#fff');
+  root.style.setProperty('--tint', '#2673ae');
+  choose('sol'); assert.equal(colour(), '#2673ae');
+  assert.equal(localStorage.getItem('raygent.appearance'), 'sol');
+  choose('auto');
+});

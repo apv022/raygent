@@ -7,22 +7,22 @@
 @font-face { font-family: "Martian Mono"; src: url("/fonts/MartianMono.ttf") format("truetype"); font-weight: 100 800; font-stretch: 75% 112.5%; font-display: swap; }
 
 :root {
-  --paper: #fdecc0;
-  --card: #fff7e0;
-  --ink: #4b3a26;
-  --ink-2: #7d6a4c;
-  --ink-3: #a8946f;
-  --rule: #f6dfa0;
-  --beam: #d9631a;
-  --beam-soft: #f6dfa0;
-  --gate: #f2a900;
-  --gate-soft: #fdecc0;
+  --paper: #f5f5f5;
+  --card: #fff;
+  --ink: #111;
+  --ink-2: #525252;
+  --ink-3: #626262;
+  --rule: #dedede;
+  --beam: #111;
+  --beam-soft: #dedede;
+  --gate: #945400;
+  --gate-soft: #fff0cf;
   --stop: #a50f2d;
   --stop-soft: #f8dcd6;
   --hatch: repeating-linear-gradient(180deg, var(--gate) 0 5px, color-mix(in srgb, var(--gate) 25%, transparent) 5px 8px);
 
   --sans: "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
-  --on-beam: #fff7e0;
+  --on-beam: #fff;
   --serif: ui-serif, "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Noto Serif", "DejaVu Serif", serif;
   --mono: "Martian Mono", ui-monospace, "SF Mono", monospace;
 
@@ -38,22 +38,47 @@
      Android shell sets (--sol-inset-*): env() alone is 0 there under the system bars. */
 }
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-appearance="light"]):not([data-appearance="sol"][data-theme="light"]) {
     --paper: #161616;
     --card: #0b0b0b;
-    --ink: #ffe9b0;
-    --ink-2: #c4ad80;
-    --ink-3: #8a7a5a;
+    --ink: #fafafa;
+    --ink-2: #c6c6c6;
+    --ink-3: #aaa;
     --rule: #2a2a2a;
-    --beam: #ffd60a;
-    --beam-soft: #2a2410;
+    --beam: #fff;
+    --beam-soft: #303030;
     --gate: #ff7a00;
     --gate-soft: #2a1a08;
-    --stop: #dc143c;
+    --stop: #ff7889;
     --on-beam: #0b0b0b;
     --stop-soft: #2a0d12;
   }
 }
+:root[data-appearance="dark"], :root[data-appearance="sol"][data-theme="dark"] {
+    --paper: #161616;
+    --card: #0b0b0b;
+    --ink: #fafafa;
+    --ink-2: #c6c6c6;
+    --ink-3: #aaa;
+    --rule: #2a2a2a;
+    --beam: #fff;
+    --beam-soft: #303030;
+    --gate: #ff7a00;
+    --gate-soft: #2a1a08;
+    --stop: #ff7889;
+    --on-beam: #0b0b0b;
+    --stop-soft: #2a0d12;
+}
+:root[data-appearance="light"] { color-scheme: light; }
+:root[data-appearance="dark"] { color-scheme: dark; }
+:root[data-appearance="sol"] {
+  --paper: var(--canvas); --card: var(--surface); --ink: var(--label);
+  --ink-2: color-mix(in srgb, var(--label) 78%, var(--surface));
+  --ink-3: color-mix(in srgb, var(--label) 68%, var(--surface));
+  --rule: var(--separator); --beam: var(--tint); --on-beam: var(--on-tint, #111);
+  --beam-soft: color-mix(in srgb, var(--tint) 18%, var(--surface));
+}
+:root[data-appearance="sol"] :focus-visible { outline-color: var(--label); }
 
 html, body { height: 100%; margin: 0; }
 body { background: var(--card); color: var(--ink); font-family: var(--sans); font-size: var(--t-body); line-height: 1.55; -webkit-font-smoothing: antialiased; }
@@ -355,7 +380,7 @@ sol-toast, sol-toast .toast { pointer-events: none; }
 .menu button:hover { background: var(--paper); }
 .menu sol-icon { width: 16px; height: 16px; color: var(--ink-2); }
 .menu .danger-item, .menu .danger-item sol-icon { color: var(--stop); }
-.mini-danger { border-color: var(--stop); background: var(--stop); color: #fff7e0; }
+.mini-danger { border-color: var(--stop); background: var(--stop); color: #fff; }
 .del-actions { justify-content: flex-end; margin-top: 18px; }
 
 /* the chat title opens the same menu */

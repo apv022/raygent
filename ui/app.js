@@ -2017,17 +2017,34 @@ async function gptFollow() {
   if (state.gpt?.signed_in) { toast('Signed in with ChatGPT.'); await loadStatus(); }
 }
 
+const appearances = { auto: 'Monochrome · system', light: 'Monochrome · light', dark: 'Monochrome · dark', sol: 'Follow Sol' };
+function setAppearance(choice) {
+  const current = Object.hasOwn(appearances, choice) ? choice : 'auto';
+  document.documentElement.dataset.appearance = current;
+  try { localStorage.setItem('raygent.appearance', current); } catch {}
+}
+try { setAppearance(localStorage.getItem('raygent.appearance')); } catch { setAppearance('auto'); }
+function appearancePanel() {
+  return html`<section class="sec"><h2>Appearance</h2>
+    <label>This device <select class="select" data-appearance-choice>
+      ${Object.entries(appearances).map(([key, name]) => html`<option value="${key}" ${document.documentElement.dataset.appearance === key ? raw('selected') : ''}>${name}</option>`)}
+    </select></label>
+    <p class="why">Follow Sol uses the palette and accent from Sol Home. Monochrome uses only this device’s selection.</p>
+  </section>`;
+}
+
 function renderSettings() {
   const s = state.status || {}, st = state.settings;
   const sb = s.sandbox || {};
   if (!st) {
-    render($('settings-body'), html`<h2>Model</h2>${modelForm('main', null)}`);
+    render($('settings-body'), html`${appearancePanel()}<h2>Model</h2>${modelForm('main', null)}`);
     afterSettingsRender();
     return;
   }
   const sel = state.ruleSel && st.rules.find((r) => r.name === state.ruleSel) ? state.ruleSel : (st.rules[0]?.name || '');
   const rf = st.rules.find((r) => r.name === sel);
   render($('settings-body'), html`
+    ${appearancePanel()}
     ${globalThis.RaygentAndroid ? html`<section class="sec"><h2>Sol on this phone</h2>
       ${RaygentAndroid.solConnected() && RaygentAndroid.solNeedsReconnect && RaygentAndroid.solNeedsReconnect()
         ? html`<p class="why">Connected, but Sol has not allowed Raygent to reach your other devices yet, so chats and tasks on your computers can't be opened from this phone. Reconnect and allow it.</p>
@@ -2119,6 +2136,7 @@ $('settings-back').addEventListener('click', closeSettings);
 
 $('settings-body').addEventListener('change', async (e) => {
   const t = e.target;
+  if (t.matches('[data-appearance-choice]')) { setAppearance(t.value); return; }
   if (t.dataset.notices !== undefined) {
     try {
       state.settings = await call('raygent.save_settings', t.value === 'off' ? {notify: false} : {notify: true, notify_device: t.value});

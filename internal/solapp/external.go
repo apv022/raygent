@@ -105,7 +105,7 @@ func (a *App) bridgeEvents(w http.ResponseWriter, r *http.Request) {
 	var ev <-chan sol.Event
 	if a.api != nil {
 		var err error
-		if ev, err = a.api.Events(r.Context(), sol.EventOptions{People: true, LastEventID: r.Header.Get("Last-Event-ID")}); err != nil {
+		if ev, err = a.api.Events(r.Context(), sol.EventOptions{ThemeOnly: r.URL.Query().Get("theme") == "1", People: r.URL.Query().Get("theme") != "1", LastEventID: r.Header.Get("Last-Event-ID")}); err != nil {
 			sol.WriteError(w, err)
 			return
 		}
