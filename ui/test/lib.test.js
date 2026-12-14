@@ -1,7 +1,7 @@
 // Tests for ui/lib.js: the timeline reducer, the markdown renderer and helpers. Run with
 // `make browser-test` (headless Firefox, no Node).
 import { test, assert } from '/kit/testing.js';
-import { Timeline, markdown, modeOf, artifactFileName, speakable, voiceErrorPlan, runnerLabel, clampPane, diffLines, changeGroups, taskChangeCount, handoff, fileBlock, splitAttachments, fileSize, artifactSegments, patchOf, Catalogs, pickerOptions, libraryTimeline, libraryPrompt } from '../lib.js';
+import { Timeline, markdown, modeOf, artifactFileName, speakable, voiceErrorPlan, runnerLabel, clampPane, diffLines, changeGroups, taskChangeCount, handoff, fileBlock, splitAttachments, fileSize, artifactSegments, patchOf, Catalogs, pickerOptions, libraryTimeline, libraryPrompt, webLinks } from '../lib.js';
 
 const ev = (seq, type, extra = {}) => ({ seq, type, time: '2026-12-13T00:00:00Z', ...extra });
 
@@ -242,4 +242,15 @@ test('continuing a library chat quotes it as context and is bounded', () => {
   assert.equal(libraryPrompt([], 'plain'), 'plain');
   const big = Array.from({ length: 50 }, (_, i) => ({ id: 'm' + i, kind: 'user', text: 'y'.repeat(1900) }));
   assert.ok(libraryPrompt(big, 'z').length < 13500);
+});
+
+test('only plain https links of an artifact are offered, once each', () => {
+  const page = `<a href="https://example.org/docs?a=1&amp;b=2">d</a> <a href='https://example.org/docs?a=1&b=2'>same</a>
+    <a href="javascript:alert(1)">x</a> <a href="http://plain.example">http</a> <a href="https://user:pw@evil.example/">cred</a>
+    <a href="/relative">r</a> <a href="data:text/html,hi">d</a> <a href="https://b.example/">b</a>`;
+  const l = webLinks(page, 'html');
+  assert.deepEqual(l.map((x) => x.href), ['https://example.org/docs?a=1&b=2', 'https://b.example/']);
+  assert.deepEqual(webLinks('see [docs](https://example.org/x) and [no](javascript:1) [p](http://a.b)', 'markdown').map((x) => x.host), ['example.org']);
+  assert.equal(webLinks('', 'html').length, 0);
+  assert.equal(webLinks(Array.from({ length: 40 }, (_, i) => `<a href="https://h${i}.example/">x</a>`).join(''), 'html').length, 12);
 });

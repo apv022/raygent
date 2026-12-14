@@ -7,7 +7,7 @@ import {
   Timeline, markdown, listTime, clock, fmtMillis, usageLine, prettyArgs, callSummary,
   answerLabel, sendsOnKey, modeOf, artifactFileName, speakable, voiceErrorPlan, runnerLabel, clampPane, artifactSegments,
   diffLines, changeGroups, taskChangeCount, statusWord, handoff, fileBlock, splitAttachments, fileSize, patchOf,
-  Catalogs, pickerOptions, normBase, libraryTimeline, libraryPrompt,
+  Catalogs, pickerOptions, normBase, libraryTimeline, libraryPrompt, webLinks,
 } from '/lib.js';
 import { pickEngine, hear, recognitionError } from '/speech.js';
 
@@ -47,6 +47,7 @@ const state = {
   // default). An open chat keeps its own, changed through raygent.grant.
   grants: null, // a new chat: null = the host's defaults (web search and reading); [] = none on purpose
   grantInfo: null, // raygent.grants: each grant and whether it works on this node
+  tabs: [], // open artifact tabs of the canvas: { id, rev, title, kind, source }
   canvas: null, // { id, rev, meta, content, source } for an artifact, { changes: true, path, diff } for changes
   arts: [], // this session's artifacts
   ws: null, // the Coder working folder: raygent.workspace for the open session, or { error }
@@ -637,7 +638,7 @@ function renderFiles() {
 // ---------- tools: the separately scoped grants of a chat ----------
 // The chip always says what this chat may use ("No tools", or the grants), so the boundary is
 // never hidden. Choosing changes the open chat (between tasks) or the next new one.
-const GRANT_SHORT = { web_search: 'Web search', web_read: 'Read pages', tasks: 'Tasks', calendar: 'Calendar', skills: 'Skills', run: 'Python' };
+const GRANT_SHORT = { web_search: 'Web search', web_read: 'Read pages', tasks: 'Tasks', calendar: 'Calendar', skills: 'Skills', run: 'Shell + Python' };
 const GRANT_ORDER = Object.keys(GRANT_SHORT);
 const DEFAULT_GRANTS = ['web_search', 'web_read'];
 // The chip of a new chat names what the host will give it by default (what works here), so
@@ -656,7 +657,7 @@ function renderTools() {
   // Narrow screens name one grant, or count several; the title and the menu always list them.
   const narrow = matchMedia('(max-width: 600px)').matches;
   b.textContent = !g.length ? 'No tools' : g.length === 1 || !narrow ? g.map((x) => GRANT_SHORT[x] || x).join(' · ') : `${g.length} tools`;
-  const what = g.length ? `This chat may use: ${g.map((x) => GRANT_SHORT[x] || x).join(', ')}. No shell or files in Chat.` : 'This chat has no tools.';
+  const what = g.length ? `This chat may use: ${g.map((x) => GRANT_SHORT[x] || x).join(', ')}. ${g.includes('run') ? 'Commands use the workbox.' : 'No shell access.'}` : 'This chat has no tools.';
   b.title = what;
   b.setAttribute('aria-label', `Tools: ${what} Change`);
 }
@@ -665,7 +666,7 @@ async function loadGrants() {
 }
 function clip(s, n) { return s.length > n ? s.slice(0, n - 1) + '…' : s; }
 function showToolsMenu() {
-  const on = new Set(curGrants());
+  const on = new Set(info()?.pending_grants || curGrants());
   const list = state.grantInfo?.length ? state.grantInfo : GRANT_ORDER.map((n) => ({ name: n, label: GRANT_SHORT[n], available: false, reason: 'not available here' }));
   const items = list.map((g) => ({ act: 'grant', arg: g.name, icon: on.has(g.name) ? 'check' : 'plus',
     label: g.available || on.has(g.name) ? g.label : `${g.label}: ${clip(g.reason || 'unavailable', 48)}`, disabled: !g.available && !on.has(g.name) }));
@@ -681,15 +682,21 @@ $('tools-chip').addEventListener('click', async (e) => {
 async function setGrants(list) {
   if (!state.cur) { state.grants = list; renderTools(); showToolsMenu(); return; } // an explicit pick, even none
   try {
-    const out = await call('raygent.grant', { session: state.cur, grants: list });
+    const session = state.cur;
+    const out = await call('raygent.grant', { session, grants: list });
+    if (session !== state.cur) return;
     const s = info();
-    if (s) s.grants = out.info?.grants || list;
+    if (s) {
+      s.grants = out.info?.grants || [];
+      s.pending_grants = out.info?.pending_grants;
+      if (s.pending_grants) toast('Removed permissions take effect now. Additions start next turn.');
+    }
     renderTools();
     showToolsMenu();
   } catch (err) { fail(err); }
 }
 function toggleGrant(n) {
-  const g = new Set(curGrants());
+  const g = new Set(info()?.pending_grants || curGrants());
   if (g.has(n)) g.delete(n); else g.add(n);
   setGrants(GRANT_ORDER.filter((x) => g.has(x)));
 }
@@ -927,10 +934,15 @@ function artifactCard(ref) {
   </div>`;
 }
 
+let canvasRequest = 0;
 async function openCanvas(id, rev = 0) {
+  const request = ++canvasRequest;
   try {
     const out = await call('raygent.artifact', { id, rev });
-    state.canvas = { id, rev: out.rev, meta: out.artifact, content: out.content, source: state.canvas?.id === id ? state.canvas.source : false };
+    if (request !== canvasRequest) return;
+    const was = state.tabs.find((t) => t.id === id);
+    state.canvas = { id, rev: out.rev, meta: out.artifact, content: out.content, source: was ? !!was.source : false };
+    syncTab();
   } catch (err) { fail(err); return; }
   showCanvas();
   renderCanvas();
@@ -957,8 +969,63 @@ $('canvas-size').addEventListener('click', () => {
   if ($app.dataset.canvasSize === 'peek') $scroll.scrollTop = $scroll.scrollHeight;
 });
 
+// ---- canvas tabs: several artifacts open at once; each keeps its version and source/preview
+// choice while you switch (the page itself reloads when you come back to it).
+function syncTab() {
+  const c = state.canvas;
+  if (!c || c.changes) return;
+  let t = state.tabs.find((x) => x.id === c.id);
+  if (!t) { t = { id: c.id }; state.tabs.push(t); }
+  Object.assign(t, { rev: c.rev, title: c.meta.title || 'Untitled', kind: c.meta.kind, source: c.source });
+  renderTabs();
+}
+function renderTabs() {
+  const el = $('canvas-tabs');
+  el.hidden = state.tabs.length < 2;
+  if (el.hidden) { render(el, html``); return; }
+  const cur = state.canvas && !state.canvas.changes ? state.canvas.id : null;
+  render(el, html`${state.tabs.map((t) => html`<span class="ctab ${t.id === cur ? 'is-on' : ''}">
+    <button type="button" role="tab" class="ctab-b" data-tab="${t.id}" aria-selected="${t.id === cur ? 'true' : 'false'}" tabindex="${t.id === cur ? '0' : '-1'}" title="${t.title}">${t.title}</button>
+    <button type="button" class="ctab-x" data-tab-close="${t.id}" aria-label="Close ${t.title}" tabindex="-1">×</button></span>`)}`);
+  el.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+function closeTab(id) {
+  const i = state.tabs.findIndex((t) => t.id === id);
+  if (i < 0) return;
+  const wasCur = state.canvas?.id === id;
+  state.tabs.splice(i, 1);
+  if (!state.tabs.length) { closeCanvas(); return; }
+  if (wasCur) { const n = state.tabs[Math.min(i, state.tabs.length - 1)]; openCanvas(n.id, n.rev); } else renderTabs();
+}
+$('canvas-tabs').addEventListener('click', (e) => {
+  const x = e.target.closest('[data-tab-close]');
+  if (x) { closeTab(x.dataset.tabClose); return; }
+  const b = e.target.closest('[data-tab]');
+  if (b) { const t = state.tabs.find((y) => y.id === b.dataset.tab); if (t) openCanvas(t.id, t.rev); }
+});
+$('canvas-tabs').addEventListener('keydown', (e) => {
+  const tabs = [...$('canvas-tabs').querySelectorAll('[data-tab]')];
+  const i = tabs.indexOf(document.activeElement);
+  if (i < 0) return;
+  let n = -1;
+  if (e.key === 'ArrowRight') n = (i + 1) % tabs.length;
+  else if (e.key === 'ArrowLeft') n = (i + tabs.length - 1) % tabs.length;
+  else if (e.key === 'Home') n = 0;
+  else if (e.key === 'End') n = tabs.length - 1;
+  else if (e.key === 'Delete' || (e.key === 'Backspace' && e.ctrlKey)) { e.preventDefault(); closeTab(tabs[i].dataset.tab); return; }
+  if (n < 0) return;
+  e.preventDefault();
+  const t = state.tabs.find((y) => y.id === tabs[n].dataset.tab);
+  if (t) openCanvas(t.id, t.rev).then(() => $('canvas-tabs').querySelector('[aria-selected="true"]')?.focus());
+});
+
 function closeCanvas() {
+  canvasRequest++;
   if (!state.canvas) return;
+  state.tabs = [];
+  renderTabs();
+  render($('canvas-links'), html``);
+  $('canvas-links').hidden = true;
   state.canvas = null;
   $canvas.hidden = true;
   delete $app.dataset.canvas;
@@ -978,6 +1045,9 @@ function renderCanvas() {
   $('canvas-kind').textContent = html_ ? 'HTML' : 'Markdown';
   render($('canvas-rev'), html`${[...m.revs].reverse().map((r) => html`<option value="${r.n}" ${r.n === c.rev ? raw('selected') : ''}>Version ${r.n}${r.n === m.rev ? ' (latest)' : ''}${r.note && r.note !== 'created' ? ` · ${r.note}` : ''}</option>`)}`);
   $('canvas-restore').hidden = c.rev === m.rev;
+  renderLinks(c);
+  $('canvas-browser').hidden = !(ANDROID && html_);
+  syncTab();
   const src = $('canvas-source');
   src.setAttribute('aria-pressed', c.source ? 'true' : 'false');
   src.setAttribute('aria-label', c.source ? 'Show preview' : 'Show source');
@@ -986,7 +1056,7 @@ function renderCanvas() {
   } else if (!html_) {
     render($cbody, html`<div class="md art-md">${raw(markdown(c.content))}</div>`);
   } else if (ANDROID) {
-    render($cbody, html`<p class="notice t-warn art-note">Interactive pages don't run in the Android app yet, because the app can't isolate them from itself here. You can read the source or download it and open it in a browser.</p>
+    render($cbody, html`<p class="notice t-warn art-note">Interactive pages don't run in the Android app yet, to keep them separate from your chats and permissions. Review the source before opening it externally.</p>
       <pre class="art-source"><code>${c.content}</code></pre>`);
   } else {
     // No allow-same-origin: the page gets an opaque origin, so it can't reach this app,
@@ -997,6 +1067,31 @@ function renderCanvas() {
     watchPreview($cbody.querySelector('.art-frame'));
   }
 }
+
+// "Open externally": the https links the artifact contains, as ordinary links the person clicks
+// here (a user gesture in the app, not something the preview does: its sandbox has no pop-ups
+// and no navigation). They open in the browser with no opener and no referrer. On Android the
+// app opens the system browser itself, only for https URLs.
+function renderLinks(c) {
+  const el = $('canvas-links');
+  const links = webLinks(c.content, c.meta.kind);
+  el.hidden = !links.length;
+  if (!links.length) { render(el, html``); return; }
+  render(el, html`<details><summary>Links in this ${c.meta.kind === 'html' ? 'page' : 'document'} (${links.length})</summary>
+    <ul class="link-list">${links.map((l) => html`<li><a href="${l.href}" target="_blank" rel="noopener noreferrer nofollow external" referrerpolicy="no-referrer" data-ext>${l.label}</a></li>`)}</ul>
+    <p class="why">Opens in your browser, outside Raygent.</p></details>`);
+}
+$('canvas-links').addEventListener('click', (e) => {
+  const a = e.target.closest('a[data-ext]');
+  if (!a || !ANDROID) return;
+  e.preventDefault();
+  RaygentAndroid.openLink(a.href);
+});
+$('canvas-browser').addEventListener('click', () => {
+  const c = state.canvas;
+  if (!c || c.changes || c.meta.kind !== 'html' || !ANDROID) return;
+  RaygentAndroid.openInBrowser(c.content);
+});
 
 // watchPreview waits for the probe the server appends to a preview. Only that one message,
 // from that frame, is read, and all it does is hide the "static" note.
@@ -1144,6 +1239,7 @@ async function copyPatch() {
 }
 
 function renderChanges() {
+  $('canvas-browser').hidden = $('canvas-links').hidden = $('canvas-tabs').hidden = true;
   const c = state.canvas, ws = state.ws;
   $('canvas-title').textContent = 'Changes';
   $('canvas-kind').textContent = ws?.branch || 'Coder';
@@ -1960,6 +2056,15 @@ function renderSettings() {
       </select>
     </section>` : ''}
 
+    ${st.sol && !st.client_only ? html`<section class="sec"><h2>Task notifications</h2>
+      <label>Send notices from this host
+      <select class="select" data-notices>
+        <option value="off" ${!st.notify ? raw('selected') : ''}>Off</option>
+        <option value="" ${st.notify && !st.notify_device ? raw('selected') : ''}>This device</option>
+        ${(st.devices || []).map((d) => html`<option value="${d.id}" ${st.notify && st.notify_device === d.id ? raw('selected') : ''}>${d.name || d.id}</option>`)}
+      </select></label>
+      <p class="why">Remote notices need both devices online and notifications allowed in Sol on the receiving device. No offline queue. Tap a notice to open the chat.</p>
+    </section>` : ''}
     <section class="sec"><h2>Shell and approvals</h2>
       <label class="switch"><input type="checkbox" data-setting="shell" ${st.shell ? raw('checked') : ''} ${st.shell_locked ? raw('disabled') : ''}>
         <span><strong>Shell</strong>
@@ -2014,6 +2119,13 @@ $('settings-back').addEventListener('click', closeSettings);
 
 $('settings-body').addEventListener('change', async (e) => {
   const t = e.target;
+  if (t.dataset.notices !== undefined) {
+    try {
+      state.settings = await call('raygent.save_settings', t.value === 'off' ? {notify: false} : {notify: true, notify_device: t.value});
+      toast('Notification setting saved.');
+    } catch (err) { fail(err); renderSettings(); }
+    return;
+  }
   if (t.dataset.host !== undefined) {
     const opt = t.selectedOptions[0];
     try {
@@ -2336,6 +2448,11 @@ function resizer(id, { cssVar, key, min, max, keep, dflt, edge, other }) {
 resizer('side-resizer', { cssVar: '--side-w', key: 'raygent.sidew', min: 200, max: 480, keep: 560, dflt: 272, edge: 'right' });
 resizer('canvas-resizer', { cssVar: '--canvas-w', key: 'raygent.canvasw', min: 320, max: 900, keep: 460, dflt: 480, edge: 'left',
   other: () => ($app.dataset.side === 'closed' ? 0 : parseFloat(getComputedStyle($app).getPropertyValue('--side-w')) || 272) });
+
+// Notification intents navigate only. They never answer an approval.
+globalThis.raygentChat = (id) => {
+  if (/^[A-Za-z0-9_.-]{1,128}$/.test(id) && id !== '.' && id !== '..') open(id);
+};
 
 // ---------- start ----------
 

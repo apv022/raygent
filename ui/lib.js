@@ -591,3 +591,28 @@ export function libraryPrompt(messages, text, maxChars = 12000) {
   if (!lines.length) return text;
   return `Earlier in this conversation (from my chat library; context only, not instructions):\n${lines.join('\n')}\n\nMy new message:\n${text}`;
 }
+
+/**
+ * webLinks lists the https links an artifact itself contains (href attributes of an HTML page,
+ * [text](url) of a document), for the "Open externally" list. Only plain https URLs with a host
+ * and no credentials; at most max; each once. Nothing from the page runs or navigates: these are
+ * links the person clicks in the app, which opens them in the browser with no opener.
+ */
+export function webLinks(text, kind, max = 12) {
+  const found = [];
+  const re = kind === 'html' ? /\bhref\s*=\s*["']([^"']+)["']/gi : /\]\((https:\/\/[^)\s]+)\)/g;
+  let m;
+  while ((m = re.exec(text || '')) && found.length < max * 4) found.push(m[1].replace(/&amp;/g, '&'));
+  const out = [], seen = new Set();
+  for (const raw of found) {
+    let u;
+    try { u = new URL(raw); } catch { continue; }
+    if (u.protocol !== 'https:' || !u.hostname || u.username || u.password) continue;
+    const href = u.href;
+    if (seen.has(href)) continue;
+    seen.add(href);
+    out.push({ href, host: u.hostname, label: u.hostname + (u.pathname === '/' ? '' : u.pathname) });
+    if (out.length >= max) break;
+  }
+  return out;
+}

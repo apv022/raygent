@@ -47,11 +47,13 @@ type Status struct {
 
 // SettingsChange is one save from the settings panel; nil fields are left alone.
 type SettingsChange struct {
-	Shell   *bool   `json:"shell"`
-	Auto    *bool   `json:"auto"`
-	AgentMD *string `json:"agent_md"`
-	WorkDir *string `json:"workdir"`
-	Host    *struct {
+	Notify       *bool   `json:"notify"`
+	NotifyDevice *string `json:"notify_device"`
+	Shell        *bool   `json:"shell"`
+	Auto         *bool   `json:"auto"`
+	AgentMD      *string `json:"agent_md"`
+	WorkDir      *string `json:"workdir"`
+	Host         *struct {
 		ID   string `json:"id"`
 		Name string `json:"name"`
 	} `json:"host"`

@@ -205,7 +205,7 @@ func (h *hotCore) Settings(context.Context) (map[string]any, error) {
 	b := h.built
 	h.mu.RUnlock()
 	out := map[string]any{
-		"shell": st.Shell || fs, "shell_locked": fs, "auto": st.Auto || fa, "auto_locked": fa,
+		"notify": st.Notify, "notify_device": st.NotifyDevice, "shell": st.Shell || fs, "shell_locked": fs, "auto": st.Auto || fa, "auto_locked": fa,
 		"boxed": os.Getenv("RAYGENT_SHELL_UID") != "",
 		"main":  model(config.RoleMain), "cheap": model(config.RoleCheap),
 		"agent_md": cli.AgentMD(h.paths), "rules": files,
@@ -230,8 +230,26 @@ func (h *hotCore) SaveSettings(_ context.Context, c solapp.SettingsChange) error
 			return err
 		}
 	}
-	if c.Shell != nil || c.Auto != nil || c.WorkDir != nil || c.Host != nil {
+	if c.Notify != nil || c.NotifyDevice != nil || c.Shell != nil || c.Auto != nil || c.WorkDir != nil || c.Host != nil {
 		st := cli.LoadSettings(h.paths)
+		if c.Notify != nil {
+			st.Notify = *c.Notify
+		}
+		if c.NotifyDevice != nil {
+			id := *c.NotifyDevice
+			if id != "" {
+				found := false
+				for _, d := range h.devices() {
+					if d["id"] == id {
+						found = true
+					}
+				}
+				if !found {
+					return fmt.Errorf("choose another paired device")
+				}
+			}
+			st.NotifyDevice = id
+		}
 		if c.Host != nil {
 			st.Host, st.HostName, st.HostAuto = c.Host.ID, c.Host.Name, false // the person's choice
 		}

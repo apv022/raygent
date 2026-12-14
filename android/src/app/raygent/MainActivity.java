@@ -34,6 +34,27 @@ public class MainActivity extends Activity implements Backend.Listener, VoiceSer
     static final String SOL_PACKAGE = "app.sol";
 
     private WebView web;
+    private String pendingChat;
+
+    private void readChat(Intent intent) {
+        String id = intent.getStringExtra("chat");
+        if (id != null && id.matches("[A-Za-z0-9_.-]{1,128}")) pendingChat = id;
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        readChat(intent);
+        showChat();
+    }
+
+    private void showChat() {
+        if (web == null || pendingChat == null) return;
+        String id = pendingChat;
+        web.evaluateJavascript("typeof raygentChat === 'function' && (raygentChat(" +
+                org.json.JSONObject.quote(id) + "), true)", result -> {
+            if ("true".equals(result) && id.equals(pendingChat)) pendingChat = null;
+        });
+    }
     private String origin;
     private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
     private long backoff = 3000;
@@ -42,6 +63,7 @@ public class MainActivity extends Activity implements Backend.Listener, VoiceSer
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        readChat(getIntent());
         Backend.addListener(this);
         VoiceService.addListener(this);
         starting("Starting Raygent…");
@@ -118,6 +140,9 @@ public class MainActivity extends Activity implements Backend.Listener, VoiceSer
         w.addJavascriptInterface(new AndroidBridge(), "RaygentAndroid");
         w.setWebViewClient(new WebViewClient() {
             @Override
+            public void onPageFinished(WebView v, String url) { showChat(); }
+
+            @Override
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 Uri u = r.getUrl();
                 return origin == null || !(u.getScheme() + "://" + u.getAuthority()).equals(origin);
@@ -136,6 +161,29 @@ public class MainActivity extends Activity implements Backend.Listener, VoiceSer
 
     /** What the page may ask of Android: connecting to Sol, and whether it is. */
     final class AndroidBridge {
+        @JavascriptInterface public void openInBrowser(String html) {
+            runOnUiThread(() -> new android.app.AlertDialog.Builder(MainActivity.this)
+                    .setTitle("Open outside Raygent?")
+                    .setMessage("The chosen app will receive this HTML and may run its scripts with network access.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Open", (dialog, which) -> {
+                        Intent view = new Intent(Intent.ACTION_VIEW)
+                                .setDataAndType(PreviewProvider.publish(html), "text/html")
+                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        try { startActivity(Intent.createChooser(view, "Open HTML")); }
+                        catch (ActivityNotFoundException e) { android.widget.Toast.makeText(MainActivity.this, "No HTML viewer installed", 0).show(); }
+                    }).show());
+        }
+
+        @JavascriptInterface public void openLink(String url) {
+            Uri u = Uri.parse(url);
+            if (!"https".equals(u.getScheme()) || u.getHost() == null || u.getUserInfo() != null) return;
+            runOnUiThread(() -> {
+                try { startActivity(new Intent(Intent.ACTION_VIEW, u).addCategory(Intent.CATEGORY_BROWSABLE)); }
+                catch (ActivityNotFoundException e) { android.widget.Toast.makeText(MainActivity.this, "No browser installed", 0).show(); }
+            });
+        }
+
         @JavascriptInterface
         public boolean solConnected() { return Backend.connected(MainActivity.this); }
         @JavascriptInterface

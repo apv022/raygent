@@ -264,6 +264,26 @@ func (l *Link) Call(ctx context.Context, action string, args json.RawMessage, pe
 	return nil, fmt.Errorf("still waiting for the owner's approval in the Sol inbox (%s); try again later", res.Approval)
 }
 
+// TaskNotice sends only fixed copy. A receipt acknowledges the inbox, never the screen.
+func (l *Link) TaskNotice(ctx context.Context, device, kind, chat, event string) error {
+	title := map[string]string{"confirm": "Raygent needs approval", "done": "Raygent finished", "failed": "Raygent task failed"}[kind]
+	if title == "" {
+		return sol.ErrBadRequest
+	}
+	if device == "" {
+		return l.Notify(ctx, title, "")
+	}
+	p := sol.InboxPost{To: "self", Device: device, Kind: "notice", Title: title, Thread: chat, Event: event}
+	r, err := l.api.PostInbox(ctx, p)
+	if err != nil {
+		return err
+	}
+	if r.ID == "" || r.Device != device {
+		return sol.ErrUnavailable
+	}
+	return nil
+}
+
 // Notify posts a notice to the person's Sol inbox, which their devices show.
 func (l *Link) Notify(ctx context.Context, title, body string) error {
 	_, err := l.api.PostInbox(ctx, sol.InboxPost{Kind: "notice", Title: title, Body: body})

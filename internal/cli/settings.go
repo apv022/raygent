@@ -30,7 +30,8 @@ type Settings struct {
 	// (~/SolDrive when Sol starts it).
 	WorkDir string `toml:"workdir,omitempty" json:"workdir"`
 	// Notify posts to the Sol inbox when a task needs the owner, fails or ends after a while.
-	Notify bool `toml:"notify" json:"notify"`
+	NotifyDevice string `toml:"notify_device,omitempty" json:"notify_device"`
+	Notify       bool   `toml:"notify" json:"notify"`
 	// Host is the Sol device id whose agent this device uses instead of its own (the phone
 	// using the desktop); HostName names it. Empty: this device runs its own agent.
 	Host     string `toml:"host,omitempty" json:"host"`

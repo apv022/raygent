@@ -5,6 +5,16 @@ keep this list current in the same commit as the work, and delete a task when it
 Report on finishing: final SHA, checks run with counts, remaining risks, manual phone steps,
 and any Sol integration changes needed.
 
+## Host notices and Canvas
+
+On the host choose Settings → Task notifications → paired device. Confirm Sol notification
+permission on that device. Each approval prompt, failure or completion sends generic copy
+with chat ID and a unique event. No queue. A tap only navigates. Reopen an offline chat
+from the shared library. Verify real Android lock, reconnect and HTML chooser separately.
+Go checks, isolated Firefox suites, Java tests and debug build are the automated gates.
+Canvas keeps tabs, exposes HTTPS links and shares one chosen HTML document for two minutes.
+The tool chip shows active permissions and the menu shows queued changes.
+
 ## Beta 9 working pass (2026-12-13): checkpoints
 
 Previous checkpoint dfdf107; slice 1 = 245df71, slice 2 = 9ed1c29, slice 3 = a5cc846, slice 4 = bb23ea8, slice 5a = 8fb0fe5, slice 5b = 1bcc3a4, slice 6a = 5af6428, slice 6b = c6b9c6f, slice 7 = cadd6f9, slice 5c = 26462ff, round-2 slice A = ce8f4d6, slice B = f916305, slice C = 358718f (+ test fix fe9667d), slice D = (this commit). Each slice below is a local commit (not pushed). Checks per slice:

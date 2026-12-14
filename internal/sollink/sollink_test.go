@@ -114,3 +114,28 @@ func TestDirectCallsRunAsTheOwner(t *testing.T) {
 		t.Fatal("a direct call must not file an approval")
 	}
 }
+
+func TestTaskNotice(t *testing.T) {
+	link, me := setup(t)
+	d := me.AddDevice("phone", false)
+	ctx := context.Background()
+	for _, kind := range []string{"confirm", "done", "failed"} {
+		for range 2 {
+			if err := link.TaskNotice(ctx, d.ID, kind, "test-123", kind); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	rows, err := d.Client("raygent").Inbox(ctx)
+	if err != nil || len(rows) != 3 {
+		t.Fatal(rows, err)
+	}
+	for _, r := range rows {
+		if r.Body != "" || r.Thread != "test-123" || r.From != "" {
+			t.Fatal(r)
+		}
+	}
+	if local, _ := link.API().Inbox(ctx); len(local) != 0 {
+		t.Fatal("local fallback")
+	}
+}

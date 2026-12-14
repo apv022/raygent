@@ -46,6 +46,8 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <provider android:name=".PreviewProvider" android:authorities="app.raygent.preview"
+            android:exported="false" android:grantUriPermissions="true" />
         <service android:name=".VoiceService" android:exported="false" android:foregroundServiceType="microphone" />
     </application>
 </manifest>

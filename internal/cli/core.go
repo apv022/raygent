@@ -242,14 +242,15 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 			defer cancel()
 			return link.Index(ctx)
 		}
-		if LoadSettings(o.Paths).Notify {
-			opts.Notify = func(kind, title, text string) {
-				head := map[string]string{"confirm": "Raygent needs you", "done": "Raygent finished", "failed": "Raygent stopped"}[kind]
-				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-				defer cancel()
-				if err := link.Notify(ctx, head+": "+title, text); err != nil {
-					l.log.Debug("sol notice not sent", "err", err)
-				}
+		opts.Notify = func(kind, chat, event string, duration time.Duration) {
+			st := LoadSettings(o.Paths)
+			if !st.Notify || (kind == "done" && duration <= 45*time.Second && st.NotifyDevice == "") {
+				return
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if err := link.TaskNotice(ctx, st.NotifyDevice, kind, chat, event); err != nil {
+				l.log.Warn("Sol notice unconfirmed; no offline queue", "err", err)
 			}
 		}
 		b.Sol = link

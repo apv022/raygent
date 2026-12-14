@@ -382,7 +382,7 @@ func (a *Agent) confirm(ctx context.Context, s *session, t *task, info ToolCallI
 	a.logEntry(s, entry{Type: entConfirm, Confirm: ci})
 	s.emitLocked(Event{Type: EvConfirm, Confirm: ci})
 	if a.notify != nil {
-		go a.notify("confirm", s.info.Title, ci.Call.Tool+" "+oneLine(ci.Call.Arguments, 160))
+		go a.notify("confirm", string(s.info.ID), randomHex(16), 0)
 	}
 	s.mu.Unlock()
 
@@ -505,12 +505,12 @@ func (a *Agent) finishTask(s *session, t *task, answer string, err error) {
 	}
 	close(t.done)
 	if a.notify != nil && !errors.Is(err, ErrCanceled) {
-		title, took := s.info.Title, time.Since(t.started)
+		took := time.Since(t.started)
 		switch {
 		case err != nil:
-			go a.notify("failed", title, a.red.String(err.Error()))
-		case took > 45*time.Second:
-			go a.notify("done", title, oneLine(a.red.String(answer), 200))
+			go a.notify("failed", string(s.info.ID), randomHex(16), took)
+		default:
+			go a.notify("done", string(s.info.ID), randomHex(16), took)
 		}
 	}
 	if a.after != nil && a.ctx.Err() == nil {

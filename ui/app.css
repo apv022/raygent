@@ -582,3 +582,17 @@ sol-toast, sol-toast .toast { pointer-events: none; }
 .model-foot-row .model-foot { flex: 1; margin: 0; border: 0; }
 .setup .picker { display: flex; justify-content: flex-start; align-items: center; padding-left: 12px; }
 .check[hidden] { display: none !important; }
+
+/* Canvas tabs: one compact scrolling row; the close x is a second target only on hover/focus-within */
+.canvas-tabs { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: thin; padding: 4px 8px 0; border-bottom: 1px solid var(--rule); flex: none; }
+.canvas-tabs[hidden] { display: none; }
+.ctab { display: inline-flex; align-items: center; flex: 0 0 auto; max-width: 170px; border-radius: 8px 8px 0 0; color: var(--ink-2); }
+.ctab.is-on { background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink); }
+.ctab-b { min-height: 36px; padding: 0 4px 0 10px; border: 0; background: none; color: inherit; font: inherit; font-size: var(--t-small); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 140px; }
+.ctab-x { width: 28px; min-height: 36px; border: 0; background: none; color: inherit; cursor: pointer; border-radius: 6px; }
+.ctab-x:hover { background: color-mix(in srgb, var(--ink) 10%, transparent); }
+.canvas-links { padding: 4px 16px; border-bottom: 1px solid var(--rule); font-size: var(--t-small); flex: none; }
+.canvas-links[hidden] { display: none; }
+.canvas-links summary { cursor: pointer; min-height: 32px; display: flex; align-items: center; }
+.link-list { margin: 4px 0; padding-left: 18px; overflow-wrap: anywhere; }
+.link-list a { color: var(--ink); text-decoration: underline; }

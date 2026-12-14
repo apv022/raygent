@@ -124,7 +124,7 @@ type Options struct {
 	SolIndex func(ctx context.Context) string
 	// Notify tells the owner, away from the screen, that a session needs them or finished.
 	// kind is "confirm", "done" or "failed". nil sends nothing.
-	Notify func(kind, title, text string)
+	Notify func(kind, chat, event string, duration time.Duration)
 	// AfterTask is called in the background when a task ends (memory and skill learning).
 	AfterTask func(ctx context.Context, d TaskDone)
 	// OnRead is called with the path of every read the rules allowed (skill use tracking).
@@ -153,7 +153,7 @@ type Agent struct {
 	save     func(Approval) error
 	after    func(context.Context, TaskDone)
 	solIndex func(context.Context) string
-	notify   func(kind, title, text string)
+	notify   func(kind, chat, event string, duration time.Duration)
 	onRead   func(string)
 	limits   Limits
 	tools    *tools.Set
