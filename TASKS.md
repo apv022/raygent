@@ -333,7 +333,7 @@ alias, packaged Raygent, synthetic model. No real account, key, shell task or li
 
 ## Phone-to-desktop Calendar access (2026-12-14)
 
-- [ ] **Remote Chat can reply but cannot access Calendar (APV, physical phone).** With the phone controlling desktop Raygent, a Calendar request fails. Root cause unknown. Reproduce on Raygent beta 7 / Sol beta 9: create a synthetic future event, confirm it is visible in Calendar on the selected desktop, and compare the same read-only request in desktop Chat and phone-controlled Chat. Verify the phone displays the selected host's Calendar capability, carries the conversation's Calendar grant to the host, and shows any denied, unavailable, or empty result distinctly. With an approved grant a read returns the test event; without it the request cannot read Calendar. No silent phone-local fallback or expansion of write permissions.
+- [ ] **Calendar works from the phone, but its per-chat grant must be set on the desktop (APV, physical phone).** With Raygent beta 7 / Sol beta 9, selecting the desktop runner is not enough: APV must enable Calendar for that conversation on the laptop, then the same chat can use Calendar from the phone. Let the owner see and turn on that Calendar grant from the phone for the selected desktop chat. Use the same rules and approval checks as on desktop; no default grant or additional write permissions. Test with a synthetic event: ungranted chat is denied, owner enables Calendar from the phone without touching the laptop, the same chat reads the event on the desktop host, and revocation blocks access again. Also verify the grant does not affect another chat and no phone-local fallback occurs.
 
 ## Beta 9: APV’s real-device Raygent test (2026-12-13)
 
