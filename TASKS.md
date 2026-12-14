@@ -412,6 +412,16 @@ the agent. Confirm cleanup after an interrupted session. Synthetic data only.
 
 ## Beta 8: bugs found in real-device testing
 
+- [ ] **Standalone Android beta 6: calls fail to capture the mic.** APV reports that a call
+  in the separate Raygent APK shows a microphone error and does not hear them even with
+  ChatGPT closed. Plain Luna chat worked on the same phone. Exact error wording not captured.
+  Reproduce on the signed APK on physical Android; distinguish permission and mic startup
+  from recognition/model failures. Check the app's recording/voice service lifecycle and
+  stop/retry, not Sol Mobile's WebView as the default assumption. Compare with the separate
+  Notes recording failure on this device without assuming a shared cause. Verify a complete
+  spoken turn and mic release when ending the call. No audio or transcript logging for diagnosis.
+
+
 - [ ] **Phone-to-laptop Raygent: missing `dial` scope.** *Fixed in source and unit-tested (2026-12-13, see the commit that adds this note); fresh emulator proof passed, physical upgrade open.*
   Fix: app.json, the terminal link and the APK's Connect ask for `dial`. A registration without it
   (from whoami's scopes) is made again on desktop; the APK shows "Reconnect to Sol" (Settings and in
