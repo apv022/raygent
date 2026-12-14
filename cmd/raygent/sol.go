@@ -72,7 +72,7 @@ func serveSol(ctx context.Context) int {
 		}()
 	}
 	app := solapp.New(api, solapp.Config{Core: c, Status: status, Artifacts: c, Setup: c.Setup, Learning: c, Settings: c,
-		Remote: remote.Handler(c), Logf: log.Printf})
+		Remote: remote.Handler(c), Drive: link, Logf: log.Printf})
 	if secret == "" {
 		return report(app.Run(ctx), ctx)
 	}

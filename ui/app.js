@@ -896,7 +896,7 @@ function renderCanvas() {
   const c = state.canvas;
   if (!c) return;
   if (c.changes) { renderChanges(); return; }
-  for (const id of ['canvas-rev', 'canvas-source', 'canvas-download', 'canvas-copy', 'canvas-use']) $(id).hidden = false;
+  for (const id of ['canvas-rev', 'canvas-source', 'canvas-download', 'canvas-copy', 'canvas-use', 'canvas-drive']) $(id).hidden = false;
   const m = c.meta, html_ = m.kind === 'html';
   $('canvas-title').textContent = m.title || 'Untitled';
   $('canvas-kind').textContent = html_ ? 'HTML' : 'Markdown';
@@ -1071,7 +1071,7 @@ function renderChanges() {
   const c = state.canvas, ws = state.ws;
   $('canvas-title').textContent = 'Changes';
   $('canvas-kind').textContent = ws?.branch || 'Coder';
-  for (const id of ['canvas-rev', 'canvas-restore', 'canvas-source', 'canvas-download', 'canvas-copy', 'canvas-use']) $(id).hidden = true;
+  for (const id of ['canvas-rev', 'canvas-restore', 'canvas-source', 'canvas-download', 'canvas-copy', 'canvas-use', 'canvas-drive']) $(id).hidden = true;
   if (!ws) { render($cbody, html`<p class="quiet-line art-note">Loading…</p>`); return; }
   if (ws.error || !ws.repo) {
     render($cbody, html`<p class="notice t-warn art-note">${ws.error || ws.note || 'No repository here.'}</p>`);
@@ -1125,6 +1125,19 @@ $('canvas-restore').addEventListener('click', async () => {
     await openCanvas(c.id, out.artifact.rev);
     if (state.cur) loadArts(state.cur);
   } catch (err) { fail(err); }
+});
+// Save to Drive: the shown version becomes a plain file in the owner's Sol Drive (the Files app
+// writes it, Sol authorizes it). The toast names the saved path; a failure says whether to retry.
+$('canvas-drive').addEventListener('click', async () => {
+  const c = state.canvas;
+  if (!c || c.changes) return;
+  const b = $('canvas-drive');
+  b.disabled = true;
+  try {
+    const out = await call('raygent.artifact_to_drive', { id: c.id, rev: c.rev });
+    toast(`Saved to your Drive: ${out.saved.path}`);
+  } catch (err) { fail(err); }
+  b.disabled = false;
 });
 $('canvas-copy').addEventListener('click', async () => {
   const c = state.canvas;

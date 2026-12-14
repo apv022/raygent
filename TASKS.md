@@ -7,7 +7,7 @@ and any Sol integration changes needed.
 
 ## Beta 9 working pass (2026-12-13): checkpoints
 
-Previous checkpoint dfdf107; slice 1 = 245df71, slice 2 = 9ed1c29, slice 3 = a5cc846, slice 4 = bb23ea8, slice 5a = 8fb0fe5. Each slice below is a local commit (not pushed). Checks per slice:
+Previous checkpoint dfdf107; slice 1 = 245df71, slice 2 = 9ed1c29, slice 3 = a5cc846, slice 4 = bb23ea8, slice 5a = 8fb0fe5, slice 5b = 1bcc3a4. Each slice below is a local commit (not pushed). Checks per slice:
 `make check` green; `make browser-test` = ui/test pass, ui/test/shell 21/22 (the one failure is
 the pre-existing CSP `style-src-elem inline` report, identical on unmodified master).
 
@@ -115,6 +115,23 @@ the pre-existing CSP `style-src-elem inline` report, identical on unmodified mas
   newuidmap/conmon, so real isolation is UNVERIFIED here; only fail-closed is tested:
   TestRunGrantFailsClearlyWhenPodmanCant), managed previews, token trimming (~25k input per call
   not yet measured), skill fixture test.
+- **Slice 6a, artifacts saved as the user's Sol files (done; fake-Files tested, not against a real Files app).**
+  `internal/drive` + action `raygent.artifact_to_drive` + a "Save to Drive" button in the canvas.
+  Only Files actions (`files.list/stat/mkdir/write`) through Sol, so scopes and approvals apply;
+  the saved file is confirmed by `files.stat` (type and byte size) and the answer carries
+  path, size and the Files link (write's `url`, else `#/<lowercased path>`). Folder: the user's
+  own if given; else an existing Documents/documents (or Downloads) matched case-insensitively and
+  never renamed or duplicated; else lowercase `documents`/`downloads` created. Name: the title made
+  safe, numbered " (2)" if taken (checked with `files.stat`, never overwritten); `exclusive:true`
+  is sent only when the Files catalog advertises it (feature detection; a conflict reply moves to
+  the next name). Offline/unavailable is a retryable error saying nothing was saved; denial is
+  not retryable. Survives chat deletion (tested: deleting the session leaves the Drive
+  untouched). Tests: internal/drive (7), solapp TestArtifactToDriveSurvivesDeletingTheChat.
+  Needs a real run against sol-files: exact `files.list` result shape (the code accepts a bare
+  array or {items}), the approval prompt text, and HTML preview from the saved file. Not done
+  from slice 6: resizable sidebars, multiple Canvas tabs, "Open externally" link, Android "Open
+  in browser", and saving a revision never silently overwriting is satisfied by always creating a
+  new numbered file.
 
 
 ## Distribution: separately installed, Sol-native

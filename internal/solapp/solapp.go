@@ -23,6 +23,7 @@ import (
 	"github.com/apv022/raygent"
 	"github.com/apv022/raygent/internal/artifact"
 	"github.com/apv022/raygent/internal/core"
+	"github.com/apv022/raygent/internal/drive"
 	"github.com/apv022/raygent/internal/learn"
 	"github.com/apv022/raygent/internal/sandbox"
 	"github.com/apv022/raygent/internal/version"
@@ -120,6 +121,9 @@ type Config struct {
 	// Artifacts is where the UI's artifacts are: this node's store (artifact.Local), or the
 	// app's core, which reaches the desktop's when tasks run there. nil answers not_implemented.
 	Artifacts artifact.Source
+	// Drive saves an artifact into the owner's Sol Drive through the Files app's actions
+	// (sollink.Link); nil answers not_implemented.
+	Drive drive.Actions
 	// Logf receives diagnostics; nil discards them. Never given session content.
 	Logf func(format string, args ...any)
 }

@@ -51,6 +51,7 @@ func (a *App) registerActions(act *sol.Actions) {
 	act.Handle("raygent.artifact_save", a.actArtifactSave)
 	act.Handle("raygent.artifact_restore", a.actArtifactRestore)
 	act.Handle("raygent.artifact_duplicate", a.actArtifactDuplicate)
+	act.Handle("raygent.artifact_to_drive", a.actArtifactToDrive)
 	act.Handle("raygent.workspace", a.actWorkspace)
 	act.Handle("raygent.workspace_diff", a.actWorkspaceDiff)
 	act.Handle("raygent.coder_prepare", a.actCoderPrepare)

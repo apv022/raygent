@@ -14,6 +14,7 @@ import (
 	"github.com/apv022/raygent/internal/artifact"
 	"github.com/apv022/raygent/internal/core"
 	"github.com/apv022/raygent/internal/fakecore"
+	"github.com/apv022/sol/sdk/go/sol"
 	"github.com/apv022/sol/sdk/go/sol/memsol"
 )
 
@@ -181,5 +182,85 @@ func TestModeArgument(t *testing.T) {
 	_ = json.Unmarshal(b, &list)
 	if len(list.Sessions) == 0 || list.Sessions[0].Mode == "" {
 		t.Fatalf("sessions lack a mode: %+v", list.Sessions)
+	}
+}
+
+// memDrive is the Files app's list/stat/mkdir/write over a map.
+type memDrive struct {
+	files map[string]string
+	dirs  map[string]bool
+	err   error
+}
+
+func (m *memDrive) Call(_ context.Context, action string, args json.RawMessage, _ string, _ time.Duration) (json.RawMessage, error) {
+	if m.err != nil {
+		return nil, m.err
+	}
+	var in struct{ Path, Text string }
+	_ = json.Unmarshal(args, &in)
+	out := func(v any) (json.RawMessage, error) { b, _ := json.Marshal(v); return b, nil }
+	switch action {
+	case "files.list":
+		l := []map[string]any{}
+		for d := range m.dirs {
+			l = append(l, map[string]any{"name": d, "type": "dir"})
+		}
+		return out(l)
+	case "files.stat":
+		if c, ok := m.files[in.Path]; ok {
+			return out(map[string]any{"type": "file", "size": len(c)})
+		}
+		if m.dirs[in.Path] {
+			return out(map[string]any{"type": "dir"})
+		}
+		return nil, sol.Errorf("not_found", "no such file or folder")
+	case "files.mkdir":
+		m.dirs[in.Path] = true
+		return out(map[string]any{})
+	case "files.write":
+		m.files[in.Path] = in.Text
+		return out(map[string]any{"path": in.Path, "size": len(in.Text), "url": "#/" + strings.ToLower(in.Path)})
+	}
+	return nil, sol.Errorf("not_found", "unknown action")
+}
+
+// An artifact saved to the Drive is a plain file that outlives the chat and the artifact, and a
+// save that can't happen says why and whether to retry.
+func TestArtifactToDriveSurvivesDeletingTheChat(t *testing.T) {
+	st, err := artifact.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	md := &memDrive{files: map[string]string{}, dirs: map[string]bool{"Documents": true}}
+	n := memsol.New()
+	p := n.AddPerson("Alice")
+	fc := fakecore.New("laptop", fakecore.Options{Artifacts: st})
+	app := New(p.Devices[0].Client(raygent.AppID), Config{Core: fc, Artifacts: artifact.Local{Store: st}, Drive: md})
+	if err := app.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(app.Handler())
+	t.Cleanup(srv.Close)
+	e := &env{app, fc, p, srv}
+	id, ref := waitArtifact(t, e)
+	out := e.act(t, "raygent.artifact_to_drive", `{"id":"`+ref.ID+`"}`)["saved"].(map[string]any)
+	if out["path"] != "Documents/Wave simulator.html" || out["link"] != "#/documents/wave simulator.html" {
+		t.Fatalf("saved: %v", out)
+	}
+	if !strings.Contains(md.files["Documents/Wave simulator.html"], "<") {
+		t.Fatal("the file has no content")
+	}
+	again := e.act(t, "raygent.artifact_to_drive", `{"id":"`+ref.ID+`"}`)["saved"].(map[string]any)
+	if again["path"] != "Documents/Wave simulator (2).html" {
+		t.Fatalf("second save: %v", again)
+	}
+	md.err = sol.Errorf("unavailable", "device is offline")
+	if code, body := e.do(t, "POST", "/_sol/actions/raygent.artifact_to_drive", `{"id":"`+ref.ID+`"}`, self); code == 200 || !strings.Contains(body, "nothing was saved") {
+		t.Fatalf("offline: %d %s", code, body)
+	}
+	md.err = nil
+	e.act(t, "raygent.delete", `{"session":"`+string(id)+`"}`)
+	if len(md.files) != 2 || !md.dirs["Documents"] || len(md.dirs) != 1 {
+		t.Fatalf("deleting the chat touched the Drive: %v %v", md.files, md.dirs)
 	}
 }
