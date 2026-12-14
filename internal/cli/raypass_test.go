@@ -17,7 +17,7 @@ const fakeSol = `#!/bin/sh
 args=$(cat)
 case "$2" in
 --help) echo "$3.list read"; echo "$3.get read"; echo "$3.add write" ;;
-solcrypt.list) echo '[{"id":"it1","name":"Raygent main key (api.openai.com)"}]' ;;
+solcrypt.list) if [ ! -f "$FAKESOL_LOG" ]; then echo "[]"; exit; fi; echo '[{"id":"it1","name":"Raygent main key (api.openai.com)"}]' ;;
 solcrypt.get) echo '{"result":{"id":"it1","pass":"sk-from-raypass"}}' ;;
 solcrypt.add) echo "$args" > "$FAKESOL_LOG"; echo '{"id":"it1"}' ;;
 *) echo "no such action" >&2; exit 1 ;;
@@ -32,9 +32,6 @@ func TestKeysInRaypass(t *testing.T) {
 	}
 	t.Setenv("RAYGENT_SOL", bin)
 	t.Setenv("FAKESOL_LOG", filepath.Join(d, "add.json"))
-	raypassMu.Lock()
-	raypassCache = map[string]string{}
-	raypassMu.Unlock()
 
 	p := config.Paths{AgentDir: filepath.Join(d, "agent"), ConfigDir: filepath.Join(d, "cfg"), Secrets: filepath.Join(d, "cfg", "secrets.toml"), Node: "n"}
 	if err := SetupRoleRaypass(context.Background(), p, "main", "https://api.openai.com/v1", "gpt-4.1-mini", "sk-secret"); err != nil {
@@ -57,9 +54,6 @@ func TestKeysInRaypass(t *testing.T) {
 		t.Fatalf("key ref %q", m.Key)
 	}
 	// Another device: nothing cached, the key comes from Raypass.
-	raypassMu.Lock()
-	raypassCache = map[string]string{}
-	raypassMu.Unlock()
 	l, err := load(globals{paths: p}, Env{Stderr: os.Stderr})
 	if err != nil {
 		t.Fatal(err)
@@ -84,9 +78,6 @@ func TestModelOnlySaveKeepsRaypassReference(t *testing.T) {
 	}
 	t.Setenv("RAYGENT_SOL", bin)
 	t.Setenv("FAKESOL_LOG", filepath.Join(d, "add.json"))
-	raypassMu.Lock()
-	raypassCache = map[string]string{}
-	raypassMu.Unlock()
 	p := config.Paths{AgentDir: filepath.Join(d, "agent"), ConfigDir: filepath.Join(d, "cfg"), Secrets: filepath.Join(d, "cfg", "secrets.toml"), Node: "n"}
 	const ep = "https://api.openai.com/v1"
 	if err := SetupRoleRaypass(context.Background(), p, "main", ep, "gpt-4.1-mini", "sk-secret"); err != nil {
@@ -108,9 +99,6 @@ func TestModelOnlySaveKeepsRaypassReference(t *testing.T) {
 	if k := keyOf(); k != ref {
 		t.Fatalf("after a model-only save the key is %q, want %q", k, ref)
 	}
-	raypassMu.Lock()
-	raypassCache = map[string]string{} // a restart
-	raypassMu.Unlock()
 	l, err := load(globals{paths: p}, Env{Stderr: os.Stderr})
 	if err != nil {
 		t.Fatal(err)
@@ -146,9 +134,6 @@ func TestLockedRaypassFailsWithoutAKeylessRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("RAYGENT_SOL", bin)
-	raypassMu.Lock()
-	raypassCache = map[string]string{}
-	raypassMu.Unlock()
 	p := config.Paths{AgentDir: filepath.Join(d, "agent"), ConfigDir: filepath.Join(d, "cfg"), Secrets: filepath.Join(d, "cfg", "secrets.toml"), Node: "n"}
 	if err := SetupRole(p, "main", "https://api.openai.com/v1", "m", ""); err != nil {
 		t.Fatal(err)
@@ -163,7 +148,7 @@ func TestLockedRaypassFailsWithoutAKeylessRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, _, err := l.client("main")
-	if err == nil || c != nil || !strings.Contains(err.Error(), "unlock Raypass") {
+	if err == nil || c != nil || !strings.Contains(err.Error(), "unlock SolCrypt") {
 		t.Fatalf("locked vault: client %v, err %v", c, err)
 	}
 }
@@ -180,6 +165,15 @@ func TestVaultTransitionNoReplay(t *testing.T) {
 		}
 		calls := 0
 		solCall = func(_ context.Context, action string, args any) (json.RawMessage, error) {
+			if action == provider+".list" {
+				if calls == 0 {
+					return json.RawMessage("[]"), nil
+				}
+				return json.RawMessage(`[{"name":"fixture","id":"1"}]`), nil
+			}
+			if action == provider+".get" {
+				return json.RawMessage(`{"pass":"synthetic"}`), nil
+			}
 			calls++
 			if action != provider+".add" {
 				t.Fatal(action)
@@ -188,6 +182,12 @@ func TestVaultTransitionNoReplay(t *testing.T) {
 		}
 		if _, err := SaveKeyInRaypass(context.Background(), "fixture", "", "synthetic"); err == nil || calls != 1 {
 			t.Fatal(calls, err)
+		}
+		if _, err := SaveKeyInRaypass(context.Background(), "fixture", "", "synthetic"); err != nil || calls != 1 {
+			t.Fatal("replayed", calls, err)
+		}
+		if _, err := SaveKeyInRaypass(context.Background(), "fixture", "", "different"); err == nil || calls != 1 {
+			t.Fatal("name collision", calls, err)
 		}
 		if !VaultReference(provider + ":fixture") {
 			t.Fatal("lost reference")

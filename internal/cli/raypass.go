@@ -15,11 +15,7 @@ import (
 	"github.com/apv022/raygent/internal/sollink"
 )
 
-// Keys can live in Raypass, Sol's end-to-end encrypted password manager, so they sync to every
-// device without ever being written in the clear: config.toml says key = "raypass:<item name>"
-// and Raygent asks Raypass for that login's password through `sol do`. The key is kept in
-// memory only, for the life of the process.
-
+// Resolve both generations of key references through the currently authorized vault.
 // RaypassPrefix marks a key held in Raypass.
 const RaypassPrefix = "raypass:"
 
@@ -77,10 +73,7 @@ func vaultProvider(ctx context.Context, write bool) (string, error) {
 	return "", errors.New("install and authorize SolCrypt")
 }
 
-var (
-	raypassMu    sync.Mutex
-	raypassCache = map[string]string{}
-)
+var raypassMu sync.Mutex
 
 // solBin is the sol command (RAYGENT_SOL overrides it).
 func solBin() string {
@@ -158,13 +151,17 @@ func unwrap(raw json.RawMessage) json.RawMessage {
 func RaypassKey(ctx context.Context, name string) (string, error) {
 	raypassMu.Lock()
 	defer raypassMu.Unlock()
-	if k, ok := raypassCache[name]; ok {
-		return k, nil
-	}
+
 	app, err := vaultProvider(ctx, false)
 	if err != nil {
 		return "", err
 	}
+	return readVaultKey(ctx, app, name)
+}
+
+var errNoKey = errors.New("no matching vault item")
+
+func readVaultKey(ctx context.Context, app, name string) (string, error) {
 	raw, err := solCall(ctx, app+".list", map[string]any{"query": name})
 	if err != nil {
 		return "", raypassHint(err)
@@ -173,20 +170,20 @@ func RaypassKey(ctx context.Context, name string) (string, error) {
 		ID   string `json:"id"`
 		Name string `json:"name"`
 	}
-	if err := json.Unmarshal(unwrap(raw), &rows); err != nil {
-		return "", fmt.Errorf("raypass.list: unexpected answer: %w", err)
+	if err := json.Unmarshal(unwrap(raw), &rows); err != nil || rows == nil {
+		return "", errors.New("unexpected vault listing")
 	}
 	id := ""
 	for _, r := range rows {
 		if strings.EqualFold(r.Name, name) {
-			if id != "" {
+			if id != "" || r.ID == "" {
 				return "", errors.New("ambiguous vault key name")
 			}
 			id = r.ID
 		}
 	}
 	if id == "" {
-		return "", fmt.Errorf("no Raypass item named %q", name)
+		return "", fmt.Errorf("%w named %q", errNoKey, name)
 	}
 	raw, err = solCall(ctx, app+".get", map[string]any{"id": id})
 	if err != nil {
@@ -198,7 +195,7 @@ func RaypassKey(ctx context.Context, name string) (string, error) {
 	if err := json.Unmarshal(unwrap(raw), &item); err != nil || item.Pass == "" {
 		return "", fmt.Errorf("the Raypass item %q has no password", name)
 	}
-	raypassCache[name] = item.Pass
+
 	return item.Pass, nil
 }
 
@@ -209,8 +206,21 @@ func SaveKeyInRaypass(ctx context.Context, name, url, key string) (string, error
 	if url != "" {
 		args["urls"] = []string{url}
 	}
+	raypassMu.Lock()
+	defer raypassMu.Unlock()
 	app, err := vaultProvider(ctx, true)
 	if err != nil {
+		return "", err
+	}
+	// Reconcile a completed write whose response was lost before adding again.
+	previous, err := readVaultKey(ctx, app, name)
+	if err == nil {
+		if previous != key {
+			return "", errors.New("vault name already in use, review the existing item before changing its key")
+		}
+		return SolCryptPrefix + name, nil
+	}
+	if !errors.Is(err, errNoKey) {
 		return "", err
 	}
 	raw, err := solCall(ctx, app+".add", args)
@@ -221,9 +231,7 @@ func SaveKeyInRaypass(ctx context.Context, name, url, key string) (string, error
 	if json.Unmarshal(unwrap(raw), &result) != nil || result.ID == "" {
 		return "", errors.New("vault write unconfirmed; inspect the vault before retrying")
 	}
-	raypassMu.Lock()
-	raypassCache[name] = key
-	raypassMu.Unlock()
+
 	return SolCryptPrefix + name, nil
 }
 
@@ -233,9 +241,9 @@ func raypassHint(err error) error {
 	case strings.Contains(s, "not running"):
 		return fmt.Errorf("%w (start Sol on this device)", err)
 	case strings.Contains(strings.ToLower(s), "locked"):
-		return fmt.Errorf("%w (unlock Raypass, then try again)", err)
+		return fmt.Errorf("%w (unlock SolCrypt or Raypass, then try again)", err)
 	case strings.Contains(s, "not installed") || strings.Contains(s, "no such app"):
-		return fmt.Errorf("%w (install Raypass, or keep the key on this device)", err)
+		return fmt.Errorf("%w (install SolCrypt, or keep the key on this device)", err)
 	}
 	return err
 }

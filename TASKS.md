@@ -5,6 +5,13 @@ keep this list current in the same commit as the work, and delete a task when it
 Report on finishing: final SHA, checks run with counts, remaining risks, manual phone steps,
 and any Sol integration changes needed.
 
+## Key continuity
+
+Resolve keys on each new lookup so lock and revocation take effect. Recheck an
+exact name under the setup mutex before adding. A lost reply followed by a retry
+reuses a matching item and rejects a conflicting one. No automatic retries.
+Concurrent writers on separate devices still require coordination.
+
 ## Host notices and Canvas
 
 On the host choose Settings → Task notifications → paired device. Confirm Sol notification
