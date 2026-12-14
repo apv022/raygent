@@ -853,9 +853,17 @@ Check the clickable path, remote approval and HTML chooser on actual hardware.
   owns its provider setup and key; no copying or exporting phone secrets or changing billing.
 
 
-- [ ] **Standalone Android beta 6: calls fail to capture the mic.** APV reports that a call
+- [ ] **Standalone Android: speech recognition fails during calls.** APV reports that a call
   in the separate Raygent APK shows a microphone error and does not hear them even with
-  ChatGPT closed. Plain Luna chat worked on the same phone. Exact error wording not captured.
+  ChatGPT closed. Plain Luna chat worked on the same phone.
+  **Physical-device follow-up (2026-12-14):** with a paired computer selected, the screenshot
+  shows “The speech recognizer stopped unexpectedly (client error). Trying again.” three times,
+  then “It kept failing, so the call ended.” This identifies the recognizer error path, not its
+  root cause or a confirmed mic permission failure. Capture the recognizer type, error code and
+  start/stop sequence (no audio, transcripts or tokens). Check whether it also fails with a fresh
+  call and with Bluetooth off versus on; the screenshot shows Bluetooth enabled, not necessarily
+  in use for audio. Update one call-status message across retries and show one final error with a
+  clear path back to typing rather than stacking four banners.
   Reproduce on the signed APK on physical Android; distinguish permission and mic startup
   from recognition/model failures. Check the app's recording/voice service lifecycle and
   stop/retry, not Sol Mobile's WebView as the default assumption. Compare with the separate
