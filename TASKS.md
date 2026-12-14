@@ -462,16 +462,31 @@ the agent. Confirm cleanup after an interrupted session. Synthetic data only.
 12. Archive a chat from its ⋯ menu: it leaves the list, shows under "Archived (1)", opens and
    reads, and comes back with "Move back to the list".
 
-## Beta 9: use the Raygent-capable anchor as the suggested default
+## Beta 9: shared chat history, remote-only mobile execution
 
-- [ ] On a fresh phone setup with no explicit runner preference, detect paired anchors and
-  prefer the one reachable anchor that advertises a compatible, configured Raygent service.
-  Show the chosen host plainly. Persist an explicit choice (including This device); never
-  silently switch an existing conversation's host. If multiple anchors qualify, ask which.
-- [ ] Do not assume every Sol anchor can run Raygent. If the chosen anchor is offline or
-  incompatible, keep the selected target visible, explain the problem, and wait for an
-  explicit switch rather than sending prompts to another machine or billing source. Test
-  old Sol, missing Raygent, working anchor, reconnect, and explicit override.
+APV's updated architectural decision (2026-12-13): sync conversations, not execution. This
+supersedes the per-runner history and phone-local runner behavior in earlier acceptance notes.
+The shipped beta still needs these changes.
+
+- [ ] **One history on phone and desktop.** Store durable conversations in a dedicated,
+  owner-only Sol-synced folder under `SolDrive/Raygent`. Read and write the same library from
+  paired devices, independent of the selected runner. Show existing chats offline. Use stable
+  chat/message IDs and conflict-safe updates; verify an offline edit/reconnect and concurrent
+  turns without missing, duplicated, or overwritten messages. Sync transcript state only, not
+  provider credentials, approval grants, active processes, or execution leases. Synced history
+  never authorizes replay or shell execution. Migrate existing accessible chats without deleting
+  originals; keep retired bundled Android chat recovery explicit and separately gated.
+- [ ] **Android is a client, not a runner.** Discover compatible Sol-connected Raygent runners
+  automatically. Suggest a reachable configured anchor on first run, let the user choose a paired
+  laptop instead, and preserve that choice. Remove phone-local shell, workbox, and model API
+  execution paths from mobile setup; make model calls and shell runs on the selected host only.
+  Phone capture/playback and opening previews remain client functions. Do not require provider
+  credentials on the phone. If no supported runner is online, keep history readable and preserve
+  the draft, explain how to connect a runner, and do not silently switch or fall back.
+- [ ] **Physical-device acceptance.** Start a chat on the phone through the paired laptop;
+  find and continue that same chat from the laptop, then reopen it on the phone. Repeat with a
+  compatible anchor and a host going offline mid-session. Verify no provider request or shell
+  job executes on the phone, no prompt is sent twice, and changing runners doesn't split history.
 
 ## Beta 9: interactive Canvas preview on Android
 
@@ -479,24 +494,20 @@ the agent. Confirm cleanup after an interrupted session. Synthetic data only.
   action. Prefer the system browser, with a separately isolated preview WebView only if
   its guarantees can be tested. No JavaScript bridge, chat cookies, raw provider tokens,
   or access to Raygent's app origin. Keep source and download available.
-- [ ] Support artifacts generated on-device and on a paired host or anchor. Keep previews
+- [ ] Support artifacts already saved on the phone and artifacts generated on a paired host or anchor. Keep previews
   private by default, isolate them from the chat origin, and avoid exposing an anchor or
   artifact publicly. If a private remote preview cannot open directly, offer an explicit
   local preview/download rather than weakening access controls.
 - [ ] Verify on a real Android phone that a benign interactive demo actually responds,
   Back returns to the originating chat, revisions open the right preview, and the preview
-  cannot reach app-private state. Test once with the phone as runner and once with a
-  paired host.
+  cannot reach app-private state. Test with both a paired laptop and a compatible anchor.
 
 ## Beta 8: bugs found in real-device testing
 
 - [ ] **Android: Raygent could not save a model key through Raypass.** APV reports
-  `raypass.add` does not work from the standalone Android app. Verify the exact failure
-  using a synthetic key; absence of a CLI/shell on Android is a hypothesis, not a diagnosis.
-  Use Sol's scoped Android app-to-app action path instead of requiring a shell. Distinguish
-  unavailable app/scope, locked vault, and a failed write; verify read-back and keep local
-  key handling separate from anchor-hosted models. For a selected anchor, configure its
-  own key there without copying/exporting phone secrets or silently changing billing.
+  `raypass.add` does not work from the standalone Android app. Keep this as a beta 8 repro; lack of an Android CLI is not a confirmed diagnosis.
+  The beta 9 remote-only design supersedes adding phone-local model-key setup. The selected host
+  owns its provider setup and key; no copying or exporting phone secrets or changing billing.
 
 
 - [ ] **Standalone Android beta 6: calls fail to capture the mic.** APV reports that a call
