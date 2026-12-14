@@ -9,6 +9,7 @@ import {
   diffLines, changeGroups, taskChangeCount, statusWord, handoff, fileBlock, splitAttachments, fileSize, patchOf,
   Catalogs, pickerOptions, normBase,
 } from '/lib.js';
+import { pickEngine, hear, recognitionError } from '/speech.js';
 
 const $ = (id) => document.getElementById(id);
 const $app = $('app'), $sessions = $('sessions'), $timeline = $('timeline'), $scroll = $('scroll');
@@ -1178,9 +1179,10 @@ document.addEventListener('click', (e) => {
 // input (no local speech recognizer yet) and the browser's on-device voices only.
 
 const voice = {
-  on: false, phase: '', muted: false, heard: '', note: '', engine: '',
+  on: false, phase: '', muted: false, heard: '', note: '',
   waiting: false, session: null, afterSeq: 0, toldConfirm: false,
   android: !!(globalThis.RaygentAndroid && RaygentAndroid.voiceStart),
+  engine: null, rec: null, errs: 0, // desktop: what the browser can recognize with, and the open recognition
 };
 const PHASE = { starting: 'Starting the call…', listening: 'Listening', typing: 'Your turn', thinking: 'Raygent is thinking', speaking: 'Raygent is speaking', muted: 'Muted' };
 
@@ -1197,6 +1199,9 @@ function renderCall() {
   $('call-mute').setAttribute('aria-pressed', String(voice.muted));
   $('call-quiet').hidden = voice.phase !== 'speaking';
   $('call-type').hidden = voice.android || !voice.on;
+  const eng = voice.engine?.kind;
+  $('call-cloud').hidden = voice.android || !voice.on || (eng !== 'optin' && eng !== 'cloud');
+  $('call-cloud').textContent = eng === 'cloud' ? 'Stop using the browser speech service' : "Use this browser's speech service";
   $('voice').setAttribute('aria-label', voice.on ? 'Voice call on' : 'Start a voice call');
 }
 
@@ -1211,14 +1216,71 @@ function startCall() {
     return;
   }
   voice.on = true;
-  voice.note = localVoice() ? 'Desktop calls are typed for now; replies are read by a voice on this computer.' : 'Desktop calls are typed for now. This browser has no on-device voice, so replies stay on screen.';
-  listen();
+  voice.phase = 'starting';
+  renderCall();
+  const lang = navigator.language || 'en-US';
+  pickEngine(globalThis, lang, localStorage.getItem('raygent.cloudspeech') === '1').then((eng) => {
+    if (!voice.on) return; // ended while the browser was answering
+    voice.engine = eng;
+    voice.note = deskNote();
+    listen();
+  });
+}
+
+// The desktop note: how speech is heard and whether replies are spoken. Typing always works.
+function deskNote() {
+  const eng = voice.engine || { kind: 'none', why: '' };
+  const say = localVoice() ? 'Replies are read by a voice on this computer.' : 'This browser has no on-device voice, so replies stay on screen.';
+  return `${eng.why} ${say}`.trim();
+}
+
+const deskHears = () => voice.engine && (voice.engine.kind === 'local' || voice.engine.kind === 'cloud');
+
+// stopHearing aborts the open recognition, which releases the microphone.
+function stopHearing() {
+  if (voice.rec) { voice.rec.stop(); voice.rec = null; }
+}
+
+// hearDesk opens one recognition. While Raygent speaks it only watches for the person
+// talking (barge-in): the reply is cut off and what they say is the next turn.
+function hearDesk(barge) {
+  stopHearing();
+  if (!voice.on || voice.muted || !deskHears()) return;
+  const mine = hear(globalThis, voice.engine.kind, navigator.language || 'en-US', {
+    onSpeech() { if (voice.rec !== mine) return; if (voice.phase === 'speaking') { speechSynthesis.cancel(); voice.phase = 'listening'; renderCall(); } },
+    onPartial(t) { if (voice.rec !== mine) return; voice.errs = 0; if (voice.phase === 'speaking') { speechSynthesis.cancel(); voice.phase = 'listening'; } voice.heard = `You: ${t}`; renderCall(); },
+    onFinal(t) { if (voice.rec !== mine) return; voice.rec = null; speechSynthesis.cancel(); said(t); },
+    onError(code) {
+      if (voice.rec !== mine) return;
+      const e = recognitionError(code);
+      voice.rec = null;
+      if (e.quiet) return; // onEnd listens again
+      if (e.fatal) {
+        voice.engine = { kind: 'none', why: '' };
+        voice.note = e.text;
+        toast(e.text, { kind: 'error' });
+        if (voice.phase === 'listening') { voice.phase = 'typing'; $('call-text').focus(); }
+        renderCall();
+      } else if (++voice.errs > 3) { // not a loop: give up on voice input, keep the call typed
+        voice.engine = { kind: 'none', why: '' };
+        voice.note = `${e.text} Voice input is off for this call; type instead.`;
+        toast(voice.note, { kind: 'error' });
+        if (voice.phase === 'listening') { voice.phase = 'typing'; $('call-text').focus(); }
+        renderCall();
+      } else toast(e.text, { kind: 'error' });
+    },
+    onEnd() { if (voice.rec !== mine) return; voice.rec = null; if (voice.on && !voice.muted && (voice.phase === 'listening' || voice.phase === 'speaking')) setTimeout(() => { if (voice.on && !voice.rec && !voice.muted && (voice.phase === 'listening' || (voice.phase === 'speaking' && barge))) hearDesk(voice.phase === 'speaking'); }, 300); },
+  });
+  voice.rec = mine;
+  renderCall();
 }
 
 function endCall() {
   if (voice.android) RaygentAndroid.voiceEnd();
-  else { speechSynthesis.cancel(); callEnded(); }
+  else { stopHearing(); speechSynthesis.cancel(); callEnded(); }
 }
+// A closing page ends the call: nothing keeps listening in a hidden or reloading tab.
+globalThis.addEventListener('pagehide', () => { if (voice.on && !voice.android) endCall(); });
 
 function callEnded() {
   Object.assign(voice, { on: false, phase: '', waiting: false, heard: '' });
@@ -1229,6 +1291,8 @@ function listen() {
   if (!voice.on) return;
   if (voice.muted) { voice.phase = 'muted'; renderCall(); return; }
   if (voice.android) { voice.phase = 'listening'; RaygentAndroid.voiceListen(); }
+  else if (voice.rec) { voice.phase = 'listening'; renderCall(); return; } // the barge-in recognition carries on
+  else if (deskHears()) { voice.phase = 'listening'; hearDesk(false); return; }
   else { voice.phase = 'typing'; renderCall(); $('call-text').focus(); return; }
   renderCall();
 }
@@ -1252,6 +1316,7 @@ function speak(text) {
   u.voice = v;
   u.onend = u.onerror = () => { if (voice.phase === 'speaking') listen(); };
   speechSynthesis.speak(u);
+  if (deskHears() && !voice.muted) hearDesk(true); // barge-in: talking over the reply stops it
 }
 
 async function said(text) {
@@ -1325,9 +1390,20 @@ globalThis.raygentVoice = (json) => {
 
 $('voice').addEventListener('click', () => { if (voice.on) endCall(); else startCall(); });
 $('call-end').addEventListener('click', endCall);
+// Opt-in: the browser's own recognizer may send audio to its maker; only the person turns it on.
+$('call-cloud').addEventListener('click', async () => {
+  const on = voice.engine?.kind !== 'cloud';
+  if (on) localStorage.setItem('raygent.cloudspeech', '1'); else localStorage.removeItem('raygent.cloudspeech');
+  stopHearing();
+  voice.errs = 0;
+  voice.engine = await pickEngine(globalThis, navigator.language || 'en-US', on);
+  voice.note = deskNote();
+  if (voice.on) { if (voice.phase === 'listening' || voice.phase === 'typing') listen(); else renderCall(); }
+});
 $('call-mute').addEventListener('click', () => {
   if (voice.android) { RaygentAndroid.voiceMute(!voice.muted); return; } // the service answers with "muted"
   voice.muted = !voice.muted;
+  if (voice.muted) stopHearing();
   if (voice.muted) { if (voice.phase !== 'speaking' && voice.phase !== 'thinking') { voice.phase = 'muted'; renderCall(); } else renderCall(); } else if (voice.phase !== 'speaking' && voice.phase !== 'thinking') listen(); else renderCall();
 });
 $('call-quiet').addEventListener('click', () => {
@@ -1338,7 +1414,8 @@ $('call-type').addEventListener('submit', (e) => {
   e.preventDefault();
   const t = $('call-text').value;
   $('call-text').value = '';
-  if (voice.phase === 'speaking') speechSynthesis.cancel();
+  stopHearing();
+  speechSynthesis.cancel();
   said(t);
 });
 

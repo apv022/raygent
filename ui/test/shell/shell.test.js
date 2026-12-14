@@ -454,3 +454,103 @@ for (const [w, h] of [[360, 740], [1440, 900]]) {
     await call('raygent.setup', { role: 'main', base_url: prov.a, model: 'alpha-large' });
   });
 }
+
+// ---------- desktop voice calls, with a stubbed recognizer and voice ----------
+// A stub of the Web Speech API: instances are recorded so a test can say what was heard.
+function stubSpeech(a, { available = 'available', noRecognizer = false } = {}) {
+  const log = { recs: [], spoken: [], cancels: 0 };
+  class Rec {
+    constructor() { this.started = false; this.aborted = false; log.recs.push(this); }
+    start() { this.started = true; }
+    abort() { this.aborted = true; this.started = false; }
+    say(text, final = true) {
+      this.onresult({ resultIndex: 0, results: [Object.assign([{ transcript: text }], { isFinal: final })] });
+      if (final) { this.started = false; this.onend(); } // a one-shot recognition ends with its result
+    }
+    fail(code) { this.onerror({ error: code }); this.started = false; this.onend(); }
+  }
+  a.w.webkitSpeechRecognition = undefined;
+  a.w.SpeechRecognition = undefined;
+  if (!noRecognizer) {
+    if (available !== null) Rec.available = async () => available;
+    a.w.SpeechRecognition = Rec;
+  }
+  const voices = [{ lang: 'en-US', localService: true, name: 'local' }];
+  const synth = { getVoices: () => voices, speak: (u) => log.spoken.push(u), cancel: () => { log.cancels++; } };
+  Object.defineProperty(a.w, 'speechSynthesis', { value: synth, configurable: true });
+  a.w.SpeechSynthesisUtterance = class { constructor(t) { this.text = t; } };
+  Object.defineProperty(a.w.navigator, 'language', { value: 'en-US', configurable: true });
+  a.w.localStorage.removeItem('raygent.cloudspeech');
+  return log;
+}
+const live = (log) => log.recs.filter((r) => r.started && !r.aborted);
+
+test('desktop call: on-device recognition, a spoken reply, barge-in, mute and a clean release', async () => {
+  const a = await app(1440, 900);
+  const log = stubSpeech(a);
+  click(a, '#voice');
+  await until(() => live(log).length === 1, 'listening');
+  assert.equal(live(log)[0].processLocally, true, 'on-device recognition is forced local');
+  assert.ok(/on this computer/.test(a.$('#call-note').textContent), a.$('#call-note').textContent);
+  assert.ok(!a.$('#call').hidden && a.$('#call-phase').textContent === 'Listening');
+  live(log)[0].say('Build a wave simulator for the voice test');
+  await until(() => log.spoken.length === 1, 'a spoken reply');
+  assert.equal(a.$('#call-phase').textContent, 'Raygent is speaking');
+  // Barge-in: the person talks over the reply, which stops and goes back to listening.
+  await until(() => live(log).length === 1, 'a watching recognizer while speaking');
+  const before = log.cancels;
+  live(log)[0].onspeechstart();
+  assert.ok(log.cancels > before, 'speech stopped');
+  assert.equal(a.$('#call-phase').textContent, 'Listening');
+  // Mute releases the microphone; unmute listens again.
+  click(a, '#call-mute');
+  await until(() => live(log).length === 0, 'the recognizer to be released on mute');
+  assert.equal(a.$('#call-phase').textContent, 'Muted');
+  click(a, '#call-mute');
+  await until(() => live(log).length === 1, 'listening after unmute');
+  // End releases everything.
+  click(a, '#call-end');
+  await until(() => a.$('#call').hidden, 'the panel to close');
+  assert.equal(live(log).length, 0, 'no recognizer is left running');
+});
+
+test('desktop call: a recognizer that is not provably local needs a yes; typing works meanwhile', async () => {
+  const a = await app(1440, 900);
+  const log = stubSpeech(a, { available: null });
+  click(a, '#voice');
+  await until(() => a.$('#call-phase').textContent === 'Your turn', 'the typed turn');
+  assert.equal(log.recs.length, 0, 'nothing listens without the opt-in');
+  assert.ok(!a.$('#call-cloud').hidden && /speech service/.test(a.$('#call-cloud').textContent));
+  const t = a.$('#call-text');
+  t.value = 'Build a wave simulator for typing';
+  a.$('#call-type').requestSubmit();
+  await until(() => log.spoken.length === 1, 'a reply read aloud');
+  click(a, '#call-quiet');
+  assert.ok(log.cancels > 0, 'Stop talking cuts the voice');
+  click(a, '#call-cloud');
+  await until(() => live(log).length === 1, 'listening after the opt-in');
+  assert.ok(!live(log)[0].processLocally, 'the opt-in recognizer is the browser default');
+  assert.equal(a.w.localStorage.getItem('raygent.cloudspeech'), '1');
+  click(a, '#call-end');
+  await until(() => a.$('#call').hidden, 'close');
+  assert.equal(live(log).length, 0);
+  a.w.localStorage.removeItem('raygent.cloudspeech');
+});
+
+test('desktop call: a blocked microphone and a browser without recognition fall back to typing', async () => {
+  let a = await app(1440, 900);
+  let log = stubSpeech(a);
+  click(a, '#voice');
+  await until(() => live(log).length === 1, 'listening');
+  live(log)[0].fail('not-allowed');
+  await until(() => a.$('#call-phase').textContent === 'Your turn', 'typed fallback');
+  assert.ok(/microphone is blocked/.test(a.$('#call-note').textContent), a.$('#call-note').textContent);
+  assert.ok(!a.$('#call-type').hidden, 'typing is offered');
+  click(a, '#call-end');
+  a = await app(1440, 900);
+  log = stubSpeech(a, { noRecognizer: true });
+  click(a, '#voice');
+  await until(() => a.$('#call-phase').textContent === 'Your turn', 'typed');
+  assert.ok(/no speech recognition/.test(a.$('#call-note').textContent), a.$('#call-note').textContent);
+  assert.ok(a.$('#call-cloud').hidden);
+});

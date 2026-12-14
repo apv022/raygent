@@ -7,7 +7,7 @@ and any Sol integration changes needed.
 
 ## Beta 9 working pass (2026-12-13): checkpoints
 
-Previous checkpoint dfdf107. Each slice below is a local commit (not pushed). Checks per slice:
+Previous checkpoint dfdf107; slice 1 = 245df71. Each slice below is a local commit (not pushed). Checks per slice:
 `make check` green; `make browser-test` = ui/test pass, ui/test/shell 21/22 (the one failure is
 the pre-existing CSP `style-src-elem inline` report, identical on unmodified master).
 
@@ -31,6 +31,21 @@ the pre-existing CSP `style-src-elem inline` report, identical on unmodified mas
   android.jar, installs and launches; the image has TTS but no speech recognizer, so the real
   recognizer paths could not run there. Still needs a physical phone: grant, deny, block,
   recognizer on a different language, call interrupted by a phone call, mic released on End.
+- **Slice 2, desktop two-way voice (done, stub-tested; no real microphone).** Call button now
+  listens: `ui/speech.js` uses the Web Speech API only when it is provably on-device
+  (`SpeechRecognition.available({processLocally:true})`, then `processLocally = true`); a
+  browser whose recognizer may use its maker's servers needs the person's explicit yes (button
+  "Use this browser's speech service", remembered in localStorage `raygent.cloudspeech`, and
+  switchable off); no recognizer or a block leaves the typed panel, which is always present.
+  Barge-in: while a reply is spoken a recognition watches; speech start/partial cuts the voice
+  and the words become the next turn (echo from speakers can self-interrupt: headsets are
+  best; not yet tuned). Stop talking and typing also cut the voice. Mute aborts the recognition
+  (mic released); End, pagehide and fatal errors abort it. Errors (not-allowed, audio-capture,
+  network, language) say which part failed and drop to typing; 3 odd errors in a row stop voice
+  input rather than loop. 3 new browser tests; shell suite 1/25 failed = the same CSP report.
+  Needs APV on real Chrome/Edge: spoken turn, interrupt mid-reply, mute LED, End. Firefox has
+  no recognizer, so it stays typed.
+
 
 ## Distribution: separately installed, Sol-native
 
