@@ -1,6 +1,7 @@
 package devserver
 
 import (
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -27,7 +28,11 @@ func TestChatGPTSettingsFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	body, readErr := io.ReadAll(resp.Body)
 	resp.Body.Close()
+	if readErr != nil || resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "Raygent is signed in") {
+		t.Fatalf("callback response: status %d, body %q, error %v", resp.StatusCode, body, readErr)
+	}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		_, st = act("raygent.chatgpt_wait", `{}`)

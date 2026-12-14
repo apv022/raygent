@@ -347,7 +347,14 @@ func (a *Auth) Begin(ctx context.Context, port int) (*Login, error) {
 // Wait returns the signed-in account once the browser comes back (or ctx ends), and stops the
 // listener.
 func (l *Login) Wait(ctx context.Context) (*Creds, error) {
-	defer l.srv.Close()
+	defer func() {
+		// The callback can report its result before net/http flushes the browser reply.
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		if err := l.srv.Shutdown(ctx); err != nil {
+			_ = l.srv.Close()
+		}
+	}()
 	select {
 	case r := <-l.done:
 		return r.c, r.err

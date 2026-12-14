@@ -1,5 +1,9 @@
 # TASKS.md
 
+## Beta release integration
+
+Pin Sol beta 9 source afadee09b219. Validate with GOWORK=off against the published bundled app inputs. Physical upgrade, phone handoff and device-only checks remain open. Preserve previous installers and data.
+
 Open work for this repo. Canonical with AGENTS.md: read both first. Work on the default branch,
 keep this list current in the same commit as the work, and delete a task when it is done.
 Report on finishing: final SHA, checks run with counts, remaining risks, manual phone steps,
