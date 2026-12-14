@@ -7,7 +7,7 @@ and any Sol integration changes needed.
 
 ## Beta 9 working pass (2026-12-13): checkpoints
 
-Previous checkpoint dfdf107; slice 1 = 245df71. Each slice below is a local commit (not pushed). Checks per slice:
+Previous checkpoint dfdf107; slice 1 = 245df71, slice 2 = 9ed1c29. Each slice below is a local commit (not pushed). Checks per slice:
 `make check` green; `make browser-test` = ui/test pass, ui/test/shell 21/22 (the one failure is
 the pre-existing CSP `style-src-elem inline` report, identical on unmodified master).
 
@@ -45,6 +45,30 @@ the pre-existing CSP `style-src-elem inline` report, identical on unmodified mas
   input rather than loop. 3 new browser tests; shell suite 1/25 failed = the same CSP report.
   Needs APV on real Chrome/Edge: spoken turn, interrupt mid-reply, mute LED, End. Firefox has
   no recognizer, so it stays typed.
+- **Slice 3, remote prompting and runner discovery (done, memsol-tested; no real phone).**
+  Diagnosis of "laptop doesn't support streams": that is Sol's own answer, `app does not accept
+  streams` (not_found, ~/Sol internal/appapi/dial.go `dialApp`), returned by the laptop's Sol
+  when its app list has no `raygent` (Raygent not installed there, or only the retired bundled
+  copy; Sol 012aa17 removed the builtin) and `app raygent is not running` when installed but
+  stopped. It is not a transport or capability-version problem: the host protocol has no stream
+  capability flag. Raygent showed it raw as "not reachable (app does not accept streams)".
+  Now `HostError` says "Raygent is not installed on <laptop> ... install the Raygent app there
+  and open it" or "installed but not running", never runs locally, and the draft stays
+  (TestNoRaygentAppOnHostIsExplained). New host request `hello` (`remote.Info`: proto, version,
+  model_configured, sandbox, caps chat/coder/events/...; old hosts answer "unknown request" and are
+  treated as ready via `node`). Discovery (`appcore/runners.go`): probes every other online
+  device in parallel; states ready | no_app | not_running | offline | denied | old, shown in
+  Run tasks on. Client-only devices (Android, or RAYGENT_CLIENT_ONLY=1) never build a core: with
+  no explicit choice they pick the single ready runner, else the single one with a model set up
+  (the configured anchor), else fail with a per-device reason; an automatic pick is saved with
+  `host_auto` and may move, an explicit choice (including via Settings) is never replaced
+  ("This device" becomes "Choose automatically" on a client). Tests: appcore
+  TestClientDiscoversRunnerAndKeepsExplicitChoice, TestClientWithNoRunnerFailsClearly,
+  TestPickRunner; remote TestHelloAdvertisesWhatAClientNeeds. Not done: phone-local
+  RaygentService/notification paths still exist (slice 7), and on a real phone the Android
+  shell still bundles libraygent.so as its UI server (it no longer builds an agent). Sol-side
+  authorization: grants stay Sol's (dial scope, `caller.Self`); provider keys never leave the
+  host. Revocation proof (a revoked client stops) needs two real Sol nodes.
 
 
 ## Distribution: separately installed, Sol-native

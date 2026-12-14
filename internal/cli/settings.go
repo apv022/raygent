@@ -35,6 +35,9 @@ type Settings struct {
 	// using the desktop); HostName names it. Empty: this device runs its own agent.
 	Host     string `toml:"host,omitempty" json:"host"`
 	HostName string `toml:"host_name,omitempty" json:"host_name"`
+	// HostAuto is true when Host was picked by discovery, not by the person: discovery may
+	// replace it (the anchor came online); an explicit choice is never replaced.
+	HostAuto bool `toml:"host_auto,omitempty" json:"host_auto"`
 }
 
 func settingsFile(p config.Paths) string { return filepath.Join(p.ConfigDir, "settings.toml") }

@@ -64,7 +64,31 @@ func (h *hotCore) Rebuild() error {
 	// Another of my devices runs the agent for this one (the phone using the desktop).
 	// A saved choice is never ignored: without Sol the chosen device can't be reached, and
 	// tasks fail instead of running here.
-	if st := cli.LoadSettings(h.paths); st.Host != "" {
+	st := cli.LoadSettings(h.paths)
+	if clientOnly() && (st.Host == "" || st.HostAuto) {
+		// A client never runs an agent. With no explicit choice it finds a runner: the one
+		// reachable, or the configured anchor. An automatic pick may move (the anchor came
+		// online); the person's own choice (HostAuto false) is never replaced.
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		r, why := h.discoverHost(ctx)
+		cancel()
+		switch {
+		case r != nil:
+			st.Host, st.HostName, st.HostAuto = r.ID, r.Name, true
+			if err := cli.SaveSettings(h.paths, st); err != nil {
+				log.Printf("could not remember the runner: %v", err)
+			}
+		case st.Host == "":
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			if h.built != nil {
+				_ = h.built.Agent.Close()
+			}
+			h.c, h.built, h.err, h.remoteOn = noRunner(why), nil, errors.New(why), "none"
+			return h.err
+		}
+	}
+	if st.Host != "" {
 		name := st.HostName
 		if name == "" {
 			name = st.Host
@@ -181,7 +205,7 @@ func (h *hotCore) Settings(context.Context) (map[string]any, error) {
 		"agent_md": cli.AgentMD(h.paths), "rules": files,
 		"workdir": st.WorkDir, "workdir_now": cli.ResolveWorkDir(h.paths, ""),
 		"soldrive": config.SolDrive() != "", "brain": h.brainDir(),
-		"sol": h.sol != nil, "host": st.Host, "host_name": st.HostName, "devices": h.devices(),
+		"client_only": clientOnly(), "host_auto": st.HostAuto, "sol": h.sol != nil, "host": st.Host, "host_name": st.HostName, "devices": h.devices(),
 	}
 	if b != nil {
 		out["sandbox"] = b.Sandbox
@@ -203,7 +227,7 @@ func (h *hotCore) SaveSettings(_ context.Context, c solapp.SettingsChange) error
 	if c.Shell != nil || c.Auto != nil || c.WorkDir != nil || c.Host != nil {
 		st := cli.LoadSettings(h.paths)
 		if c.Host != nil {
-			st.Host, st.HostName = c.Host.ID, c.Host.Name
+			st.Host, st.HostName, st.HostAuto = c.Host.ID, c.Host.Name, false // the person's choice
 		}
 		if c.WorkDir != nil {
 			d := strings.TrimSpace(*c.WorkDir)
@@ -272,6 +296,10 @@ func (h *hotCore) Status(ctx context.Context) solapp.Status {
 		st := solapp.Status{ModelConfigured: true, Model: "agent on " + on}
 		switch c := c.(type) {
 		case remote.Unavailable:
+			if c.Say != "" {
+				st.Model, st.Note = "no computer to run on", c.Say
+				break
+			}
 			st.Note = "Tasks run on " + on + ", which can't be reached from here (" + c.Cause.Error() + "). Nothing runs on this device; choose This device under Run tasks on to work here."
 		case *remote.Client:
 			pctx, cancel := context.WithTimeout(ctx, 4*time.Second)
@@ -547,22 +575,10 @@ func (h *hotCore) devices() []map[string]any {
 	if h.sol == nil {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	me, err := h.sol.API().WhoAmI(ctx)
-	if err != nil {
-		return nil
-	}
-	list, err := h.sol.Devices(ctx)
-	if err != nil {
-		return nil
-	}
 	var out []map[string]any
-	for _, d := range list {
-		if d.ID == me.Device.ID {
-			continue
-		}
-		out = append(out, map[string]any{"id": d.ID, "name": d.Name, "online": d.Online})
+	for _, r := range h.runners(context.Background()) {
+		out = append(out, map[string]any{"id": r.ID, "name": r.Name, "online": r.Online, "state": r.State,
+			"model_configured": r.Info.ModelConfigured, "sandbox": r.Info.Sandbox, "version": r.Info.Version})
 	}
 	return out
 }

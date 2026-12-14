@@ -529,3 +529,13 @@ export function voiceErrorPlan(e, callOn) {
   const text = `${part}: ${e.text || 'something went wrong.'}`;
   return { text, over: !!e.fatal || !callOn, note: e.kind === 'tts' || (!e.fatal && callOn) };
 }
+
+const RUNNER_STATE = { no_app: 'Raygent is not installed', not_running: 'Raygent is not running', offline: 'offline', denied: 'Sol refused', old: 'update Raygent there' };
+
+/** runnerLabel names a device in "Run tasks on": what it is and whether Raygent can run there. */
+export function runnerLabel(d) {
+  const bad = RUNNER_STATE[d.state];
+  if (bad) return `${d.name} (${bad})`;
+  if (d.state === 'ready') return d.model_configured ? `${d.name} (ready, model set up)` : `${d.name} (ready)`;
+  return d.online ? d.name : `${d.name} (offline)`;
+}

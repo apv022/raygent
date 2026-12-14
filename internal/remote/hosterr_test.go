@@ -61,3 +61,40 @@ func TestHistoryDeniedUnavailableEmpty(t *testing.T) {
 		t.Fatal("an ordinary error is not a host error")
 	}
 }
+
+// "app does not accept streams" is what the laptop's Sol answers when it has no Raygent app. The
+// phone must say that, not that streams are unsupported, and still run nothing locally.
+func TestNoRaygentAppOnHostIsExplained(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct{ msg, want string }{
+		{"app does not accept streams", "not installed on laptop"},
+		{"app raygent is not running", "installed on laptop but not running"},
+		{"person is unreachable", "not reachable"},
+	} {
+		c := NewClient(func(context.Context) (net.Conn, error) { return nil, &sol.Error{Code: "not_found", Message: tc.msg} }, "laptop")
+		_, err := c.Sessions(ctx)
+		if Kind(err) != KindUnavailable || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "instead") {
+			t.Fatalf("%s: kind %q, %v", tc.msg, Kind(err), err)
+		}
+		if strings.Contains(err.Error(), "stream") {
+			t.Fatalf("%s: leaks Sol's wording: %v", tc.msg, err)
+		}
+	}
+}
+
+func TestHelloAdvertisesWhatAClientNeeds(t *testing.T) {
+	ctx := context.Background()
+	n := memsol.New()
+	me := n.AddPerson("me")
+	phone := me.AddDevice("phone", false)
+	host := fakecore.New("laptop", fakecore.Options{Delay: time.Millisecond})
+	me.OnDial("raygent", func(conn net.Conn, caller sol.Caller, _ string) { ServeConn(ctx, host, conn, caller) })
+	c := NewClient(Dialer(phone.Client("raygent"), me.ID, me.Devices[0].ID), "laptop")
+	in, err := c.Hello(ctx)
+	if err != nil || in.Node != "laptop" || in.Proto != ProtoVersion || State(in, err) != StateReady {
+		t.Fatalf("hello: %+v %v", in, err)
+	}
+	if State(Info{Caps: []string{"chat"}}, nil) != StateOld {
+		t.Fatal("a host without events can't serve a phone")
+	}
+}

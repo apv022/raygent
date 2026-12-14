@@ -5,7 +5,7 @@ import { call, html, raw, render } from '/sol.js';
 import { toast } from '/kit/kit.js';
 import {
   Timeline, markdown, listTime, clock, fmtMillis, usageLine, prettyArgs, callSummary,
-  answerLabel, sendsOnKey, modeOf, artifactFileName, speakable, voiceErrorPlan, artifactSegments,
+  answerLabel, sendsOnKey, modeOf, artifactFileName, speakable, voiceErrorPlan, runnerLabel, artifactSegments,
   diffLines, changeGroups, taskChangeCount, statusWord, handoff, fileBlock, splitAttachments, fileSize, patchOf,
   Catalogs, pickerOptions, normBase,
 } from '/lib.js';
@@ -1852,10 +1852,10 @@ function renderSettings() {
     ${gptSection()}
 
     ${st.sol ? html`<section class="sec"><h2>Run tasks on</h2>
-      <p class="why">Use the agent of another of your devices from here: it works with that device's shell, files and keys, and this screen follows along. Needs Raygent installed as a Sol app there.</p>
+      <p class="why">Use the agent of another of your devices from here: it works with that device's shell, files and keys, and this screen follows along. Needs Raygent installed as a Sol app there.${st.client_only ? ` This phone never runs the agent itself.${st.host_auto ? ` Picked automatically: ${st.host_name}.` : ''}` : ''}</p>
       <select class="select" data-host>
-        <option value="" ${!st.host ? raw('selected') : ''}>This device</option>
-        ${(st.devices || []).map((d) => html`<option value="${d.id}" data-name="${d.name}" ${d.id === st.host ? raw('selected') : ''}>${d.name}${d.online ? '' : ' (offline)'}</option>`)}
+        <option value="" ${!st.host || st.host_auto ? raw('selected') : ''}>${st.client_only ? 'Choose automatically' : 'This device'}</option>
+        ${(st.devices || []).map((d) => html`<option value="${d.id}" data-name="${d.name}" ${d.id === st.host && !st.host_auto ? raw('selected') : ''}>${runnerLabel(d)}</option>`)}
       </select>
     </section>` : ''}
 
@@ -2122,8 +2122,8 @@ async function openCoderDialog({ from = null }) {
   $('coder-dialog').show();
   if (!state.settings) await loadSettings(false);
   const st = state.settings || {};
-  render($('cf-device'), html`<option value="">This device${state.status?.node ? ` (${state.status.node})` : ''}</option>
-    ${(st.devices || []).map((d) => html`<option value="${d.id}" ${d.id === st.host ? raw('selected') : ''}>${d.name}${d.online ? '' : ' (offline)'}</option>`)}`);
+  render($('cf-device'), html`<option value="">${st.client_only ? 'Choose automatically' : 'This device'}${!st.client_only && state.status?.node ? ` (${state.status.node})` : ''}</option>
+    ${(st.devices || []).map((d) => html`<option value="${d.id}" ${d.id === st.host ? raw('selected') : ''}>${runnerLabel(d)}</option>`)}`);
   $('cf-device').value = st.host || '';
   $('cf-folder').value = st.workdir_now || '';
   coderFields();

@@ -109,6 +109,8 @@ func serve(ctx context.Context, c core.Core, q request) (any, error) {
 	switch q.M {
 	case "node":
 		return c.Node(), nil
+	case "hello":
+		return helloOf(ctx, c), nil
 	case "sessions":
 		return c.Sessions(ctx)
 	case "session":
@@ -352,19 +354,30 @@ func (c *Client) Events(ctx context.Context, id core.SessionID, after int64) (<-
 type Unavailable struct {
 	Name  string // the chosen device
 	Cause error
+	// ClientOnly is a device that never runs an agent (the phone): the way out is choosing a
+	// computer, not "This device". Say, when set, replaces the whole sentence.
+	ClientOnly bool
+	Say        string
 }
 
 var _ core.Core = Unavailable{}
 
 func (u Unavailable) err() error {
 	he := hostErr(u.Name, u.Cause).(*HostError)
-	return &unavailableErr{he}
+	he.Say = u.Say
+	return &unavailableErr{he, u.ClientOnly}
 }
 
 // unavailableErr adds where to change the device to a HostError.
-type unavailableErr struct{ *HostError }
+type unavailableErr struct {
+	*HostError
+	clientOnly bool
+}
 
 func (e *unavailableErr) Error() string {
+	if e.clientOnly {
+		return strings.TrimRight(e.HostError.Error(), ".") + ". Your draft is kept; choose or start a computer under Run tasks on"
+	}
 	return e.HostError.Error() + ". Choose This device under Run tasks on to work here"
 }
 func (e *unavailableErr) Unwrap() error { return e.HostError }
