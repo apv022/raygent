@@ -24,6 +24,7 @@ import (
 	"github.com/apv022/raygent/internal/learn"
 	"github.com/apv022/raygent/internal/llm"
 	"github.com/apv022/raygent/internal/logx"
+	"github.com/apv022/raygent/internal/preview"
 	"github.com/apv022/raygent/internal/rules"
 	"github.com/apv022/raygent/internal/runner"
 	"github.com/apv022/raygent/internal/sandbox"
@@ -219,7 +220,9 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 	}
 	opts.Tools.WorkDir = ResolveWorkDir(o.Paths, o.WorkDir)
 	opts.Tools.Skills = b.Learner
-	opts.Tools.Runner = &runner.Podman{Image: l.cfg.Runner.Image, WorkDir: workboxDir(l.paths), Network: l.cfg.Runner.Network}
+	box := &runner.Podman{Image: l.cfg.Runner.Image, WorkDir: workboxDir(l.paths), Network: l.cfg.Runner.Network, Preview: l.cfg.Runner.Preview}
+	opts.Tools.Runner = box
+	opts.Tools.Previews = &preview.Manager{Launch: box.LaunchPreview, Reserved: reservedPorts()}
 	opts.Tools.Web.AllowLocal = l.cfg.Web.AllowLocal
 	if u := l.cfg.Web.SearchURL; u != "" {
 		p, err := websearch.NewSearXNG(u, tools.WebClient(opts.Tools.Web))
@@ -515,3 +518,6 @@ func listModels(ctx context.Context, base, key string) ([]string, error) {
 	sort.Strings(ids)
 	return ids, nil
 }
+
+// reservedPorts are loopback ports a preview must never take: Sol's own and Raygent's web UI.
+func reservedPorts() []int { return []int{7777, 8795} }

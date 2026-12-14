@@ -7,7 +7,7 @@ and any Sol integration changes needed.
 
 ## Beta 9 working pass (2026-12-13): checkpoints
 
-Previous checkpoint dfdf107; slice 1 = 245df71, slice 2 = 9ed1c29, slice 3 = a5cc846, slice 4 = bb23ea8, slice 5a = 8fb0fe5, slice 5b = 1bcc3a4, slice 6a = 5af6428, slice 6b = c6b9c6f, slice 7 = cadd6f9, slice 5c = 26462ff, round-2 slice A = ce8f4d6, slice B = (this commit). Each slice below is a local commit (not pushed). Checks per slice:
+Previous checkpoint dfdf107; slice 1 = 245df71, slice 2 = 9ed1c29, slice 3 = a5cc846, slice 4 = bb23ea8, slice 5a = 8fb0fe5, slice 5b = 1bcc3a4, slice 6a = 5af6428, slice 6b = c6b9c6f, slice 7 = cadd6f9, slice 5c = 26462ff, round-2 slice A = ce8f4d6, slice B = f916305, slice C = (this commit). Each slice below is a local commit (not pushed). Checks per slice:
 `make check` green; `make browser-test` = ui/test pass, ui/test/shell 21/22 (the one failure is
 the pre-existing CSP `style-src-elem inline` report, identical on unmodified master).
 
@@ -180,6 +180,20 @@ the pre-existing CSP `style-src-elem inline` report, identical on unmodified mas
   core TestRunGrantFailsClearlyWhenPodmanCant. Needs a real run on a host with rootless Podman:
   image pull, `--userns=keep-id` ownership of Workspace files, Z label, persistence across restart,
   a preview port (slice C).
+- **Round 2, slice C: previews wired as tools (done; real local HTTP servers tested; real Podman port publishing UNVERIFIED).**
+  `preview_start {command[], project, port, path, contains}` and `preview_stop {id}` are part of
+  the `run` grant (rules see a `shell` call). Start returns "started and answering" only after
+  the manager's HTTP probe; silent server, early exit, wrong page, interrupt (ctx cancel) and bad
+  ports (<1024, >65535, 7777 Sol, 8795 Raygent) say "preview NOT started", stop the process and list
+  nothing. Launcher `runner.Podman.LaunchPreview`: a separate disposable container (not the
+  offline workbox) with the Workspace mounted READ-ONLY, `--network=pasta`, exactly one `-p
+  127.0.0.1:PORT:PORT`, cap-drop all; OFF unless `[runner] preview = true` (ErrPreviewOff,
+  owner-visible, because it gives that container a network); fails closed with Podman missing.
+  Tests: tools TestPreviewToolsStartAnsweringAndNeverClaimDeadOnes (answering server, silent
+  server with 400 ms timeout, interrupt, bad ports, no manager), runner
+  TestPreviewContainerArgsAndFailClosed (exact argv). Needs real rootless Podman: pasta publishing
+  to loopback, `--userns=keep-id` read of Workspace, `podman stop` on Stop, and the Chat UI link
+  (no UI link/open button yet: slice 5).
 - **Slice 5c, managed previews and request size (package done and tested; not wired as a tool).**
   `internal/preview`: Start returns only after an HTTP answer (optionally containing an expected
   string, e.g. the page title); a timeout, an early exit, a 5xx or a wrong page is a failure

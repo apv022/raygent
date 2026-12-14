@@ -56,6 +56,9 @@ type Runner struct {
 	Image string `toml:"image"`
 	// Network gives the workbox network access; off by default.
 	Network bool `toml:"network"`
+	// Preview lets the agent start a local preview server for a page it built, in a separate
+	// container whose one port is published on 127.0.0.1 only. Off by default.
+	Preview bool `toml:"preview"`
 }
 
 // ModelConfig is one role's OpenAI-compatible endpoint.

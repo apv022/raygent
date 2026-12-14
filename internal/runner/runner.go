@@ -77,6 +77,9 @@ type Podman struct {
 	WorkDir string
 	// Network turns the workbox's network on (the owner's explicit choice); default none.
 	Network bool
+	// Preview lets the agent start a preview server (a separate container with one port
+	// published on 127.0.0.1); off by default, the owner's explicit choice.
+	Preview bool
 	// Env is extra environment for podman itself (CONTAINERS_CONF and the like), never for jobs.
 	Env []string
 

@@ -67,6 +67,8 @@ type Manager struct {
 	Client *http.Client
 	// Reserved are ports that must never be used (the Sol daemon, Raygent's own UI, ...).
 	Reserved []int
+	// ReadyTimeout is the default wait for an answer (20 s when zero).
+	ReadyTimeout time.Duration
 
 	mu    sync.Mutex
 	n     int
@@ -128,6 +130,9 @@ func (m *Manager) Start(ctx context.Context, s Spec) (Status, error) {
 	}
 	if !strings.HasPrefix(s.Path, "/") {
 		return Status{}, errors.New("path must start with /")
+	}
+	if s.ReadyTimeout <= 0 {
+		s.ReadyTimeout = m.ReadyTimeout
 	}
 	if s.ReadyTimeout <= 0 {
 		s.ReadyTimeout = 20 * time.Second

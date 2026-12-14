@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/apv022/raygent/internal/preview"
 )
 
 func TestWorkboxIsPersistentOfflineAndMountsOnlyItsFolder(t *testing.T) {
@@ -107,5 +109,35 @@ func TestProjectRefusesLinksAndFailsClosedBeforeCreatingAnything(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(q.WorkDir, "demo")); err == nil {
 		t.Fatal("project folder created although nothing could run")
+	}
+}
+
+func TestPreviewContainerArgsAndFailClosed(t *testing.T) {
+	p := &Podman{Bin: "podman", WorkDir: "/home/x/SolDrive/Raygent/Workspace"}
+	got := p.PreviewArgs(preview.Spec{Port: 8123, Command: []string{"python3", "-m", "http.server", "8123", "--bind", "0.0.0.0"}}, "wave-demo")
+	want := []string{"run", "--rm", "--name", "raygent-workbox-preview-8123", "--label", "app=raygent-preview",
+		"--network=pasta", "-p", "127.0.0.1:8123:8123",
+		"--cap-drop=all", "--security-opt", "no-new-privileges",
+		"--pids-limit=512", "--memory=1g", "--userns=keep-id",
+		"--env", "HOME=/tmp", "--workdir", "/work/wave-demo",
+		"-v", "/home/x/SolDrive/Raygent/Workspace:/work:ro,Z", DefaultImage,
+		"python3", "-m", "http.server", "8123", "--bind", "0.0.0.0"}
+	if strings.Join(got, "\x00") != strings.Join(want, "\x00") {
+		t.Fatalf("preview args:\n got %q\nwant %q", got, want)
+	}
+	if strings.Contains(strings.Join(got, " "), "0.0.0.0:8123:") || strings.Count(strings.Join(got, " "), " -p ") != 1 {
+		t.Fatal("the published port must be loopback only")
+	}
+	// Off by default.
+	if _, err := p.LaunchPreview(context.Background(), preview.Spec{Port: 8123, Command: []string{"x"}}); !errors.Is(err, ErrPreviewOff) {
+		t.Fatalf("off: %v", err)
+	}
+	// On, but Podman can't run here: unavailable, and nothing is created.
+	q := &Podman{Bin: "/nonexistent/podman", WorkDir: t.TempDir(), Preview: true}
+	if _, err := q.LaunchPreview(context.Background(), preview.Spec{Port: 8123, Dir: "demo", Command: []string{"x"}}); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("no podman: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(q.WorkDir, "demo")); err == nil {
+		t.Fatal("project folder created")
 	}
 }

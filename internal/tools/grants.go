@@ -33,6 +33,7 @@ import (
 
 	"github.com/apv022/raygent/internal/learn"
 	"github.com/apv022/raygent/internal/llm"
+	"github.com/apv022/raygent/internal/preview"
 	"github.com/apv022/raygent/internal/rules"
 	"github.com/apv022/raygent/internal/runner"
 	"github.com/apv022/raygent/internal/websearch"
@@ -132,7 +133,7 @@ func newGrantTools(cfg Config) map[string][]Tool {
 		GrantTasks:     {&solScopedTool{app: "tasks", cfg: cfg}},
 		GrantCalendar:  {&solScopedTool{app: "calendar", cfg: cfg}},
 		GrantSkills:    {&skillSearchTool{cfg: cfg}, &skillReadTool{cfg: cfg}, &skillSaveTool{cfg: cfg}},
-		GrantRun:       {&runTool{cfg: cfg}},
+		GrantRun:       {&runTool{cfg: cfg}, &previewStartTool{cfg: cfg}, &previewStopTool{cfg: cfg}},
 	}
 }
 
@@ -740,5 +741,77 @@ func (t *runTool) Prepare(_ *Session, args string) (*Prepared, error) {
 			out += "\n[timed out]"
 		}
 		return Result{Output: fmt.Sprintf("%s\n[exit %d]", strings.TrimRight(out, "\n"), r.ExitCode), IsError: r.ExitCode != 0}
+	}}, nil
+}
+
+// ---- previews ----
+
+type previewStartTool struct{ cfg Config }
+
+func (t *previewStartTool) Def() llm.Tool {
+	return llm.Tool{
+		Name: "preview_start",
+		Description: "Start a local preview server for a page you built in the Workspace (e.g. python3 -m http.server 8000 --bind 0.0.0.0, run in a project subfolder). " +
+			"It returns only after the server answered an HTTP request; a timeout or an exit is reported as NOT started, and the process is stopped. " +
+			"Served on the owner's loopback only (http://127.0.0.1:<port>), from a read-only view of the Workspace, in its own container. Needs previews turned on by the owner.",
+		Parameters: schema(map[string]any{
+			"command":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "The server command as an argument list (no shell)"},
+			"project":  str("Workspace subfolder to serve from, e.g. wave-demo"),
+			"port":     map[string]any{"type": "integer", "description": "1024-65535; the server must listen on it, on 0.0.0.0 inside the container"},
+			"path":     str("Page to probe, default /"),
+			"contains": str("Text the probed page must contain (e.g. its title), so an error page is not mistaken for the preview"),
+		}, "command", "port"),
+	}
+}
+
+func (t *previewStartTool) Prepare(_ *Session, args string) (*Prepared, error) {
+	var a struct {
+		Command  []string `json:"command"`
+		Project  string   `json:"project"`
+		Port     int      `json:"port"`
+		Path     string   `json:"path"`
+		Contains string   `json:"contains"`
+	}
+	if err := decode(args, &a); err != nil {
+		return nil, err
+	}
+	if len(a.Command) == 0 {
+		return nil, errors.New("command is empty")
+	}
+	// To the rules this is a shell call: confirmations and denies written for shell hold.
+	return &Prepared{Rule: rules.Call{Tool: "shell"}, Run: func(ctx context.Context) Result {
+		if t.cfg.Previews == nil {
+			return errorf("%v: no preview support is configured; nothing was started", runner.ErrUnavailable)
+		}
+		st, err := t.cfg.Previews.Start(ctx, preview.Spec{Command: a.Command, Dir: a.Project, Port: a.Port, Path: a.Path, Contains: a.Contains})
+		if err != nil {
+			return errorf("preview NOT started: %v", err)
+		}
+		return Result{Output: fmt.Sprintf("preview started and answering (HTTP %d): %s (id %s). Stop it with preview_stop when done.", st.HTTP, st.URL, st.ID)}
+	}}, nil
+}
+
+type previewStopTool struct{ cfg Config }
+
+func (t *previewStopTool) Def() llm.Tool {
+	return llm.Tool{Name: "preview_stop", Description: "Stop a preview started with preview_start.",
+		Parameters: schema(map[string]any{"id": str("The preview id, e.g. preview-1")}, "id")}
+}
+
+func (t *previewStopTool) Prepare(_ *Session, args string) (*Prepared, error) {
+	var a struct {
+		ID string `json:"id"`
+	}
+	if err := decode(args, &a); err != nil {
+		return nil, err
+	}
+	return &Prepared{Rule: rules.Call{Tool: "shell"}, Run: func(context.Context) Result {
+		if t.cfg.Previews == nil {
+			return errorf("no previews are configured")
+		}
+		if err := t.cfg.Previews.Stop(a.ID); err != nil {
+			return errorf("%v", err)
+		}
+		return Result{Output: "stopped " + a.ID}
 	}}, nil
 }

@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/apv022/raygent/internal/llm"
+	"github.com/apv022/raygent/internal/preview"
 	"github.com/apv022/raygent/internal/rules"
 	"github.com/apv022/raygent/internal/runner"
 	"github.com/apv022/raygent/internal/sandbox"
@@ -161,6 +162,8 @@ type Config struct {
 	Skills SkillStore
 	// Runner runs the run grant's jobs; nil: unavailable (never the host).
 	Runner runner.Runner
+	// Previews starts and stops local preview servers for the run grant; nil: unavailable.
+	Previews *preview.Manager
 }
 
 // FetchConfig configures fetch.
