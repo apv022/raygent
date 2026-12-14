@@ -518,6 +518,23 @@ The shipped beta still needs these changes.
   as an isolated preview without access to app state. This uses normal Sol sync and sharing;
   agent-created files are not automatically shared with peers.
 
+## Beta 9: regular Chat Canvas test and workspace polish
+
+- APV tested this in **regular Chat, not Coder**: Luna returned two Canvas artifacts, a
+  printable P vs. NP guide and a random-Wikipedia page. The guide was HTML with a Print/Save
+  as PDF route, not a downloadable PDF. The Wikipedia destination opened using right-click →
+  Open Link in New Tab; normal activation did not work in the preview. Keep this as a real
+  Chat smoke result, not proof of PDF export or Android live preview.
+- [ ] Make desktop sidebars resizable by dragging the divider, not just collapsible. Save a
+  sensible width, clamp it so the composer remains usable, keep collapse, and provide keyboard
+  resizing. Keep the mobile drawer/touch experience.
+- [ ] Add Canvas tabs so several artifacts can stay open at once. Switch or close a tab
+  without losing its latest preview or selected revision; support keyboard switching and a
+  compact overflow treatment on small screens. Test opening both regular Chat artifacts.
+- [ ] Offer a clearly marked, user-initiated way to open approved web links externally with
+  an ordinary click or tap. Test Wiki's Special:Random with click, keyboard and touch. Keep
+  preview isolation intact: no arbitrary pop-ups, app-origin access, or automatic navigation.
+
 ## Beta 9: interactive Canvas preview on Android
 
 - [ ] In the standalone APK, give interactive artifacts a one-tap **Open in browser**
