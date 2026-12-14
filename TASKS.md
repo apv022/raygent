@@ -94,6 +94,14 @@ tested desktop Coder path only, not anchor OAuth, remote execution, or voice. Th
 requirements supersede the old Chat-no-shell and mandatory folder-picker design below; keep those
 notes as beta 8 history. No fixes, builds, or releases were made in this documentation pass.
 
+- [ ] **Search by default; permission changes take effect in the same chat.** Offer ordinary
+  web search and page reading in regular Chat by default, without a workspace picker, mode switch,
+  or per-chat toggle. Distinguish search availability from broader grants: keep existing
+  data/host/network policies and treat web content as untrusted. APV suspects changing permissions
+  mid-chat did not affect the tool call; reproduce before naming the cause. On the next turn, both
+  the tool list and runtime must reflect the current approved settings without a new chat or lost
+  context. Test grant, deny and revoke in one conversation; revocation must block later calls
+  even if the model still sees an older tool list. Never broaden access without user approval.
 - [ ] **Chat gets a shell without setup friction.** Ordinary Chat can run a basic, permitted
   `curl` without switching to Coder or picking a project. Make the shell a normal capability
   rather than an on/off setting. Default both modes on supported runners to the same persistent
