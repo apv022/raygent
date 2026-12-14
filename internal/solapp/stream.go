@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/apv022/raygent/internal/coding"
 	"github.com/apv022/raygent/internal/remote"
 	"io"
 	"net/http"
@@ -172,5 +173,36 @@ func (a *App) streamSessions(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		}
+	}
+}
+
+func (a *App) streamCoding(w http.ResponseWriter, r *http.Request) {
+	srv, ok := a.cfg.Core.(coding.Service)
+	if !ok || r.Header.Get("Sol-Agent") != "" {
+		sol.WriteError(w, sol.ErrForbidden)
+		return
+	}
+	q := coding.Request{Host: r.URL.Query().Get("host"), Op: "watch", ID: r.URL.Query().Get("id")}
+	fl, ok := startSSE(w)
+	if !ok {
+		return
+	}
+	for r.Context().Err() == nil {
+		v, err := srv.Coding(r.Context(), q)
+		if err != nil {
+			fmt.Fprint(w, "event: offline\ndata: {}\n\n")
+			fl.Flush()
+			return
+		}
+		if q.After != v.Version {
+			b, _ := json.Marshal(v)
+			if _, err := fmt.Fprintf(w, "data: %s\n\n", b); err != nil {
+				return
+			}
+			q.After = v.Version
+		} else if _, err := fmt.Fprint(w, ": alive\n\n"); err != nil {
+			return
+		}
+		fl.Flush()
 	}
 }

@@ -3,6 +3,7 @@ package solapp
 import (
 	"context"
 	"errors"
+	"github.com/apv022/raygent/internal/coding"
 	"strings"
 	"time"
 
@@ -25,6 +26,7 @@ const (
 )
 
 func (a *App) registerActions(act *sol.Actions) {
+	act.Handle("raygent.coding", a.actCoding)
 	act.Handle("raygent.ask", a.actAsk)
 	act.Handle("raygent.start", a.actStart)
 	act.Handle("raygent.prompt", a.actPrompt)
@@ -722,4 +724,26 @@ func (a *App) actChatGPTUse(ctx context.Context, c sol.Call) (any, error) {
 		return nil, sol.Errorf("bad_request", err.Error())
 	}
 	return a.actChatGPT(ctx, c)
+}
+
+func (a *App) actCoding(ctx context.Context, c sol.Call) (any, error) {
+	if !c.Caller.Self || c.Caller.IsAgent() {
+		return nil, sol.ErrForbidden
+	}
+	var q coding.Request
+	if c.Decode(&q) != nil || q.Host == "" || q.Op == "watch" {
+		return nil, sol.ErrBadRequest
+	}
+	if c.DryRun {
+		return map[string]string{"host": q.Host, "operation": q.Op}, nil
+	}
+	s, ok := a.cfg.Core.(coding.Service)
+	if !ok {
+		return nil, sol.Errorf("not_implemented", "native sessions unavailable")
+	}
+	v, err := s.Coding(ctx, q)
+	if err != nil {
+		return nil, sol.Errorf("unavailable", err.Error())
+	}
+	return v, nil
 }

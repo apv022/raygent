@@ -664,3 +664,13 @@ test('360×740: monochrome light, dark and Follow Sol', async () => {
   assert.equal(localStorage.getItem('raygent.appearance'), 'sol');
   choose('auto');
 });
+
+test('360×740: native sessions require an explicit host and do not start on open', async () => {
+  const a = await app(360,740);
+  click(a, '#native-open');
+  await until(() => a.$('#native-panel dialog[open]'), 'session manager');
+  assert.equal(a.$('#native-host').value, '');
+  assert.ok(a.$('#native-start').disabled && a.$('#native-stop').disabled);
+  assert.equal(a.$('#native-runner').options.length, 2);
+  a.$('#native-panel').close();
+});

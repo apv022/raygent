@@ -522,3 +522,6 @@ func listModels(ctx context.Context, base, key string) ([]string, error) {
 
 // reservedPorts are loopback ports a preview must never take: Sol's own and Raygent's web UI.
 func reservedPorts() []int { return []int{7777, 8795} }
+
+// WorkboxDir returns the project root used by both coding surfaces.
+func WorkboxDir(p config.Paths) string { return workboxDir(p) }

@@ -2,6 +2,8 @@ package remote
 
 import (
 	"context"
+	"errors"
+	"github.com/apv022/raygent/internal/coding"
 	"net"
 	"testing"
 	"time"
@@ -78,5 +80,50 @@ func TestOnlyOwnDevices(t *testing.T) {
 	c := NewClient(Dialer(bob.Client("raygent"), me.ID, ""), "desktop")
 	if _, err := c.Sessions(context.Background()); err == nil {
 		t.Fatal("a contact used my agent")
+	}
+}
+
+type codingHost struct {
+	core.Core
+	*coding.Manager
+}
+
+func TestRemoteCodingReconnect(t *testing.T) {
+	n := memsol.New()
+	me := n.AddPerson("owner")
+	d := me.Devices[0]
+	phone := me.AddDevice("phone", false)
+	host := codingHost{fakecore.New("desktop", fakecore.Options{}), coding.Open(t.TempDir(), func(ctx context.Context, j coding.Job, p string, emit func(string, string, string)) error {
+		emit("native-123", "ready", "")
+		<-ctx.Done()
+		return ctx.Err()
+	})}
+	defer host.Manager.Close()
+	me.OnDial("raygent", func(c net.Conn, who sol.Caller, path string) { ServeConn(context.Background(), host, c, who) })
+	open := func() *Client { return NewClient(Dialer(phone.Client("raygent"), me.ID, d.ID), "desktop") }
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	q := coding.Request{Op: "start", Runner: "claude", Token: "fixture-1", Prompt: "synthetic", Project: "example"}
+	v, err := open().Coding(ctx, q)
+	if err != nil || v.Detail == nil {
+		t.Fatal(v, err)
+	}
+	offline := NewClient(func(context.Context) (net.Conn, error) { return nil, errors.New("offline") }, "offline")
+	if _, err := offline.Coding(ctx, q); err == nil {
+		t.Fatal("offline fallback")
+	}
+	v, err = open().Coding(ctx, q)
+	if err != nil || len(v.Jobs) != 1 {
+		t.Fatal(v, err)
+	}
+	v, err = open().Coding(ctx, coding.Request{Op: "stop", ID: q.Token})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for v.Detail.State != "stopped" {
+		v, err = open().Coding(ctx, coding.Request{Op: "watch", ID: q.Token, After: v.Version})
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 }

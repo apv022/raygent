@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/apv022/raygent/internal/coding"
 	"log"
 	"os"
 	"path/filepath"
@@ -32,10 +33,11 @@ import (
 // banner that says so; saving a model (raygent.setup) builds the real agent and swaps it in,
 // with no restart. Sessions live on disk, so the new agent sees the old ones.
 type hotCore struct {
-	paths config.Paths
-	args  []string
-	sol   *sollink.Link // nil without Sol
-	arts  *artifact.Store
+	coding *coding.Manager
+	paths  config.Paths
+	args   []string
+	sol    *sollink.Link // nil without Sol
+	arts   *artifact.Store
 
 	mu       sync.RWMutex
 	remoteOn string // the device whose agent this one uses; "" runs its own
@@ -54,6 +56,12 @@ type hotCore struct {
 func New(_ context.Context, paths config.Paths, link *sollink.Link, extraArgs ...string) (*hotCore, func(context.Context) solapp.Status, error) {
 	h := &hotCore{paths: paths, args: extraArgs, sol: link}
 	if p, err := config.ResolvePaths(paths); err == nil && p.StateDir != "" {
+		if !clientOnly() {
+			h.coding = coding.Open(filepath.Join(p.StateDir, "native-coding"), coding.Native(cli.WorkboxDir(p), func() bool {
+				cfg, e := config.Load(p.ConfigFile())
+				return e == nil && cfg.Runner.Network
+			}))
+		}
 		// Node-local, beside the session logs; never in the synced brain.
 		if h.arts, err = artifact.Open(filepath.Join(p.StateDir, "artifacts")); err != nil {
 			log.Printf("artifacts unavailable: %v", err)
@@ -371,6 +379,9 @@ func (h *hotCore) Reachable(ctx context.Context) error {
 }
 
 func (h *hotCore) Close() error {
+	if h.coding != nil {
+		h.coding.Close()
+	}
 	h.stopLibrary()
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -620,4 +631,31 @@ func (h *hotCore) devices() []map[string]any {
 			"model_configured": r.Info.ModelConfigured, "sandbox": r.Info.Sandbox, "version": r.Info.Version})
 	}
 	return out
+}
+
+func (h *hotCore) Coding(ctx context.Context, q coding.Request) (coding.View, error) {
+	if q.Host == "local" && h.coding != nil {
+		return h.coding.Coding(ctx, q)
+	}
+	if q.Host == "" || q.Host == "local" || h.sol == nil {
+		return coding.View{}, errors.New("select a connected host")
+	}
+	me, err := h.sol.API().WhoAmI(ctx)
+	if err != nil {
+		return coding.View{}, err
+	}
+	devices, err := h.sol.Devices(ctx)
+	if err != nil {
+		return coding.View{}, err
+	}
+	for _, d := range devices {
+		if d.ID == q.Host && d.ID != me.Device.ID {
+			if !d.Online {
+				return coding.View{}, errors.New("selected host is offline")
+			}
+			c := remote.NewClient(remote.Dialer(h.sol.API(), me.Person.ID, d.ID), d.Name)
+			return c.Coding(ctx, q)
+		}
+	}
+	return coding.View{}, errors.New("unknown paired host")
 }

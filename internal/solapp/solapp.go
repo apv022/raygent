@@ -200,6 +200,7 @@ func (a *App) buildHandler() http.Handler {
 		panic("solapp: actions without a handler: " + strings.Join(miss, ", "))
 	}
 	mux.Handle("POST /_sol/actions/", act)
+	mux.HandleFunc("GET /api/coding", a.streamCoding)
 	mux.HandleFunc("GET /api/sessions/stream", a.streamSessions)
 	mux.HandleFunc("GET /api/sessions/{id}/events", a.streamEvents)
 	mux.HandleFunc("GET /api/artifacts/{id}/{rev}/view", a.viewArtifact)

@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/apv022/raygent/internal/coding"
 	"io"
 	"net"
 	"net/http"
@@ -37,6 +38,7 @@ var errNoArchive = errors.New("the agent on that device can't archive chats yet 
 const Path = "/_raygent/remote"
 
 type request struct {
+	Coding   *coding.Request  `json:"coding,omitempty"`
 	M        string           `json:"m"`
 	ID       core.SessionID   `json:"id,omitempty"`
 	Text     string           `json:"text,omitempty"`
@@ -108,6 +110,12 @@ func ServeConn(ctx context.Context, c core.Core, conn net.Conn, caller sol.Calle
 
 func serve(ctx context.Context, c core.Core, q request) (any, error) {
 	switch q.M {
+	case "coding":
+		srv, ok := c.(coding.Service)
+		if !ok || q.Coding == nil || q.Coding.Host != "local" {
+			return nil, errors.New("native sessions unavailable on this host")
+		}
+		return srv.Coding(ctx, *q.Coding)
 	case "node":
 		return c.Node(), nil
 	case "grant":
@@ -427,4 +435,12 @@ func (u Unavailable) Workspace(context.Context, core.SessionID) (workspace.Statu
 }
 func (u Unavailable) WorkspaceDiff(context.Context, core.SessionID, string) (workspace.FileDiff, error) {
 	return workspace.FileDiff{}, u.err()
+}
+
+// Coding contacts only the explicitly addressed host.
+func (c *Client) Coding(ctx context.Context, q coding.Request) (coding.View, error) {
+	q.Host = "local"
+	var v coding.View
+	err := c.call(ctx, request{M: "coding", Coding: &q}, &v)
+	return v, err
 }

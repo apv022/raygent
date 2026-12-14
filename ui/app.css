@@ -621,3 +621,10 @@ sol-toast, sol-toast .toast { pointer-events: none; }
 .canvas-links summary { cursor: pointer; min-height: 32px; display: flex; align-items: center; }
 .link-list { margin: 4px 0; padding-left: 18px; overflow-wrap: anywhere; }
 .link-list a { color: var(--ink); text-decoration: underline; }
+
+.native-list { display:grid; gap:6px; max-height:22vh; overflow:auto; }
+.native-list button { text-align:left; overflow-wrap:anywhere; }
+.native-list button[aria-pressed=true] { border-color:var(--ink); }
+#native-output { max-height:30vh; white-space:pre-wrap; overflow:auto; overflow-wrap:anywhere; user-select:text; }
+#native-output:empty { display:none; }
+#native-form :is(input,textarea,select) { width:100%; box-sizing:border-box; }

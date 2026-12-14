@@ -125,3 +125,25 @@ Raygent is a Sol-native agent. With [Sol](https://github.com/apv022/sol):
 
 `make package && sol app install build/raygent-app` installs it as a Sol app on a computer.
 See [docs/SPEC.md](docs/SPEC.md) for the design.
+
+## Native coding sessions
+
+Use Coding sessions for Codex or Claude Code. New coding task remains Raygent's
+own Coder. Select the exact host and an existing single folder under its Workspace.
+Confirm each new prompt. Reopen the list on that host to follow an existing job.
+Closing a viewer never spends quota or stops work. Stop is a request. An interrupted
+job needs host-side review before another writer is safe. Never retry an uncertain
+start without checking the host list first.
+
+These runners are disabled until the owner explicitly enables runner.network and
+configures RAYGENT_CODEX_IMAGE or RAYGENT_CLAUDE_IMAGE on the execution host with a
+trusted local sha256 image ID. Images must contain the corresponding native CLI.
+Use each CLI's own sign-in inside its isolated project profile, HOME=/native in the
+rootless Podman volume raygent-<runner>-<project>. Do not mount host login files.
+The only host bind is that project's directory at /project. Images are never pulled.
+Use a trusted repo and inspect its provider settings and hooks before starting.
+The runner must support noninteractive JSON events and explicit resume IDs.
+Native permission denials are surfaced for review in the native tool. No permission
+bypass flags. Native usage remains on that account. No analytics or telemetry backend.
+Session checkpoints live in the host's private state directory, outside the synced
+brain. Treat output as sensitive. Only the most recent 32 KiB per session are shown.
