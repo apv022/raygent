@@ -410,6 +410,15 @@ Mock scripts by prompt word: smoke, approval, long, marker; "try shell" in Chat.
 dev server (`make dev`) is still fakecore with scripted events; it is not this proof.
 Verified 2026-12-13: 6/6 PASS. Not covered: a real paired desktop over Sol (needs two devices).
 
+## Raygent appearance: monochrome default (after workflow QA)
+
+- [ ] APV wants black and white instead of the current yellow look. Ship a neutral monochrome
+  Raygent default/preset in both light and dark, retaining readable focus, selection, and
+  warning/error states. No hardcoded yellow accent. Use the shared Sol appearance adapter
+  when following a user-selected Sol theme, and offer Monochrome and Follow Sol through
+  Settings. Keep the same preference across desktop and mobile unless explicitly overridden.
+  Verify contrast and real Android layout; do not change permissions or workflows for visuals.
+
 ## Flat surfaces (deslop)
 
 Raygent's surfaces are flat: no drop shadow on the composer (one quiet border, the input
@@ -737,6 +746,17 @@ The shipped beta still needs these changes.
 - [ ] Defer testing the retiring phone-local background, runner and artifact-storage behavior.
   Verify lock/sleep/reconnect notifications and link routing against the new remote host and
   user-owned Sol file flow once available. Preserve prior mic and remote-stream bug reports.
+
+## SolCrypt integration migration
+
+- [ ] Move the vault integration from `raypass.*` to `solcrypt.*` after SolCrypt exposes the
+  tested new actions. Discover supported actions before writing; keep reading old
+  `raypass:<item>` references and accept the old settings field during rollout. New settings
+  use SolCrypt and preserve the key reference on model-only saves. Resolve an old reference
+  against the same migrated vault; do not create another secret. Do not retry a write through
+  the old name on a timeout, unknown result, locked vault, or denied scope. Keep grants and
+  approval behavior intact with no silent widening. Test old/new Raygent and provider
+  versions, list/get/add, frozen old vault, and key-migration rollback with synthetic keys.
 
 ## Beta 9: artifacts are the user's Sol files
 
