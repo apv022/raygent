@@ -7,9 +7,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.raygent">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <!-- RaygentService keeps the agent running while a task works with the app in the background. -->
+    <!-- VoiceService (below) is the only foreground service: an active call. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Voice calls (VoiceService): the microphone only while a call the person started is on,
          asked for at the first call; the call keeps going with the screen locked. -->
@@ -47,10 +46,6 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <service android:name=".RaygentService" android:exported="false" android:foregroundServiceType="specialUse">
-            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Runs a personal AI agent on this phone so a task the user started keeps working while the app is in the background." />
-        </service>
         <service android:name=".VoiceService" android:exported="false" android:foregroundServiceType="microphone" />
     </application>
 </manifest>

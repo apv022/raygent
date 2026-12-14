@@ -7,7 +7,7 @@ and any Sol integration changes needed.
 
 ## Beta 9 working pass (2026-12-13): checkpoints
 
-Previous checkpoint dfdf107; slice 1 = 245df71, slice 2 = 9ed1c29, slice 3 = a5cc846, slice 4 = bb23ea8, slice 5a = 8fb0fe5, slice 5b = 1bcc3a4, slice 6a = 5af6428. Each slice below is a local commit (not pushed). Checks per slice:
+Previous checkpoint dfdf107; slice 1 = 245df71, slice 2 = 9ed1c29, slice 3 = a5cc846, slice 4 = bb23ea8, slice 5a = 8fb0fe5, slice 5b = 1bcc3a4, slice 6a = 5af6428, slice 6b = c6b9c6f. Each slice below is a local commit (not pushed). Checks per slice:
 `make check` green; `make browser-test` = ui/test pass, ui/test/shell 21/22 (the one failure is
 the pre-existing CSP `style-src-elem inline` report, identical on unmodified master).
 
@@ -138,6 +138,17 @@ the pre-existing CSP `style-src-elem inline` report, identical on unmodified mas
   keeps 560/460 px) and remembered in localStorage (`raygent.sidew`, `raygent.canvasw`); no
   handles on phone layouts. Still open from slice 6: multiple Canvas tabs, normal-click "Open
   externally" for approved links, Android "Open in browser".
+- **Slice 7, no permanent phone background service (done in source; debug APK builds, not run on a device).**
+  Removed `RaygentService` (the always-on "Raygent is running" foreground service and its
+  SPECIAL_USE permission). The APK's loopback UI server now lives with the activity (restart
+  with backoff moved into MainActivity; leaving the app stops it), and the only foreground
+  service left is `VoiceService` for a call the person started. The phone runs no agent (slice
+  3), so there is nothing to keep alive. Notifications for remote completion, approval needed and
+  failure come from the host's Sol inbox notices (`Settings.Notify`), delivered by Sol; Raygent
+  itself holds no background connection on the phone. Unverified: that Sol Mobile shows those
+  inbox notices promptly with the screen locked and opens the right chat (needs a real phone and
+  Sol's side), and dedupe across the inbox and an open chat. If Sol cannot deliver them reliably,
+  the UI should say so; not yet shown.
 
 
 ## Distribution: separately installed, Sol-native

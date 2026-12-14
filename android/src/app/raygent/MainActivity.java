@@ -25,7 +25,7 @@ import android.widget.TextView;
 
 /**
  * Raygent for Android: a short native "starting" screen, then the Raygent UI in a WebView,
- * served by the agent on loopback. Leaving the app keeps the agent running (RaygentService).
+ * served by the agent on loopback. The phone runs no agent: the UI server lives while the app does.
  */
 public class MainActivity extends Activity implements Backend.Listener, VoiceService.Listener {
     private static final int CONNECT = 1;
@@ -35,6 +35,9 @@ public class MainActivity extends Activity implements Backend.Listener, VoiceSer
 
     private WebView web;
     private String origin;
+    private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private long backoff = 3000;
+    private final Runnable retry = new Runnable() { public void run() { Backend.start(MainActivity.this); } };
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -45,7 +48,7 @@ public class MainActivity extends Activity implements Backend.Listener, VoiceSer
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
         }
-        RaygentService.start(this);
+        Backend.start(this); // the UI server for this app; no agent runs on the phone, so nothing needs a background service
     }
 
     /** The native screen shown until the UI is served: the beam mark and one line. */
@@ -75,6 +78,7 @@ public class MainActivity extends Activity implements Backend.Listener, VoiceSer
 
     @Override
     public void ready(String url, String secret) {
+        backoff = 3000;
         if (isFinishing() || isDestroyed()) return;
         origin = url;
         CookieManager cm = CookieManager.getInstance();
@@ -89,7 +93,15 @@ public class MainActivity extends Activity implements Backend.Listener, VoiceSer
     public void stopped(int code) {
         if (isFinishing() || isDestroyed()) return;
         dropWebView();
-        starting(code == -1 ? "Raygent could not start on this phone." : "The agent stopped. Restarting…");
+        if (code == Backend.EXIT_UNAUTHORIZED) {
+            // Sol no longer accepts the token (removed in Sol): show the connect screen again.
+            Backend.prefs(this).edit().remove("api").remove("token").apply();
+            backoff = 1000;
+        }
+        starting(code == -1 ? "Raygent could not start on this phone." : "The UI server stopped. Restarting…");
+        handler.removeCallbacks(retry);
+        handler.postDelayed(retry, backoff);
+        backoff = Math.min(backoff * 2, 60_000);
     }
 
     private WebView makeWebView() {
@@ -240,7 +252,7 @@ public class MainActivity extends Activity implements Backend.Listener, VoiceSer
         dropWebView();
         starting("Restarting Raygent…");
         Backend.stop();
-        RaygentService.start(this);
+        Backend.start(this);
     }
 
     private void dropWebView() {
@@ -259,16 +271,18 @@ public class MainActivity extends Activity implements Backend.Listener, VoiceSer
         }
         web.evaluateJavascript("globalThis.raygentBack ? globalThis.raygentBack() : false", new ValueCallback<String>() {
             public void onReceiveValue(String v) {
-                if (!"true".equals(v)) moveTaskToBack(true); // keep the agent: tasks keep running
+                if (!"true".equals(v)) moveTaskToBack(true); // tasks run on the chosen computer, not here
             }
         });
     }
 
     @Override
     protected void onDestroy() {
+        handler.removeCallbacks(retry);
         Backend.removeListener(this);
         VoiceService.removeListener(this);
         dropWebView();
+        if (isFinishing()) Backend.stop(); // leaving the app stops its UI server; nothing runs in the background
         super.onDestroy();
     }
 }
