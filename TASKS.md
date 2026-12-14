@@ -331,6 +331,10 @@ alias, packaged Raygent, synthetic model. No real account, key, shell task or li
   laptop, open a seeded chat, send a benign Chat, repeat offline and reconnect. Verify voice
   separately. No arm64 runtime, real provider, workbox or release validation in this pass.
 
+## Phone-to-desktop Calendar access (2026-12-14)
+
+- [ ] **Remote Chat can reply but cannot access Calendar (APV, physical phone).** With the phone controlling desktop Raygent, a Calendar request fails. Root cause unknown. Reproduce on Raygent beta 7 / Sol beta 9: create a synthetic future event, confirm it is visible in Calendar on the selected desktop, and compare the same read-only request in desktop Chat and phone-controlled Chat. Verify the phone displays the selected host's Calendar capability, carries the conversation's Calendar grant to the host, and shows any denied, unavailable, or empty result distinctly. With an approved grant a read returns the test event; without it the request cannot read Calendar. No silent phone-local fallback or expansion of write permissions.
+
 ## Beta 9: APV’s real-device Raygent test (2026-12-13)
 
 Desktop Coder on solarae worked with APV's GPT OAuth account; preserve that path. This proves the
