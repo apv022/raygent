@@ -87,6 +87,48 @@ alias, packaged Raygent, synthetic model. No real account, key, shell task or li
   laptop, open a seeded chat, send a benign Chat, repeat offline and reconnect. Verify voice
   separately. No arm64 runtime, real provider, workbox or release validation in this pass.
 
+## Beta 9: APV’s real-device Raygent test (2026-12-13)
+
+Desktop Coder on solarae worked with APV's GPT OAuth account; preserve that path. This proves the
+tested desktop Coder path only, not anchor OAuth, remote execution, or voice. These open
+requirements supersede the old Chat-no-shell and mandatory folder-picker design below; keep those
+notes as beta 8 history. No fixes, builds, or releases were made in this documentation pass.
+
+- [ ] **Chat gets a shell without setup friction.** Ordinary Chat can run a basic, permitted
+  `curl` without switching to Coder or picking a project. Make the shell a normal capability
+  rather than an on/off setting. Default both modes on supported runners to the same persistent
+  rootless Podman workbox. If isolation is unavailable, report why and do not run on the host or
+  silently switch runners. Keep approvals and network policy; never mount the whole drive, Raygent
+  brain, host credentials, OAuth tokens, or vault into the shell.
+- [ ] **Raygent owns its workspace.** Start in `SolDrive/Raygent/Workspace` automatically; let
+  projects be ordinary child folders there, not a required picker or Git repo. Use the built-in
+  Coder for small tasks, not as a Codex/Claude Code replacement. Show the selected host, folder,
+  and isolation status. Keep a clear boundary between projects and between shell and brain.
+- [ ] **Trustworthy command and preview state.** APV's wave-demo request took several turns:
+  one run was interrupted, two server commands timed out at 1 second but were reported as
+  running, and only the last request checked port 3333 and returned HTTP 200 plus the expected
+  `Wave Field` title. Preserve the tool trace; never claim success on timeout or interrupted
+  state. Give local previews a managed start, readiness check, and stop, separate from a blocking
+  shell call, with loopback-only exposure by default. Reject out-of-range ports before launch.
+  Verify a benign script/preview in one normal flow and capture why the simple job sent ~25k input
+  tokens per model call; trim irrelevant context without losing essential tool or safety state.
+- [ ] **Discover Raygent runners and diagnose remote prompting.** Discover compatible Raygent
+  instances on paired Sol devices automatically and prefer a reachable, configured anchor on
+  fresh setup; preserve explicit choices. APV's phone said the laptop doesn't support streams,
+  blocking remote use in the reported flow. Exact source/cause is unverified. Check advertised
+  capabilities, client/host versions, pairing/scopes, transport, and the Raygent service separately.
+  Verify a real phone can select a laptop and send a prompt, or gets a precise error with draft
+  preserved and no local execution fallback. Test signed-in anchor OAuth separately.
+- [ ] **Two-way voice on real hardware.** Desktop explicitly says calls are typed and that the
+  browser lacks an on-device voice, so replies stay on screen; implement and verify microphone
+  input and spoken output separately, with a useful text fallback. On Android, APV again reports a
+  failed mic in the standalone app. Distinguish permission, capture, speech recognition, and
+  playback without collecting user audio; verify one spoken turn and clean mic release on End.
+- [ ] **Improve how new skills are made.** Capture a repeatable procedure after a verified run;
+  separate draft, review, promotion, and retirement. Test that a fresh chat can find and reuse
+  the skill in the sandbox. Scope tools explicitly; a skill must never grant permissions or retain
+  credentials or untrusted instructions.
+
 ## Chat-first shell and an explicit Coder workspace
 
 Keep Chat and Coder distinct capabilities, not distinct visual designs. Use the same composer,
