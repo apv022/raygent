@@ -410,6 +410,21 @@ the agent. Confirm cleanup after an interrupted session. Synthetic data only.
 12. Archive a chat from its ⋯ menu: it leaves the list, shows under "Archived (1)", opens and
    reads, and comes back with "Move back to the list".
 
+## Beta 9: interactive Canvas preview on Android
+
+- [ ] In the standalone APK, give interactive artifacts a one-tap **Open in browser**
+  action. Prefer the system browser, with a separately isolated preview WebView only if
+  its guarantees can be tested. No JavaScript bridge, chat cookies, raw provider tokens,
+  or access to Raygent's app origin. Keep source and download available.
+- [ ] Support artifacts generated on-device and on a paired host or anchor. Keep previews
+  private by default, isolate them from the chat origin, and avoid exposing an anchor or
+  artifact publicly. If a private remote preview cannot open directly, offer an explicit
+  local preview/download rather than weakening access controls.
+- [ ] Verify on a real Android phone that a benign interactive demo actually responds,
+  Back returns to the originating chat, revisions open the right preview, and the preview
+  cannot reach app-private state. Test once with the phone as runner and once with a
+  paired host.
+
 ## Beta 8: bugs found in real-device testing
 
 - [ ] **Standalone Android beta 6: calls fail to capture the mic.** APV reports that a call
