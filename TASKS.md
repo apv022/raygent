@@ -331,6 +331,11 @@ alias, packaged Raygent, synthetic model. No real account, key, shell task or li
   laptop, open a seeded chat, send a benign Chat, repeat offline and reconnect. Verify voice
   separately. No arm64 runtime, real provider, workbox or release validation in this pass.
 
+## Chat: show when a follow-up reaches the agent (2026-12-14)
+
+- [ ] **Follow-up appears in chat with no pickup feedback (APV).** When sent during an active run, distinguish **Sending**, **Queued for next step**, **Picked up**, and **Not sent**. Keep it quiet and inline with the message. Use host events: queued means the host accepted it; picked up means the follow-up was included in the next model call, not just that a message bubble appeared. If a run ends first, show the follow-up as still waiting and offer a way to send it as a new turn.
+- Verify desktop and phone-to-host Chat with a deliberately slow tool call followed by model continuation. Cover disconnect, rejected send, cancellation, and reconnect; keep the draft on failure and never resend silently or show a false pickup state. Test that the message appears immediately without stealing scroll or focus.
+
 ## Phone-to-desktop Calendar access (2026-12-14)
 
 - [ ] **Calendar works from the phone, but its per-chat grant must be set on the desktop (APV, physical phone).** With Raygent beta 7 / Sol beta 9, selecting the desktop runner is not enough: APV must enable Calendar for that conversation on the laptop, then the same chat can use Calendar from the phone. Let the owner see and turn on that Calendar grant from the phone for the selected desktop chat. Use the same rules and approval checks as on desktop; no default grant or additional write permissions. Test with a synthetic event: ungranted chat is denied, owner enables Calendar from the phone without touching the laptop, the same chat reads the event on the desktop host, and revocation blocks access again. Also verify the grant does not affect another chat and no phone-local fallback occurs.
