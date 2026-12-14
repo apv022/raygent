@@ -468,6 +468,14 @@ APV's updated architectural decision (2026-12-13): sync conversations, not execu
 supersedes the per-runner history and phone-local runner behavior in earlier acceptance notes.
 The shipped beta still needs these changes.
 
+- [ ] **Sol identity is the Raygent sign-in.** For phone and desktop clients, use the existing
+  Sol pairing and scoped Raygent authorization to access the same chat library and configured
+  runner. No Raygent account, provider sign-in, or key entry on each new client. Provider OAuth
+  or API keys are separate: configure the chosen execution host once, keep its credentials there,
+  and have it refresh them locally where supported. Never sync provider tokens or silently switch
+  accounts or billing. A second host needs setup only if the user chooses to run there. Prove a
+  newly paired phone and laptop can open the same chat and send to an already configured anchor
+  without an OAuth prompt; revoking a client's Sol grant must stop new requests from that client.
 - [ ] **One history on phone and desktop.** Store durable conversations in a dedicated,
   owner-only Sol-synced folder under `SolDrive/Raygent`. Read and write the same library from
   paired devices, independent of the selected runner. Show existing chats offline. Use stable
