@@ -12,6 +12,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -568,8 +569,19 @@ func (c *Core) SetGrants(_ context.Context, id core.SessionID, grants []string) 
 	if !ok {
 		return core.SessionInfo{}, ErrNotFound
 	}
-	if s.running {
-		return core.SessionInfo{}, errors.New("a task is running; change the tools when it ends")
+	if s.running { // like the real agent: a revoke is at once, an addition waits for the next turn
+		var keep []string
+		for _, g := range s.info.Grants {
+			if slices.Contains(gs, g) {
+				keep = append(keep, g)
+			}
+		}
+		s.info.Grants = keep
+		info := s.info
+		if !slices.Equal(keep, gs) {
+			info.PendingGrants = gs
+		}
+		return info, nil
 	}
 	s.info.Grants = gs
 	return s.info, nil

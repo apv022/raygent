@@ -32,6 +32,7 @@ func (a *Agent) startTaskLocked(s *session, prompt string) {
 		denials:   map[string]int{},
 		confirms:  map[string]int{},
 	}
+	a.applyPendingLocked(s) // tools approved during the last task start with this one
 	s.task = t
 	s.lastAnswer, s.lastErr = "", nil
 	s.setStateLocked(StateRunning)
@@ -126,7 +127,9 @@ func (a *Agent) callModel(ctx context.Context, s *session, t *task, m Model) (ll
 	msgs := make([]llm.Message, 0, len(s.history)+1)
 	msgs = append(msgs, llm.Message{Role: llm.RoleSystem, Content: s.system})
 	msgs = append(msgs, s.history...)
+	s.tmu.RLock()
 	defs := s.defs
+	s.tmu.RUnlock()
 	s.mu.Unlock()
 
 	start := time.Now()
@@ -255,6 +258,12 @@ func (a *Agent) runCall(ctx context.Context, s *session, t *task, c llm.ToolCall
 	info := ToolCallInfo{ID: c.ID, Tool: c.Name, Arguments: a.red.String(c.Arguments)}
 	tool := s.tool(c.Name)
 	if tool == nil {
+		s.mu.Lock()
+		off := s.revoked != nil
+		s.mu.Unlock()
+		if off {
+			return a.reject(s, info, fmt.Sprintf("tool %q is not available: the owner turned tools off for this conversation; not run", c.Name))
+		}
 		return a.reject(s, info, fmt.Sprintf("unknown tool %q", c.Name))
 	}
 	prep, err := tool.Prepare(s.tsess, c.Arguments)

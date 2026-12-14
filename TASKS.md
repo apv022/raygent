@@ -7,7 +7,7 @@ and any Sol integration changes needed.
 
 ## Beta 9 working pass (2026-12-13): checkpoints
 
-Previous checkpoint dfdf107; slice 1 = 245df71, slice 2 = 9ed1c29, slice 3 = a5cc846. Each slice below is a local commit (not pushed). Checks per slice:
+Previous checkpoint dfdf107; slice 1 = 245df71, slice 2 = 9ed1c29, slice 3 = a5cc846, slice 4 = bb23ea8. Each slice below is a local commit (not pushed). Checks per slice:
 `make check` green; `make browser-test` = ui/test pass, ui/test/shell 21/22 (the one failure is
 the pre-existing CSP `style-src-elem inline` report, identical on unmodified master).
 
@@ -87,6 +87,20 @@ the pre-existing CSP `style-src-elem inline` report, identical on unmodified mas
   `raygent.library` action, and a session list that merges library chats the host no longer
   has); Sol Drive's own conflict behavior for same-path files was not exercised (the design avoids
   it by never writing a path twice); import of retired Android chats stays gated on Sol.
+- **Slice 5a, permission changes in the same chat (done, unit-tested).** Reproduced by reading
+  and testing: between turns a grant already applied on the next turn (new
+  TestGrantChangesApplyOnTheNextTurnOfTheSameChat: grant, run, revoke with a model that still
+  calls the tool, same session and history). The real gap was a change made while a task runs,
+  which was refused ("a task is running"), and over "Run tasks on" the phone's client had no
+  grant request at all ("isn't available here yet"). Now: a revoke during a task is in force for
+  the very next call (a stale call is refused "not available: the owner turned tools off"); an
+  addition is queued as `pending_grants` and applied, logged and announced at the start of the
+  next task of the same chat; `s.tools/defs` are guarded by `tmu` (the loop reads them from
+  call goroutines); remote `grant` request + `Client.SetGrants`. Tests: core
+  TestGrantChangesDuringATask, remote TestClientSetsGrantsOnTheHost (-race -count=3 green). The UI
+  does not show pending grants yet. Slice 5 is otherwise open: default web search/read in
+  Chat without a toggle, Chat shell in the Podman workbox, managed previews, token trimming,
+  skill fixture test.
 
 
 ## Distribution: separately installed, Sol-native

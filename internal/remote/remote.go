@@ -45,6 +45,7 @@ type request struct {
 	ConfirmA core.Answer      `json:"answer,omitempty"`
 	ConfirmI string           `json:"confirm,omitempty"`
 	Art      *artReq          `json:"art,omitempty"`
+	Grants   []string         `json:"grants,omitempty"`
 }
 
 type answer struct {
@@ -109,6 +110,12 @@ func serve(ctx context.Context, c core.Core, q request) (any, error) {
 	switch q.M {
 	case "node":
 		return c.Node(), nil
+	case "grant":
+		g, ok := c.(core.Granter)
+		if !ok {
+			return nil, errors.New("the agent on that device can't change a conversation's tools yet (update Raygent there)")
+		}
+		return g.SetGrants(ctx, q.ID, q.Grants)
 	case "hello":
 		return helloOf(ctx, c), nil
 	case "sessions":
@@ -294,6 +301,18 @@ func (c *Client) Wait(ctx context.Context, id core.SessionID) (answer string, er
 
 func (c *Client) Rename(ctx context.Context, id core.SessionID, title string) error {
 	return c.call(ctx, request{M: "rename", ID: id, Text: title}, nil)
+}
+
+var _ core.Granter = (*Client)(nil)
+
+// SetGrants changes a conversation's tools on the host; the host applies it on the next turn
+// of the same chat (at once for a revoke).
+func (c *Client) SetGrants(ctx context.Context, id core.SessionID, grants []string) (info core.SessionInfo, err error) {
+	if grants == nil {
+		grants = []string{}
+	}
+	err = c.call(ctx, request{M: "grant", ID: id, Grants: grants}, &info)
+	return info, err
 }
 
 // Archive puts a session on the host away or back.

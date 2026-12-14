@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"strings"
 
@@ -13,8 +12,12 @@ import (
 var _ Granter = (*Agent)(nil)
 
 // SetGrants changes the separately scoped tools of a conversation (see SessionInfo.Grants).
-// Only between tasks: a running task keeps the tools it started with. The mode never changes,
-// so a Chat stays without a shell or the file tools whatever it is granted.
+// Between tasks it takes effect at once, for the next model call. While a task runs, taking a
+// tool away takes effect at once too (a later call of it is refused even if the model still
+// holds the older tool list), but adding one waits for the next turn of the same chat: the
+// running task keeps what it started with, and the change is applied, logged and announced
+// to the model when the next task starts. The mode never changes, so a Chat stays without a
+// shell or the file tools whatever it is granted.
 func (a *Agent) SetGrants(_ context.Context, id SessionID, grants []string) (SessionInfo, error) {
 	gs, err := tools.ParseGrants(grants)
 	if err != nil {
@@ -26,26 +29,81 @@ func (a *Agent) SetGrants(_ context.Context, id SessionID, grants []string) (Ses
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.task != nil {
-		return SessionInfo{}, errors.New("a task is running; change the tools when it ends")
-	}
-	if slices.Equal(gs, s.info.Grants) {
+	if s.task == nil {
+		s.pending = nil
+		if slices.Equal(gs, s.info.Grants) {
+			return s.info, nil
+		}
+		a.applyGrantsLocked(s, gs, true)
 		return s.info, nil
 	}
+	// Running: revoke now, queue the rest.
+	keep := make([]string, 0, len(gs))
+	for _, g := range s.info.Grants {
+		if slices.Contains(gs, g) {
+			keep = append(keep, g)
+		}
+	}
+	if len(keep) != len(s.info.Grants) {
+		a.applyGrantsLocked(s, keep, false)
+	}
+	if slices.Equal(gs, s.info.Grants) {
+		s.pending = nil
+	} else {
+		s.pending = gs
+	}
+	info := s.info
+	info.PendingGrants = s.pending
+	return info, nil
+}
+
+// applyGrantsLocked makes gs the session's grants: the tool list the loop checks and the model
+// is sent, and a log entry so a reload keeps it. announce adds the note to the history, which is
+// only safe between tasks (mid-task it could come between a tool call and its result).
+func (a *Agent) applyGrantsLocked(s *session, gs []string, announce bool) {
+	before := s.info.Grants
 	s.info.Grants = gs
+	s.tmu.Lock()
 	s.tools = a.toolsFor(s.info.Mode, gs)
 	s.defs = tools.Defs(s.tools)
+	s.tmu.Unlock()
 	names := make([]string, len(s.tools))
 	for i, t := range s.tools {
 		names[i] = t.Def().Name
 	}
-	// The prefix is fixed for the session's life, so the model learns of the change the
-	// sanctioned way: a note in the history (spec section 4), logged so a reload keeps it.
+	for _, g := range before {
+		if !slices.Contains(gs, g) {
+			if s.revoked == nil {
+				s.revoked = map[string]bool{}
+			}
+			s.revoked[g] = true
+		}
+	}
 	note := grantNote(s.info.Mode, gs)
-	s.history = append(s.history, llm.Message{Role: llm.RoleUser, Content: note})
+	if announce {
+		// The prefix is fixed for the session's life, so the model learns of the change the
+		// sanctioned way: a note in the history (spec section 4), logged so a reload keeps it.
+		s.history = append(s.history, llm.Message{Role: llm.RoleUser, Content: note})
+		s.revoked = nil
+	}
 	info := s.info
 	a.logEntry(s, entry{Type: entGrants, Session: &info, Tools: names, Text: note})
-	return s.info, nil
+}
+
+// applyPendingLocked applies grants queued during the last task, at the start of the next.
+func (a *Agent) applyPendingLocked(s *session) {
+	if s.pending == nil {
+		return
+	}
+	gs := s.pending
+	s.pending = nil
+	if !slices.Equal(gs, s.info.Grants) {
+		a.applyGrantsLocked(s, gs, true)
+	} else if len(s.revoked) > 0 {
+		// Only revocations happened mid-task: tell the model now.
+		s.history = append(s.history, llm.Message{Role: llm.RoleUser, Content: grantNote(s.info.Mode, s.info.Grants)})
+		s.revoked = nil
+	}
 }
 
 func grantNote(m Mode, gs []string) string {

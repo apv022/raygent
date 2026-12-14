@@ -98,3 +98,28 @@ func TestHelloAdvertisesWhatAClientNeeds(t *testing.T) {
 		t.Fatal("a host without events can't serve a phone")
 	}
 }
+
+// A phone changes a conversation's tools on the host it runs on, not on itself.
+func TestClientSetsGrantsOnTheHost(t *testing.T) {
+	ctx := context.Background()
+	n := memsol.New()
+	me := n.AddPerson("me")
+	phone := me.AddDevice("phone", false)
+	host := fakecore.New("laptop", fakecore.Options{Delay: time.Millisecond})
+	me.OnDial("raygent", func(conn net.Conn, caller sol.Caller, _ string) { ServeConn(ctx, host, conn, caller) })
+	c := NewClient(Dialer(phone.Client("raygent"), me.ID, me.Devices[0].ID), "laptop")
+	info, err := c.Start(ctx, core.NewSession{Prompt: "hi", Mode: core.ModeChat, Origin: core.OriginClient})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Wait(ctx, info.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.SetGrants(ctx, info.ID, []string{"web_read"})
+	if err != nil || len(got.Grants) != 1 || got.Grants[0] != "web_read" {
+		t.Fatalf("grants: %+v %v", got, err)
+	}
+	if s, _ := host.Session(ctx, info.ID); len(s.Grants) != 1 {
+		t.Fatalf("the host did not change: %+v", s)
+	}
+}

@@ -29,9 +29,14 @@ type session struct {
 
 	// The fixed prompt prefix.
 	system string
+	tmu    sync.RWMutex // guards tools and defs, which a running task's calls read
 	tools  []tools.Tool
 	defs   []llm.Tool
-	tsess  *tools.Session
+	// pending is the grants asked for during a task, applied when the next one starts;
+	// revoked names grants taken away mid-task (so a stale call is refused with the reason).
+	pending []string
+	revoked map[string]bool
+	tsess   *tools.Session
 
 	history []llm.Message
 	// lastInput is the input tokens of the last main-model call, a better
@@ -83,7 +88,9 @@ type subscriber struct {
 func (s *session) snapshot() SessionInfo {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.info
+	info := s.info
+	info.PendingGrants = s.pending
+	return info
 }
 
 // emitLocked records an event and fans it out. s.mu must be held.
@@ -182,6 +189,8 @@ func (s *session) taint(why string) {
 
 // tool returns the session's tool by name, nil if it was not offered.
 func (s *session) tool(name string) tools.Tool {
+	s.tmu.RLock()
+	defer s.tmu.RUnlock()
 	for _, t := range s.tools {
 		if t.Def().Name == name {
 			return t

@@ -333,3 +333,106 @@ func TestRunGrantFailsClearlyWhenPodmanCant(t *testing.T) {
 		t.Fatal("status")
 	}
 }
+
+func waitIdle(t *testing.T, a *Agent, id SessionID) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := a.Wait(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Grant, deny and revoke in one conversation, between turns: each change is in force on the
+// next turn of the same chat (same session, same history), for both the tool list the model is
+// sent and what runs. A model that still calls a revoked tool gets a refusal, nothing runs.
+func TestGrantChangesApplyOnTheNextTurnOfTheSameChat(t *testing.T) {
+	env := &grantEnv{}
+	sc := &script{}
+	a := newGrantAgent(t, sc, env)
+	url := env.pages.URL + "/wombats"
+	sc.steps = []func(llm.Request) llm.Response{say("hello")}
+	info := startWait(t, a, NewSession{Prompt: "hi", Mode: ModeChat})
+	prompt := func(text string) {
+		t.Helper()
+		if err := a.Prompt(context.Background(), info.ID, text); err != nil {
+			t.Fatal(err)
+		}
+		waitIdle(t, a, info.ID)
+	}
+	// Grant.
+	if _, err := a.SetGrants(context.Background(), info.ID, []string{"web_read"}); err != nil {
+		t.Fatal(err)
+	}
+	sc.steps = []func(llm.Request) llm.Response{call(tc("a", "web_read", map[string]string{"url": url})), say("read it")}
+	prompt("read the page")
+	if got := toolNames(sc.reqs[1]); strings.Join(got, ",") != "web_read" {
+		t.Fatalf("after the grant the model saw %v", got)
+	}
+	if !strings.Contains(lastTool(sc.reqs[2]), "cube-shaped") {
+		t.Fatalf("the granted tool did not run: %q", lastTool(sc.reqs[2]))
+	}
+	if first := sc.reqs[1].Messages[1].Content; first != "hi" {
+		t.Fatalf("history was lost: %q", first)
+	}
+	// Revoke, and the model (holding an older idea of its tools) calls it anyway.
+	if _, err := a.SetGrants(context.Background(), info.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	sc.steps = []func(llm.Request) llm.Response{call(tc("b", "web_read", map[string]string{"url": url})), say("could not")}
+	prompt("read it again")
+	if got := toolNames(sc.reqs[3]); len(got) != 0 {
+		t.Fatalf("after the revoke the model still saw %v", got)
+	}
+	if out := lastTool(sc.reqs[4]); !strings.Contains(out, "unknown tool") || strings.Contains(out, "cube-shaped") {
+		t.Fatalf("a revoked tool ran: %q", out)
+	}
+	if got, _ := a.Session(context.Background(), info.ID); got.Mode != ModeChat || len(got.Grants) != 0 {
+		t.Fatalf("session: %+v", got)
+	}
+}
+
+// A change made while a task runs: taking a tool away is in force for the very next call of that
+// task (the model may still hold the old list); adding one waits for the next turn, is shown as
+// pending, and never applies to the running task.
+func TestGrantChangesDuringATask(t *testing.T) {
+	env := &grantEnv{}
+	gate := make(chan struct{})
+	sc := &script{gate: gate}
+	a := newGrantAgent(t, sc, env)
+	url := env.pages.URL + "/wombats"
+	sc.steps = []func(llm.Request) llm.Response{call(tc("a", "web_read", map[string]string{"url": url})), say("done")}
+	info, err := a.Start(context.Background(), NewSession{Prompt: "read", Mode: ModeChat, Grants: []string{"web_read"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The first model call is held at the gate. Revoke now, and ask for tasks in the same breath.
+	got, err := a.SetGrants(context.Background(), info.ID, []string{"tasks"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Grants) != 0 || strings.Join(got.PendingGrants, ",") != "tasks" {
+		t.Fatalf("mid-task: effective %v pending %v", got.Grants, got.PendingGrants)
+	}
+	close(gate)
+	waitIdle(t, a, info.ID)
+	if out := lastTool(sc.reqs[1]); strings.Contains(out, "cube-shaped") || !strings.Contains(out, "not available") {
+		t.Fatalf("a call after the revoke ran or was unexplained: %q", out)
+	}
+	if got, _ := a.Session(context.Background(), info.ID); len(got.Grants) != 0 || strings.Join(got.PendingGrants, ",") != "tasks" {
+		t.Fatalf("after the task: %+v", got)
+	}
+	// The next turn of the same chat has the approved tools, and the pending state is gone.
+	sc.gate = nil
+	sc.steps = []func(llm.Request) llm.Response{say("ready")}
+	if err := a.Prompt(context.Background(), info.ID, "again"); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t, a, info.ID)
+	if names := toolNames(sc.reqs[2]); strings.Join(names, ",") != "tasks" {
+		t.Fatalf("next turn offered %v", names)
+	}
+	if got, _ := a.Session(context.Background(), info.ID); strings.Join(got.Grants, ",") != "tasks" || len(got.PendingGrants) != 0 {
+		t.Fatalf("after the next turn: %+v", got)
+	}
+}

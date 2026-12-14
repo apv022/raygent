@@ -75,6 +75,9 @@ type SessionInfo struct {
 	// (tools.GrantNames: web_search, web_read, tasks, calendar, skills, run). A Chat with grants
 	// gets exactly those tools and still no shell or file tools.
 	Grants []string `json:"grants,omitempty"`
+	// PendingGrants are grants asked for while a task ran; they start with the next task of
+	// the conversation (taking one away applies at once).
+	PendingGrants []string `json:"pending_grants,omitempty"`
 	// Artifacts is set when the session was offered the artifact format (see artifacts.go);
 	// sessions without it never have their replies parsed for artifacts.
 	Artifacts bool `json:"artifacts,omitempty"`
