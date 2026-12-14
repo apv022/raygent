@@ -504,6 +504,18 @@ The shipped beta still needs these changes.
   compatible anchor and a host going offline mid-session. Verify no provider request or shell
   job executes on the phone, no prompt is sent twice, and changing runners doesn't split history.
 
+## Beta 9: mobile background work is for visible events, not local execution
+
+- [ ] APV can't get useful notifications from the current mobile background flow. With the
+  remote-only design, do not keep a phone-local Raygent runner alive. Keep a foreground service
+  for an explicitly active call only as required; use supported background delivery for
+  user-visible remote job completion, approval needed, and failures. Honor notification consent
+  and preferences, deduplicate, and open the right synced chat. If reliable delivery is not
+  supported, show the limitation rather than silently keeping a permanent service running.
+- [ ] Defer testing the retiring phone-local background, runner and artifact-storage behavior.
+  Verify lock/sleep/reconnect notifications and link routing against the new remote host and
+  user-owned Sol file flow once available. Preserve prior mic and remote-stream bug reports.
+
 ## Beta 9: artifacts are the user's Sol files
 
 - [ ] **Save to Sol Drive is a first-class artifact action.** For a document, image, report,
