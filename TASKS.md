@@ -496,6 +496,28 @@ The shipped beta still needs these changes.
   compatible anchor and a host going offline mid-session. Verify no provider request or shell
   job executes on the phone, no prompt is sent twice, and changing runners doesn't split history.
 
+## Beta 9: artifacts are the user's Sol files
+
+- [ ] **Save to Sol Drive is a first-class artifact action.** For a document, image, report,
+  or HTML artifact, let the user save it into their own Drive from the chat or say where it
+  should go. On an authorized save, have Raygent call the scoped Sol Files action exposed by
+  `sol do` (or the same typed action via the SDK on its execution host). Verify the actual
+  action and scopes; add a narrow Files save action if one is missing. Do not use unrestricted
+  host writes, a new shared mount, or raw shell access to the user's Drive to bypass permissions.
+  Never overwrite, publish, or share without the appropriate user intent and access.
+- [ ] Show a real file link and its destination after Sol confirms the write, with a retryable
+  error if not saved. Default named documents to `documents/` when safe and available, with
+  one-off downloads using `downloads/` and user-chosen destinations respected. New suggested
+  folder names are lowercase, without renaming or duplicating existing folders that serve the
+  same purpose. Preserve Canvas revisions as working drafts; a saved file belongs to the user
+  and survives chat deletion, edits, or moving between hosts. Saving a revision must not
+  silently overwrite a file the user has since edited.
+- [ ] Prove a mock-generated artifact saved from phone/running on a paired host appears with
+  identical bytes on the user's other device and opens in Files without Raygent running or
+  the originating chat. Check denied save, file-name collision, offline retry, and opening HTML
+  as an isolated preview without access to app state. This uses normal Sol sync and sharing;
+  agent-created files are not automatically shared with peers.
+
 ## Beta 9: interactive Canvas preview on Android
 
 - [ ] In the standalone APK, give interactive artifacts a one-tap **Open in browser**
