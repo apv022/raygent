@@ -188,6 +188,15 @@ Mock scripts by prompt word: smoke, approval, long, marker; "try shell" in Chat.
 dev server (`make dev`) is still fakecore with scripted events; it is not this proof.
 Verified 2026-12-13: 6/6 PASS. Not covered: a real paired desktop over Sol (needs two devices).
 
+## Raygent appearance: monochrome default (Duet after workflow QA)
+
+- [ ] APV wants black and white instead of the current yellow look. Ship a neutral monochrome
+  Raygent default/preset in both light and dark, retaining readable focus, selection, and
+  warning/error states. No hardcoded yellow accent. Use the shared Sol appearance adapter
+  when following a user-selected Sol theme, and offer Monochrome and Follow Sol through
+  Settings. Keep the same preference across desktop and mobile unless explicitly overridden.
+  Verify contrast and real Android layout; do not change permissions or workflows for visuals.
+
 ## Flat surfaces (deslop)
 
 Raygent's surfaces are flat: no drop shadow on the composer (one quiet border, the input
