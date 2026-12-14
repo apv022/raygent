@@ -838,6 +838,8 @@ Check the clickable path, remote approval and HTML chooser on actual hardware.
 
 ## Beta 9: interactive Canvas preview on Android
 
+**Physical Android repro (APV, 2026-12-14):** For an HTML Canvas generated on a paired desktop, **Save to Drive** succeeds and Files shows its source, but Raygent’s **Open in browser** launches a `content://app.raygent.…` URL and the browser reports `ERR_FILE_NOT_FOUND`. The artifact is not proven missing. Check the read-only URI handoff, handler compatibility and preview file lifetime. Reproduce using a disposable HTML demo with a working interactive control on a real phone. If the browser cannot open the preview, offer an explicit download or tested isolated viewer. Do not expose previews publicly or relax isolation from chats and credentials.
+
 - [ ] In the standalone APK, give interactive artifacts a one-tap **Open in browser**
   action. Prefer the system browser, with a separately isolated preview WebView only if
   its guarantees can be tested. No JavaScript bridge, chat cookies, raw provider tokens,
