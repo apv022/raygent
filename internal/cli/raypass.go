@@ -23,6 +23,60 @@ import (
 // RaypassPrefix marks a key held in Raypass.
 const RaypassPrefix = "raypass:"
 
+// SolCryptPrefix is written for all new encrypted key references.
+const SolCryptPrefix = "solcrypt:"
+
+// VaultReference accepts both persistent formats without changing stored settings.
+func VaultReference(key string) bool {
+	return strings.HasPrefix(key, SolCryptPrefix) || strings.HasPrefix(key, RaypassPrefix)
+}
+
+var vaultActions = cliVaultActions
+
+// Read only the advertised action names. An error is never evidence of absence.
+func cliVaultActions(ctx context.Context, app string) (map[string]bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, solBin(), "do", "--help", app)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	b, err := cmd.Output()
+	if err != nil {
+		if strings.HasPrefix(stderr.String(), fmt.Sprintf("sol do: no app %q with actions (", app)) {
+			return nil, nil
+		}
+		return nil, errors.New("could not discover vault actions; check Sol")
+	}
+	out := map[string]bool{}
+	for _, line := range strings.Split(string(b), "\n") {
+		f := strings.Fields(line)
+		if len(f) > 1 && strings.HasPrefix(f[0], app+".") {
+			out[f[0]] = true
+		}
+	}
+	if len(out) == 0 {
+		return nil, errors.New("invalid vault action listing")
+	}
+	return out, nil
+}
+
+func vaultProvider(ctx context.Context, write bool) (string, error) {
+	for _, app := range []string{"solcrypt", "raypass"} {
+		actions, err := vaultActions(ctx, app)
+		if err != nil {
+			return "", err
+		}
+		if len(actions) == 0 {
+			continue
+		}
+		if !actions[app+".list"] || !actions[app+".get"] || write && !actions[app+".add"] {
+			return "", errors.New("vault actions unavailable or not granted")
+		}
+		return app, nil
+	}
+	return "", errors.New("install and authorize SolCrypt")
+}
+
 var (
 	raypassMu    sync.Mutex
 	raypassCache = map[string]string{}
@@ -42,6 +96,17 @@ var solCall = solDo
 
 // UseSol makes Raypass lookups go through the app API of link.
 func UseSol(link *sollink.Link) {
+	vaultActions = func(ctx context.Context, app string) (map[string]bool, error) {
+		acts, err := link.API().Actions(ctx, app)
+		if err != nil {
+			return nil, err
+		}
+		names := map[string]bool{}
+		for _, a := range acts {
+			names[a.Name] = true
+		}
+		return names, nil
+	}
 	solCall = func(ctx context.Context, action string, args any) (json.RawMessage, error) {
 		b, err := json.Marshal(args)
 		if err != nil {
@@ -96,7 +161,11 @@ func RaypassKey(ctx context.Context, name string) (string, error) {
 	if k, ok := raypassCache[name]; ok {
 		return k, nil
 	}
-	raw, err := solCall(ctx, "raypass.list", map[string]any{"query": name})
+	app, err := vaultProvider(ctx, false)
+	if err != nil {
+		return "", err
+	}
+	raw, err := solCall(ctx, app+".list", map[string]any{"query": name})
 	if err != nil {
 		return "", raypassHint(err)
 	}
@@ -110,14 +179,16 @@ func RaypassKey(ctx context.Context, name string) (string, error) {
 	id := ""
 	for _, r := range rows {
 		if strings.EqualFold(r.Name, name) {
+			if id != "" {
+				return "", errors.New("ambiguous vault key name")
+			}
 			id = r.ID
-			break
 		}
 	}
 	if id == "" {
 		return "", fmt.Errorf("no Raypass item named %q", name)
 	}
-	raw, err = solCall(ctx, "raypass.get", map[string]any{"id": id})
+	raw, err = solCall(ctx, app+".get", map[string]any{"id": id})
 	if err != nil {
 		return "", raypassHint(err)
 	}
@@ -138,13 +209,22 @@ func SaveKeyInRaypass(ctx context.Context, name, url, key string) (string, error
 	if url != "" {
 		args["urls"] = []string{url}
 	}
-	if _, err := solCall(ctx, "raypass.add", args); err != nil {
+	app, err := vaultProvider(ctx, true)
+	if err != nil {
+		return "", err
+	}
+	raw, err := solCall(ctx, app+".add", args)
+	if err != nil {
 		return "", raypassHint(err)
+	}
+	var result struct{ ID string }
+	if json.Unmarshal(unwrap(raw), &result) != nil || result.ID == "" {
+		return "", errors.New("vault write unconfirmed; inspect the vault before retrying")
 	}
 	raypassMu.Lock()
 	raypassCache[name] = key
 	raypassMu.Unlock()
-	return RaypassPrefix + name, nil
+	return SolCryptPrefix + name, nil
 }
 
 func raypassHint(err error) error {

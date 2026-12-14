@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,9 +16,10 @@ import (
 const fakeSol = `#!/bin/sh
 args=$(cat)
 case "$2" in
-raypass.list) echo '[{"id":"it1","name":"Raygent main key (api.openai.com)"}]' ;;
-raypass.get) echo '{"result":{"id":"it1","pass":"sk-from-raypass"}}' ;;
-raypass.add) echo "$args" > "$FAKESOL_LOG"; echo '{"id":"it1"}' ;;
+--help) echo "$3.list read"; echo "$3.get read"; echo "$3.add write" ;;
+solcrypt.list) echo '[{"id":"it1","name":"Raygent main key (api.openai.com)"}]' ;;
+solcrypt.get) echo '{"result":{"id":"it1","pass":"sk-from-raypass"}}' ;;
+solcrypt.add) echo "$args" > "$FAKESOL_LOG"; echo '{"id":"it1"}' ;;
 *) echo "no such action" >&2; exit 1 ;;
 esac
 `
@@ -51,7 +53,7 @@ func TestKeysInRaypass(t *testing.T) {
 		t.Fatal(err)
 	}
 	m, _ := cfg.Model("main")
-	if m.Key != "raypass:Raygent main key (api.openai.com)" {
+	if m.Key != "solcrypt:Raygent main key (api.openai.com)" {
 		t.Fatalf("key ref %q", m.Key)
 	}
 	// Another device: nothing cached, the key comes from Raypass.
@@ -90,7 +92,7 @@ func TestModelOnlySaveKeepsRaypassReference(t *testing.T) {
 	if err := SetupRoleRaypass(context.Background(), p, "main", ep, "gpt-4.1-mini", "sk-secret"); err != nil {
 		t.Fatal(err)
 	}
-	const ref = "raypass:Raygent main key (api.openai.com)"
+	const ref = "solcrypt:Raygent main key (api.openai.com)"
 	keyOf := func() string {
 		cfg, err := config.Load(filepath.Join(p.AgentDir, "config.toml"))
 		if err != nil {
@@ -139,7 +141,7 @@ func TestModelOnlySaveKeepsRaypassReference(t *testing.T) {
 func TestLockedRaypassFailsWithoutAKeylessRequest(t *testing.T) {
 	d := t.TempDir()
 	bin := filepath.Join(d, "sol")
-	locked := "#!/bin/sh\ncat >/dev/null\ncase \"$2\" in\nraypass.list) echo '[{\"id\":\"it1\",\"name\":\"k\"}]' ;;\n*) echo 'sol: unavailable: raypass is locked' >&2; exit 1 ;;\nesac\n"
+	locked := "#!/bin/sh\ncat >/dev/null\ncase \"$2\" in\n--help) echo solcrypt.list read; echo solcrypt.get read ;;\nsolcrypt.list) echo '[{\"id\":\"it1\",\"name\":\"k\"}]' ;;\n*) echo 'sol: unavailable: raypass is locked' >&2; exit 1 ;;\nesac\n"
 	if err := os.WriteFile(bin, []byte(locked), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -163,5 +165,32 @@ func TestLockedRaypassFailsWithoutAKeylessRequest(t *testing.T) {
 	c, _, err := l.client("main")
 	if err == nil || c != nil || !strings.Contains(err.Error(), "unlock Raypass") {
 		t.Fatalf("locked vault: client %v, err %v", c, err)
+	}
+}
+
+func TestVaultTransitionNoReplay(t *testing.T) {
+	old, call := vaultActions, solCall
+	defer func() { vaultActions = old; solCall = call }()
+	for _, provider := range []string{"raypass", "solcrypt"} {
+		vaultActions = func(_ context.Context, app string) (map[string]bool, error) {
+			if app != provider {
+				return nil, nil
+			}
+			return map[string]bool{app + ".list": true, app + ".get": true, app + ".add": true}, nil
+		}
+		calls := 0
+		solCall = func(_ context.Context, action string, args any) (json.RawMessage, error) {
+			calls++
+			if action != provider+".add" {
+				t.Fatal(action)
+			}
+			return nil, context.DeadlineExceeded
+		}
+		if _, err := SaveKeyInRaypass(context.Background(), "fixture", "", "synthetic"); err == nil || calls != 1 {
+			t.Fatal(calls, err)
+		}
+		if !VaultReference(provider + ":fixture") {
+			t.Fatal("lost reference")
+		}
 	}
 }

@@ -147,7 +147,8 @@ type Setup struct {
 	Model   string `json:"model"`
 	Key     string `json:"key"`
 	// Raypass keeps the key in Raypass (encrypted, synced) instead of on this device.
-	Raypass bool `json:"raypass"`
+	Raypass  bool `json:"raypass"`
+	SolCrypt bool `json:"solcrypt"`
 }
 
 func (a *App) actSetup(ctx context.Context, c sol.Call) (any, error) {

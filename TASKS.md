@@ -759,6 +759,10 @@ The shipped beta still needs these changes.
 
 ## SolCrypt integration migration
 
+Beta candidate discovers actions before use. Both reference prefixes and both setup fields
+are accepted. New saves use solcrypt:. No alternate write on timeout or rejection.
+TestVaultTransitionNoReplay covers both providers. Reauthorize new actions deliberately.
+
 - [ ] Move the vault integration from `raypass.*` to `solcrypt.*` after SolCrypt exposes the
   tested new actions. Discover supported actions before writing; keep reading old
   `raypass:<item>` references and accept the old settings field during rollout. New settings

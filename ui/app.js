@@ -1853,9 +1853,9 @@ function modelForm(role, m) {
       <p class="why pick-status" role="status" data-status="${role}"></p>
     </div>
     <label class="key-row">API key<input name="key" type="password" data-key placeholder="${m ? 'Leave empty to keep the current key' : main ? 'sk-…' : 'Empty: use the main key'}"></label>
-    ${m?.raypass ? html`<p class="why">The key is in Raypass, so every device uses it.</p>` : ''}
-    <label class="check"><input type="checkbox" name="raypass" ${m?.raypass || (!m && state.settings?.soldrive) ? raw('checked') : ''}>
-      <span>Keep the key in Raypass: encrypted, and on all your devices</span></label>
+    ${(m?.solcrypt ?? m?.raypass) ? html`<p class="why">The key is in SolCrypt, so every device uses it.</p>` : ''}
+    <label class="check"><input type="checkbox" name="solcrypt" ${(m?.solcrypt ?? m?.raypass) || (!m && state.settings?.soldrive) ? raw('checked') : ''}>
+      <span>Keep the key in SolCrypt: encrypted, and on all your devices</span></label>
     <div class="row-actions"><button type="submit" class="save">Save${main ? ' and restart the agent' : ''}</button>
     ${!main && m ? html`<button type="button" class="mini" data-drop-cheap>Use the main model</button>` : ''}</div>
   </form>`;
@@ -2033,7 +2033,7 @@ function renderSettings() {
         ? html`<p class="why">Connected, but Sol has not allowed Raygent to reach your other devices yet, so chats and tasks on your computers can't be opened from this phone. Reconnect and allow it.</p>
           <div class="row-actions"><button type="button" class="save" data-sol="on">Reconnect to Sol</button><button type="button" class="mini" data-sol="off">Disconnect</button></div>`
         : RaygentAndroid.solConnected()
-        ? html`<p class="why">Connected. Raygent uses your Sol apps, reads its memory, skills and settings from SolDrive, and gets its key from Raypass.</p>
+        ? html`<p class="why">Connected. Raygent uses your Sol apps, reads its memory, skills and settings from SolDrive, and gets its key from SolCrypt.</p>
           <div class="row-actions"><button type="button" class="mini" data-sol="off">Disconnect</button></div>`
         : html`<p class="why">Connect to Sol to share your computers' memory, skills and key, use your Sol apps as tools, and get notices in Sol.</p>
           <div class="row-actions"><button type="button" class="save" data-sol="on">Connect to Sol</button></div>`}
@@ -2213,7 +2213,7 @@ $('settings-body').addEventListener('submit', async (e) => {
   try {
     if (f.classList.contains('setup')) {
       if (f.dataset.role === 'main' && !String(data.get('model')).trim()) { toast('Choose a model, or enter its name by hand.', { kind: 'error' }); f.querySelector('[data-picker]:not([hidden]), [name=model]:not([hidden])')?.focus(); return; }
-      await call('raygent.setup', { role: f.dataset.role, base_url: data.get('base_url'), model: data.get('model'), key: data.get('key'), raypass: data.get('raypass') === 'on' });
+      await call('raygent.setup', { role: f.dataset.role, base_url: data.get('base_url'), model: data.get('model'), key: data.get('key'), solcrypt: data.get('solcrypt') === 'on' });
       toast('Model saved. The agent restarted.');
       await Promise.all([loadStatus(), loadSettings()]);
     } else if (f.id === 'workdir') {
