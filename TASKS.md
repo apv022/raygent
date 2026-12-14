@@ -7,7 +7,7 @@ and any Sol integration changes needed.
 
 ## Beta 9 working pass (2026-12-13): checkpoints
 
-Previous checkpoint dfdf107; slice 1 = 245df71, slice 2 = 9ed1c29, slice 3 = a5cc846, slice 4 = bb23ea8. Each slice below is a local commit (not pushed). Checks per slice:
+Previous checkpoint dfdf107; slice 1 = 245df71, slice 2 = 9ed1c29, slice 3 = a5cc846, slice 4 = bb23ea8, slice 5a = 8fb0fe5. Each slice below is a local commit (not pushed). Checks per slice:
 `make check` green; `make browser-test` = ui/test pass, ui/test/shell 21/22 (the one failure is
 the pre-existing CSP `style-src-elem inline` report, identical on unmodified master).
 
@@ -101,6 +101,20 @@ the pre-existing CSP `style-src-elem inline` report, identical on unmodified mas
   does not show pending grants yet. Slice 5 is otherwise open: default web search/read in
   Chat without a toggle, Chat shell in the Podman workbox, managed previews, token trimming,
   skill fixture test.
+- **Slice 5b, Chat has web search and page reading by default (done; browser + unit tested).**
+  `raygent.start` with `grants` omitted gives a regular Chat the host's defaults: web_search and
+  web_read, each only where it works (`chatDefaults` over GrantStatus; nothing broader is ever
+  defaulted); `grants: []` still means none on purpose (`NewSession.NoDefaultGrants`), the core
+  itself adds nothing, and the host applies it, so a phone and a laptop agree. The chip names
+  the defaults, they are ordinary grants the owner can switch off, and web content stays
+  untrusted. app.json documents the omit/[] difference (a null would fail input validation,
+  which the browser test caught). `cmd/browsertest` timeout 60 s -> 180 s (the shell suite
+  now takes about 80 s). Not done in slice 5: a Chat shell in the Podman workbox (the `run`
+  grant already runs python/sh in the workbox and fails closed; Podman here cannot run because
+  unprivileged user namespaces are refused on this VM, `unshare -Ur` fails and there is no
+  newuidmap/conmon, so real isolation is UNVERIFIED here; only fail-closed is tested:
+  TestRunGrantFailsClearlyWhenPodmanCant), managed previews, token trimming (~25k input per call
+  not yet measured), skill fixture test.
 
 
 ## Distribution: separately installed, Sol-native

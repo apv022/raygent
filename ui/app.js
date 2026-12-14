@@ -42,7 +42,7 @@ const state = {
   mode: 'chat',
   // The tools the next new chat starts with (each a separate grant the agent enforces; none by
   // default). An open chat keeps its own, changed through raygent.grant.
-  grants: [],
+  grants: null, // a new chat: null = the host's defaults (web search and reading); [] = none on purpose
   grantInfo: null, // raygent.grants: each grant and whether it works on this node
   canvas: null, // { id, rev, meta, content, source } for an artifact, { changes: true, path, diff } for changes
   arts: [], // this session's artifacts
@@ -93,7 +93,7 @@ function renderSessions() {
 // startNew opens an empty session in mode: Chat for New chat, Coder only from the handoff.
 function startNew(mode = 'chat') {
   state.mode = mode;
-  state.grants = []; // a new chat starts with no tools until the owner picks some
+  state.grants = null; // a new chat starts with the host's defaults (web search and reading), shown on the chip
   if (state.cur) open(null);
   else { closeCanvas(); renderAll(true); renderSessions(); }
   if (mode === 'coder') { if (!state.settings) loadSettings(false); loadWorkspace(null); }
@@ -563,7 +563,16 @@ function renderFiles() {
 // never hidden. Choosing changes the open chat (between tasks) or the next new one.
 const GRANT_SHORT = { web_search: 'Web search', web_read: 'Read pages', tasks: 'Tasks', calendar: 'Calendar', skills: 'Skills', run: 'Python' };
 const GRANT_ORDER = Object.keys(GRANT_SHORT);
-function curGrants() { const s = info(); return state.cur ? (s?.grants || []) : state.grants; }
+const DEFAULT_GRANTS = ['web_search', 'web_read'];
+// The chip of a new chat names what the host will give it by default (what works here), so
+// nothing is hidden; once the owner picks, the list is theirs.
+function curGrants() {
+  const s = info();
+  if (state.cur) return s?.grants || [];
+  if (state.grants) return state.grants;
+  const ok = (state.grantInfo || []).filter((g) => g.available && DEFAULT_GRANTS.includes(g.name)).map((g) => g.name);
+  return state.grantInfo ? ok : DEFAULT_GRANTS;
+}
 function renderTools() {
   const g = curGrants();
   const b = $('tools-chip');
@@ -594,7 +603,7 @@ $('tools-chip').addEventListener('click', async (e) => {
   showToolsMenu();
 });
 async function setGrants(list) {
-  if (!state.cur) { state.grants = list; renderTools(); showToolsMenu(); return; }
+  if (!state.cur) { state.grants = list; renderTools(); showToolsMenu(); return; } // an explicit pick, even none
   try {
     const out = await call('raygent.grant', { session: state.cur, grants: list });
     const s = info();
@@ -1329,7 +1338,7 @@ async function said(text) {
   renderCall();
   try {
     if (!state.cur) {
-      const out = await call('raygent.start', { prompt: text, mode: state.mode, grants: state.grants });
+      const out = await call('raygent.start', { prompt: text, mode: state.mode, ...(state.grants ? { grants: state.grants } : {}) });
       Object.assign(voice, { session: out.session, afterSeq: 0, waiting: true });
       open(out.session);
     } else {
@@ -1570,7 +1579,7 @@ $('compose').addEventListener('submit', async (e) => {
   state.sending = true;
   try {
     if (!state.cur) {
-      const out = await call('raygent.start', { prompt: text, mode: state.mode, grants: state.grants });
+      const out = await call('raygent.start', { prompt: text, mode: state.mode, ...(state.grants ? { grants: state.grants } : {}) });
       if (out.info && !state.sessions.some((x) => x.id === out.info.id)) state.sessions.unshift(out.info);
       $text.value = '';
       clearDraft();
@@ -2193,6 +2202,7 @@ function enterCoder(draft, out) {
 
 listStream();
 loadLearned();
+loadGrants().then(renderTools); // what works here, so a new Chat's default tools are named truthfully
 loadStatus().then((s) => {
   renderHead();
   if (s) {

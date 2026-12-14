@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"github.com/apv022/raygent/internal/remote"
 	"github.com/apv022/raygent/internal/solapp"
 	"github.com/apv022/raygent/internal/sollink"
+	"github.com/apv022/raygent/internal/tools"
 	"github.com/apv022/sol/sdk/go/sol"
 	"github.com/apv022/sol/sdk/go/sol/memsol"
 )
@@ -203,5 +205,26 @@ func TestLocalChatsAreMirroredIntoTheLibrary(t *testing.T) {
 	}
 	if list, _ := fc.Sessions(context.Background()); len(list) != 2 {
 		t.Fatal("originals changed")
+	}
+}
+
+// Regular Chat defaults to web search and page reading, only where each works, and never to
+// anything broader.
+func TestChatDefaultsAreWebOnlyAndOnlyWhereTheyWork(t *testing.T) {
+	st := func(avail ...string) []tools.GrantInfo {
+		var out []tools.GrantInfo
+		for _, g := range tools.GrantNames {
+			out = append(out, tools.GrantInfo{Name: g, Available: slices.Contains(avail, g)})
+		}
+		return out
+	}
+	if got := chatDefaults(st("web_search", "web_read", "tasks", "run")); strings.Join(got, ",") != "web_search,web_read" {
+		t.Fatalf("all working: %v", got)
+	}
+	if got := chatDefaults(st("web_read", "tasks")); strings.Join(got, ",") != "web_read" {
+		t.Fatalf("no search provider: %v", got)
+	}
+	if got := chatDefaults(st()); len(got) != 0 {
+		t.Fatalf("nothing works: %v", got)
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/apv022/raygent/internal/chatlib"
 	"github.com/apv022/raygent/internal/config"
 	"github.com/apv022/raygent/internal/core"
+	"github.com/apv022/raygent/internal/tools"
 )
 
 var deviceName = regexp.MustCompile(`[^A-Za-z0-9_.-]+`)
@@ -120,4 +121,22 @@ func (h *hotCore) mirrored(id core.SessionID) {
 // chatlibOpen opens the library read side for this node (used by tests and the reader).
 func chatlibOpen(h *hotCore) (*chatlib.Lib, error) {
 	return chatlib.Open(h.chatsRoot(), "reader")
+}
+
+// defaultChatGrants are the tools a regular Chat has unless the owner chose none: web search and
+// page reading, whichever work on this host. They are ordinary grants (the chip shows them, the
+// owner can turn them off), not a mode, and web content stays untrusted data. Nothing broader
+// (tasks, calendar, skills, run) is ever added without the owner.
+func (h *hotCore) defaultChatGrants(ctx context.Context) []string {
+	return chatDefaults(h.GrantStatus(ctx))
+}
+
+func chatDefaults(status []tools.GrantInfo) []string {
+	var out []string
+	for _, g := range status {
+		if g.Available && (g.Name == tools.GrantWebSearch || g.Name == tools.GrantWebRead) {
+			out = append(out, g.Name)
+		}
+	}
+	return out
 }

@@ -208,8 +208,11 @@ type NewSession struct {
 	// Mode is chat or coder; empty is coder (see ParseMode).
 	Mode Mode `json:"mode,omitempty"`
 	// Grants turn on separately scoped tools for this conversation (see SessionInfo.Grants).
-	Grants []string  `json:"grants,omitempty"`
-	Parent SessionID `json:"parent,omitempty"`
+	Grants []string `json:"grants,omitempty"`
+	// NoDefaultGrants says the owner picked "no tools" on purpose: the app's default Chat tools
+	// (web search and reading, where they work) are not added. The core itself never adds any.
+	NoDefaultGrants bool      `json:"no_default_grants,omitempty"`
+	Parent          SessionID `json:"parent,omitempty"`
 	// Tainted starts the session tainted (a child of a tainted session).
 	Tainted bool `json:"tainted,omitempty"`
 }

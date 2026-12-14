@@ -369,7 +369,8 @@ test('360×740: no listing, a refused key and manual entry; the saved model is k
 for (const [w, h] of [[360, 740], [1440, 900]]) {
   test(`${w}×${h}: a chat's tools are explicit grants shown on the composer`, async () => {
     const a = await app(w, h);
-    assert.equal(a.$('#tools-chip').textContent.trim(), 'No tools');
+    // A new Chat starts with web search and page reading, named on the chip: no toggle to find.
+    await until(() => /^(Web search · Read pages|2 tools)$/.test(a.$('#tools-chip').textContent.trim()), 'the default tools on the chip');
     reachable(a, '#tools-chip');
     const chipFits = () => { const c = a.$('#tools-chip'); return c.scrollWidth <= c.clientWidth + 1; };
     assert.ok(chipFits(), `the tools chip is cut: ${a.$('#tools-chip').scrollWidth} in ${a.$('#tools-chip').clientWidth}`);
@@ -377,10 +378,10 @@ for (const [w, h] of [[360, 740], [1440, 900]]) {
     await until(() => a.d.querySelector('#menu [data-arg="web_search"]'), 'the tools menu');
     const run = a.d.querySelector('#menu [data-arg="run"]');
     assert.ok(run.disabled && /Podman/.test(run.textContent), run.textContent);
-    a.d.querySelector('#menu [data-arg="web_search"]').click();
-    await until(() => a.$('#tools-chip').textContent.includes('Web search'), 'the chip to show Web search');
+    a.d.querySelector('#menu [data-arg="web_search"]').click(); // turn the default search off
+    await until(() => a.$('#tools-chip').textContent.trim() === 'Read pages', 'the chip to show only Read pages');
     a.d.querySelector('#menu [data-arg="tasks"]').click();
-    await until(() => /^(Web search · Tasks|2 tools)$/.test(a.$('#tools-chip').textContent.trim()), 'two grants');
+    await until(() => /^(Read pages · Tasks|2 tools)$/.test(a.$('#tools-chip').textContent.trim()), 'two grants');
     assert.ok(chipFits(), 'the tools chip with two grants is cut');
     a.d.dispatchEvent(new a.w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     noSideScroll(a);
@@ -391,8 +392,8 @@ for (const [w, h] of [[360, 740], [1440, 900]]) {
     const { call } = await import('/sol.js');
     const list = (await call('raygent.sessions', {})).sessions;
     const s = list.find((x) => x.title === 'hello with tools');
-    assert.ok(s && s.mode === 'chat' && (s.grants || []).join() === 'web_search,tasks', JSON.stringify(s));
-    await until(() => /^(Web search · Tasks|2 tools)$/.test(a.$('#tools-chip').textContent.trim()), 'the open chat keeps its tools');
+    assert.ok(s && s.mode === 'chat' && (s.grants || []).join() === 'web_read,tasks', JSON.stringify(s));
+    await until(() => /^(Read pages · Tasks|2 tools)$/.test(a.$('#tools-chip').textContent.trim()), 'the open chat keeps its tools');
   });
 }
 

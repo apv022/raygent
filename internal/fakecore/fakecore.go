@@ -136,6 +136,9 @@ func (c *Core) Start(_ context.Context, ns core.NewSession) (core.SessionInfo, e
 	s.info.Tainted = ns.Tainted
 	s.info.Mode = mode
 	s.info.Grants, err = tools.ParseGrants(ns.Grants)
+	if err == nil && mode == core.ModeChat && len(s.info.Grants) == 0 && !ns.NoDefaultGrants {
+		s.info.Grants = []string{tools.GrantWebSearch, tools.GrantWebRead} // the app's Chat default
+	}
 	c.mu.Unlock()
 	if err != nil {
 		return core.SessionInfo{}, err

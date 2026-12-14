@@ -165,7 +165,7 @@ func runSuite(bin, addr, suite string, results chan string) (string, error) {
 		return "", err
 	}
 	defer os.RemoveAll(profile)
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer cancel()
 	url := "http://" + addr + "/" + suite + "/index.html"
 	cmd := exec.CommandContext(ctx, bin, browserArgs(bin, profile, url)...)
@@ -178,7 +178,7 @@ func runSuite(bin, addr, suite string, results chan string) (string, error) {
 	case r := <-results:
 		return r, nil
 	case <-ctx.Done():
-		return "", fmt.Errorf("no result within 60s")
+		return "", fmt.Errorf("no result within 180s")
 	}
 }
 

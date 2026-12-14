@@ -363,6 +363,12 @@ func (h *hotCore) cur() core.Core { h.mu.RLock(); defer h.mu.RUnlock(); return h
 
 func (h *hotCore) Node() string { return h.cur().Node() }
 func (h *hotCore) Start(ctx context.Context, s core.NewSession) (core.SessionInfo, error) {
+	h.mu.RLock()
+	local := h.remoteOn == ""
+	h.mu.RUnlock()
+	if local && s.Mode == core.ModeChat && len(s.Grants) == 0 && !s.NoDefaultGrants {
+		s.Grants = h.defaultChatGrants(ctx) // the host decides, so a phone and a laptop agree
+	}
 	info, err := h.cur().Start(ctx, s)
 	if err == nil {
 		h.mirrored(info.ID)
