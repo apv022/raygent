@@ -7,7 +7,7 @@ and any Sol integration changes needed.
 
 ## Beta 9 working pass (2026-12-13): checkpoints
 
-Previous checkpoint dfdf107; slice 1 = 245df71, slice 2 = 9ed1c29, slice 3 = a5cc846, slice 4 = bb23ea8, slice 5a = 8fb0fe5, slice 5b = 1bcc3a4. Each slice below is a local commit (not pushed). Checks per slice:
+Previous checkpoint dfdf107; slice 1 = 245df71, slice 2 = 9ed1c29, slice 3 = a5cc846, slice 4 = bb23ea8, slice 5a = 8fb0fe5, slice 5b = 1bcc3a4, slice 6a = 5af6428. Each slice below is a local commit (not pushed). Checks per slice:
 `make check` green; `make browser-test` = ui/test pass, ui/test/shell 21/22 (the one failure is
 the pre-existing CSP `style-src-elem inline` report, identical on unmodified master).
 
@@ -132,6 +132,12 @@ the pre-existing CSP `style-src-elem inline` report, identical on unmodified mas
   from slice 6: resizable sidebars, multiple Canvas tabs, "Open externally" link, Android "Open
   in browser", and saving a revision never silently overwriting is satisfied by always creating a
   new numbered file.
+- **Slice 6b, resizable panes (done; browser-tested in Firefox).** History sidebar and Canvas pane
+  have `role=separator` handles: pointer drag, arrows (Shift = 64px), Home/End = limits,
+  Enter/Escape = default; widths clamped (`clampPane`: sidebar 200-480, canvas 320-900, chat
+  keeps 560/460 px) and remembered in localStorage (`raygent.sidew`, `raygent.canvasw`); no
+  handles on phone layouts. Still open from slice 6: multiple Canvas tabs, normal-click "Open
+  externally" for approved links, Android "Open in browser".
 
 
 ## Distribution: separately installed, Sol-native

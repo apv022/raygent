@@ -1,7 +1,7 @@
 // Tests for ui/lib.js: the timeline reducer, the markdown renderer and helpers. Run with
 // `make browser-test` (headless Firefox, no Node).
 import { test, assert } from '/kit/testing.js';
-import { Timeline, markdown, modeOf, artifactFileName, speakable, voiceErrorPlan, runnerLabel, diffLines, changeGroups, taskChangeCount, handoff, fileBlock, splitAttachments, fileSize, artifactSegments, patchOf, Catalogs, pickerOptions } from '../lib.js';
+import { Timeline, markdown, modeOf, artifactFileName, speakable, voiceErrorPlan, runnerLabel, clampPane, diffLines, changeGroups, taskChangeCount, handoff, fileBlock, splitAttachments, fileSize, artifactSegments, patchOf, Catalogs, pickerOptions } from '../lib.js';
 
 const ev = (seq, type, extra = {}) => ({ seq, type, time: '2026-12-13T00:00:00Z', ...extra });
 
@@ -208,4 +208,12 @@ test('runner labels say whether Raygent can run on a device', () => {
   assert.equal(runnerLabel({ name: 'Tablet', online: true, state: 'no_app' }), 'Tablet (Raygent is not installed)');
   assert.equal(runnerLabel({ name: 'Old', online: false, state: 'offline' }), 'Old (offline)');
   assert.equal(runnerLabel({ name: 'Bare', online: true }), 'Bare');
+});
+
+test('pane widths are clamped so the chat stays usable', () => {
+  assert.equal(clampPane(100, 200, 480, 1440, 560), 200);
+  assert.equal(clampPane(9999, 200, 480, 1440, 560), 480);
+  assert.equal(clampPane(400, 200, 480, 900, 560), 340, 'a narrow window leaves 560px for the chat');
+  assert.equal(clampPane(400, 200, 480, 600, 560), 200, 'never below the minimum');
+  assert.equal(clampPane('abc', 200, 480, 1440, 560), 200);
 });

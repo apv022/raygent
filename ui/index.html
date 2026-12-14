@@ -14,6 +14,7 @@
 <body>
 <div id="app" class="raygent" data-state="new" data-mode="chat">
   <aside id="side" aria-label="History">
+    <div id="side-resizer" class="resizer" role="separator" aria-orientation="vertical" aria-label="Resize history" tabindex="0"></div>
     <header class="side-head">
       <sol-nav></sol-nav>
       <h1 class="mark"><span class="mark-beam" aria-hidden="true"></span>Raygent</h1>
@@ -56,6 +57,7 @@
         <p id="call-note" class="why call-note"></p>
       </section>
       <aside id="canvas" class="canvas" aria-label="Canvas" hidden>
+        <div id="canvas-resizer" class="resizer" role="separator" aria-orientation="vertical" aria-label="Resize canvas" tabindex="0"></div>
         <header class="canvas-head">
           <div class="canvas-title"><span id="canvas-title" class="who-title"></span><span id="canvas-kind" class="tag"></span></div>
           <select id="canvas-rev" class="select canvas-rev" aria-label="Revision"></select>

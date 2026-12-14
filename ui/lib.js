@@ -539,3 +539,13 @@ export function runnerLabel(d) {
   if (d.state === 'ready') return d.model_configured ? `${d.name} (ready, model set up)` : `${d.name} (ready)`;
   return d.online ? d.name : `${d.name} (offline)`;
 }
+
+/**
+ * clampPane keeps a resizable pane usable: at least min, at most max, and never so wide that the
+ * rest of the window (the composer) drops below `keep` pixels. Non-numbers become min.
+ */
+export function clampPane(w, min, max, total, keep) {
+  w = Number.isFinite(+w) ? Math.round(+w) : min;
+  const room = Number.isFinite(total) ? total - keep : max;
+  return Math.max(min, Math.min(w, max, Math.max(min, room)));
+}

@@ -62,12 +62,20 @@ code, pre, .tool-name, .tool-sum { font-family: var(--mono); font-size: .8125rem
 button { font: inherit; color: inherit; }
 sol-icon { width: 18px; height: 18px; }
 
-.raygent { display: grid; grid-template-columns: 272px minmax(0, 1fr); height: 100vh; height: 100dvh; height: var(--app-h, 100dvh); overflow: hidden; }
+.raygent { display: grid; grid-template-columns: var(--side-w, 272px) minmax(0, 1fr); height: 100vh; height: 100dvh; height: var(--app-h, 100dvh); overflow: hidden; }
 /* Toasts never take a tap meant for the button under them. */
 sol-toast, sol-toast .toast { pointer-events: none; }
 
 /* ---------- sidebar ---------- */
-#side { display: flex; flex-direction: column; min-height: 0; padding: var(--safe-top) 10px 0; background: var(--paper); }
+#side { position: relative; display: flex; flex-direction: column; min-height: 0; padding: var(--safe-top) 10px 0; background: var(--paper); }
+/* Drag handles (desktop only): a thin strip on the divider, a wider hit area, a visible focus ring. */
+.resizer { position: absolute; top: 0; bottom: 0; width: 9px; z-index: 5; cursor: col-resize; touch-action: none; background: none; outline: none; }
+.resizer::after { content: ""; position: absolute; top: 0; bottom: 0; left: 4px; width: 1px; background: transparent; transition: background .12s; }
+.resizer:hover::after, .resizer:focus-visible::after, .resizer.is-drag::after { width: 3px; left: 3px; background: var(--beam, var(--ink-3)); }
+#side-resizer { right: -5px; }
+#canvas-resizer { left: -5px; }
+@media (max-width: 1099.98px) { #canvas-resizer { display: none; } }
+@media (max-width: 760px) { #side-resizer { display: none; } }
 .side-head { display: flex; align-items: center; gap: 8px; padding: 16px 8px 14px; }
 .mark { flex: 1; display: flex; align-items: center; gap: 10px; margin: 0; font-size: 1.125rem; font-weight: 650; letter-spacing: -.01em; font-stretch: 90%; }
 .mark-beam { width: 4px; height: 20px; border-radius: 2px; background: linear-gradient(var(--beam) 0 45%, var(--ink) 45%); }
@@ -437,7 +445,7 @@ sol-toast, sol-toast .toast { pointer-events: none; }
    in the chat column, above the composer, so the draft, Send and Close all stay on screen
    (also with the soft keyboard up). It lives inside #chat; on wide screens #chat becomes a
    grid and the canvas takes the second column. */
-.canvas { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--card); }
+.canvas { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--card); }
 .canvas[hidden] { display: none; }
 .canvas-head { display: flex; align-items: center; gap: 6px; min-height: 52px; padding: 0 10px 0 16px; border-bottom: 1px solid var(--rule); }
 .canvas-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
@@ -458,7 +466,7 @@ sol-toast, sol-toast .toast { pointer-events: none; }
 #chat > .compose { grid-area: compose; }
 #chat > .canvas { grid-area: canvas; }
 @media (min-width: 1100px) {
-  .raygent[data-canvas="open"] #chat { display: grid; grid-template-columns: minmax(0, 1fr) minmax(380px, 48%);
+  .raygent[data-canvas="open"] #chat { display: grid; grid-template-columns: minmax(0, 1fr) var(--canvas-w, minmax(380px, 48%));
     grid-template-rows: auto auto minmax(0, 1fr) auto auto;
     grid-template-areas: "head canvas" "bar canvas" "scroll canvas" "call canvas" "compose canvas"; }
   #chat > .canvas { border-left: 1px solid var(--rule); padding-top: var(--safe-top); }

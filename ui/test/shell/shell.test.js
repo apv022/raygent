@@ -555,3 +555,73 @@ test('desktop call: a blocked microphone and a browser without recognition fall 
   assert.ok(/no speech recognition/.test(a.$('#call-note').textContent), a.$('#call-note').textContent);
   assert.ok(a.$('#call-cloud').hidden);
 });
+
+// The sidebar and the Canvas are resizable on a desktop window: drag and keyboard, clamped, and
+// remembered; a phone has neither handle.
+test('1440×900: the sidebar resizes by drag and keyboard, is clamped and is remembered', async () => {
+  const a = await app(1440, 900);
+  a.w.localStorage.removeItem('raygent.sidew');
+  const h = a.$('#side-resizer');
+  assert.ok(h.getBoundingClientRect().width > 0, 'the handle is shown');
+  assert.equal(h.getAttribute('role'), 'separator');
+  const width = () => Math.round(a.$('#side').getBoundingClientRect().width);
+  const w0 = width();
+  assert.equal(w0, 272);
+  // Keyboard: arrows, Shift, Home, End.
+  h.focus();
+  const key = (k, shift = false) => h.dispatchEvent(new a.w.KeyboardEvent('keydown', { key: k, shiftKey: shift, bubbles: true, cancelable: true }));
+  key('ArrowRight');
+  assert.equal(width(), 288);
+  key('ArrowRight', true);
+  assert.equal(width(), 352);
+  key('ArrowLeft');
+  assert.equal(width(), 336);
+  key('End');
+  assert.equal(width(), 480, 'clamped to the maximum');
+  key('Home');
+  assert.equal(width(), 200, 'clamped to the minimum');
+  // Pointer drag.
+  const r = h.getBoundingClientRect();
+  const ptr = (type, x) => h.dispatchEvent(new a.w.PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, clientX: x, clientY: r.top + 50, isPrimary: true }));
+  h.setPointerCapture = () => {};
+  ptr('pointerdown', r.left + 4);
+  ptr('pointermove', r.left + 4 + 100);
+  assert.equal(width(), 300);
+  ptr('pointermove', r.left + 4 + 5000);
+  assert.equal(width(), 480, 'a wild drag is clamped');
+  ptr('pointerup', r.left + 4 + 100);
+  assert.equal(a.w.localStorage.getItem('raygent.sidew'), '480', 'the width is remembered');
+  assert.equal(h.getAttribute('aria-valuenow'), '480');
+  // Remembered across a reload.
+  const b = await (async () => { const f = a.f; f.contentWindow.location.reload(); await new Promise((r2) => f.addEventListener('load', r2, { once: true })); return f; })();
+  await until(() => b.contentDocument.getElementById('model-chip')?.textContent.trim(), 'reload');
+  assert.equal(Math.round(b.contentDocument.getElementById('side').getBoundingClientRect().width), 480);
+  b.contentWindow.localStorage.removeItem('raygent.sidew');
+  // The composer stays usable at the widest sidebar.
+  reachable({ ...a, $: (s) => b.contentDocument.querySelector(s), d: b.contentDocument, w: b.contentWindow }, '#send');
+  // Phones have no handle.
+  const p = await app(360, 740);
+  assert.equal(getComputedStyle(p.$('#side-resizer')).display, 'none');
+});
+
+test('1440×900: the Canvas pane resizes with the keyboard and keeps the chat usable', async () => {
+  const a = await app(1440, 900);
+  a.w.localStorage.removeItem('raygent.canvasw');
+  await waveChat(a);
+  click(a, '[data-art-open]');
+  await until(() => !a.$('#canvas').hidden && a.$('#canvas-resizer').getBoundingClientRect().width > 0, 'the canvas and its handle');
+  const width = () => Math.round(a.$('#canvas').getBoundingClientRect().width);
+  const h = a.$('#canvas-resizer');
+  h.focus();
+  const key = (k, shift = false) => h.dispatchEvent(new a.w.KeyboardEvent('keydown', { key: k, shiftKey: shift, bubbles: true, cancelable: true }));
+  key('Home');
+  assert.equal(width(), 320);
+  key('ArrowLeft', true); // left grows the canvas
+  assert.equal(width(), 384);
+  key('End');
+  assert.ok(width() <= 900 && width() >= 600, 'clamped: ' + width());
+  reachable(a, '#send');
+  reachable(a, '#canvas-close');
+  assert.equal(a.w.localStorage.getItem('raygent.canvasw') > 0, true);
+  a.w.localStorage.removeItem('raygent.canvasw');
+});
