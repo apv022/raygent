@@ -1131,3 +1131,11 @@ v0.3.0 ddfbccf published as Latest. All 11 assets downloaded and verified agains
 Released Linux installer from GitHub registered the app, survived restart and opened the sidebar entry on a disposable node. Sol installed the signed GitHub package over a simulated beta 7 manifest and rechecked as current.
 
 Post-release mock check on 9f5fdb8. The original mock lacked raygent-terminal scopes, so Sol link, Tasks and Calendar initially failed. Registered the mock with current scopes and removed sign-in link output on connection failure. make check, Android VoiceFailure tests, mock scoped Tasks and Calendar writes, fresh-session skill discovery and CSV reuse after restart passed. Podman missing, sandbox run check blocked. No external provider used. These are fixture changes only.
+
+## v0.3.2 (in progress, 2026-12-15)
+- Signed Latest stopped at "Prepare Android SDK": `sdkmanager: command not found` (it isn't on the runner's
+  PATH). It now calls `$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager`.
+- Signed Latest is gated like Sol's: no default token permissions, secrets only in the `release` environment
+  (APV adds a required reviewer and moves ANDROID_STORE_B64, ANDROID_STORE_PASS, ANDROID_STORE_ALIAS and
+  CHANNEL_KEY_B64 there), tests run with keys and tokens unset, and a manual run defaults to `stop: draft`
+  (signed, verified draft release; no tag, no promote). The release scripts come from sol 76f0f8e.
