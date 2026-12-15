@@ -13,6 +13,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
+import android.webkit.PermissionRequest;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -27,9 +28,11 @@ import android.widget.TextView;
  * Raygent for Android: a short native "starting" screen, then the Raygent UI in a WebView,
  * served by the agent on loopback. The phone runs no agent: the UI server lives while the app does.
  */
-public class MainActivity extends Activity implements Backend.Listener, VoiceService.Listener {
+public class MainActivity extends Activity implements Backend.Listener {
     private static final int CONNECT = 1;
     private static final int MIC = 2;
+    private static final String RECORD_AUDIO = "android.permission.RECORD_AUDIO";
+    private PermissionRequest micRequest;
     /** Sol's package: only Sol may answer CONNECT. */
     static final String SOL_PACKAGE = "app.sol";
 
@@ -65,7 +68,6 @@ public class MainActivity extends Activity implements Backend.Listener, VoiceSer
         super.onCreate(saved);
         readChat(getIntent());
         Backend.addListener(this);
-        VoiceService.addListener(this);
         starting("Starting Raygent…");
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
@@ -136,7 +138,23 @@ public class MainActivity extends Activity implements Backend.Listener, VoiceSer
         s.setGeolocationEnabled(false);
         s.setSupportMultipleWindows(false);
         w.setBackgroundColor(getColor(R.color.surface));
-        w.setWebChromeClient(new WebChromeClient());
+        w.setWebChromeClient(new WebChromeClient() {
+            @Override public void onPermissionRequest(PermissionRequest request) {
+                if (!validMicRequest(w, request)) { request.deny(); return; }
+                if (checkSelfPermission(RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    request.grant(new String[] { PermissionRequest.RESOURCE_AUDIO_CAPTURE });
+                } else if (micRequest != null) {
+                    request.deny();
+                } else {
+                    micRequest = request;
+                    requestPermissions(new String[] { RECORD_AUDIO }, MIC);
+                }
+            }
+
+            @Override public void onPermissionRequestCanceled(PermissionRequest request) {
+                if (request == micRequest) micRequest = null;
+            }
+        });
         w.addJavascriptInterface(new AndroidBridge(), "RaygentAndroid");
         w.setWebViewClient(new WebViewClient() {
             @Override
@@ -209,34 +227,10 @@ public class MainActivity extends Activity implements Backend.Listener, VoiceSer
         @JavascriptInterface
         public void connectSol() { runOnUiThread(new Runnable() { public void run() { connect(); } }); }
 
-        /** Whether this phone has a speech recognizer for voice calls. */
-        @JavascriptInterface
-        public boolean voiceAvailable() { return VoiceService.available(MainActivity.this); }
-
-        /** Starts a voice call, asking for the microphone first if needed. Only the page's call button calls this. */
-        @JavascriptInterface
-        public void voiceStart() { runOnUiThread(new Runnable() { public void run() { startCall(); } }); }
-
-        @JavascriptInterface
-        public void voiceEnd() { VoiceService.stop(MainActivity.this); }
-
-        @JavascriptInterface
-        public void voiceListen() { VoiceService.withCall(new VoiceService.Call() { public void run(VoiceService s) { s.listen(); } }); }
-
-        @JavascriptInterface
-        public void voiceMute(final boolean m) { VoiceService.withCall(new VoiceService.Call() { public void run(VoiceService s) { s.setMuted(m); } }); }
-
-        @JavascriptInterface
-        public void voiceSpeak(final String text) { VoiceService.withCall(new VoiceService.Call() { public void run(VoiceService s) { s.speak(text); } }); }
-
-        @JavascriptInterface
-        public void voiceQuiet() { VoiceService.withCall(new VoiceService.Call() { public void run(VoiceService s) { s.quiet(); } }); }
-
         @JavascriptInterface
         public void disconnectSol() {
             runOnUiThread(new Runnable() {
                 public void run() {
-                    VoiceService.stop(MainActivity.this); // a call never outlives the connection it talks through
                     Backend.prefs(MainActivity.this).edit().remove("api").remove("token").apply();
                     restartBackend();
                 }
@@ -244,30 +238,30 @@ public class MainActivity extends Activity implements Backend.Listener, VoiceSer
         }
     }
 
-    private void startCall() {
-        if (checkSelfPermission(VoiceService.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{VoiceService.RECORD_AUDIO}, MIC);
-            return;
-        }
-        VoiceService.start(this);
+    // Never grant capture to artifacts, other origins, or video/screen requests. The
+    // live WebView is the only surface for the authenticated Raygent loopback origin.
+    private boolean validMicRequest(WebView w, PermissionRequest request) {
+        if (w == null || w != web || isDestroyed() || isFinishing()) return false;
+        Uri u = request.getOrigin();
+        String from = u.getScheme() + "://" + u.getAuthority();
+        return MicOrigin.allows(origin, from, request.getResources(), PermissionRequest.RESOURCE_AUDIO_CAPTURE);
     }
 
-    @Override
-    public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
+    @Override public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
         super.onRequestPermissionsResult(req, perms, res);
-        if (req != MIC) return;
-        if (res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED) VoiceService.start(this);
-        else VoiceService.fail(VoiceFailure.permissionDenied(!shouldShowRequestPermissionRationale(VoiceService.RECORD_AUDIO)));
+        if (req != MIC || micRequest == null) return;
+        PermissionRequest request = micRequest;
+        micRequest = null;
+        if (res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED && validMicRequest(web, request)) {
+            request.grant(new String[] { PermissionRequest.RESOURCE_AUDIO_CAPTURE });
+        } else {
+            request.deny();
+        }
     }
 
-    /** Forwards a call event to the page. The JSON comes from VoiceService, never from the page. */
-    @Override
-    public void voiceEvent(final String json) {
-        runOnUiThread(new Runnable() {
-            public void run() {
-                if (web != null) web.evaluateJavascript("globalThis.raygentVoice && raygentVoice(" + org.json.JSONObject.quote(json) + ")", null);
-            }
-        });
+    @Override protected void onStop() {
+        if (web != null) web.evaluateJavascript("globalThis.raygentEndVoice?.()", null);
+        super.onStop();
     }
 
     /**
@@ -321,6 +315,7 @@ public class MainActivity extends Activity implements Backend.Listener, VoiceSer
     }
 
     private void dropWebView() {
+        if (micRequest != null) { micRequest.deny(); micRequest = null; }
         if (web == null) return;
         ViewGroup parent = (ViewGroup) web.getParent();
         if (parent != null) parent.removeView(web);
@@ -345,7 +340,6 @@ public class MainActivity extends Activity implements Backend.Listener, VoiceSer
     protected void onDestroy() {
         handler.removeCallbacks(retry);
         Backend.removeListener(this);
-        VoiceService.removeListener(this);
         dropWebView();
         if (isFinishing()) Backend.stop(); // leaving the app stops its UI server; nothing runs in the background
         super.onDestroy();

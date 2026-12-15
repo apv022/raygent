@@ -4,7 +4,7 @@ EXE := $(shell $(GO) env GOEXE)
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X github.com/apv022/raygent/internal/version.Version=$(VERSION)
 
-.PHONY: check build dev browser-test coder-smoke alfred-smoke package apk clean
+.PHONY: check build dev browser-test coder-smoke alfred-smoke package package-voice apk clean
 
 # gofmt + go vet + tests with -race. Must pass before a change is done.
 check:
@@ -39,6 +39,10 @@ package:
 	sed 's/"exec": "raygent"/"exec": "raygent$(EXE)"/' app.json > build/raygent-app/app.json
 	cp ui/icon.svg build/raygent-app/icon.svg
 	@echo "Install with: sol app install build/raygent-app"
+
+# Native release-builder target: the engines and pinned models are packaged alongside Raygent.
+package-voice: package
+	scripts/vendor-voice.sh build/raygent-app/voice
 
 # android/build/raygent.apk is built later (android/).
 apk:

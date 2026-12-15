@@ -7,25 +7,14 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.raygent">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <!-- VoiceService (below) is the only foreground service: an active call. -->
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- Voice calls (VoiceService): the microphone only while a call the person started is on,
-         asked for at the first call; the call keeps going with the screen locked. -->
+    <!-- Granted only to microphone capture from the authenticated loopback app. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <!-- Android 11+ package visibility: without this Sol is invisible and Connect fails. -->
     <queries>
         <package android:name="app.sol" />
         <intent>
             <action android:name="app.sol.action.CONNECT" />
-        </intent>
-        <!-- Android 11+ package visibility for the phone's speech recognizer and voices. -->
-        <intent>
-            <action android:name="android.speech.RecognitionService" />
-        </intent>
-        <intent>
-            <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
     </queries>
     <application
@@ -48,6 +37,5 @@
         </activity>
         <provider android:name=".PreviewProvider" android:authorities="app.raygent.preview"
             android:exported="false" android:grantUriPermissions="true" />
-        <service android:name=".VoiceService" android:exported="false" android:foregroundServiceType="microphone" />
     </application>
 </manifest>

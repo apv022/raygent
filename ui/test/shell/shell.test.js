@@ -456,104 +456,92 @@ for (const [w, h] of [[360, 740], [1440, 900]]) {
   });
 }
 
-// ---------- desktop voice calls, with a stubbed recognizer and voice ----------
-// A stub of the Web Speech API: instances are recorded so a test can say what was heard.
-function stubSpeech(a, { available = 'available', noRecognizer = false } = {}) {
-  const log = { recs: [], spoken: [], cancels: 0 };
-  class Rec {
-    constructor() { this.started = false; this.aborted = false; log.recs.push(this); }
-    start() { this.started = true; }
-    abort() { this.aborted = true; this.started = false; }
-    say(text, final = true) {
-      this.onresult({ resultIndex: 0, results: [Object.assign([{ transcript: text }], { isFinal: final })] });
-      if (final) { this.started = false; this.onend(); } // a one-shot recognition ends with its result
+// Call shell tests use deterministic audio and exercise the real chat/event path.
+function stubAudio(a, { ready = true, deny = false } = {}) {
+  const log = { opened: 0, enabled: false, stopped: 0, played: 0, uploads: 0 };
+  const track = {
+    addEventListener() {}, set enabled(v) { log.enabled = v; },
+    stop() { log.stopped++; log.enabled = false; },
+  };
+  const stream = { getTracks: () => [track], getAudioTracks: () => [track] };
+  const node = { connect(n) { return n; }, disconnect() {} };
+  Object.defineProperty(a.w.navigator, 'mediaDevices', { configurable: true, value: {
+    async getUserMedia() {
+      log.opened++;
+      if (deny) throw new a.w.DOMException('Denied', 'NotAllowedError');
+      return stream;
+    },
+  } });
+  a.w.AudioContext = class {
+    constructor() { this.sampleRate = 48000; this.destination = {}; this.audioWorklet = { addModule: async () => {} }; }
+    async resume() {}
+    async close() {}
+    createMediaStreamSource() { return node; }
+    async decodeAudioData() { return {}; }
+    createBufferSource() {
+      return { ...node, start() { log.played++; log.finish = () => this.onended(); }, stop() { this.onended(); } };
     }
-    fail(code) { this.onerror({ error: code }); this.started = false; this.onend(); }
-  }
-  a.w.webkitSpeechRecognition = undefined;
-  a.w.SpeechRecognition = undefined;
-  if (!noRecognizer) {
-    if (available !== null) Rec.available = async () => available;
-    a.w.SpeechRecognition = Rec;
-  }
-  const voices = [{ lang: 'en-US', localService: true, name: 'local' }];
-  const synth = { getVoices: () => voices, speak: (u) => log.spoken.push(u), cancel: () => { log.cancels++; } };
-  Object.defineProperty(a.w, 'speechSynthesis', { value: synth, configurable: true });
-  a.w.SpeechSynthesisUtterance = class { constructor(t) { this.text = t; } };
-  Object.defineProperty(a.w.navigator, 'language', { value: 'en-US', configurable: true });
-  a.w.localStorage.removeItem('raygent.cloudspeech');
+  };
+  a.w.AudioWorkletNode = class {
+    constructor() { this.port = { close() {} }; log.frame = (v) => this.port.onmessage({data: new Float32Array(960).fill(v)}); }
+    connect(n) { return n; }
+    disconnect() {}
+  };
+  const old = a.w.fetch.bind(a.w);
+  a.w.fetch = (path, opts) => {
+    if (path === '/api/voice/status') return Promise.resolve(new Response(JSON.stringify({ready})));
+    if (path === '/api/voice/transcribe') {
+      const wav = new DataView(opts.body);
+      assert.equal(wav.getUint32(24, true), 16000);
+      assert.equal(wav.getUint16(22, true), 1);
+      log.uploads++;
+      return Promise.resolve(new Response(JSON.stringify({text:'Build a wave simulator for the voice test'})));
+    }
+    if (path === '/api/voice/speak') return Promise.resolve(new Response(new Uint8Array(44)));
+    return old(path, opts);
+  };
   return log;
 }
-const live = (log) => log.recs.filter((r) => r.started && !r.aborted);
 
-test('desktop call: on-device recognition, a spoken reply, barge-in, mute and a clean release', async () => {
-  const a = await app(1440, 900);
-  const log = stubSpeech(a);
+for (const width of [390, 1440]) test(`${width}: microphone to chat to speaker, plus mute and teardown`, async () => {
+  const a = await app(width, 850);
+  const log = stubAudio(a);
   click(a, '#voice');
-  await until(() => live(log).length === 1, 'listening');
-  assert.equal(live(log)[0].processLocally, true, 'on-device recognition is forced local');
-  assert.ok(/on this computer/.test(a.$('#call-note').textContent), a.$('#call-note').textContent);
-  assert.ok(!a.$('#call').hidden && a.$('#call-phase').textContent === 'Listening');
-  live(log)[0].say('Build a wave simulator for the voice test');
-  await until(() => log.spoken.length === 1, 'a spoken reply');
+  await until(() => log.enabled, 'listening');
+  assert.ok(a.$('#text') && !a.$('#call-type'), 'only the normal composer');
+  click(a, '#call-mute');
+  assert.ok(!log.enabled);
+  click(a, '#call-mute');
+  await until(() => log.enabled, 'unmuted');
+  for (let i = 0; i < 35; i++) log.frame(0.1);
+  for (let i = 0; i < 33; i++) log.frame(0);
+  await until(() => log.played === 1, 'reply audio');
+  assert.equal(log.uploads, 1);
+  assert.ok(!log.enabled, 'no microphone input during playback');
   assert.equal(a.$('#call-phase').textContent, 'Raygent is speaking');
-  // Barge-in: the person talks over the reply, which stops and goes back to listening.
-  await until(() => live(log).length === 1, 'a watching recognizer while speaking');
-  const before = log.cancels;
-  live(log)[0].onspeechstart();
-  assert.ok(log.cancels > before, 'speech stopped');
-  assert.equal(a.$('#call-phase').textContent, 'Listening');
-  // Mute releases the microphone; unmute listens again.
-  click(a, '#call-mute');
-  await until(() => live(log).length === 0, 'the recognizer to be released on mute');
-  assert.equal(a.$('#call-phase').textContent, 'Muted');
-  click(a, '#call-mute');
-  await until(() => live(log).length === 1, 'listening after unmute');
-  // End releases everything.
+  log.finish();
+  await until(() => log.enabled, 'listening again');
   click(a, '#call-end');
-  await until(() => a.$('#call').hidden, 'the panel to close');
-  assert.equal(live(log).length, 0, 'no recognizer is left running');
+  assert.ok(a.$('#call').hidden);
+  assert.equal(log.stopped, 1);
 });
 
-test('desktop call: a recognizer that is not provably local needs a yes; typing works meanwhile', async () => {
-  const a = await app(1440, 900);
-  const log = stubSpeech(a, { available: null });
+test('mic denial closes the panel without hiding the composer', async () => {
+  const a = await app(390, 850);
+  const log = stubAudio(a, { deny: true });
   click(a, '#voice');
-  await until(() => a.$('#call-phase').textContent === 'Your turn', 'the typed turn');
-  assert.equal(log.recs.length, 0, 'nothing listens without the opt-in');
-  assert.ok(!a.$('#call-cloud').hidden && /speech service/.test(a.$('#call-cloud').textContent));
-  const t = a.$('#call-text');
-  t.value = 'Build a wave simulator for typing';
-  a.$('#call-type').requestSubmit();
-  await until(() => log.spoken.length === 1, 'a reply read aloud');
-  click(a, '#call-quiet');
-  assert.ok(log.cancels > 0, 'Stop talking cuts the voice');
-  click(a, '#call-cloud');
-  await until(() => live(log).length === 1, 'listening after the opt-in');
-  assert.ok(!live(log)[0].processLocally, 'the opt-in recognizer is the browser default');
-  assert.equal(a.w.localStorage.getItem('raygent.cloudspeech'), '1');
-  click(a, '#call-end');
-  await until(() => a.$('#call').hidden, 'close');
-  assert.equal(live(log).length, 0);
-  a.w.localStorage.removeItem('raygent.cloudspeech');
+  await until(() => log.opened === 1 && a.$('#call').hidden, 'permission error and teardown');
+  type(a, 'Build a wave simulator in the normal composer');
+  a.$('#compose').requestSubmit();
+  await until(() => a.$('[data-art-open]'), 'normal text chat');
 });
 
-test('desktop call: a blocked microphone and a browser without recognition fall back to typing', async () => {
-  let a = await app(1440, 900);
-  let log = stubSpeech(a);
+test('missing engine does not request microphone permission', async () => {
+  const a = await app(390, 850);
+  const log = stubAudio(a, { ready: false });
   click(a, '#voice');
-  await until(() => live(log).length === 1, 'listening');
-  live(log)[0].fail('not-allowed');
-  await until(() => a.$('#call-phase').textContent === 'Your turn', 'typed fallback');
-  assert.ok(/microphone is blocked/.test(a.$('#call-note').textContent), a.$('#call-note').textContent);
-  assert.ok(!a.$('#call-type').hidden, 'typing is offered');
-  click(a, '#call-end');
-  a = await app(1440, 900);
-  log = stubSpeech(a, { noRecognizer: true });
-  click(a, '#voice');
-  await until(() => a.$('#call-phase').textContent === 'Your turn', 'typed');
-  assert.ok(/no speech recognition/.test(a.$('#call-note').textContent), a.$('#call-note').textContent);
-  assert.ok(a.$('#call-cloud').hidden);
+  await until(() => a.$('#call').hidden, 'unavailable engine');
+  assert.equal(log.opened, 0);
 });
 
 // The sidebar and the Canvas are resizable on a desktop window: drag and keyboard, clamped, and

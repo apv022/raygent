@@ -1,7 +1,7 @@
 // Tests for ui/lib.js: the timeline reducer, the markdown renderer and helpers. Run with
 // `make browser-test` (headless Firefox, no Node).
 import { test, assert } from '/kit/testing.js';
-import { Timeline, markdown, modeOf, artifactFileName, speakable, voiceErrorPlan, runnerLabel, turnLabel, clampPane, diffLines, changeGroups, taskChangeCount, handoff, fileBlock, splitAttachments, fileSize, artifactSegments, patchOf, Catalogs, pickerOptions, libraryTimeline, libraryPrompt, webLinks } from '../lib.js';
+import { Timeline, markdown, modeOf, artifactFileName, speakable, runnerLabel, turnLabel, clampPane, diffLines, changeGroups, taskChangeCount, handoff, fileBlock, splitAttachments, fileSize, artifactSegments, patchOf, Catalogs, pickerOptions, libraryTimeline, libraryPrompt, webLinks } from '../lib.js';
 
 const ev = (seq, type, extra = {}) => ({ seq, type, time: '2026-12-13T00:00:00Z', ...extra });
 
@@ -187,19 +187,16 @@ test('picker options keep the saved model and offer what was typed', () => {
   assert.ok(pickerOptions(['x-1'], '', 'my-model').at(-1).typed);
 });
 
-test('voice errors name the part that failed and only fatal ones end the call', () => {
-  const perm = voiceErrorPlan({ kind: 'permission', text: 'Allow it in Settings.', fatal: true }, false);
-  assert.ok(perm.text.startsWith('Microphone permission: '));
-  assert.ok(perm.over);
-  assert.equal(voiceErrorPlan({ kind: 'service', text: 'x', fatal: true }, false).text.slice(0, 13), 'Call service:');
-  assert.equal(voiceErrorPlan({ kind: 'capture', text: 'x' }, true).text.slice(0, 11), 'Microphone:');
-  const rec = voiceErrorPlan({ kind: 'recognizer', text: 'busy. Trying again.' }, true);
-  assert.ok(rec.text.startsWith('Speech recognition: '));
-  assert.ok(!rec.over, 'a retryable recognizer error keeps the call');
-  const tts = voiceErrorPlan({ kind: 'tts', text: 'no voice' }, true);
-  assert.ok(!tts.over && tts.note, 'a missing voice is a note, not the end');
-  assert.ok(voiceErrorPlan({ kind: 'recognizer', text: 'x', fatal: true }, true).over);
-  assert.ok(voiceErrorPlan({ text: '' }, true).text.startsWith('Voice call: '), 'an unclassified error still reads');
+test('voice PCM is signed mono 16 kHz WAV with the correct byte length', async () => {
+  const {wav} = await import('../voice-audio.js');
+  const f = new Float32Array(960).fill(-0.5);
+  const b = new DataView(wav([f], 48000));
+  assert.equal(b.byteLength, 684);
+  assert.equal(b.getUint16(22, true), 1);
+  assert.equal(b.getUint32(24, true), 16000);
+  assert.equal(b.getUint16(34, true), 16);
+  assert.equal(b.getUint32(40, true), 640);
+  assert.equal(b.getInt16(44, true), -16384);
 });
 
 test('runner labels say whether Raygent can run on a device', () => {

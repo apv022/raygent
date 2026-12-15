@@ -533,9 +533,6 @@ sol-toast, sol-toast .toast { pointer-events: none; }
 .call-phase { font-weight: 600; }
 .call-line { margin: 6px 0 0; color: var(--ink-2); overflow-wrap: anywhere; }
 .call-line:empty, .call-note:empty { display: none; }
-.call-type { display: flex; gap: 8px; margin-top: 8px; }
-.call-type[hidden] { display: none; }
-.call-type input { flex: 1; min-width: 0; padding: 7px 10px; border: 1px solid var(--rule); border-radius: 10px; background: var(--card); color: var(--ink); font: inherit; }
 .call-note { margin: 6px 0 0; }
 .call .mini[hidden] { display: none; }
 .raygent[data-call="on"] #voice { color: var(--beam); }

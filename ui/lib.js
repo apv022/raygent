@@ -529,20 +529,6 @@ export function pickerOptions(models, chosen, q = '') {
   return list;
 }
 
-const VOICE_PARTS = { permission: 'Microphone permission', service: 'Call service', capture: 'Microphone', recognizer: 'Speech recognition', tts: 'Spoken replies' };
-
-/**
- * voiceErrorPlan turns an Android call error event ({kind, text, fatal}) into what the page does:
- * the line to show (named by the part that failed, so permission, call service, microphone
- * capture, recognizer and spoken replies read differently) and whether the call is over.
- * The service itself decides retries and sends "retry"; the page never loops on an error.
- */
-export function voiceErrorPlan(e, callOn) {
-  const part = VOICE_PARTS[e.kind] || 'Voice call';
-  const text = `${part}: ${e.text || 'something went wrong.'}`;
-  return { text, over: !!e.fatal || !callOn, note: e.kind === 'tts' || (!e.fatal && callOn) };
-}
-
 const RUNNER_STATE = { no_app: 'Raygent is not installed', not_running: 'Raygent is not running', offline: 'offline', denied: 'Sol refused', old: 'update Raygent there' };
 
 /** runnerLabel names a device in "Run tasks on": what it is and whether Raygent can run there. */

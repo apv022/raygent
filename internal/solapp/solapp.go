@@ -201,6 +201,9 @@ func (a *App) buildHandler() http.Handler {
 	}
 	mux.Handle("POST /_sol/actions/", act)
 	mux.HandleFunc("GET /api/coding", a.streamCoding)
+	mux.HandleFunc("GET /api/voice/status", a.handleVoice)
+	mux.HandleFunc("POST /api/voice/transcribe", a.handleVoice)
+	mux.HandleFunc("POST /api/voice/speak", a.handleVoice)
 	mux.HandleFunc("GET /api/sessions/stream", a.streamSessions)
 	mux.HandleFunc("GET /api/sessions/{id}/events", a.streamEvents)
 	mux.HandleFunc("GET /api/artifacts/{id}/{rev}/view", a.viewArtifact)

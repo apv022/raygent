@@ -24,6 +24,7 @@ import (
 	"github.com/apv022/raygent/internal/artifact"
 	"github.com/apv022/raygent/internal/core"
 	"github.com/apv022/raygent/internal/tools"
+	"github.com/apv022/raygent/internal/voice"
 	"github.com/apv022/raygent/internal/workspace"
 	"github.com/apv022/sol/sdk/go/sol"
 )
@@ -39,6 +40,7 @@ var errNoArchive = errors.New("the agent on that device can't archive chats yet 
 const Path = "/_raygent/remote"
 
 type request struct {
+	Voice    *voice.Request   `json:"voice,omitempty"`
 	Coding   *coding.Request  `json:"coding,omitempty"`
 	M        string           `json:"m"`
 	ID       core.SessionID   `json:"id,omitempty"`
@@ -67,11 +69,30 @@ func Handler(c core.Core) http.HandlerFunc {
 	}
 }
 
+// Limit one request without allocating megabytes for a normal small command
+// or discarding bytes buffered beyond the request's closing newline.
+func readRequest(br *bufio.Reader) ([]byte, error) {
+	var line []byte
+	for {
+		chunk, err := br.ReadSlice('\n')
+		if len(line)+len(chunk) > 2<<20 {
+			return nil, errors.New("request too large")
+		}
+		if len(line) == 0 && err != bufio.ErrBufferFull {
+			return chunk, err
+		}
+		line = append(line, chunk...)
+		if err != bufio.ErrBufferFull {
+			return line, err
+		}
+	}
+}
+
 // ServeConn answers one request on a dialed stream and closes it.
 func ServeConn(ctx context.Context, c core.Core, conn net.Conn, caller sol.Caller) {
 	defer conn.Close()
 	br := bufio.NewReader(conn)
-	line, err := br.ReadBytes('\n') // read first: a refusal written over an unread request can stall
+	line, err := readRequest(br) // read first: a refusal written over an unread request can stall
 	if err != nil {
 		return
 	}
@@ -111,6 +132,11 @@ func ServeConn(ctx context.Context, c core.Core, conn net.Conn, caller sol.Calle
 
 func serve(ctx context.Context, c core.Core, q request) (any, error) {
 	switch q.M {
+	case "voice":
+		if q.Voice == nil {
+			return nil, errors.New("missing voice request")
+		}
+		return voice.Local(ctx, *q.Voice)
 	case "coding":
 		srv, ok := c.(coding.Service)
 		if !ok || q.Coding == nil || q.Coding.Host != "local" {
@@ -212,7 +238,11 @@ var _ core.Core = (*Client)(nil)
 func NewClient(dial DialFunc, node string) *Client { return &Client{dial: dial, node: node} }
 
 func (c *Client) call(ctx context.Context, q request, out any) error {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	timeout := 30 * time.Second
+	if q.M == "voice" {
+		timeout = 60 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	if q.M == "wait" {
 		cancel = func() {}
@@ -228,7 +258,11 @@ func (c *Client) call(ctx context.Context, q request, out any) error {
 	if err := writeLine(conn, q); err != nil {
 		return err
 	}
-	line, err := bufio.NewReader(conn).ReadBytes('\n')
+	var reader io.Reader = conn
+	if q.M == "voice" {
+		reader = io.LimitReader(conn, 23<<20)
+	}
+	line, err := bufio.NewReader(reader).ReadBytes('\n')
 	if err != nil {
 		return &HostError{Kind: KindUnavailable, Node: c.node, Err: fmt.Errorf("it did not answer: %w", err)}
 	}
@@ -462,4 +496,10 @@ func (c *Client) GrantStatus(ctx context.Context) []tools.GrantInfo {
 		return nil
 	}
 	return out
+}
+
+func (c *Client) Voice(ctx context.Context, q voice.Request) (voice.Result, error) {
+	var out voice.Result
+	err := c.call(ctx, request{M: "voice", Voice: &q}, &out)
+	return out, err
 }

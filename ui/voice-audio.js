@@ -1,0 +1,116 @@
+// Captures microphone PCM and plays returned WAVs; never touches Web Speech.
+export class CallAudio {
+  constructor() {
+    const Context = globalThis.AudioContext || globalThis.webkitAudioContext;
+    if (!Context || !navigator.mediaDevices?.getUserMedia)
+      throw new Error('Microphone access requires localhost or HTTPS and a browser with audio capture.');
+    this.ctx = new Context();
+    this.ready = this.ctx.resume();
+    this.ready.catch(() => {}); // startCall may still be checking the voice host
+    this.closed = false;
+  }
+  async open() {
+    await this.ready;
+    if (this.closed) return;
+    await this.ctx.audioWorklet.addModule('/voice-worklet.js');
+    if (this.closed) return;
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      video: false,
+    });
+    if (this.closed) { stream.getTracks().forEach(t => t.stop()); return; }
+    this.stream = stream;
+    this.source = this.ctx.createMediaStreamSource(stream);
+    this.tap = new AudioWorkletNode(this.ctx, 'raygent-mic', { outputChannelCount: [1] });
+    this.tap.port.onmessage = ({data}) => this.frame(data);
+    this.source.connect(this.tap).connect(this.ctx.destination); // the processor outputs silence
+    for (const track of stream.getTracks()) track.addEventListener('ended', () => this.onlost?.());
+    this.pause();
+  }
+  capture(onSpeech) {
+    this.pause();
+    this.cb = onSpeech;
+    this.track(true);
+  }
+  track(enabled) {
+    for (const t of this.stream?.getAudioTracks() || []) t.enabled = enabled;
+  }
+  pause() {
+    this.track(false);
+    this.cb = null;
+    this.pre = [];
+    this.frames = null;
+    this.quiet = this.loud = 0;
+  }
+  frame(f) {
+    if (!this.cb || this.closed) return;
+    let sum = 0;
+    for (const x of f) sum += x*x;
+    const voiced = Math.sqrt(sum / f.length) > 0.012;
+    if (!this.frames) {
+      this.pre.push(f);
+      if (this.pre.length > 12) this.pre.shift();
+      this.loud = voiced ? this.loud + 1 : 0;
+      if (this.loud >= 3) this.frames = this.pre.slice();
+      return;
+    }
+    this.frames.push(f);
+    this.quiet = voiced ? 0 : this.quiet + 1;
+    if (this.quiet < 32 && this.frames.length < 775) return;
+    const cb = this.cb, frames = this.frames;
+    this.pause();
+    // Avoid sending clicks/taps as prompts; keep some tail for unvoiced consonants.
+    if (frames.length - this.quiet < 13) { this.capture(cb); return; }
+    cb(wav(frames, this.ctx.sampleRate));
+  }
+  async play(bytes) {
+    this.stopPlaying();
+    const generation = this.playGeneration;
+    const buffer = await this.ctx.decodeAudioData(bytes);
+    if (this.closed || generation !== this.playGeneration) return;
+    const src = this.ctx.createBufferSource();
+    this.player = src;
+    src.buffer = buffer;
+    src.connect(this.ctx.destination);
+    await new Promise((resolve, reject) => {
+      src.onended = () => { if (this.player === src) this.player = null; src.disconnect(); resolve(); };
+      try { src.start(); } catch (err) { this.player = null; src.disconnect(); reject(err); }
+    });
+  }
+  stopPlaying() {
+    this.playGeneration = (this.playGeneration || 0) + 1;
+    if (this.player) { try { this.player.stop(); } catch {} this.player = null; }
+  }
+  close() {
+    if (this.closed) return;
+    this.closed = true;
+    this.onlost = null;
+    this.pause();
+    this.stopPlaying();
+    this.stream?.getTracks().forEach(t => t.stop());
+    this.source?.disconnect();
+    if (this.tap) { this.tap.port.close(); this.tap.disconnect(); }
+    this.ctx.close().catch(() => {});
+  }
+}
+
+export function wav(frames, inputRate) {
+  const samples = new Float32Array(frames.reduce((n, f) => n + f.length, 0));
+  let offset = 0;
+  for (const f of frames) { samples.set(f, offset); offset += f.length; }
+  const ratio = inputRate / 16000, count = Math.floor(samples.length / ratio);
+  const b = new DataView(new ArrayBuffer(44 + 2 * count));
+  const tag = (i, s) => { for (const c of s) b.setUint8(i++, c.charCodeAt(0)); };
+  const u16 = (i, n) => b.setUint16(i, n, true), u32 = (i, n) => b.setUint32(i, n, true);
+  tag(0, 'RIFF'); u32(4, 36 + 2*count); tag(8, 'WAVE'); tag(12, 'fmt ');
+  u32(16, 16); u16(20, 1); u16(22, 1); u32(24, 16000);
+  u32(28, 32000); u16(32, 2); u16(34, 16); tag(36, 'data'); u32(40, 2*count);
+  for (let i = 0; i < count; i++) {
+    const lo = Math.floor(i*ratio), hi = Math.max(lo + 1, Math.floor((i+1)*ratio));
+    let v = 0;
+    for (let j = lo; j < hi; j++) v += samples[j];
+    v = Math.max(-1, Math.min(1, v / (hi-lo)));
+    b.setInt16(44 + 2*i, v < 0 ? v * 32768 : v * 32767, true);
+  }
+  return b.buffer;
+}

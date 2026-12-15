@@ -650,47 +650,32 @@ speakable, diff lines, change groups, handoff, attachments, artifact folding, pa
 
 ## Voice calls
 
-Built (APV approved the microphone permissions on 2026-12-12): a call button in the composer
-opens a call panel above it (status, what was heard, Mute, End, Stop talking). Each utterance is
-a normal turn in the open session, or a new session in the current mode, so Chat calls still
-have no tools; the reply is read aloud through `speakable()` (code, tables and links stay on
-screen and are named). In Coder, a confirmation is announced and answered on screen.
+Desktop and Raygent's own Android APK use one call panel above the existing composer.
+Only an explicit call opens the microphone. The bundled Whisper Tiny English and Piper
+voice run on the selected Raygent execution host. Paired phones send short PCM turns
+through Sol and play audio returned by that same host; no browser or Android speech
+provider is used. Replies are half-duplex to avoid feeding the speaker back into the
+microphone. Mute, Stop talking, and End are explicit. Leaving the foreground ends the
+call; background/lock-screen calling and automatic barge-in are not in this change.
+
+- [ ] Before publishing: bundle the pinned native speech payload in each release's
+  desktop Sol app archive and verify the installed command finds it. Smoke-test supported
+  host architectures with real transcription and synthesized playback, not status alone.
+- [ ] Hardware acceptance: check a real desktop microphone, then use a paired Android phone
+  to deny/allow the first permission, make two spoken turns, hear both replies on the phone,
+  mute/unmute, end or background, and confirm the microphone stops. Repeat with Bluetooth.
+  Verify offline engine behavior separately from chat's model-provider connectivity.
+- [ ] Measure latency and adjust silence/level thresholds using actual speakers and input
+  devices. Reintroduce hands-free barge-in or locked-screen calling only with a tested
+  capture/playback lifecycle.
+
+## Copy changes as a patch
 
 - **Copy as patch.** In the changes pane, "Copy this task's changes as a patch" puts the task's
   own files (not ones you had changed before it) on the clipboard as one patch, or downloads
   it where there's no clipboard. Untracked files get git headers so the joined diffs apply;
   binary and cut files are named, not dropped silently. `TestDiffsJoinIntoAPatchThatApplies`
   runs `git apply` on a clean clone.
-- **Android:** `VoiceService`, a foreground service of type `microphone`, runs only while a call
-  the person started is on, with an ongoing call notification (`Notification.CallStyle` on
-  Android 12+, a plain one with End on 8 to 11) and Mute. Permissions added: `RECORD_AUDIO`
-  (asked at the first call) and `FOREGROUND_SERVICE_MICROPHONE`; package visibility for the
-  recognizer and TTS services. Speech uses `createOnDeviceSpeechRecognizer` when Android 12+
-  offers it, otherwise the phone's recognizer with `EXTRA_PREFER_OFFLINE` (which may use its
-  maker's service; the panel says which). Replies use the phone's `TextToSpeech`. Raygent stores
-  and sends no audio. Swiping the app away ends the call.
-- **Desktop:** the same panel and controls; input is typed (no local recognizer yet) and
-  replies are read only by on-device browser voices (`localService`), else stay on screen.
-
-Checked: Java compiles against an Android 14 class library with javac (not the real SDK, not
-d8, no APK); the call flow was driven in jsdom against `make dev` with stubbed speech for
-desktop and Android. Not run on a device.
-
-On-device checklist: first call asks for the microphone; deny, then allow in settings; talk
-with the screen locked for five minutes; notification Mute and End; Bluetooth headset; an
-incoming phone call during a voice call; airplane mode (on-device recognition); swipe the app
-away (the microphone must stop and the notification go). Watch that the WebView keeps running
-JavaScript with the screen locked; if it doesn't, the turn loop has to move into the service.
-
-Next: desktop speech-to-text needs a local engine (for example whisper.cpp plus a model
-download: needs APV's yes); barge-in (talk over the reply); voice on the phone when "Run tasks
-on" a desktop works as is, since turns go through the same core.
-
-## Voice conversation parity
-
-- [ ] **Desktop microphone and spoken replies:** make the composer call button start a hands-free back-and-forth conversation rather than a typed panel. Use a local speech recognizer where supported, make optional model downloads or cloud speech opt-in, and keep typing as the fallback. Keep live listening/speaking state and transcript visible in the same chat.
-- [ ] **Call controls and responsiveness:** add interruption (barge-in), mute/unmute, clear stop/end, and quick acknowledgment between turns. Never record before an explicit call start; release the microphone on End, exit or disconnect. Handle refused permissions, missing mic/voice, and headset changes without getting stuck.
-- [ ] **Cross-device parity:** exercise the same conversation, transcript and controls in Raygent’s own desktop client and separately installed Android APK, including the explicitly selected paired desktop runner. Do not require or add a Raygent voice path in Sol Mobile’s WebView. Voice never changes tool permissions or falls back to the wrong runner. Test real microphones, interrupting mid-reply, reconnecting, and typing fallback; record exact build and platforms tested.
 
 ## Beta 8 priority: persistent sandboxed workbox and remote chat
 

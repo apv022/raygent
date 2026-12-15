@@ -86,7 +86,7 @@ if ! sol status >/dev/null 2>&1; then
 fi
 get "$package"
 verify "$package"
-tar -xzf "$tmp/$package" -C "$tmp" raygent-app/app.json raygent-app/icon.svg raygent-app/raygent
+tar -xzf "$tmp/$package" -C "$tmp" raygent-app
 if ! sol app install "$tmp/raygent-app"; then
   die "Sol could not register Raygent. Check sol status, then rerun the installer."
 fi

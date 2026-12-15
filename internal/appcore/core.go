@@ -25,6 +25,7 @@ import (
 	"github.com/apv022/raygent/internal/solapp"
 	"github.com/apv022/raygent/internal/sollink"
 	"github.com/apv022/raygent/internal/tools"
+	"github.com/apv022/raygent/internal/voice"
 	"github.com/apv022/raygent/internal/workspace"
 	"github.com/apv022/sol/sdk/go/sol"
 )
@@ -665,4 +666,17 @@ func (h *hotCore) Coding(ctx context.Context, q coding.Request) (coding.View, er
 		}
 	}
 	return coding.View{}, errors.New("unknown paired host")
+}
+
+func (h *hotCore) Voice(ctx context.Context, q voice.Request) (voice.Result, error) {
+	h.mu.RLock()
+	c, on := h.c, h.remoteOn
+	h.mu.RUnlock()
+	if remote, ok := c.(voice.Service); ok {
+		return remote.Voice(ctx, q)
+	}
+	if on != "" {
+		return voice.Result{Error: "The selected execution device is unavailable."}, nil
+	}
+	return voice.Local(ctx, q)
 }
