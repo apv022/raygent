@@ -1,7 +1,7 @@
 {
   "id": "raygent",
   "name": "Raygent",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "A personal AI agent on your Sol nodes: it works in a sandbox and asks you before anything risky.",
   "exec": "raygent",
   "ui": "/",
