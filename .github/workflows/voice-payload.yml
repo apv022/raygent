@@ -1,0 +1,35 @@
+name: Build desktop voice payloads
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bundle:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: linux-amd64, runner: ubuntu-22.04}
+          - {target: linux-arm64, runner: ubuntu-22.04-arm}
+          - {target: darwin-amd64, runner: macos-15-intel}
+          - {target: darwin-arm64, runner: macos-15}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build and smoke-test pinned voice engines
+        run: |
+          scripts/vendor-voice.sh out/voice
+          out/voice/whisper/whisper-cli --help >/dev/null 2>&1
+          printf '%s\n' 'Raygent voice release smoke test.' |
+            out/voice/piper/piper --model out/voice/voice.onnx --output_file out/smoke.wav
+          test -s out/smoke.wav
+          tar -czf voice-${{ matrix.target }}.tar.gz -C out voice
+      - uses: actions/upload-artifact@v4
+        with:
+          name: voice-${{ matrix.target }}
+          path: voice-${{ matrix.target }}.tar.gz
+          if-no-files-found: error
+          retention-days: 2

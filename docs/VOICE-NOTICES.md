@@ -1,10 +1,31 @@
 # Raygent speech payload
 
-The separately built voice payload uses these upstreams:
+Raygent's signed application package includes separate, unmodified runtime
+components to transcribe and synthesize English speech. These do not use a
+browser-vendor service. The execution device needs no model/runtime downloads.
 
-- [whisper.cpp v1.8.2](https://github.com/ggml-org/whisper.cpp/tree/v1.8.2), MIT. Its license is included alongside the compiled CLI. The bundled quantized Tiny English model is distributed by [whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp) and is derived from [OpenAI Whisper](https://github.com/openai/whisper), MIT.
-- [Piper 2023.11.14-2](https://github.com/rhasspy/piper/releases/tag/2023.11.14-2), MIT for Piper, with transitive ONNX Runtime and eSpeak NG components. The bundle preserves the upstream distribution and its notices. See [Piper source](https://github.com/rhasspy/piper/tree/2023.11.14-2), [piper-phonemize sources](https://github.com/rhasspy/piper-phonemize), and [eSpeak NG sources](https://github.com/espeak-ng/espeak-ng).
-- [LJ Speech English medium](https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/ljspeech/medium): contains its own upstream model card; the training corpus is public domain.
+- [whisper.cpp v1.8.2](https://github.com/ggml-org/whisper.cpp/tree/v1.8.2), MIT.
+  Its license is next to the CLI built from that tag. The [quantized Tiny
+  English model](https://huggingface.co/ggerganov/whisper.cpp) is derived from
+  [OpenAI Whisper](https://github.com/openai/whisper), MIT.
+- [Piper 2023.11.14-2](https://github.com/rhasspy/piper/releases/tag/2023.11.14-2),
+  its [phonemizer snapshot](https://github.com/rhasspy/piper-phonemize/tree/fccd4f335aa68ac0b72600822f34d84363daa2bf)
+  and [the eSpeak NG fork](https://github.com/rhasspy/espeak-ng/tree/0f65aa301e0d6bae5e172cc74197d32a6182200f).
+  Piper and piper-phonemize have MIT notices; eSpeak NG is GPLv3-or-later, and
+  its source includes additional component notices. Source archives with the
+  original build workflows, headers, phoneme data, and build/configuration
+  scripts are in the bundled `source/` directory, and notices are in `licenses/`.
+  The original Piper release workflow builds from the Piper tag and fetches
+  phonemizer and eSpeak branch snapshots; the supplied commit snapshots are
+  the branch revisions dated to that release. fmt 10.0.0 and spdlog v1.12.0
+  (including their notices) are also included. [ONNX Runtime 1.14.1 source](https://github.com/microsoft/onnxruntime/tree/v1.14.1)
+  is available from its upstream; the MIT license and third-party notices are
+  bundled with its shared library.
+- [LJ Speech English medium](https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/ljspeech/medium)
+  includes the upstream model card; the training corpus is public domain.
 
-Model byte hashes and release archives are pinned in `scripts/vendor-voice.sh`.
-This build redistributes no tokens or end-user recordings. Before any public packaging release, verify the exact corresponding sources and distribution conditions for bundled transitive libraries and include required license notices/source delivery with the release.
+The Piper payload is redistributed as a separate program; Raygent invokes its
+executable and exchanges plaintext and WAV audio. Raygent does not link the
+Piper or eSpeak libraries. The dependency notices do not change Raygent's own
+license. All release/archive and model inputs are content-pinned by SHA-256 in
+the adjacent Raygent release source's `scripts/vendor-voice*.sh`.

@@ -36,7 +36,7 @@ dl https://raw.githubusercontent.com/rhasspy/piper/2023.11.14-2/LICENSE.md "$tmp
 dl https://raw.githubusercontent.com/microsoft/onnxruntime/v1.14.1/LICENSE "$tmp/out/licenses/ONNXRuntime-MIT" 2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c
 dl https://raw.githubusercontent.com/microsoft/onnxruntime/v1.14.1/ThirdPartyNotices.txt "$tmp/out/licenses/ONNXRuntime-ThirdPartyNotices.txt" cc63920441c5681cfb1663caf1de1858349b517fc1bed9ca669a85bc526cd13e
 dl https://raw.githubusercontent.com/espeak-ng/espeak-ng/1.52.0/COPYING "$tmp/out/licenses/eSpeakNG-GPL" 8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903
-cp "$(dirname "$0")/../docs/VOICE-NOTICES.md" "$tmp/out/NOTICE.md"
+"$(dirname "$0")/vendor-voice-source.sh" "$tmp/out"
 mkdir -p "$dst"
 # Sol app install rejects symlinks. Materialize versioned runtime library aliases.
 cp -RL "$tmp/out/." "$dst/"
