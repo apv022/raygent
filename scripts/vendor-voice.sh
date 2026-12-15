@@ -26,6 +26,19 @@ cp "$tmp/build/bin/whisper-cli" "$tmp/cpp/LICENSE" "$tmp/out/whisper/"
 dl "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/$p.tar.gz" "$tmp/piper.tar.gz" "$hash"
 tar -xzf "$tmp/piper.tar.gz" -C "$tmp/out"
 [ -x "$tmp/out/piper/piper" ]
+if [ "$(uname -s)" = Darwin ]; then
+  # Piper's historical Mach-O names @rpath libraries without a relocatable
+  # rpath. Resolve only the adjacent, pinned dylibs for this child process.
+  mv "$tmp/out/piper/piper" "$tmp/out/piper/piper-bin"
+  cat > "$tmp/out/piper/piper" <<'WRAPPER'
+#!/bin/sh
+set -eu
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+export DYLD_LIBRARY_PATH="$here"
+exec "$here/piper-bin" "$@"
+WRAPPER
+  chmod 755 "$tmp/out/piper/piper"
+fi
 dl https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en-q5_1.bin?download=true "$tmp/out/ggml-tiny.en-q5_1.bin" c77c5766f1cef09b6b7d47f21b546cbddd4157886b3b5d6d4f709e91e66c7c2b
 base=https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/ljspeech/medium
 dl "$base/en_US-ljspeech-medium.onnx?download=true" "$tmp/out/voice.onnx" 6f52a751e2349abe7a76735eb09dc1875298c77ea2342ffd2fef79ff81b87f22
