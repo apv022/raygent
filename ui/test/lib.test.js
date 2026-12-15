@@ -1,7 +1,7 @@
 // Tests for ui/lib.js: the timeline reducer, the markdown renderer and helpers. Run with
 // `make browser-test` (headless Firefox, no Node).
 import { test, assert } from '/kit/testing.js';
-import { Timeline, markdown, modeOf, artifactFileName, speakable, runnerLabel, turnLabel, turnModel, clampPane, diffLines, changeGroups, taskChangeCount, handoff, fileBlock, splitAttachments, fileSize, artifactSegments, patchOf, Catalogs, pickerOptions, libraryTimeline, libraryPrompt, webLinks } from '../lib.js';
+import { Timeline, markdown, modeOf, artifactFileName, speakable, speechParts, agentName, runnerLabel, turnLabel, turnModel, clampPane, diffLines, changeGroups, taskChangeCount, handoff, fileBlock, splitAttachments, fileSize, artifactSegments, patchOf, Catalogs, pickerOptions, libraryTimeline, libraryPrompt, webLinks } from '../lib.js';
 
 const ev = (seq, type, extra = {}) => ({ seq, type, time: '2026-12-13T00:00:00Z', ...extra });
 
@@ -55,6 +55,21 @@ test('speakable keeps code, tables and links on screen', () => {
   assert.ok(s.includes('Run make check'), s);
   assert.ok(s.includes('code on the screen') && s.includes('table on the screen') && s.includes('the docs'), s);
   assert.ok(speakable('word. '.repeat(400)).endsWith('The rest is on the screen.'));
+});
+
+test('speechParts keeps every word and breaks at spaces within the engine limit', () => {
+  const text = 'word '.repeat(300).trim();
+  const parts = speechParts(text);
+  assert.ok(parts.length > 1);
+  assert.ok(parts.every((p) => Array.from(p).length <= 330 && !p.startsWith(' ') && !p.endsWith(' ')));
+  assert.equal(parts.join(' '), text);
+  assert.deepEqual(speechParts('  '), []);
+});
+
+test('agentName falls back to Raygent', () => {
+  assert.equal(agentName(null), 'Raygent');
+  assert.equal(agentName({ agent_name: '  ' }), 'Raygent');
+  assert.equal(agentName({ agent_name: ' Juno ' }), 'Juno');
 });
 
 const ws = (extra = {}) => ({

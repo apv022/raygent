@@ -86,13 +86,14 @@ type settings struct {
 	fixture   string // the synthetic working folder
 	gpt       *devGPT
 
-	mu      sync.Mutex
-	shell   bool
-	auto    bool
-	workdir string
-	host    string
-	hostN   string
-	agentMD string
+	mu        sync.Mutex
+	shell     bool
+	auto      bool
+	workdir   string
+	host      string
+	hostN     string
+	agentMD   string
+	agentName string
 }
 
 var devices = []map[string]any{{"id": "dev-desktop", "name": "Desk (synthetic, offline)", "online": false}}
@@ -131,7 +132,7 @@ func (s *settings) Settings(context.Context) (map[string]any, error) {
 	return map[string]any{
 		"shell": s.shell, "auto": s.auto, "main": s.model(config.RoleMain), "cheap": s.model(config.RoleCheap),
 		"agent_md": s.agentMD, "rules": []map[string]string{{"name": "default.rules", "text": "# synthetic rules\n"}},
-		"workdir": s.workdir, "workdir_now": now, "soldrive": false, "sol": true,
+		"workdir": s.workdir, "workdir_now": now, "soldrive": false, "sol": true, "agent_name": s.agentName,
 		"host": s.host, "host_name": s.hostN, "devices": devices, "dev_providers": s.providers,
 	}, nil
 }
@@ -159,6 +160,13 @@ func (s *settings) SaveSettings(_ context.Context, c solapp.SettingsChange) erro
 	}
 	if c.AgentMD != nil {
 		s.agentMD = *c.AgentMD
+	}
+	if c.AgentName != nil {
+		n, err := cli.CleanAgentName(*c.AgentName)
+		if err != nil {
+			return err
+		}
+		s.agentName = n
 	}
 	return nil
 }

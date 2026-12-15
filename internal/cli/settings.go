@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/BurntSushi/toml"
 
@@ -39,6 +41,23 @@ type Settings struct {
 	// HostAuto is true when Host was picked by discovery, not by the person: discovery may
 	// replace it (the anchor came online); an explicit choice is never replaced.
 	HostAuto bool `toml:"host_auto,omitempty" json:"host_auto"`
+	// AgentName is what the person calls the agent on screen; empty means Raygent.
+	AgentName string `toml:"agent_name,omitempty" json:"agent_name"`
+}
+
+// CleanAgentName trims a chosen agent name and refuses one that is too long or holds control
+// characters. Empty means the default name.
+func CleanAgentName(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if utf8.RuneCountInString(s) > 40 {
+		return "", fmt.Errorf("keep the name to 40 characters")
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			return "", fmt.Errorf("the name can't hold control characters")
+		}
+	}
+	return s, nil
 }
 
 func settingsFile(p config.Paths) string { return filepath.Join(p.ConfigDir, "settings.toml") }

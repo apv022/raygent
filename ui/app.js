@@ -5,15 +5,23 @@ import { call, html, raw, render } from '/sol.js';
 import { toast } from '/kit/kit.js';
 import {
   Timeline, markdown, listTime, clock, fmtMillis, usageLine, prettyArgs, callSummary,
-  answerLabel, sendsOnKey, modeOf, artifactFileName, speakable, runnerLabel, turnLabel, turnModel, clampPane, artifactSegments,
+  answerLabel, sendsOnKey, modeOf, artifactFileName, speakable, speechParts, agentName, runnerLabel, turnLabel, turnModel, clampPane, artifactSegments,
   diffLines, changeGroups, taskChangeCount, statusWord, handoff, fileBlock, splitAttachments, fileSize, patchOf,
   Catalogs, pickerOptions, normBase, libraryTimeline, libraryPrompt, webLinks,
 } from '/lib.js';
 import { CallAudio } from '/voice-audio.js';
+import { ReadAloud } from '/read-aloud.js';
 
 const $ = (id) => document.getElementById(id);
 const $app = $('app'), $sessions = $('sessions'), $timeline = $('timeline'), $scroll = $('scroll');
 const $who = $('who'), $text = $('text'), $cancel = $('cancel'), $notes = $('notes');
+
+// ---------- reading a reply aloud ----------
+// The speaker button under a reply reads it with the host's Piper voice, outside any call.
+const reader = new ReadAloud(async (text, signal) => (await voiceFetch('speak', {
+  method: 'POST', body: JSON.stringify({ text }), headers: { 'Content-Type': 'application/json' }, signal,
+})).arrayBuffer());
+reader.onchange = () => renderTimeline();
 
 const state = {
   sessions: [],
@@ -614,7 +622,7 @@ function renderTimeline(forceBottom) {
       : state.mode === 'coder'
         ? html`<div class="hello"><h2>What should Coder work on?</h2>
           <p class="why">A separate task with the shell and files above, under your rules. Nothing runs until you send.</p></div>`
-        : html`<div class="hello"><h2>${greeting()}</h2></div>`);
+        : html`<div class="hello"><h2>${agentName(state.settings)}</h2></div>`);
     renderSuggestions();
     return;
   }
@@ -630,7 +638,8 @@ function renderTimeline(forceBottom) {
         ${t.parts.map(partHTML)}
         ${last && live && tl.state === 'running' ? html`<div class="working" aria-label="Working"><span class="working-beam"></span>Working…</div>` : ''}
         ${!(last && live) && (text || t.calls.length) ? html`<div class="msg-actions">
-          ${text ? html`<button type="button" class="act" data-copy-text="${text}" aria-label="Copy"><sol-icon name="copy"></sol-icon></button>` : ''}
+          ${text ? html`<button type="button" class="act" data-copy-text="${text}" aria-label="Copy"><sol-icon name="copy"></sol-icon></button>
+            <button type="button" class="act" data-read="${i}" aria-label="${reader.key === readKey(i) ? 'Stop reading' : 'Read aloud'}" aria-pressed="${String(reader.key === readKey(i))}"><sol-icon name="${reader.key === readKey(i) ? 'pause' : 'play'}"></sol-icon></button>` : ''}
           ${t.user ? html`<button type="button" class="act" data-retry="${t.user.text}" aria-label="Retry"><sol-icon name="refresh"></sol-icon></button>
             <button type="button" class="act" data-edit="${t.user.text}" aria-label="Edit and send again"><sol-icon name="edit"></sol-icon></button>` : ''}
           ${t.calls.length ? html`<details class="details" data-key="det-${i}" ${isOpen('det-' + i)}><summary>Details</summary>${detailsHTML(t)}</details>` : ''}
@@ -650,10 +659,6 @@ function userHTML(prompt) {
   </div>`;
 }
 
-function greeting() {
-  const h = new Date().getHours();
-  return h < 5 ? 'Up late?' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
-}
 
 // ---------- attachments: text files go into the message ----------
 
@@ -903,6 +908,8 @@ document.addEventListener('click', async (e) => {
   if (cc) { copy(cc.closest('.codeblock').querySelector('code').textContent, cc); return; }
   const ct = e.target.closest('[data-copy-text]');
   if (ct) { copy(ct.dataset.copyText, ct); return; }
+  const rd = e.target.closest('[data-read]');
+  if (rd) { readReply(Number(rd.dataset.read)); return; }
   const ed = e.target.closest('[data-edit]');
   if (ed) {
     // Edit sends a new message; the earlier turn stays where it is, so nothing is lost.
@@ -1421,6 +1428,20 @@ document.addEventListener('click', (e) => {
   openCanvas(b.dataset.artOpen);
 });
 
+// readKey names a reply by its session and turn, so switching chats never shows the wrong one playing.
+function readKey(i) { return `${state.cur || ''}#${i}`; }
+async function readReply(i) {
+  const key = readKey(i);
+  if (reader.key === key) { reader.stop(); return; }
+  if (voice.on) return; // a call already speaks its replies
+  const ts = turns(state.tl.items);
+  const t = ts[i];
+  const text = t ? speakable(t.parts.filter((p) => p.kind === 'assistant').map((p) => p.text).join('\n\n'), 6000) : '';
+  if (!text) return;
+  try { await reader.play(key, text); }
+  catch (err) { if (err?.name !== 'AbortError') fail(new Error('Could not read the reply aloud: ' + err.message)); }
+}
+
 // ---------- voice calls ----------
 // Voice is the existing chat, with mic capture and reply audio. The selected Raygent
 // host runs the bundled speech engines; the browser/WebView only handles audio I/O.
@@ -1428,7 +1449,7 @@ const voice = {
   on: false, phase: '', muted: false, heard: '', note: '',
   waiting: false, session: null, afterSeq: 0, toldConfirm: false, audio: null, request: null,
 };
-const PHASE = { starting: 'Starting call…', listening: 'Listening', transcribing: 'Transcribing…', thinking: 'Raygent is thinking', speaking: 'Raygent is speaking', muted: 'Muted' };
+const PHASE = { starting: 'Starting call…', listening: 'Listening', transcribing: 'Transcribing…', thinking: ' is thinking', speaking: ' is speaking', muted: 'Muted' };
 
 function renderCall() {
   const box = $('call');
@@ -1436,7 +1457,8 @@ function renderCall() {
   $app.dataset.call = voice.on ? 'on' : 'off';
   box.dataset.phase = voice.phase;
   box.dataset.muted = String(voice.muted);
-  $('call-phase').textContent = PHASE[voice.phase] || '';
+  const phase = PHASE[voice.phase] || '';
+  $('call-phase').textContent = phase.startsWith(' ') ? agentName(state.settings) + phase : phase;
   $('call-heard').textContent = voice.heard;
   $('call-note').textContent = voice.note;
   $('call-mute').textContent = voice.muted ? 'Unmute' : 'Mute';
@@ -1462,6 +1484,7 @@ function abortVoiceRequest() {
 
 async function startCall() {
   if (voice.on) return;
+  reader.stop();
   let audio;
   try { audio = new CallAudio(); }
   catch (err) { fail(err); return; }
@@ -1554,17 +1577,8 @@ async function speak(text) {
   const req = voice.request = new AbortController();
   try {
     // Split long replies at word boundaries; cap each request by UTF-8 worst case.
-    let chars = Array.from(text);
-    while (chars.length && voice.request === req) {
-      let stop = Math.min(330, chars.length);
-      if (stop < chars.length) {
-        for (let i = stop - 1; i >= 210; i--) {
-          if (/\s/.test(chars[i])) { stop = i + 1; break; }
-        }
-      }
-      const part = chars.slice(0, stop).join('').trim();
-      chars = chars.slice(stop);
-      if (!part) continue;
+    for (const part of speechParts(text)) {
+      if (voice.request !== req) break;
       const response = await voiceFetch('speak', {
         method: 'POST', body: JSON.stringify({text: part}),
         headers: { 'Content-Type': 'application/json' }, signal: req.signal,
@@ -2106,6 +2120,10 @@ function renderSettings() {
         : html`<p class="why">Connect to Sol to share your computers' memory, skills and key, use your Sol apps as tools, and get notices in Sol.</p>
           <div class="row-actions"><button type="button" class="save" data-sol="on">Connect to Sol</button></div>`}
     </section>` : ''}
+    <section class="sec"><h2>Agent</h2>
+      <p class="why">The name shown on a new chat and during calls. Empty means Raygent.</p>
+      <form id="agent-name" class="explain"><input name="name" maxlength="40" placeholder="Raygent" value="${st.agent_name || ''}" aria-label="Agent name"><button type="submit" class="mini mini-go">Save</button></form>
+    </section>
     <section class="sec"><h2>Model</h2>
       <p class="why">Any OpenAI-compatible endpoint: OpenAI is <code>https://api.openai.com/v1</code>, OpenRouter <code>https://openrouter.ai/api/v1</code>. Keys stay on this device.</p>
       ${modelForm('main', st.main)}
@@ -2286,6 +2304,10 @@ $('settings-body').addEventListener('submit', async (e) => {
       await call('raygent.setup', { role: f.dataset.role, base_url: data.get('base_url'), model: data.get('model'), key: data.get('key'), solcrypt: data.get('solcrypt') === 'on' });
       toast('Model saved. The agent restarted.');
       await Promise.all([loadStatus(), loadSettings()]);
+    } else if (f.id === 'agent-name') {
+      state.settings = await call('raygent.save_settings', { agent_name: data.get('name') });
+      toast(`Saved. The agent is ${agentName(state.settings)}.`);
+      renderTimeline();
     } else if (f.id === 'workdir') {
       state.settings = await call('raygent.save_settings', { workdir: data.get('dir') });
       toast('Working folder saved. The agent restarted there.');

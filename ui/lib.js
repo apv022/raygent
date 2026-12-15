@@ -377,6 +377,33 @@ export function speakable(md, max = 1200) {
   return t;
 }
 
+/**
+ * speechParts splits text for the voice engine at word boundaries: each part is at most 330
+ * characters (the host caps a request by its UTF-8 worst case) and breaks after 210 when it can.
+ */
+export function speechParts(text) {
+  const parts = [];
+  let chars = Array.from(text);
+  while (chars.length) {
+    let stop = Math.min(330, chars.length);
+    if (stop < chars.length) {
+      for (let i = stop - 1; i >= 210; i--) {
+        if (/\s/.test(chars[i])) { stop = i + 1; break; }
+      }
+    }
+    const part = chars.slice(0, stop).join('').trim();
+    chars = chars.slice(stop);
+    if (part) parts.push(part);
+  }
+  return parts;
+}
+
+/** agentName is the name the person gave the agent, else Raygent. */
+export function agentName(settings) {
+  const n = (settings?.agent_name || '').trim();
+  return n || 'Raygent';
+}
+
 // ---------- the Coder workspace ----------
 
 // diffLines splits a unified diff into lines the changes pane can colour.

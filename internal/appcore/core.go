@@ -218,7 +218,7 @@ func (h *hotCore) Settings(context.Context) (map[string]any, error) {
 		"boxed": os.Getenv("RAYGENT_SHELL_UID") != "",
 		"main":  model(config.RoleMain), "cheap": model(config.RoleCheap),
 		"agent_md": cli.AgentMD(h.paths), "rules": files,
-		"workdir": st.WorkDir, "workdir_now": cli.ResolveWorkDir(h.paths, ""),
+		"workdir": st.WorkDir, "workdir_now": cli.ResolveWorkDir(h.paths, ""), "agent_name": st.AgentName,
 		"soldrive": config.SolDrive() != "", "brain": h.brainDir(),
 		"client_only": clientOnly(), "host_auto": st.HostAuto, "sol": h.sol != nil, "host": st.Host, "host_name": st.HostName, "devices": h.devices(),
 	}
@@ -239,8 +239,15 @@ func (h *hotCore) SaveSettings(_ context.Context, c solapp.SettingsChange) error
 			return err
 		}
 	}
-	if c.Notify != nil || c.NotifyDevice != nil || c.Shell != nil || c.Auto != nil || c.WorkDir != nil || c.Host != nil {
+	if c.Notify != nil || c.NotifyDevice != nil || c.Shell != nil || c.Auto != nil || c.WorkDir != nil || c.Host != nil || c.AgentName != nil {
 		st := cli.LoadSettings(h.paths)
+		if c.AgentName != nil {
+			n, err := cli.CleanAgentName(*c.AgentName)
+			if err != nil {
+				return err
+			}
+			st.AgentName = n
+		}
 		if c.Notify != nil {
 			st.Notify = *c.Notify
 		}

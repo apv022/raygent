@@ -519,7 +519,7 @@ for (const width of [390, 1440]) test(`${width}: microphone to chat to speaker, 
   await until(() => log.played === 1, 'reply audio');
   assert.equal(log.uploads, 1);
   assert.ok(!log.enabled, 'no microphone input during playback');
-  assert.equal(a.$('#call-phase').textContent, 'Raygent is speaking');
+  assert.equal(a.$('#call-phase').textContent, 'Raygent is speaking'); // the default agent name
   log.finish();
   await until(() => log.enabled, 'listening again');
   click(a, '#call-end');
@@ -543,6 +543,25 @@ test('a microphone that will not start names the step and the browser error', as
   click(a, '#voice');
   await until(() => log.opened === 1 && a.$('#call').hidden, 'capture error and teardown');
   await until(() => [...a.d.querySelectorAll('*')].some((n) => /microphone could not start \(NotReadableError: Could not start audio source\)/.test(n.textContent)), 'error toast');
+});
+
+test('390: a reply reads aloud with its speaker button, outside any call, and stops', async () => {
+  const a = await app(390, 850);
+  assert.equal(a.$('.hello h2').textContent, 'Raygent', 'the empty chat names the agent');
+  const log = stubAudio(a);
+  const played = [];
+  a.w.Audio = class { constructor(url) { this.url = url; played.push(this); } play() { this.playing = true; return Promise.resolve(); } pause() { this.playing = false; } removeAttribute() {} };
+  type(a, 'Build a wave simulator for reading aloud');
+  a.$('#compose').requestSubmit();
+  await until(() => a.$('[data-read]'), 'speaker button');
+  click(a, '[data-read]');
+  await until(() => played.length === 1 && played[0].playing, 'reply audio playing');
+  assert.equal(log.opened, 0, 'no microphone');
+  a.d.dispatchEvent(new a.w.Event('visibilitychange'));
+  assert.equal(a.$('[data-read]').getAttribute('aria-pressed'), 'true', 'still playing after a tab switch');
+  click(a, '[data-read]');
+  await until(() => a.$('[data-read]').getAttribute('aria-pressed') === 'false', 'stopped');
+  assert.ok(!played[0].playing);
 });
 
 test('missing engine does not request microphone permission', async () => {

@@ -1147,3 +1147,8 @@ Post-release mock check on 9f5fdb8. The original mock lacked raygent-terminal sc
   checked by android/test.sh. The call now names the failing step and keeps the browser's own error.
   Phone check: start a call on the Pixel with the laptop on; it should reach Listening, then speak a line
   and hear Piper's reply.
+- Each finished assistant reply has a speaker button: it reads the reply with the host's Piper voice
+  (no call, no microphone), plays through an audio element so it keeps going when the tab is in the
+  background, fetches the next part while one plays, and stops on a second press or when a call starts.
+- The empty chat shows the agent's name instead of a time-of-day greeting: Raygent, or the name set in
+  Settings, Agent (40 characters, saved in settings.toml as agent_name). Calls say "<name> is speaking".
