@@ -16,28 +16,24 @@ Claude Code.
 
 ## Get started
 
-**Desktop with Sol:** With Sol running, build and register the app from a Raygent source checkout:
+**Linux and macOS:** Start Sol, make sure `sol` is on your PATH, then run:
 
 ```sh
-make package && sol app install build/raygent-app
+curl -fsSL https://raw.githubusercontent.com/apv022/raygent/master/install.sh | sh
 ```
 
-Then open **Raygent** in the Sol sidebar. The source checkout above is only for building the
-desktop package. It is not a folder you have to choose to use Raygent. Regular Chat does not
-require a project or Git repository. On a supported host, its sandboxed tools use Raygent's
-own `SolDrive/Raygent/Workspace`; choose a project only when the job needs one.
+The installer downloads Raygent and automatically registers it with Sol. Open **Raygent**
+in the Sol sidebar and start a Chat. No source checkout, build, or project folder is
+needed. If the installer only installs the binary because it can't find a running Sol,
+start Sol, make sure `sol` is on your PATH, and rerun the command.
+
+Regular Chat does not require a folder or Git repository. On a supported host, sandboxed
+tools use Raygent's own `SolDrive/Raygent/Workspace`; choose a project only when the job
+needs one.
 
 **Android:** Install `raygent.apk` from the [latest release](https://github.com/apv022/raygent/releases/latest),
 connect it to Sol, and use a paired laptop or anchor running Raygent. Configure your model on the
 execution host. Raygent supports OpenAI-compatible endpoints, including local models.
-
-**Optional CLI:** The current curl installer installs the standalone binary on Linux and macOS.
-It does **not** add Raygent to the Sol sidebar. Use the desktop package above for that.
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/apv022/raygent/master/install.sh | sh
-raygent web
-```
 
 ## What it does
 
@@ -107,7 +103,7 @@ key = "main"
 
 <p align="center"><img src="docs/img/phone.png" alt="Raygent on a phone" width="300"></p>
 
-## Build
+## Build from source (developers only)
 
 ```sh
 make check          # gofmt, vet, tests with -race
@@ -115,6 +111,9 @@ make build          # bin/raygent
 make dev            # the UI against a scripted demo agent, no model needed
 android/build.sh    # android/build/raygent.apk (no Gradle)
 ```
+
+To test a package built from your checkout, run `make package && sol app install build/raygent-app`.
+This is not required when using the curl installer.
 
 Standard library Go plus two modules: a TOML parser and Sol's SDK. The UI is plain HTML, CSS and
 JavaScript with no build step. Fonts: Instrument Sans and Martian Mono (SIL OFL).
