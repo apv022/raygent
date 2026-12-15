@@ -1170,3 +1170,9 @@ Post-release mock check on 9f5fdb8. The original mock lacked raygent-terminal sc
     transcript and 0.45 s for every spoken part); switch speech to text to Moonshine tiny (MIT, about
     124 MB int8, through sherpa-onnx, Apache-2.0); speak sentence by sentence as the reply streams instead
     of after done; then let speech during playback stop the playback (echo cancellation is already on).
+- Call mode: a spoken prompt carries the line "(Spoken on a voice call.)" and both system prompts tell the
+  model to answer such a message in one to three short spoken sentences, putting anything longer in an
+  artifact or file. The chat shows the prompt without that line, with a small "Spoken" tag; Retry and Edit
+  use the clean text. When a tool starts (or after 6 s), the call says once "I'm on it. I'll tell you when
+  it's done." With "Sounds on" (off by default, kept in the browser) it plays a quiet tick every 2.5 s
+  while the agent works and a two-note chime when it is done, instead of the spoken line.

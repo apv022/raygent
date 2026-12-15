@@ -402,6 +402,16 @@ export function speechParts(text) {
   return parts;
 }
 
+// VOICE_TAG ends a prompt spoken on a call (core.VoiceTag); the agent keeps its reply short.
+export const VOICE_TAG = '(Spoken on a voice call.)';
+/** spokenPrompt marks a prompt as spoken on a call. */
+export function spokenPrompt(text) { return `${text}\n\n${VOICE_TAG}`; }
+/** unspoken takes the call's mark off a prompt, for the screen, Retry and Edit. */
+export function unspoken(prompt) {
+  const p = String(prompt ?? '');
+  return p.endsWith('\n\n' + VOICE_TAG) ? { text: p.slice(0, -(VOICE_TAG.length + 2)), spoken: true } : { text: p, spoken: false };
+}
+
 /** agentName is the name the person gave the agent, else Raygent. */
 export function agentName(settings) {
   const n = (settings?.agent_name || '').trim();

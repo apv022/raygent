@@ -63,6 +63,21 @@ export class CallAudio {
     if (frames.length - this.quiet < 13) { this.capture(cb); return; }
     cb(wav(frames, this.ctx.sampleRate));
   }
+  // cue plays a quiet tone: 'working' is a soft tick, 'done' two rising notes. Generated, no files.
+  cue(kind) {
+    if (this.closed) return;
+    const notes = kind === 'done' ? [[660, 0], [880, 0.12]] : [[440, 0]];
+    for (const [freq, at] of notes) {
+      const t = this.ctx.currentTime + at, osc = this.ctx.createOscillator(), gain = this.ctx.createGain();
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.exponentialRampToValueAtTime(0.05, t + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+      osc.connect(gain).connect(this.ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.18);
+    }
+  }
   async play(bytes) {
     this.stopPlaying();
     const generation = this.playGeneration;

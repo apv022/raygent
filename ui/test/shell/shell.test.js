@@ -520,6 +520,14 @@ for (const width of [390, 1440]) test(`${width}: microphone to chat to speaker, 
   assert.equal(log.uploads, 1);
   assert.ok(!log.enabled, 'no microphone input during playback');
   assert.equal(a.$('#call-phase').textContent, 'Raygent is speaking'); // the default agent name
+  const said = a.$('.msg-user');
+  assert.ok(said.querySelector('.spoken-tag'), 'the prompt shows as spoken');
+  assert.ok(!said.textContent.includes('Spoken on a voice call'), 'the call mark stays off screen');
+  assert.ok(!a.$('[data-retry]') || !a.$('[data-retry]').dataset.retry.includes('voice call'));
+  click(a, '#call-sounds');
+  assert.equal(a.$('#call-sounds').getAttribute('aria-pressed'), 'true');
+  assert.equal(a.w.localStorage.getItem('raygent.callSounds'), 'on');
+  click(a, '#call-sounds');
   // The reply plays a part at a time (the first sentence first); finish each until it listens.
   let parts = 0;
   await until(() => { if (log.played > parts) { parts = log.played; log.finish(); } return log.enabled; }, 'listening again');

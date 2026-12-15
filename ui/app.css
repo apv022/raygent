@@ -552,6 +552,7 @@ sol-toast, sol-toast .toast { pointer-events: none; }
 .call-line:empty, .call-note:empty { display: none; }
 .call-note { margin: 6px 0 0; }
 .call .mini[hidden] { display: none; }
+.spoken-tag { align-self: flex-end; font-size: 12px; color: var(--ink-3); }
 .raygent[data-call="on"] #voice { color: var(--beam); }
 
 /* ---------- Coder: handoff, changes and diffs ---------- */

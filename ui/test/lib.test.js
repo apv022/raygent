@@ -1,7 +1,7 @@
 // Tests for ui/lib.js: the timeline reducer, the markdown renderer and helpers. Run with
 // `make browser-test` (headless Firefox, no Node).
 import { test, assert } from '/kit/testing.js';
-import { Timeline, markdown, modeOf, artifactFileName, speakable, speechParts, agentName, runnerLabel, turnLabel, turnModel, clampPane, diffLines, changeGroups, taskChangeCount, handoff, fileBlock, splitAttachments, fileSize, artifactSegments, patchOf, Catalogs, pickerOptions, libraryTimeline, libraryPrompt, webLinks } from '../lib.js';
+import { Timeline, markdown, modeOf, artifactFileName, speakable, speechParts, agentName, spokenPrompt, unspoken, VOICE_TAG, runnerLabel, turnLabel, turnModel, clampPane, diffLines, changeGroups, taskChangeCount, handoff, fileBlock, splitAttachments, fileSize, artifactSegments, patchOf, Catalogs, pickerOptions, libraryTimeline, libraryPrompt, webLinks } from '../lib.js';
 
 const ev = (seq, type, extra = {}) => ({ seq, type, time: '2026-12-13T00:00:00Z', ...extra });
 
@@ -66,6 +66,13 @@ test('speechParts keeps every word and breaks at spaces within the engine limit'
   assert.deepEqual(speechParts('  '), []);
   assert.deepEqual(speechParts('Sure, I can do that. ' + 'More words here. '.repeat(3)), ['Sure, I can do that.', 'More words here. '.repeat(3).trim()], 'the first sentence goes first');
   assert.deepEqual(speechParts('Hi. Then more.'), ['Hi. Then more.'], 'too short to split');
+});
+
+test('a spoken prompt carries the call mark, which the screen takes off again', () => {
+  const p = spokenPrompt('What is on today?');
+  assert.ok(p.endsWith('\n\n' + VOICE_TAG));
+  assert.deepEqual(unspoken(p), { text: 'What is on today?', spoken: true });
+  assert.deepEqual(unspoken('typed ' + VOICE_TAG), { text: 'typed ' + VOICE_TAG, spoken: false });
 });
 
 test('agentName falls back to Raygent', () => {

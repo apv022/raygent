@@ -120,3 +120,22 @@ func TestOldSessionsLoadAsCoderWithoutGainingTools(t *testing.T) {
 		t.Fatalf("old session tools changed: %d", len(ts))
 	}
 }
+
+func TestEveryPrefixKeepsSpokenRepliesShort(t *testing.T) {
+	for _, m := range []Mode{ModeChat, ModeCoder} {
+		sc := &script{steps: []func(llm.Request) llm.Response{say("ok")}}
+		a := newAgent(t, sc, allowAll)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		info, err := a.Start(ctx, NewSession{Prompt: "hi\n\n" + VoiceTag, Mode: m})
+		if err == nil {
+			_, err = a.Wait(ctx, info.ID)
+		}
+		cancel()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sys := sc.reqs[0].Messages[0].Content; !strings.Contains(sys, VoiceTag) || !strings.Contains(sys, "short spoken sentences") {
+			t.Fatalf("%s prefix lacks the spoken-reply rule", m)
+		}
+	}
+}

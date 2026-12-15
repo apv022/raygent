@@ -5,7 +5,7 @@ import { call, html, raw, render } from '/sol.js';
 import { toast } from '/kit/kit.js';
 import {
   Timeline, markdown, listTime, clock, fmtMillis, usageLine, prettyArgs, callSummary,
-  answerLabel, sendsOnKey, modeOf, artifactFileName, speakable, speechParts, agentName, runnerLabel, turnLabel, turnModel, clampPane, artifactSegments,
+  answerLabel, sendsOnKey, modeOf, artifactFileName, speakable, speechParts, agentName, spokenPrompt, unspoken, runnerLabel, turnLabel, turnModel, clampPane, artifactSegments,
   diffLines, changeGroups, taskChangeCount, statusWord, handoff, fileBlock, splitAttachments, fileSize, patchOf,
   Catalogs, pickerOptions, normBase, libraryTimeline, libraryPrompt, webLinks,
 } from '/lib.js';
@@ -633,15 +633,15 @@ function renderTimeline(forceBottom) {
     const last = i === ts.length - 1;
     const text = t.parts.filter((p) => p.kind === 'assistant').map((p) => p.text).join('\n\n');
     return html`<section class="turn">
-      ${t.user ? userHTML(t.user.text) : ''}
+      ${t.user ? userHTML(unspoken(t.user.text).text, unspoken(t.user.text).spoken) : ''}
       <div class="reply">
         ${t.parts.map(partHTML)}
         ${last && live && tl.state === 'running' ? html`<div class="working" aria-label="Working"><span class="working-beam"></span>Working…</div>` : ''}
         ${!(last && live) && (text || t.calls.length) ? html`<div class="msg-actions">
           ${text ? html`<button type="button" class="act" data-copy-text="${text}" aria-label="Copy"><sol-icon name="copy"></sol-icon></button>
             <button type="button" class="act" data-read="${i}" aria-label="${reader.key === readKey(i) ? 'Stop reading' : 'Read aloud'}" aria-pressed="${String(reader.key === readKey(i))}"><sol-icon name="${reader.key === readKey(i) ? 'pause' : 'play'}"></sol-icon></button>` : ''}
-          ${t.user ? html`<button type="button" class="act" data-retry="${t.user.text}" aria-label="Retry"><sol-icon name="refresh"></sol-icon></button>
-            <button type="button" class="act" data-edit="${t.user.text}" aria-label="Edit and send again"><sol-icon name="edit"></sol-icon></button>` : ''}
+          ${t.user ? html`<button type="button" class="act" data-retry="${unspoken(t.user.text).text}" aria-label="Retry"><sol-icon name="refresh"></sol-icon></button>
+            <button type="button" class="act" data-edit="${unspoken(t.user.text).text}" aria-label="Edit and send again"><sol-icon name="edit"></sol-icon></button>` : ''}
           ${t.calls.length ? html`<details class="details" data-key="det-${i}" ${isOpen('det-' + i)}><summary>Details</summary>${detailsHTML(t)}</details>` : ''}
         </div>` : ''}
       </div>
@@ -651,9 +651,10 @@ function renderTimeline(forceBottom) {
 }
 
 // userHTML shows a prompt with its attached files as files, not as pasted text.
-function userHTML(prompt) {
+function userHTML(prompt, spoken = false) {
   const { files, text } = splitAttachments(prompt);
   return html`<div class="msg-user">
+    ${spoken ? html`<span class="spoken-tag">Spoken</span>` : ''}
     ${files.length ? html`<div class="sent-files">${files.map((f) => html`<span class="file-pill" title="${f.name}"><sol-icon name="file"></sol-icon><span>${f.name}</span><span class="file-size">${fileSize(bytes(f.text))}</span></span>`)}</div>` : ''}
     ${text ? html`<div class="bubble">${text}</div>` : ''}
   </div>`;
@@ -1448,6 +1449,7 @@ async function readReply(i) {
 const voice = {
   on: false, phase: '', muted: false, heard: '', note: '',
   waiting: false, session: null, afterSeq: 0, toldConfirm: false, audio: null, request: null,
+  sounds: localStorage.getItem('raygent.callSounds') === 'on', cued: false, cueTimer: null, tick: null,
 };
 const PHASE = { starting: 'Starting call…', listening: 'Listening', transcribing: 'Transcribing…', thinking: ' is thinking', speaking: ' is speaking', muted: 'Muted' };
 
@@ -1465,6 +1467,8 @@ function renderCall() {
   $('call-mute').disabled = voice.phase === 'starting';
   $('call-mute').setAttribute('aria-pressed', String(voice.muted));
   $('call-quiet').hidden = voice.phase !== 'speaking';
+  $('call-sounds').setAttribute('aria-pressed', String(voice.sounds));
+  $('call-sounds').textContent = voice.sounds ? 'Sounds on' : 'Sounds off';
   $('voice').setAttribute('aria-label', voice.on ? 'End voice call' : 'Start a voice call');
 }
 
@@ -1521,6 +1525,7 @@ function micError(err) {
 }
 
 function endCall() {
+  stopWorkingCue();
   abortVoiceRequest();
   voice.audio?.close();
   Object.assign(voice, { audio: null, on: false, phase: '', waiting: false, heard: '', note: '' });
@@ -1608,18 +1613,21 @@ async function said(text) {
   voice.heard = `You: ${text}`;
   voice.phase = 'thinking';
   voice.toldConfirm = false;
+  voice.cued = false;
+  stopWorkingCue();
   renderCall();
   try {
     if (!state.cur || state.libChat) {
-      const prompt = state.libChat ? libraryPrompt(state.libChat.messages, text) : text;
+      const prompt = spokenPrompt(state.libChat ? libraryPrompt(state.libChat.messages, text) : text);
       const out = await call('raygent.start', { prompt, mode: state.libChat ? 'chat' : state.mode, ...(state.grants ? { grants: state.grants } : {}) });
       if (voice.audio !== audio) return true;
       Object.assign(voice, { session: out.session, afterSeq: 0, waiting: true });
       open(out.session);
     } else {
       Object.assign(voice, { session: state.cur, afterSeq: state.tl.lastSeq, waiting: true });
-      await call('raygent.prompt', { session: state.cur, text });
+      await call('raygent.prompt', { session: state.cur, text: spokenPrompt(text) });
     }
+    workingCue();
     return true;
   } catch (err) {
     if (voice.audio !== audio) return false;
@@ -1630,6 +1638,29 @@ async function said(text) {
   }
 }
 
+// workingCue lets the caller know long work has started: after a pause with no reply (sooner
+// once a tool runs), a quiet repeating tick if sounds are on, otherwise one short spoken line.
+// Once per turn, and never while the reply itself is playing.
+function workingCue(after = 6000) {
+  if (!voice.on || !voice.waiting || voice.cued) return;
+  clearTimeout(voice.cueTimer);
+  voice.cueTimer = setTimeout(() => {
+    if (!voice.on || !voice.waiting || voice.cued) return;
+    voice.cued = true;
+    if (voice.sounds) {
+      voice.audio?.cue('working');
+      voice.tick = setInterval(() => { if (voice.on && voice.waiting) voice.audio?.cue('working'); else stopWorkingCue(); }, 2500);
+    } else {
+      speak("I'm on it. I'll tell you when it's done.");
+    }
+  }, after);
+}
+function stopWorkingCue() {
+  clearTimeout(voice.cueTimer);
+  clearInterval(voice.tick);
+  voice.cueTimer = voice.tick = null;
+}
+
 // voiceSaw reads the open session's events for the reply to what was just said.
 function voiceSaw(id, ev) {
   if (!voice.on || !voice.waiting || id !== voice.session || ev.seq <= voice.afterSeq) return;
@@ -1638,8 +1669,11 @@ function voiceSaw(id, ev) {
     speak('Raygent is waiting for you to approve a step on the screen.');
     return;
   }
+  if (ev.type === 'tool_start') { workingCue(1500); return; }
   if (ev.type !== 'done' && ev.type !== 'error') return;
   voice.waiting = false;
+  stopWorkingCue();
+  if (voice.sounds) voice.audio?.cue('done');
   const ts = turns(state.tl.items);
   const t = ts[ts.length - 1];
   let text = t ? t.parts.filter((p) => p.kind === 'assistant').map((p) => p.text).join('\n\n') : '';
@@ -1652,6 +1686,12 @@ function voiceSaw(id, ev) {
 
 $('voice').addEventListener('click', () => { if (voice.on) endCall(); else startCall(); });
 $('call-end').addEventListener('click', endCall);
+$('call-sounds').addEventListener('click', () => {
+  voice.sounds = !voice.sounds;
+  localStorage.setItem('raygent.callSounds', voice.sounds ? 'on' : 'off');
+  if (!voice.sounds) stopWorkingCue();
+  renderCall();
+});
 $('call-mute').addEventListener('click', () => {
   voice.muted = !voice.muted;
   if (voice.muted) {
