@@ -5,7 +5,7 @@ import { call, html, raw, render } from '/sol.js';
 import { toast } from '/kit/kit.js';
 import {
   Timeline, markdown, listTime, clock, fmtMillis, usageLine, prettyArgs, callSummary,
-  answerLabel, sendsOnKey, modeOf, artifactFileName, speakable, speechParts, agentName, spokenPrompt, unspoken, runnerLabel, turnLabel, turnModel, clampPane, artifactSegments,
+  answerLabel, sendsOnKey, modeOf, artifactFileName, speakable, speechParts, agentName, agentIcon, spokenPrompt, unspoken, runnerLabel, turnLabel, turnModel, clampPane, artifactSegments,
   diffLines, changeGroups, taskChangeCount, statusWord, handoff, fileBlock, splitAttachments, fileSize, patchOf,
   Catalogs, pickerOptions, normBase, libraryTimeline, libraryPrompt, webLinks,
 } from '/lib.js';
@@ -622,7 +622,7 @@ function renderTimeline(forceBottom) {
       : state.mode === 'coder'
         ? html`<div class="hello"><h2>What should Coder work on?</h2>
           <p class="why">A separate task with the shell and files above, under your rules. Nothing runs until you send.</p></div>`
-        : html`<div class="hello"><h2>${agentName(state.settings)}</h2></div>`);
+        : html`<div class="hello"><img class="hello-face" src="${agentIcon(state.settings)}" alt=""><h2>${agentName(state.settings)}</h2></div>`);
     renderSuggestions();
     return;
   }
@@ -1449,9 +1449,19 @@ async function readReply(i) {
 const voice = {
   on: false, phase: '', muted: false, heard: '', note: '',
   waiting: false, session: null, afterSeq: 0, toldConfirm: false, audio: null, request: null,
-  sounds: localStorage.getItem('raygent.callSounds') === 'on', cued: false, cueTimer: null, tick: null,
+  sounds: localStorage.getItem('raygent.callSounds') === 'on', focus: localStorage.getItem('raygent.callView') !== 'bar', cued: false, cueTimer: null, tick: null,
 };
 const PHASE = { starting: 'Starting call…', listening: 'Listening', transcribing: 'Transcribing…', thinking: ' is thinking', speaking: ' is speaking', muted: 'Muted' };
+
+// setLevel moves the avatar's ring with the microphone while listening; written straight to
+// a CSS variable (no re-render), at most once a frame.
+let levelShown = -1;
+function setLevel(rms) {
+  const v = Math.min(1, Math.round(Math.sqrt(Math.max(0, rms) / 0.15) * 20) / 20);
+  if (v === levelShown) return;
+  levelShown = v;
+  $('call-avatar').style.setProperty('--level', String(v));
+}
 
 function renderCall() {
   const box = $('call');
@@ -1467,6 +1477,11 @@ function renderCall() {
   $('call-mute').disabled = voice.phase === 'starting';
   $('call-mute').setAttribute('aria-pressed', String(voice.muted));
   $('call-quiet').hidden = voice.phase !== 'speaking';
+  $app.dataset.callView = voice.focus ? 'focus' : 'bar';
+  $('call-view').setAttribute('aria-pressed', String(voice.focus));
+  $('call-view').textContent = voice.focus ? 'Show chat' : 'Focus';
+  if (voice.phase !== 'listening') setLevel(0);
+  showAgentIcon();
   $('call-sounds').setAttribute('aria-pressed', String(voice.sounds));
   $('call-sounds').textContent = voice.sounds ? 'Sounds on' : 'Sounds off';
   $('voice').setAttribute('aria-label', voice.on ? 'End voice call' : 'Start a voice call');
@@ -1503,6 +1518,7 @@ async function startCall() {
     if (voice.audio !== audio) return;
     voice.request = null;
     if (globalThis.RaygentAndroid) voice.note = 'Speech is processed on your paired Raygent host.';
+    audio.onlevel = (rms) => { if (voice.audio === audio && voice.phase === 'listening') setLevel(rms); };
     audio.onlost = () => {
       if (voice.audio !== audio) return;
       endCall();
@@ -1686,6 +1702,12 @@ function voiceSaw(id, ev) {
 
 $('voice').addEventListener('click', () => { if (voice.on) endCall(); else startCall(); });
 $('call-end').addEventListener('click', endCall);
+$('call-view').addEventListener('click', () => {
+  voice.focus = !voice.focus;
+  localStorage.setItem('raygent.callView', voice.focus ? 'focus' : 'bar');
+  renderCall();
+  if (!voice.focus) renderTimeline(true);
+});
 $('call-sounds').addEventListener('click', () => {
   voice.sounds = !voice.sounds;
   localStorage.setItem('raygent.callSounds', voice.sounds ? 'on' : 'off');
@@ -1920,8 +1942,40 @@ function closeSettings() {
   $('chat').hidden = false;
 }
 
+// iconDataURL turns a chosen image into a square PNG data URL, cropped to the centre and
+// scaled to 128 px (96 px if that is still too big for the core's 48 KB cap).
+async function iconDataURL(file) {
+  if (file.size > 20 << 20) throw new Error('Choose a picture under 20 MB.');
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode().catch(() => { throw new Error('That file is not a picture this browser can read.'); });
+    const side = Math.min(img.naturalWidth, img.naturalHeight);
+    if (!side) throw new Error('That picture is empty.');
+    for (const size of [128, 96, 64]) {
+      const c = document.createElement('canvas');
+      c.width = c.height = size;
+      c.getContext('2d').drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, size, size);
+      const out = c.toDataURL('image/png');
+      if (out.length * 3 / 4 < 46 << 10) return out;
+    }
+    throw new Error('That picture is too detailed to keep small. Try a simpler one.');
+  } finally { URL.revokeObjectURL(url); }
+}
+
+// showAgentIcon puts the agent's picture in the tab (favicon) and the call view.
+function showAgentIcon() {
+  const src = agentIcon(state.settings);
+  const link = document.querySelector('link[rel="icon"]');
+  if (link && link.getAttribute('href') !== src) link.setAttribute('href', src);
+  const face = $('call-face');
+  if (face && face.getAttribute('src') !== src) face.setAttribute('src', src);
+}
+
 async function loadSettings(show = true) {
   try { state.settings = await call('raygent.settings', {}); } catch (e) { state.settings = null; }
+  showAgentIcon();
   await loadGPT();
   renderHead();
   if (!show) return;
@@ -2165,7 +2219,10 @@ function renderSettings() {
           <div class="row-actions"><button type="button" class="save" data-sol="on">Connect to Sol</button></div>`}
     </section>` : ''}
     <section class="sec"><h2>Agent</h2>
-      <p class="why">The name shown on a new chat and during calls. Empty means Raygent.</p>
+      <p class="why">The name and picture shown on a new chat, during calls and in the browser tab. Empty means Raygent.</p>
+      <div class="agent-face-row"><img class="agent-face" src="${agentIcon(st)}" alt="The agent's picture">
+        <label class="mini">Choose picture<input id="agent-icon-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden></label>
+        ${st.agent_icon ? html`<button id="agent-icon-clear" class="mini" type="button">Use Raygent's mark</button>` : ''}</div>
       <form id="agent-name" class="explain"><input name="name" maxlength="40" placeholder="Raygent" value="${st.agent_name || ''}" aria-label="Agent name"><button type="submit" class="mini mini-go">Save</button></form>
     </section>
     <section class="sec"><h2>Model</h2>
@@ -2249,6 +2306,19 @@ $('settings-back').addEventListener('click', closeSettings);
 
 $('settings-body').addEventListener('change', async (e) => {
   const t = e.target;
+  if (t.id === 'agent-icon-file') {
+    const file = t.files?.[0];
+    t.value = '';
+    if (!file) return;
+    try {
+      state.settings = await call('raygent.save_settings', { agent_icon: await iconDataURL(file) });
+      showAgentIcon();
+      toast('Picture saved.');
+      renderSettings();
+      renderTimeline();
+    } catch (err) { fail(err); }
+    return;
+  }
   if (t.matches('[data-appearance-choice]')) { setAppearance(t.value); return; }
   if (t.dataset.notices !== undefined) {
     try {
@@ -2295,6 +2365,16 @@ $('settings-body').addEventListener('change', async (e) => {
 globalThis.raygentSolResult = (msg) => toast(msg, { kind: 'error' });
 
 $('settings-body').addEventListener('click', async (e) => {
+  if (e.target.closest('#agent-icon-clear')) {
+    try {
+      state.settings = await call('raygent.save_settings', { agent_icon: '' });
+      showAgentIcon();
+      toast("The agent uses Raygent's mark again.");
+      renderSettings();
+      renderTimeline();
+    } catch (err) { fail(err); }
+    return;
+  }
   const sb = e.target.closest('[data-sol]');
   if (sb && globalThis.RaygentAndroid) {
     if (sb.dataset.sol === 'on') RaygentAndroid.connectSol(); else RaygentAndroid.disconnectSol();

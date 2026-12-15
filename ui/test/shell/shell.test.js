@@ -252,6 +252,37 @@ async function settingsPage(w, h) {
   await until(() => a.$('form.setup[data-role="cheap"] [data-picker]'), 'settings');
   return a;
 }
+test('the agent picture is chosen in Settings, cropped to a small PNG, and becomes the favicon', async () => {
+  const a = await settingsPage(1440, 900);
+  const c = a.d.createElement('canvas');
+  c.width = 300; c.height = 200;
+  const g = c.getContext('2d');
+  g.fillStyle = '#c33'; g.fillRect(0, 0, 300, 200);
+  const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+  const input = a.$('#agent-icon-file');
+  const dt = new a.w.DataTransfer();
+  dt.items.add(new a.w.File([blob], 'face.png', { type: 'image/png' }));
+  input.files = dt.files;
+  input.dispatchEvent(new a.w.Event('change', { bubbles: true }));
+  await until(() => a.$('#agent-icon-clear'), 'saved');
+  const icon = a.$('link[rel="icon"]').getAttribute('href');
+  assert.ok(icon.startsWith('data:image/png;base64,'), icon.slice(0, 40));
+  const img = new Image();
+  img.src = icon;
+  await img.decode();
+  assert.equal(img.naturalWidth, 128);
+  assert.equal(img.naturalHeight, 128);
+  assert.equal(a.$('.agent-face').getAttribute('src'), icon);
+  const { call } = await import('/sol.js');
+  assert.equal((await call('raygent.settings', {})).agent_icon, icon);
+  let refused = '';
+  try { await call('raygent.save_settings', { agent_icon: 'data:image/svg+xml;base64,PHN2Zz4=' }); } catch (e) { refused = e.message; }
+  assert.ok(/PNG/.test(refused), refused);
+  click(a, '#agent-icon-clear');
+  await until(() => a.$('link[rel="icon"]').getAttribute('href') === '/icon.svg', 'back to the mark');
+  assert.ok(!a.$('#agent-icon-clear'));
+});
+
 const statusOf = (a, role) => a.$(`[data-status="${role}"]`).textContent;
 const optionIds = (a) => [...a.d.querySelectorAll('#model-list [data-model]')].map((b) => b.dataset.model);
 
@@ -514,7 +545,12 @@ for (const width of [390, 1440]) test(`${width}: microphone to chat to speaker, 
   assert.ok(!log.enabled);
   click(a, '#call-mute');
   await until(() => log.enabled, 'unmuted');
+  // The focused call view: the conversation steps aside and the picture fills the room.
+  assert.equal(a.$('#app').dataset.callView, 'focus');
+  assert.equal(a.w.getComputedStyle(a.$('#scroll')).display, 'none');
+  assert.ok(a.$('#call-avatar').getBoundingClientRect().width >= 100, 'a large avatar');
   for (let i = 0; i < 35; i++) log.frame(0.1);
+  assert.ok(+a.$('#call-avatar').style.getPropertyValue('--level') > 0, 'the ring follows the microphone');
   for (let i = 0; i < 33; i++) log.frame(0);
   await until(() => log.played === 1, 'reply audio');
   assert.equal(log.uploads, 1);
@@ -528,6 +564,12 @@ for (const width of [390, 1440]) test(`${width}: microphone to chat to speaker, 
   assert.equal(a.$('#call-sounds').getAttribute('aria-pressed'), 'true');
   assert.equal(a.w.localStorage.getItem('raygent.callSounds'), 'on');
   click(a, '#call-sounds');
+  click(a, '#call-view');
+  assert.equal(a.$('#app').dataset.callView, 'bar');
+  assert.notEqual(a.w.getComputedStyle(a.$('#scroll')).display, 'none', 'the conversation is back');
+  assert.equal(a.w.getComputedStyle(a.$('.call-stage')).display, 'none');
+  assert.equal(a.w.localStorage.getItem('raygent.callView'), 'bar');
+  click(a, '#call-view');
   // The reply plays a part at a time (the first sentence first); finish each until it listens.
   let parts = 0;
   await until(() => { if (log.played > parts) { parts = log.played; log.finish(); } return log.enabled; }, 'listening again');

@@ -46,7 +46,8 @@ export class CallAudio {
     if (!this.cb || this.closed) return;
     let sum = 0;
     for (const x of f) sum += x*x;
-    const voiced = Math.sqrt(sum / f.length) > 0.012;
+    const rms = Math.sqrt(sum / f.length), voiced = rms > 0.012;
+    if (this.onlevel && (this.levelTick = ((this.levelTick || 0) + 1) % 3) === 0) this.onlevel(rms); // every 60 ms
     if (!this.frames) {
       this.pre.push(f);
       if (this.pre.length > 12) this.pre.shift();
@@ -99,7 +100,7 @@ export class CallAudio {
   close() {
     if (this.closed) return;
     this.closed = true;
-    this.onlost = null;
+    this.onlost = this.onlevel = null;
     this.pause();
     this.stopPlaying();
     this.stream?.getTracks().forEach(t => t.stop());

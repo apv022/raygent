@@ -1176,3 +1176,12 @@ Post-release mock check on 9f5fdb8. The original mock lacked raygent-terminal sc
   use the clean text. When a tool starts (or after 6 s), the call says once "I'm on it. I'll tell you when
   it's done." With "Sounds on" (off by default, kept in the browser) it plays a quiet tick every 2.5 s
   while the agent works and a two-note chime when it is done, instead of the spoken line.
+- Call view: a call opens focused. The conversation is hidden (not cleared; "Show chat" brings it back and
+  "Focus" returns, remembered in the browser) and the agent's picture fills the room: a ring follows the
+  microphone while listening, an arc turns while transcribing or thinking, ripples spread while speaking,
+  the picture greys when muted, and motion stops under reduced motion. On a narrow screen with a canvas
+  open the call stays a bar. Checked in headless Chromium screenshots (light and dark, 390 and 1440 wide).
+- Agent picture: Settings, Agent, Choose picture crops the image to the centre and saves a 128 px PNG
+  (agent_icon in settings.toml, a PNG data URL of at most 48 KB; the core refuses anything that isn't a
+  PNG, SVG included). It shows on a new chat, in the call view and as the browser tab's icon; "Use
+  Raygent's mark" goes back. The Android launcher icon stays Raygent's (Android can't change it at runtime).

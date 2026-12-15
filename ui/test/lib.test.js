@@ -1,7 +1,7 @@
 // Tests for ui/lib.js: the timeline reducer, the markdown renderer and helpers. Run with
 // `make browser-test` (headless Firefox, no Node).
 import { test, assert } from '/kit/testing.js';
-import { Timeline, markdown, modeOf, artifactFileName, speakable, speechParts, agentName, spokenPrompt, unspoken, VOICE_TAG, runnerLabel, turnLabel, turnModel, clampPane, diffLines, changeGroups, taskChangeCount, handoff, fileBlock, splitAttachments, fileSize, artifactSegments, patchOf, Catalogs, pickerOptions, libraryTimeline, libraryPrompt, webLinks } from '../lib.js';
+import { Timeline, markdown, modeOf, artifactFileName, speakable, speechParts, agentName, agentIcon, spokenPrompt, unspoken, VOICE_TAG, runnerLabel, turnLabel, turnModel, clampPane, diffLines, changeGroups, taskChangeCount, handoff, fileBlock, splitAttachments, fileSize, artifactSegments, patchOf, Catalogs, pickerOptions, libraryTimeline, libraryPrompt, webLinks } from '../lib.js';
 
 const ev = (seq, type, extra = {}) => ({ seq, type, time: '2026-12-13T00:00:00Z', ...extra });
 
@@ -73,6 +73,13 @@ test('a spoken prompt carries the call mark, which the screen takes off again', 
   assert.ok(p.endsWith('\n\n' + VOICE_TAG));
   assert.deepEqual(unspoken(p), { text: 'What is on today?', spoken: true });
   assert.deepEqual(unspoken('typed ' + VOICE_TAG), { text: 'typed ' + VOICE_TAG, spoken: false });
+});
+
+test('agentIcon takes only a PNG data URL', () => {
+  assert.equal(agentIcon(null), '/icon.svg');
+  assert.equal(agentIcon({ agent_icon: 'data:image/png;base64,AAAA' }), 'data:image/png;base64,AAAA');
+  assert.equal(agentIcon({ agent_icon: 'javascript:alert(1)' }), '/icon.svg');
+  assert.equal(agentIcon({ agent_icon: 'data:image/svg+xml;base64,AAAA' }), '/icon.svg');
 });
 
 test('agentName falls back to Raygent', () => {

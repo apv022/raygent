@@ -52,8 +52,12 @@
           <span class="grow"></span>
           <button id="call-quiet" class="mini" type="button" hidden>Stop talking</button>
           <button id="call-sounds" class="mini" type="button" aria-pressed="false" title="Quiet sounds while the agent works and when it is done">Sounds off</button>
+          <button id="call-view" class="mini" type="button" aria-pressed="true" title="Show or hide the conversation during the call">Show chat</button>
           <button id="call-mute" class="mini" type="button" aria-pressed="false">Mute</button>
           <button id="call-end" class="mini mini-danger" type="button">End call</button></div>
+        <div class="call-stage" aria-hidden="true">
+          <div id="call-avatar" class="call-avatar"><span class="call-ring"></span><span class="call-ring call-ring-2"></span><img id="call-face" class="call-face" src="/icon.svg" alt=""></div>
+        </div>
         <p id="call-heard" class="call-line"></p>
         <p id="call-note" class="why call-note"></p>
       </section>

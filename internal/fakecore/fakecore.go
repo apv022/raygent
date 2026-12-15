@@ -148,6 +148,7 @@ func (c *Core) Start(_ context.Context, ns core.NewSession) (core.SessionInfo, e
 }
 
 func title(p string) string {
+	p = strings.TrimSuffix(strings.TrimSpace(p), core.VoiceTag) // as the real core: first line only
 	p = strings.Join(strings.Fields(p), " ")
 	r := []rune(p)
 	if len(r) > 48 {

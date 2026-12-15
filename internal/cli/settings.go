@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
@@ -43,6 +44,39 @@ type Settings struct {
 	HostAuto bool `toml:"host_auto,omitempty" json:"host_auto"`
 	// AgentName is what the person calls the agent on screen; empty means Raygent.
 	AgentName string `toml:"agent_name,omitempty" json:"agent_name"`
+	// AgentIcon is the agent's picture as a PNG data URL (the screen also uses it as the
+	// favicon); empty means the default mark. CleanAgentIcon keeps it small and a real PNG.
+	AgentIcon string `toml:"agent_icon,omitempty" json:"agent_icon"`
+}
+
+// MaxAgentIcon caps the decoded agent picture. The settings screen sends a 128 px PNG,
+// which is far smaller; the cap keeps settings.toml and every settings read light.
+const MaxAgentIcon = 48 << 10
+
+const pngDataURL = "data:image/png;base64,"
+
+// CleanAgentIcon checks a chosen agent picture: empty (the default) or a base64 PNG data URL
+// of at most MaxAgentIcon bytes whose content starts with the PNG signature. Anything else,
+// SVG included (it can carry script), is refused.
+func CleanAgentIcon(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "", nil
+	}
+	if !strings.HasPrefix(s, pngDataURL) {
+		return "", fmt.Errorf("the picture must be a PNG")
+	}
+	raw, err := base64.StdEncoding.DecodeString(s[len(pngDataURL):])
+	if err != nil {
+		return "", fmt.Errorf("the picture could not be read")
+	}
+	if len(raw) > MaxAgentIcon {
+		return "", fmt.Errorf("the picture is too large")
+	}
+	if !bytes.HasPrefix(raw, []byte("\x89PNG\r\n\x1a\n")) {
+		return "", fmt.Errorf("the picture must be a PNG")
+	}
+	return s, nil
 }
 
 // CleanAgentName trims a chosen agent name and refuses one that is too long or holds control

@@ -54,6 +54,7 @@ type SettingsChange struct {
 	AgentMD      *string `json:"agent_md"`
 	WorkDir      *string `json:"workdir"`
 	AgentName    *string `json:"agent_name"`
+	AgentIcon    *string `json:"agent_icon"`
 	Host         *struct {
 		ID   string `json:"id"`
 		Name string `json:"name"`

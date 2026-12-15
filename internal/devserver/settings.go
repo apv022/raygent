@@ -94,6 +94,7 @@ type settings struct {
 	hostN     string
 	agentMD   string
 	agentName string
+	agentIcon string
 }
 
 var devices = []map[string]any{{"id": "dev-desktop", "name": "Desk (synthetic, offline)", "online": false}}
@@ -132,7 +133,7 @@ func (s *settings) Settings(context.Context) (map[string]any, error) {
 	return map[string]any{
 		"shell": s.shell, "auto": s.auto, "main": s.model(config.RoleMain), "cheap": s.model(config.RoleCheap),
 		"agent_md": s.agentMD, "rules": []map[string]string{{"name": "default.rules", "text": "# synthetic rules\n"}},
-		"workdir": s.workdir, "workdir_now": now, "soldrive": false, "sol": true, "agent_name": s.agentName,
+		"workdir": s.workdir, "workdir_now": now, "soldrive": false, "sol": true, "agent_name": s.agentName, "agent_icon": s.agentIcon,
 		"host": s.host, "host_name": s.hostN, "devices": devices, "dev_providers": s.providers,
 	}, nil
 }
@@ -167,6 +168,13 @@ func (s *settings) SaveSettings(_ context.Context, c solapp.SettingsChange) erro
 			return err
 		}
 		s.agentName = n
+	}
+	if c.AgentIcon != nil {
+		n, err := cli.CleanAgentIcon(*c.AgentIcon)
+		if err != nil {
+			return err
+		}
+		s.agentIcon = n
 	}
 	return nil
 }

@@ -418,6 +418,13 @@ export function agentName(settings) {
   return n || 'Raygent';
 }
 
+// agentIcon is the agent's picture: the PNG data URL chosen in Settings, else Raygent's mark.
+// Only a PNG data URL passes, the same rule the core enforces.
+export function agentIcon(settings) {
+  const v = settings?.agent_icon || '';
+  return v.startsWith('data:image/png;base64,') ? v : '/icon.svg';
+}
+
 // ---------- the Coder workspace ----------
 
 // diffLines splits a unified diff into lines the changes pane can colour.

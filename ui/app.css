@@ -552,6 +552,50 @@ sol-toast, sol-toast .toast { pointer-events: none; }
 .call-line:empty, .call-note:empty { display: none; }
 .call-note { margin: 6px 0 0; }
 .call .mini[hidden] { display: none; }
+/* The focused call view: the conversation steps aside (only hidden, never cleared) and the
+   agent's picture takes the room, moving with the call: rings follow the microphone while
+   listening, an arc turns while transcribing or thinking, ripples spread while speaking. */
+.call-stage { display: none; }
+.raygent[data-call="on"][data-call-view="focus"] #scroll { display: none; }
+.raygent[data-call="on"][data-call-view="focus"] #chat > .call { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 16rem; background: none; }
+.raygent[data-call-view="focus"] .call-stage { flex: 1; display: grid; place-items: center; min-height: 11rem; padding: 12px 0; }
+.raygent[data-call-view="focus"] .call-dot { display: none; }
+.raygent[data-call-view="focus"] .call-line, .raygent[data-call-view="focus"] .call-note { text-align: center; }
+.call-avatar { --level: 0; position: relative; width: clamp(104px, 30vmin, 184px); aspect-ratio: 1; }
+.call-face { position: relative; display: block; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; background: var(--card); box-shadow: 0 0 0 1px var(--rule); transition: filter .2s, opacity .2s; }
+.call-ring { position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--beam); opacity: 0; pointer-events: none; }
+.call[data-phase="listening"] .call-ring:not(.call-ring-2) { opacity: calc(.2 + var(--level) * .7); transform: scale(calc(1.05 + var(--level) * .3)); transition: transform 90ms linear, opacity 90ms linear; }
+.call[data-phase="transcribing"] .call-ring:not(.call-ring-2), .call[data-phase="thinking"] .call-ring:not(.call-ring-2) {
+  inset: -8px; opacity: .9; border-color: transparent; border-top-color: var(--beam); border-right-color: color-mix(in srgb, var(--beam) 40%, transparent); animation: call-spin 1.1s linear infinite; }
+.call[data-phase="speaking"] .call-ring { animation: call-ripple 1.8s ease-out infinite; }
+.call[data-phase="speaking"] .call-ring-2 { animation-delay: .9s; }
+.call[data-phase="speaking"] .call-face { animation: call-talk .45s ease-in-out infinite alternate; }
+.call[data-phase="starting"] .call-face { animation: call-breathe 1.6s ease-in-out infinite; }
+.call[data-muted="true"] .call-face { filter: grayscale(1); opacity: .55; }
+.call[data-muted="true"] .call-ring { opacity: 0 !important; animation: none; }
+@keyframes call-spin { to { transform: rotate(1turn); } }
+@keyframes call-ripple { from { transform: scale(1); opacity: .6; } to { transform: scale(1.5); opacity: 0; } }
+@keyframes call-talk { from { transform: scale(1); } to { transform: scale(1.035); } }
+@keyframes call-breathe { 50% { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) {
+  .call-face, .call-ring { animation: none !important; transition: none !important; }
+  .call[data-phase="listening"] .call-ring:not(.call-ring-2) { transform: none; }
+  .call[data-phase="speaking"] .call-ring:not(.call-ring-2) { opacity: .6; }
+}
+@media (min-width: 1100px) {
+  .raygent[data-canvas="open"][data-call="on"][data-call-view="focus"] #chat > .call { grid-row: 3 / 5; }
+}
+/* On a narrow screen an open canvas keeps the room, so the call stays a bar. */
+@media (max-width: 1099.98px) {
+  .raygent[data-canvas="open"] .call-stage { display: none; }
+  .raygent[data-canvas="open"][data-call="on"][data-call-view="focus"] #chat > .call { flex: none; min-height: 0; background: color-mix(in srgb, var(--ink) 5%, var(--card)); }
+  .raygent[data-canvas="open"][data-call-view="focus"] .call-dot { display: block; }
+  .raygent[data-canvas="open"][data-canvas-size="peek"][data-call="on"][data-call-view="focus"] #scroll { display: block; }
+}
+.hello-face { display: block; width: 64px; height: 64px; margin: 0 auto 14px; border-radius: 50%; object-fit: cover; }
+.agent-face-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 0; }
+.agent-face { width: 48px; height: 48px; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 1px var(--rule); }
+.agent-face-row label.mini { cursor: pointer; }
 .spoken-tag { align-self: flex-end; font-size: 12px; color: var(--ink-3); }
 .raygent[data-call="on"] #voice { color: var(--beam); }
 
