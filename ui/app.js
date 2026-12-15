@@ -1577,13 +1577,17 @@ async function speak(text) {
   const req = voice.request = new AbortController();
   try {
     // Split long replies at word boundaries; cap each request by UTF-8 worst case.
-    for (const part of speechParts(text)) {
-      if (voice.request !== req) break;
-      const response = await voiceFetch('speak', {
-        method: 'POST', body: JSON.stringify({text: part}),
-        headers: { 'Content-Type': 'application/json' }, signal: req.signal,
-      });
-      const bytes = await response.arrayBuffer();
+    const parts = speechParts(text);
+    const fetchPart = (part) => voiceFetch('speak', {
+      method: 'POST', body: JSON.stringify({text: part}),
+      headers: { 'Content-Type': 'application/json' }, signal: req.signal,
+    }).then((r) => r.arrayBuffer());
+    // Synthesize the next part while this one plays.
+    let next = parts.length ? fetchPart(parts[0]) : null;
+    for (let i = 0; i < parts.length && voice.request === req; i++) {
+      const bytes = await next;
+      next = i + 1 < parts.length ? fetchPart(parts[i + 1]) : null;
+      next?.catch(() => {});
       if (voice.request === req) await audio.play(bytes);
     }
   } catch (err) {

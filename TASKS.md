@@ -1152,3 +1152,21 @@ Post-release mock check on 9f5fdb8. The original mock lacked raygent-terminal sc
   background, fetches the next part while one plays, and stops on a second press or when a call starts.
 - The empty chat shows the agent's name instead of a time-of-day greeting: Raygent, or the name set in
   Settings, Agent (40 characters, saved in settings.toml as agent_name). Calls say "<name> is speaking".
+- **Speech latency, measured 2026-12-15** on a 4-vCPU x86_64 cloud machine (not the laptop), 4 threads, the
+  same 11 samples (8 short commands spoken by Piper, 3 public LibriSpeech clips), through sherpa-onnx 2.0.4.
+  The current engine (whisper.cpp tiny.en q5_1) could not be built there, so whisper tiny.en ran as int8 ONNX.
+  - End of speech: the call waits for 32 quiet 20 ms frames, so 640 ms before anything is sent.
+  - Transcript after end of speech (short commands, median): whisper tiny.en 122 ms (WER 5.0%), whisper
+    base.en 212 ms (4.3%), Moonshine tiny int8 106 ms (3.6%), NeMo fast-conformer streaming 55 ms with
+    partials 0.8 s into speech (5.8%, but a 459 MB model), zipformer-20M streaming 23 ms (29.5%, too
+    inaccurate). Loading a model costs 0.4 to 0.7 s, and the host starts whisper-cli once per utterance.
+  - Model response: not measured (no provider key there). A call speaks only after the whole reply is done.
+  - Piper (the pinned 2023.11.14-2 build, same ljspeech voice): 0.45 s of each request is starting the
+    process and loading the voice; 0.55 s for a short sentence, 1.2 s for 288 characters; streaming raw
+    output gives the first sentence's audio at 0.6 s.
+  - Done now: a reply's first sentence is synthesized on its own and later parts are fetched while one
+    plays, so a long reply starts speaking in about 0.55 s instead of 1.2 s.
+  - Next, by measured gain: keep the speech engines resident on the host (saves about 0.4 s for the
+    transcript and 0.45 s for every spoken part); switch speech to text to Moonshine tiny (MIT, about
+    124 MB int8, through sherpa-onnx, Apache-2.0); speak sentence by sentence as the reply streams instead
+    of after done; then let speech during playback stop the playback (echo cancellation is already on).

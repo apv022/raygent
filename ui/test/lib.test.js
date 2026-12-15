@@ -64,6 +64,8 @@ test('speechParts keeps every word and breaks at spaces within the engine limit'
   assert.ok(parts.every((p) => Array.from(p).length <= 330 && !p.startsWith(' ') && !p.endsWith(' ')));
   assert.equal(parts.join(' '), text);
   assert.deepEqual(speechParts('  '), []);
+  assert.deepEqual(speechParts('Sure, I can do that. ' + 'More words here. '.repeat(3)), ['Sure, I can do that.', 'More words here. '.repeat(3).trim()], 'the first sentence goes first');
+  assert.deepEqual(speechParts('Hi. Then more.'), ['Hi. Then more.'], 'too short to split');
 });
 
 test('agentName falls back to Raygent', () => {

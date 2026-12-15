@@ -386,7 +386,11 @@ export function speechParts(text) {
   let chars = Array.from(text);
   while (chars.length) {
     let stop = Math.min(330, chars.length);
-    if (stop < chars.length) {
+    // The first part ends with the first sentence: Piper takes about 0.55 s for a sentence and
+    // 1.2 s for 300 characters, so the reply starts sooner while the rest is synthesized.
+    const first = parts.length ? -1 : chars.slice(0, stop).join('').search(/[.!?](\s|$)/);
+    if (first >= 15 && first + 1 < stop) stop = Array.from(chars.join('').slice(0, first + 1)).length;
+    else if (stop < chars.length) {
       for (let i = stop - 1; i >= 210; i--) {
         if (/\s/.test(chars[i])) { stop = i + 1; break; }
       }

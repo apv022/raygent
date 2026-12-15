@@ -520,8 +520,9 @@ for (const width of [390, 1440]) test(`${width}: microphone to chat to speaker, 
   assert.equal(log.uploads, 1);
   assert.ok(!log.enabled, 'no microphone input during playback');
   assert.equal(a.$('#call-phase').textContent, 'Raygent is speaking'); // the default agent name
-  log.finish();
-  await until(() => log.enabled, 'listening again');
+  // The reply plays a part at a time (the first sentence first); finish each until it listens.
+  let parts = 0;
+  await until(() => { if (log.played > parts) { parts = log.played; log.finish(); } return log.enabled; }, 'listening again');
   click(a, '#call-end');
   assert.ok(a.$('#call').hidden);
   assert.equal(log.stopped, 1);
