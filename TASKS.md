@@ -1139,3 +1139,11 @@ Post-release mock check on 9f5fdb8. The original mock lacked raygent-terminal sc
   (APV adds a required reviewer and moves ANDROID_STORE_B64, ANDROID_STORE_PASS, ANDROID_STORE_ALIAS and
   CHANNEL_KEY_B64 there), tests run with keys and tokens unset, and a manual run defaults to `stop: draft`
   (signed, verified draft release; no tag, no promote). The release scripts come from sol 76f0f8e.
+- **Android call: "Could not start audio source".** That text is Chromium's NotReadableError from
+  getUserMedia. The call's first step (the voice status request to the paired host) had already succeeded,
+  and the microphone permission was granted (a refusal is NotAllowedError), so the first failing stage is
+  phone capture start. Cause: the manifest lacked MODIFY_AUDIO_SETTINGS, which Chromium's WebView needs to
+  open the input; Sol's Notes hit the same error and got the same fix in sol 154048f. Fixed in the manifest,
+  checked by android/test.sh. The call now names the failing step and keeps the browser's own error.
+  Phone check: start a call on the Pixel with the laptop on; it should reach Listening, then speak a line
+  and hear Piper's reply.

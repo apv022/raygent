@@ -9,3 +9,7 @@ out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 "$JAVAC" -d "$out" src/app/raygent/MicOrigin.java test/app/raygent/MicOriginTest.java
 "${JAVAC%javac}java" -cp "$out" app.raygent.MicOriginTest
+# WebView can start microphone capture only with both permissions (see the manifest).
+for perm in RECORD_AUDIO MODIFY_AUDIO_SETTINGS; do
+  grep -q "android:name=\"android.permission.$perm\"" AndroidManifest.xml || { echo "manifest lacks $perm" >&2; exit 1; }
+done

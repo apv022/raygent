@@ -457,7 +457,7 @@ for (const [w, h] of [[360, 740], [1440, 900]]) {
 }
 
 // Call shell tests use deterministic audio and exercise the real chat/event path.
-function stubAudio(a, { ready = true, deny = false } = {}) {
+function stubAudio(a, { ready = true, deny = false, busy = false } = {}) {
   const log = { opened: 0, enabled: false, stopped: 0, played: 0, uploads: 0 };
   const track = {
     addEventListener() {}, set enabled(v) { log.enabled = v; },
@@ -469,6 +469,7 @@ function stubAudio(a, { ready = true, deny = false } = {}) {
     async getUserMedia() {
       log.opened++;
       if (deny) throw new a.w.DOMException('Denied', 'NotAllowedError');
+      if (busy) throw new a.w.DOMException('Could not start audio source', 'NotReadableError');
       return stream;
     },
   } });
@@ -534,6 +535,14 @@ test('mic denial closes the panel without hiding the composer', async () => {
   type(a, 'Build a wave simulator in the normal composer');
   a.$('#compose').requestSubmit();
   await until(() => a.$('[data-art-open]'), 'normal text chat');
+});
+
+test('a microphone that will not start names the step and the browser error', async () => {
+  const a = await app(390, 850);
+  const log = stubAudio(a, { busy: true });
+  click(a, '#voice');
+  await until(() => log.opened === 1 && a.$('#call').hidden, 'capture error and teardown');
+  await until(() => [...a.d.querySelectorAll('*')].some((n) => /microphone could not start \(NotReadableError: Could not start audio source\)/.test(n.textContent)), 'error toast');
 });
 
 test('missing engine does not request microphone permission', async () => {

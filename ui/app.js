@@ -1485,8 +1485,16 @@ async function startCall() {
   } catch (err) {
     if (voice.audio !== audio) return;
     endCall();
-    fail(err.name === 'NotAllowedError' ? new Error('Microphone access is blocked. Allow it for Raygent and try again.') : err);
+    fail(micError(err));
   }
+}
+
+// micError says which step failed when getUserMedia refuses, and keeps the browser's own words.
+function micError(err) {
+  if (err?.name === 'NotAllowedError') return new Error('Microphone access is blocked. Allow it for Raygent and try again.');
+  if (['NotReadableError', 'NotFoundError', 'OverconstrainedError', 'AbortError'].includes(err?.name))
+    return new Error(`The microphone could not start (${err.name}: ${err.message}). Close other apps that use it and try again.`);
+  return err;
 }
 
 function endCall() {

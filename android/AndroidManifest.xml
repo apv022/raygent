@@ -10,6 +10,10 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Granted only to microphone capture from the authenticated loopback app. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Chromium's WebView needs this to start getUserMedia audio capture. Without it a call fails
+         with NotReadableError ("Could not start audio source") even with the microphone allowed,
+         as Sol's Notes did before 154048f. Normal permission: granted at install, no prompt. -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- Android 11+ package visibility: without this Sol is invisible and Connect fails. -->
     <queries>
         <package android:name="app.sol" />
