@@ -27,6 +27,15 @@ dl "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/$p.tar.gz" "
 tar -xzf "$tmp/piper.tar.gz" -C "$tmp/out"
 [ -x "$tmp/out/piper/piper" ]
 if [ "$(uname -s)" = Darwin ]; then
+  # The Piper macOS archives omit the runtime dylibs. The matching phonemize
+  # release is built from the revision pinned in vendor-voice-source.sh.
+  case "$p" in
+    *_aarch64) phonemize_hash=78a9c28b3c94baf6e9526b2e386ce547909abaec4f31aadd7e16b01fbfe5f322;;
+    *_x64) phonemize_hash=9ec6e300c0d012a663758bc45a097b47ee759761a3b91c7742de042af789d84b;;
+  esac
+  dl "https://github.com/rhasspy/piper-phonemize/releases/download/2023.11.14-4/piper-phonemize_${p#piper_}.tar.gz" "$tmp/phonemize.tar.gz" "$phonemize_hash"
+  tar -xzf "$tmp/phonemize.tar.gz" -C "$tmp"
+  cp -P "$tmp"/piper-phonemize/lib/*.dylib "$tmp/out/piper/"
   # Piper's historical Mach-O names @rpath libraries without a relocatable
   # rpath. Resolve only the adjacent, pinned dylibs for this child process.
   mv "$tmp/out/piper/piper" "$tmp/out/piper/piper-bin"

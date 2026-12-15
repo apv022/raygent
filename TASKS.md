@@ -660,6 +660,8 @@ speakable, diff lines, change groups, handoff, attachments, artifact folding, pa
 
 ## Voice calls
 
+- macOS voice packaging uses the matching, checksum-pinned Piper phonemize release for dylibs missing from Piper's macOS tarballs. Verify both macOS payload jobs before promotion.
+
 Desktop and Raygent's own Android APK use one call panel above the existing composer.
 Only an explicit call opens the microphone. The bundled Whisper Tiny English and Piper
 voice run on the selected Raygent execution host. Paired phones send short PCM turns
