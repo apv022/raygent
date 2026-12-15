@@ -61,6 +61,23 @@ func TestPhoneUsesTheDesktopsAgent(t *testing.T) {
 	if !sawUser || !sawConfirm {
 		t.Fatalf("events: user %v confirm %v", sawUser, sawConfirm)
 	}
+	available := false
+	for _, g := range c.GrantStatus(ctx) {
+		if g.Name == "calendar" && g.Available {
+			available = true
+		}
+	}
+	if !available {
+		t.Fatal("phone cannot see host calendar")
+	}
+	granted, err := c.SetGrants(ctx, info.ID, []string{"calendar"})
+	if err != nil || len(granted.Grants) != 1 || granted.Grants[0] != "calendar" {
+		t.Fatal("host grant failed", err)
+	}
+	revoked, err := c.SetGrants(ctx, info.ID, []string{})
+	if err != nil || len(revoked.Grants) != 0 {
+		t.Fatal("host revoke failed", err)
+	}
 	if err := c.Rename(ctx, info.ID, "Tests"); err != nil {
 		t.Fatal(err)
 	}

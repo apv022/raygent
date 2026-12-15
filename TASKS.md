@@ -1124,3 +1124,10 @@ Use the app's trusted Sol link, not keys supplied to a model or mounted inside i
 - Use the existing OpenAI OAuth task after the core basic workflows are reliable; opt in only,
   separate Raygent memory from Codex history, never copy Codex credentials or silently fall
   back to paid API usage. No new sign-in, external sends, production jobs or release in testing.
+
+## v0.3.0 candidate on 53d2f1c
+
+- Local make check passed. Isolated Firefox passed 23 helper and 31 shell cases after fixing the short viewport model chip. Main-call usage events drive the runner label. Remote grant discovery now queries the owner host. memsol confirms Calendar grant and revocation on the same session. A real remote OAuth turn and a paired synthetic event read remain unverified. No live provider used.
+- Direct Files stat misses and exclusive conflicts now retain their SDK codes. A real disposable Sol returned the reported missing-file diagnostic, then accepted an exclusive create and returned the same digest. The staged curl installer registered Raygent and retained it across two restarts. Full user artifact round-trip remains to check.
+- Shared deletion writes a library tombstone. Offline export and reopen regression passed. Follow-up status uses host queue and completed main-call evidence. Verify cancellation, reconnect and separate physical devices. Desktop voice remains typed. Android capture and browser handoff still need a real recognizer and external browser. The provider now serves a seekable, time-limited read grant.
+- Signed arm64 APK verified against beta 7. Emulator package upgrade reached the Android permissions screen. Test the full phone call and key retrieval on hardware.

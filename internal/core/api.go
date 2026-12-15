@@ -94,6 +94,9 @@ type SessionInfo struct {
 type EventType string
 
 const (
+	EvQueued       EventType = "queued"        // Text: accepted follow-up, not sent to the model yet
+	EvPickup       EventType = "pickup"        // Text: a follow-up in a successful main model request
+	EvWaiting      EventType = "waiting"       // Text: the task ended before the follow-up ran
 	EvUser         EventType = "user"          // Text: a prompt
 	EvText         EventType = "text"          // Text: a piece of assistant text (streamed)
 	EvReasoning    EventType = "reasoning"     // Text: a piece of reasoning (streamed)

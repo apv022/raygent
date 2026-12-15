@@ -100,6 +100,7 @@ func (a *Agent) addUser(s *session, text string) {
 func (a *Agent) drainQueue(s *session) {
 	s.mu.Lock()
 	q := s.queue
+	s.awaiting = append(s.awaiting, q...)
 	s.queue = nil
 	s.mu.Unlock()
 	for _, p := range q {
@@ -151,6 +152,21 @@ func (a *Agent) callModel(ctx context.Context, s *session, t *task, m Model) (ll
 		}
 		return llm.Message{}, fmt.Errorf("model call: %s", a.red.String(err.Error()))
 	}
+	// A prompt can be trimmed or compacted. Acknowledge only messages
+	// actually present in this request after the provider answered.
+	s.mu.Lock()
+	for _, text := range s.awaiting {
+		typ := EvWaiting
+		for _, msg := range msgs {
+			if msg.Role == llm.RoleUser && msg.Content == text {
+				typ = EvPickup
+				break
+			}
+		}
+		s.emitLocked(Event{Type: typ, Text: a.red.String(text)})
+	}
+	s.awaiting = nil
+	s.mu.Unlock()
 	a.recordUsage(s, t, config.RoleMain, m.Name, resp.Usage, time.Since(start), first)
 	msg := resp.Message
 	msg.Role = llm.RoleAssistant
@@ -521,8 +537,16 @@ func (a *Agent) finishTask(s *session, t *task, answer string, err error) {
 	}
 	// A prompt that arrived after the task's end was decided, but before s.task
 	// was cleared here, waits in the queue: run it now.
+	if err != nil || a.ctx.Err() != nil {
+		for _, text := range append(s.awaiting, s.queue...) {
+			s.emitLocked(Event{Type: EvWaiting, Text: a.red.String(text)})
+		}
+		s.queue = nil
+		s.awaiting = nil
+	}
 	if len(s.queue) > 0 && a.ctx.Err() == nil {
 		next := strings.Join(s.queue, "\n\n")
+		s.awaiting = append(s.awaiting, next)
 		s.queue = nil
 		a.startTaskLocked(s, next)
 	}

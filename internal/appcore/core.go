@@ -445,7 +445,9 @@ func (h *hotCore) SetGrants(ctx context.Context, id core.SessionID, grants []str
 
 // GrantStatus says which grants work here; none until a model is set up.
 func (h *hotCore) GrantStatus(ctx context.Context) []tools.GrantInfo {
-	if a, ok := h.cur().(*core.Agent); ok {
+	if a, ok := h.cur().(interface {
+		GrantStatus(context.Context) []tools.GrantInfo
+	}); ok {
 		return a.GrantStatus(ctx)
 	}
 	var out []tools.GrantInfo
@@ -467,10 +469,15 @@ func (h *hotCore) Archive(ctx context.Context, id core.SessionID, archived bool)
 
 func (h *hotCore) Delete(ctx context.Context, id core.SessionID) error {
 	h.mu.RLock()
-	c, remoteOn := h.c, h.remoteOn
+	c, remoteOn, lib := h.c, h.remoteOn, h.lib
 	h.mu.RUnlock()
 	if err := c.Delete(ctx, id); err != nil {
 		return err
+	}
+	if remoteOn == "" && lib != nil {
+		if err := lib.lib.SetMeta(chatlib.Meta{Chat: chatlib.ChatID(id), Deleted: true}); err != nil {
+			return errors.New("runner deleted the chat but could not sync library removal")
+		}
 	}
 	// The session's artifacts go with it, on the device that holds both: here, or (through
 	// the other device's own Delete) there.

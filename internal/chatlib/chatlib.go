@@ -28,6 +28,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -83,6 +84,7 @@ type Meta struct {
 
 // Lib is one device's handle on the shared folder.
 type Lib struct {
+	metaMu       sync.Mutex
 	root, device string
 }
 
@@ -165,9 +167,14 @@ func (l *Lib) Append(m Message) (bool, error) {
 
 // SetMeta replaces this device's meta file for the chat (atomically; only this device's own).
 func (l *Lib) SetMeta(m Meta) error {
+	l.metaMu.Lock()
+	defer l.metaMu.Unlock()
 	dir, err := l.chatDir(m.Chat)
 	if err != nil {
 		return err
+	}
+	if prev, ok := l.mergedMeta(m.Chat); ok && prev.Deleted && !m.Deleted {
+		return nil
 	}
 	m.Device = l.device
 	if m.Updated.IsZero() {
@@ -233,6 +240,10 @@ func (l *Lib) mergedMeta(chat string) (Meta, bool) {
 		var m Meta
 		if err != nil || json.Unmarshal(b, &m) != nil || m.Chat != chat || m.Device != sub[1] {
 			continue // a torn or foreign file: skip it, the others still count
+		}
+		// Chat IDs are never reused. An offline export cannot resurrect a shared delete.
+		if m.Deleted {
+			return m, true
 		}
 		if !found {
 			best, found = m, true

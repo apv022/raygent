@@ -1,7 +1,7 @@
 // Tests for ui/lib.js: the timeline reducer, the markdown renderer and helpers. Run with
 // `make browser-test` (headless Firefox, no Node).
 import { test, assert } from '/kit/testing.js';
-import { Timeline, markdown, modeOf, artifactFileName, speakable, voiceErrorPlan, runnerLabel, clampPane, diffLines, changeGroups, taskChangeCount, handoff, fileBlock, splitAttachments, fileSize, artifactSegments, patchOf, Catalogs, pickerOptions, libraryTimeline, libraryPrompt, webLinks } from '../lib.js';
+import { Timeline, markdown, modeOf, artifactFileName, speakable, voiceErrorPlan, runnerLabel, turnLabel, clampPane, diffLines, changeGroups, taskChangeCount, handoff, fileBlock, splitAttachments, fileSize, artifactSegments, patchOf, Catalogs, pickerOptions, libraryTimeline, libraryPrompt, webLinks } from '../lib.js';
 
 const ev = (seq, type, extra = {}) => ({ seq, type, time: '2026-12-13T00:00:00Z', ...extra });
 
@@ -253,4 +253,31 @@ test('only plain https links of an artifact are offered, once each', () => {
   assert.deepEqual(webLinks('see [docs](https://example.org/x) and [no](javascript:1) [p](http://a.b)', 'markdown').map((x) => x.host), ['example.org']);
   assert.equal(webLinks('', 'html').length, 0);
   assert.equal(webLinks(Array.from({ length: 40 }, (_, i) => `<a href="https://h${i}.example/">x</a>`).join(''), 'html').length, 12);
+});
+
+test('host and phone use the same main call, with no configured-model fallback', () => {
+  const host = new Timeline(), phone = new Timeline();
+  for (const tl of [host, phone]) {
+    tl.apply(ev(1, 'user', {text:'hello'}));
+    tl.apply(ev(2, 'usage', {usage:{role:'main', model:'provider/luna'}}));
+    tl.apply(ev(3, 'usage', {usage:{role:'compaction', model:'cheap'}}));
+    assert.equal(turnLabel(tl.items,'desk',true),'provider/luna · desk');
+    assert.equal(turnLabel(tl.items,'desk',false),'Offline · desk');
+    tl.apply(ev(4, 'user', {text:'next'}));
+    assert.equal(turnLabel(tl.items,'desk',true),'Model unknown · desk');
+    tl.apply(ev(5, 'usage', {usage:{role:'main', model:'second'}}));
+    assert.equal(turnLabel(tl.items,'desk',true),'second · desk');
+  }
+});
+
+test('follow-up pickup requires host confirmation and failure retains retry text', () => {
+  const tl = new Timeline();
+  tl.apply(ev(1,'queued',{text:'next'}));
+  tl.apply(ev(2,'user',{text:'next'}));
+  assert.ok(tl.items[0].text.includes('Queued'));
+  tl.apply(ev(3,'pickup',{text:'next'}));
+  assert.equal(tl.items[0].text,'Picked up');
+  tl.apply(ev(4,'queued',{text:'again'}));
+  tl.apply(ev(5,'waiting',{text:'again'}));
+  assert.equal(tl.items.at(-1).retry,'again');
 });

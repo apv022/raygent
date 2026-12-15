@@ -59,7 +59,7 @@ public class VoiceService extends Service {
     static void addListener(Listener l) { synchronized (listeners) { if (!listeners.contains(l)) listeners.add(l); } }
     static void removeListener(Listener l) { synchronized (listeners) { listeners.remove(l); } }
 
-    static boolean available(Context c) { return SpeechRecognizer.isRecognitionAvailable(c); }
+    static boolean available(Context c) { return (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(c)) || SpeechRecognizer.isRecognitionAvailable(c); }
     static boolean running() { return current != null; }
 
     /** Starts a call. The caller has checked that the person granted RECORD_AUDIO. */

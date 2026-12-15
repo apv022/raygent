@@ -7,6 +7,7 @@
 # SHA256SUMS, installs it as ~/.local/bin/raygent (or $RAYGENT_BIN_DIR) and adds that folder
 # to PATH in your shell's startup files if it isn't there. No sudo; nothing else is touched.
 #
+#   RAYGENT_BINARY_ONLY=1   skip Sol sidebar registration
 #   RAYGENT_VERSION=v0.1.0   install that release instead of the newest
 #   RAYGENT_BIN_DIR=/path    install there instead of ~/.local/bin
 #   RAYGENT_NO_PATH=1        leave your shell startup files alone
@@ -31,8 +32,8 @@ asset="raygent-$os-$arch"
 
 tag=${RAYGENT_VERSION:-}
 if [ -z "$tag" ]; then
-  # The newest release, pre-releases included.
-  tag=$(curl -fsSL "https://api.github.com/repos/$repo/releases?per_page=1" 2>/dev/null \
+  # Use GitHub Latest only.
+  tag=$(curl -fsSL "https://api.github.com/repos/$repo/releases/latest" 2>/dev/null \
     | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1) || tag=
   [ -n "$tag" ] || die "can't find a release of $repo (GitHub may be rate-limiting this IP; set RAYGENT_VERSION=<tag>)"
 fi
@@ -44,12 +45,16 @@ get() { curl -fsSL -o "$tmp/$1" "https://github.com/$repo/releases/download/$tag
 say "Downloading Raygent $tag for $os/$arch..."
 get "$asset"
 get SHA256SUMS
+verify() {
+asset=$1
 want=$(awk -v f="$asset" '$2 == f || $2 == "*"f { print $1 }' "$tmp/SHA256SUMS")
 [ -n "$want" ] || die "$asset is not listed in SHA256SUMS"
 if command -v sha256sum >/dev/null 2>&1; then got=$(sha256sum "$tmp/$asset" | cut -d' ' -f1)
 else got=$(shasum -a 256 "$tmp/$asset" | cut -d' ' -f1); fi
 [ "$want" = "$got" ] || die "checksum mismatch for $asset: the download is damaged or was tampered with"
 
+}
+verify "$asset"
 dir=${RAYGENT_BIN_DIR:-$HOME/.local/bin}
 mkdir -p "$dir"
 cp "$tmp/$asset" "$dir/.raygent.new" && chmod 755 "$dir/.raygent.new" && mv -f "$dir/.raygent.new" "$dir/raygent"
@@ -66,6 +71,23 @@ if [ -z "$on_path" ] && [ -z "${RAYGENT_NO_PATH:-}" ]; then
 fi
 
 say ""
-say "Next, in a project folder:"
-say "  raygent            the terminal UI (it asks for a model and key the first time)"
-say "  raygent web        or the web UI in your browser"
+if [ "${RAYGENT_BINARY_ONLY:-0}" = 1 ]; then
+  say "Binary only. Run raygent for the terminal UI."
+  exit 0
+fi
+package=raygent-app-$os-$arch.tar.gz
+if ! command -v sol >/dev/null 2>&1; then
+  say "Sol is missing. Install and start Sol, then rerun the Raygent installer to add Chat to the sidebar."
+  exit 0
+fi
+if ! sol status >/dev/null 2>&1; then
+  say "Sol is stopped. Run sol start, then rerun this installer to register Raygent."
+  exit 0
+fi
+get "$package"
+verify "$package"
+tar -xzf "$tmp/$package" -C "$tmp" raygent-app/app.json raygent-app/icon.svg raygent-app/raygent
+if ! sol app install "$tmp/raygent-app"; then
+  die "Sol could not register Raygent. Check sol status, then rerun the installer."
+fi
+say "Open Raygent in Sol’s sidebar to start a chat, or run sol open raygent."

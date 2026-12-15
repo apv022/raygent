@@ -628,3 +628,4 @@ sol-toast, sol-toast .toast { pointer-events: none; }
 #native-output { max-height:30vh; white-space:pre-wrap; overflow:auto; overflow-wrap:anywhere; user-select:text; }
 #native-output:empty { display:none; }
 #native-form :is(input,textarea,select) { width:100%; box-sizing:border-box; }
+@media (min-height: 500px) { #model-chip { white-space: normal; overflow-wrap: anywhere; } }

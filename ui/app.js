@@ -5,7 +5,7 @@ import { call, html, raw, render } from '/sol.js';
 import { toast } from '/kit/kit.js';
 import {
   Timeline, markdown, listTime, clock, fmtMillis, usageLine, prettyArgs, callSummary,
-  answerLabel, sendsOnKey, modeOf, artifactFileName, speakable, voiceErrorPlan, runnerLabel, clampPane, artifactSegments,
+  answerLabel, sendsOnKey, modeOf, artifactFileName, speakable, voiceErrorPlan, runnerLabel, turnLabel, clampPane, artifactSegments,
   diffLines, changeGroups, taskChangeCount, statusWord, handoff, fileBlock, splitAttachments, fileSize, patchOf,
   Catalogs, pickerOptions, normBase, libraryTimeline, libraryPrompt, webLinks,
 } from '/lib.js';
@@ -240,7 +240,7 @@ let deleting = null;
 function askDelete(id) {
   deleting = id;
   const s = state.sessions.find((x) => x.id === id);
-  $('del-text').textContent = `“${s?.title || 'This chat'}” and its history will be deleted for good.`;
+  $('del-text').textContent = `“${s?.title || 'This chat'}” will be deleted on its runner and hidden in the shared library after sync. Files saved to Drive stay there.`;
   $('del-dialog').show();
 }
 $('del-cancel').addEventListener('click', () => { deleting = null; $('del-dialog').close?.(); $('del-dialog').removeAttribute('open'); });
@@ -252,6 +252,7 @@ $('del-ok').addEventListener('click', async () => {
   if (!id) return;
   try {
     await call('raygent.delete', { session: id });
+    state.lib.chats = state.lib.chats.filter((x) => x.chat !== id);
     state.sessions = state.sessions.filter((x) => x.id !== id);
     if (state.cur === id) open(null);
     renderSessions();
@@ -526,7 +527,13 @@ function renderHead() {
   $text.placeholder = !state.cur ? (mode === 'chat' ? 'Ask anything' : 'Describe the project work') : running ? 'Add to the task; it reads this at its next step' : mode === 'coder' ? 'Reply to the task…' : 'Reply to Raygent…';
   renderCoderBar(c, mode);
   const s = state.status;
-  render($('model-chip'), html`${s?.model_configured ? s.model : 'Set up a model'}`);
+  const owner = state.cur && (info()?.owner || state.settings?.host_name);
+  const label = owner ? turnLabel(state.tl.items, owner, state.online)
+    : s?.model_configured ? s.model : 'Set up a model';
+  const chip = $('model-chip');
+  chip.textContent = label;
+  chip.title = label;
+  chip.setAttribute('aria-label', 'Model: ' + label);
 }
 
 // ---------- the conversation ----------
@@ -676,7 +683,7 @@ function showToolsMenu() {
 $('tools-chip').addEventListener('click', async (e) => {
   e.stopPropagation();
   if (!$menu.hidden && menuAnchor === $('tools-chip')) { hideMenu(); return; }
-  if (!state.grantInfo) await loadGrants();
+  await loadGrants();
   showToolsMenu();
 });
 async function setGrants(list) {
@@ -746,7 +753,8 @@ function partHTML(p) {
     case 'reasoning': return html`<details class="thought" data-key="${p.key}" ${isOpen(p.key)}><summary>Thought</summary><div class="md">${raw(markdown(p.text))}</div></details>`;
     case 'activity': return activityHTML(p);
     case 'confirm': return confirmHTML(p);
-    case 'notice': return html`<p class="notice t-${p.tone || 'plain'}">${p.text}</p>`;
+    case 'notice': return html`<p class="notice t-${p.tone || 'plain'}">${p.text}
+      ${p.retry ? html`<button data-edit="${p.retry}">Review and resend</button>` : ''}</p>`;
     case 'artifact': return artifactCard(p.ref);
     default: return html``;
   }
@@ -1779,6 +1787,14 @@ $('compose').addEventListener('submit', async (e) => {
   if (state.sending) return;
   const text = withFiles($text.value.trim() || 'Have a look at the attached file.');
   state.sending = true;
+  const submitted = state.cur, draft = $text.value;
+  const feedback = document.createElement('div');
+  feedback.className = 'quiet-line';
+  feedback.setAttribute('role','status');
+  if (submitted && state.tl.running) {
+    feedback.textContent = 'Sending…';
+    $('compose').prepend(feedback);
+  }
   try {
     if (!state.cur || state.libChat) {
       // A library-only chat continues as a new chat on the selected runner (no replay: the
@@ -1791,12 +1807,13 @@ $('compose').addEventListener('submit', async (e) => {
       open(out.session);
     } else {
       await call('raygent.prompt', { session: state.cur, text });
+      if (submitted !== state.cur || draft !== $text.value) return;
       $text.value = '';
       clearDraft();
     }
     autosize();
     renderHead();
-  } catch (err) { fail(err); } finally { state.sending = false; }
+  } catch (err) { fail(new Error('Send not confirmed. Check the chat before retrying. ' + err.message)); } finally { feedback.remove(); state.sending = false; }
 });
 
 // ---------- status ----------

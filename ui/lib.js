@@ -185,6 +185,19 @@ export class Timeline {
     this.lastSeq = e.seq;
     const last = this.items[this.items.length - 1];
     switch (e.type) {
+      case 'queued':
+        this._push({kind:'notice', pending:e.text, text:'Queued for next step · ' + e.text});
+        break;
+      case 'pickup':
+      case 'waiting': {
+        const item = this.items.find((it) => it.pending && it.pending === e.text);
+        if (item) {
+          item.text = e.type === 'pickup' ? 'Picked up' : 'Not confirmed · ' + e.text;
+          if (e.type === 'waiting') item.retry = e.text;
+          delete item.pending;
+        }
+        break;
+      }
       case 'user':
         this._push({ kind: 'user', text: e.text || '', time: e.time });
         break;
@@ -615,4 +628,21 @@ export function webLinks(text, kind, max = 12) {
     if (out.length >= max) break;
   }
   return out;
+}
+
+// Turn usage comes from the runner even when its provider uses OAuth. A new
+// prompt invalidates the last label until the next main call reports usage.
+export function turnLabel(items, owner, online) {
+  if (!online) return 'Offline · ' + owner;
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i];
+    if (item.kind === 'user') break;
+    if (item.kind === 'call' && item.usage?.role === 'main') {
+      const model = item.usage.model;
+      if (typeof model === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9 ._+:/@-]{0,127}$/.test(model)
+          && !/sk-|bearer |:\/\//i.test(model)) return model + ' · ' + owner;
+      break;
+    }
+  }
+  return 'Model unknown · ' + owner;
 }

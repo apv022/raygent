@@ -440,6 +440,14 @@ func solDo(ctx context.Context, action string, args json.RawMessage, person stri
 		if msg == "" {
 			msg = err.Error()
 		}
+		// Preserve typed CLI errors at the boundary, just like CallAction.
+		// Only a Files stat miss means a name is available for exclusive creation.
+		if action == "files.stat" && strings.HasPrefix(msg, "sol do: sol: not_found: ") {
+			return nil, sol.Errorf("not_found", strings.TrimPrefix(msg, "sol do: sol: not_found: "))
+		}
+		if action == "files.write" && strings.HasPrefix(msg, "sol do: sol: conflict: ") {
+			return nil, sol.Errorf("conflict", strings.TrimPrefix(msg, "sol do: sol: conflict: "))
+		}
 		return nil, errors.New(msg)
 	}
 	return json.RawMessage(bytes.TrimSpace(out.Bytes())), nil

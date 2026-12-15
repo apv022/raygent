@@ -360,6 +360,7 @@ func (a *Agent) Prompt(ctx context.Context, id SessionID, text string) error {
 	defer s.mu.Unlock()
 	if s.task != nil {
 		s.queue = append(s.queue, text)
+		s.emitLocked(Event{Type: EvQueued, Text: a.red.String(text)})
 		return nil
 	}
 	if a.ctx.Err() != nil {

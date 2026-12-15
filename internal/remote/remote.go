@@ -23,6 +23,7 @@ import (
 
 	"github.com/apv022/raygent/internal/artifact"
 	"github.com/apv022/raygent/internal/core"
+	"github.com/apv022/raygent/internal/tools"
 	"github.com/apv022/raygent/internal/workspace"
 	"github.com/apv022/sol/sdk/go/sol"
 )
@@ -118,6 +119,14 @@ func serve(ctx context.Context, c core.Core, q request) (any, error) {
 		return srv.Coding(ctx, *q.Coding)
 	case "node":
 		return c.Node(), nil
+	case "grant_status":
+		l, ok := c.(interface {
+			GrantStatus(context.Context) []tools.GrantInfo
+		})
+		if !ok {
+			return nil, errors.New("host does not advertise tools")
+		}
+		return l.GrantStatus(ctx), nil
 	case "grant":
 		g, ok := c.(core.Granter)
 		if !ok {
@@ -443,4 +452,14 @@ func (c *Client) Coding(ctx context.Context, q coding.Request) (coding.View, err
 	var v coding.View
 	err := c.call(ctx, request{M: "coding", Coding: &q}, &v)
 	return v, err
+}
+
+// GrantStatus reports only the selected host's tools. A disconnected host
+// cannot advertise a grant based on what happens to be installed on the phone.
+func (c *Client) GrantStatus(ctx context.Context) []tools.GrantInfo {
+	var out []tools.GrantInfo
+	if err := c.call(ctx, request{M: "grant_status"}, &out); err != nil {
+		return nil
+	}
+	return out
 }

@@ -139,3 +139,15 @@ func TestTaskNotice(t *testing.T) {
 		t.Fatal("local fallback")
 	}
 }
+
+func TestDirectFilesStatMiss(t *testing.T) {
+	bin := t.TempDir() + "/sol"
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\necho 'sol do: sol: not_found: no such file or folder' >&2\nexit 1\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("RAYGENT_SOL", bin)
+	_, err := solDo(context.Background(), "files.stat", nil, "")
+	if se, ok := err.(*sol.Error); !ok || se.Code != "not_found" {
+		t.Fatal(err)
+	}
+}

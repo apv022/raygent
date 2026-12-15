@@ -167,9 +167,16 @@ public class MainActivity extends Activity implements Backend.Listener, VoiceSer
                     .setMessage("The chosen app will receive this HTML and may run its scripts with network access.")
                     .setNegativeButton("Cancel", null)
                     .setPositiveButton("Open", (dialog, which) -> {
+                        Uri preview;
+                        try { preview = PreviewProvider.publish(MainActivity.this, html); }
+                        catch (java.io.IOException e) {
+                            android.widget.Toast.makeText(MainActivity.this, "Could not prepare preview", 0).show();
+                            return;
+                        }
                         Intent view = new Intent(Intent.ACTION_VIEW)
-                                .setDataAndType(PreviewProvider.publish(html), "text/html")
+                                .setDataAndType(preview, "text/html")
                                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        view.setClipData(android.content.ClipData.newRawUri("preview.html", preview));
                         try { startActivity(Intent.createChooser(view, "Open HTML")); }
                         catch (ActivityNotFoundException e) { android.widget.Toast.makeText(MainActivity.this, "No HTML viewer installed", 0).show(); }
                     }).show());

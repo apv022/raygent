@@ -45,8 +45,9 @@ type session struct {
 
 	lastUser int64 // Seq of the latest prompt: the turn a new artifact belongs to
 
-	queue []string // follow-up prompts for the running task
-	task  *task    // nil when idle
+	awaiting []string // follow-ups drained into history but not yet confirmed
+	queue    []string // follow-up prompts for the running task
+	task     *task    // nil when idle
 
 	lastAnswer string
 	lastErr    error

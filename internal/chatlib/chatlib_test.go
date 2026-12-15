@@ -238,3 +238,21 @@ func TestNoSecretsNoToolOutputAndStrictNames(t *testing.T) {
 		}
 	}
 }
+
+func TestDeletionSurvivesOfflineExport(t *testing.T) {
+	root := t.TempDir()
+	a, _ := Open(root, "a")
+	b, _ := Open(root, "b")
+	for _, m := range []Meta{{Chat: "keep"}, {Chat: "gone"}, {Chat: "gone", Deleted: true}} {
+		if err := a.SetMeta(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := b.SetMeta(Meta{Chat: "gone", Updated: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	reopened, _ := Open(root, "a")
+	if rows, err := reopened.Chats(); err != nil || len(rows) != 1 || rows[0].Chat != "keep" {
+		t.Fatal("library resurrected deleted chat")
+	}
+}
