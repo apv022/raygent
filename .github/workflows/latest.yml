@@ -1,0 +1,45 @@
+name: Signed Latest
+on:
+  push:
+    branches: [master]
+    paths-ignore: ['**/*.md', 'docs/**', '.github/**', 'scripts/release/**']
+permissions:
+  contents: write
+concurrency:
+  group: signed-latest
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.repository == 'apv022/raygent' && github.ref_name == github.event.repository.default_branch && github.actor == 'apv022'
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: raygent
+          fetch-depth: 0
+      - uses: actions/checkout@v6
+        with:
+          repository: apv022/sol
+          ref: d257ae922fb5cd3337eac74965700f1d5ae53ca2
+          path: sol
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: raygent/go.mod
+          cache-dependency-path: '**/go.sum'
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Prepare Android SDK
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Check, package, sign, verify draft and publish
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
+          STORE_B64: ${{ secrets.ANDROID_STORE_B64 }}
+          STORE_PASS: ${{ secrets.ANDROID_STORE_PASS }}
+          STORE_ALIAS: ${{ secrets.ANDROID_STORE_ALIAS }}
+          CHANNEL_B64: ${{ secrets.CHANNEL_KEY_B64 }}
+        run: bash sol/scripts/release/run
