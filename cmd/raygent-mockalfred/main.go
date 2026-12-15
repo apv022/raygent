@@ -30,6 +30,10 @@ import (
 	"github.com/apv022/sol/sdk/go/sol/memsol"
 )
 
+// The saved terminal registration must advertise every scope checked by sollink.Connect.
+const terminalManifest = `{"id":"raygent-terminal","name":"Raygent terminal","exec":"raygent",
+ "version":"0.1.0","scopes":["actions","inbox","people","dial"],"actions":[]}`
+
 const tasksManifest = `{"id": "tasks", "name": "Tasks", "version": "0.0.0-mock", "exec": "tasks", "actions": [
  {"name": "tasks.list", "description": "List tasks", "effect": "read", "input": {"type": "object", "properties": {"list": {"type": "string"}}}},
  {"name": "tasks.search", "description": "Search tasks", "effect": "read", "input": {"type": "object", "required": ["query"], "properties": {"query": {"type": "string"}}}},
@@ -98,7 +102,7 @@ func main() {
 
 	n := memsol.New()
 	me := n.AddPerson("me")
-	for _, m := range []struct{ json, kind string }{{tasksManifest, "tasks"}, {calendarManifest, "calendar"}} {
+	for _, m := range []struct{ json, kind string }{{terminalManifest, "terminal"}, {tasksManifest, "tasks"}, {calendarManifest, "calendar"}} {
 		man, err := sol.ParseManifest([]byte(m.json))
 		if err != nil {
 			log.Fatal(err)

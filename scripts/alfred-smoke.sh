@@ -75,10 +75,10 @@ startweb() {
   webpid=$!
   for _ in $(seq 100); do grep -q 'auth?t=' "$D/web.log" 2>/dev/null && break; sleep 0.1; done
   T=$(grep -o 't=[0-9a-f]*' "$D/web.log" | cut -c3-)
-  [ -n "$T" ] || { cat "$D/web.log"; exit 1; }
+  [ -n "$T" ] || { echo "No sign-in link found"; exit 1; }
 }
 startweb
-grep -q 'Connected to Sol' "$D/web.log" && ok "Raygent connected to the mock Sol through its own link" || bad "Sol link ($(head -3 "$D/web.log"))"
+grep -q 'Connected to Sol' "$D/web.log" && ok "Raygent connected to the mock Sol through its own link" || bad "Sol link unavailable"
 
 act() { curl -s -H "Cookie: raygent_ui=$T" -H "Origin: http://127.0.0.1:$WEB_PORT" -H 'Content-Type: application/json' \
   -X POST "http://127.0.0.1:$WEB_PORT/_sol/v1/actions/call" -d "{\"action\":\"$1\",\"args\":$2}"; }

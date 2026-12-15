@@ -2,7 +2,7 @@ name: Signed Latest
 on:
   push:
     branches: [master]
-    paths-ignore: ['**/*.md', 'docs/**', '.github/**', 'scripts/release/**']
+    paths-ignore: ['**/*.md', 'docs/**', '.github/**', 'scripts/release/**', 'cmd/raygent-mock*/**', 'scripts/*-smoke.sh']
 permissions:
   contents: write
 concurrency:

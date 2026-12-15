@@ -1134,3 +1134,5 @@ Use the app's trusted Sol link, not keys supplied to a model or mounted inside i
 
 v0.3.0 ddfbccf published as Latest. All 11 assets downloaded and verified against the signed release. Next-push workflow pinned to Sol d257ae9 passed actionlint. Hosted promotion unverified and blocked pending ANDROID_STORE_B64, ANDROID_STORE_PASS, ANDROID_STORE_ALIAS and CHANNEL_KEY_B64.
 Released Linux installer from GitHub registered the app, survived restart and opened the sidebar entry on a disposable node. Sol installed the signed GitHub package over a simulated beta 7 manifest and rechecked as current.
+
+Post-release mock check on 9f5fdb8. The original mock lacked raygent-terminal scopes, so Sol link, Tasks and Calendar initially failed. Registered the mock with current scopes and removed sign-in link output on connection failure. make check, Android VoiceFailure tests, mock scoped Tasks and Calendar writes, fresh-session skill discovery and CSV reuse after restart passed. Podman missing, sandbox run check blocked. No external provider used. These are fixture changes only.
