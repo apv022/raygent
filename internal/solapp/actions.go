@@ -33,6 +33,7 @@ func (a *App) registerActions(act *sol.Actions) {
 	act.Handle("raygent.sessions", a.actSessions)
 	act.Handle("raygent.library", a.actLibrary)
 	act.Handle("raygent.library_chat", a.actLibraryChat)
+	act.Handle("raygent.library_delete", a.actLibraryDelete)
 	act.Handle("raygent.session", a.actSession)
 	act.Handle("raygent.cancel", a.actCancel)
 	act.Handle("raygent.confirm", a.actConfirm)

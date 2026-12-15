@@ -398,7 +398,7 @@ func TestManifestMatchesHandlers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.ID != "raygent" || len(m.Actions) != 40 {
+	if m.ID != "raygent" || len(m.Actions) != 41 {
 		t.Fatalf("manifest: %s, %d actions", m.ID, len(m.Actions))
 	}
 	for _, a := range m.Actions {
@@ -459,3 +459,30 @@ func TestSessionsStreamHostError(t *testing.T) {
 }
 
 func mustErr(_ []core.SessionInfo, err error) error { return err }
+
+type deletableLibrary struct {
+	Library
+	deleted string
+}
+
+func (l *deletableLibrary) Delete(_ context.Context, id string) error { l.deleted = id; return nil }
+
+func TestLibraryDeleteIsExplicitlyOwnerOnly(t *testing.T) {
+	fixture := &deletableLibrary{}
+	app := New(nil, Config{Core: fakecore.New("desktop", fakecore.Options{}), Library: fixture})
+	check := func(headers map[string]string, wantCode int, wantDelete string) {
+		r := httptest.NewRequest("POST", "/_sol/actions/raygent.library_delete", strings.NewReader(`{"chat":"known"}`))
+		for k, v := range headers {
+			r.Header.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		app.Handler().ServeHTTP(w, r)
+		if (wantCode == 200) != (w.Code == 200) || fixture.deleted != wantDelete {
+			t.Fatalf("status %d, body %s, deleted %q", w.Code, w.Body, fixture.deleted)
+		}
+	}
+	check(map[string]string{"Sol-Self": "0"}, 403, "")
+	check(map[string]string{"Sol-Self": "1", "Sol-Agent": "key"}, 403, "")
+	check(map[string]string{"Sol-Self": "1", "Sol-Dry-Run": "1"}, 200, "")
+	check(self, 200, "known")
+}

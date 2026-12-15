@@ -133,6 +133,7 @@ func (a *Agent) callModel(ctx context.Context, s *session, t *task, m Model) (ll
 	s.tmu.RUnlock()
 	s.mu.Unlock()
 
+	s.emit(Event{Type: EvModelStart, Text: a.red.String(m.Name)})
 	start := time.Now()
 	var first time.Duration
 	resp, err := m.Client.Stream(ctx, llm.Request{Model: m.Name, Messages: msgs, Tools: defs, MaxTokens: m.MaxTokens}, func(e llm.Event) {

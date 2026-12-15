@@ -9,6 +9,16 @@ keep this list current in the same commit as the work, and delete a task when it
 Report on finishing: final SHA, checks run with counts, remaining risks, manual phone steps,
 and any Sol integration changes needed.
 
+## Library deletion and model label
+
+- [ ] Verify on a real paired phone and desktop: deleting a runner chat on either device
+  removes its Library copy after Sol Drive sync; deleting a Library-only row from its More
+  menu does not remove any live session or saved Drive file. Earlier deletions with no
+  synced record are not inferable; use the new Library-only delete control.
+- [ ] Check the phone shows the active request model while a real provider streams, then
+  the provider-reported model when usage arrives. Changes to background models should not
+  replace the displayed main model.
+
 ## Key continuity
 
 Resolve keys on each new lookup so lock and revocation take effect. Recheck an

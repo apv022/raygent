@@ -120,6 +120,9 @@ func (l *Lib) Append(m Message) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	if prev, ok := l.mergedMeta(m.Chat); ok && prev.Deleted {
+		return false, nil
+	}
 	if !msgRE.MatchString(m.ID + ".json") {
 		return false, fmt.Errorf("chatlib: bad message id %q", m.ID)
 	}
@@ -227,6 +230,9 @@ func (l *Lib) Chats() ([]Meta, error) {
 }
 
 func (l *Lib) mergedMeta(chat string) (Meta, bool) {
+	if l.markedDeleted(chat) {
+		return Meta{Chat: chat, Deleted: true}, true
+	}
 	dir := filepath.Join(l.root, chat)
 	ents, _ := os.ReadDir(dir)
 	var best Meta
@@ -266,6 +272,9 @@ func (l *Lib) Messages(chat string) ([]Message, error) {
 	dir, err := l.chatDir(chat)
 	if err != nil {
 		return nil, err
+	}
+	if meta, ok := l.mergedMeta(chat); ok && meta.Deleted {
+		return nil, nil
 	}
 	ents, err := os.ReadDir(filepath.Join(dir, "m"))
 	if errors.Is(err, fs.ErrNotExist) {

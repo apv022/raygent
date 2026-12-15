@@ -636,6 +636,45 @@ for (const [w, h] of [[360, 740], [1440, 900]]) {
   });
 }
 
+test('desktop can delete a Library-only row, without calling the runner delete action', async () => {
+  const a = await app(1440, 900);
+  const row = () => [...a.d.querySelectorAll('.sess-open')].find(b => /Ski trip ideas/.test(b.textContent));
+  const button = await until(row, 'the Library chat');
+  const actions = [];
+  let failDelete = true;
+  const orig = a.w.fetch.bind(a.w);
+  a.w.fetch = async (url, opts) => {
+    const req = typeof opts?.body === 'string' ? JSON.parse(opts.body) : {};
+    if (req.action === 'raygent.delete' || req.action === 'raygent.library_delete') {
+      actions.push(req);
+      if (failDelete) return new Response(JSON.stringify({error: {message: 'Library offline'}}), {status: 503});
+      return new Response(JSON.stringify({ok: true}), {status: 200});
+    }
+    return orig(url, opts);
+  };
+  const remove = () => {
+    row().parentElement.querySelector('.sess-more').click();
+    assert.equal(a.$('#menu [data-act="delete"]').textContent.trim(), 'Delete library copy');
+    click(a, '#menu [data-act="delete"]');
+    assert.ok(a.$('#del-text').textContent.includes('won’t delete a live session'));
+    click(a, '#del-ok');
+  };
+  button.click();
+  await until(() => /Revelstoke/.test(a.$('#timeline').textContent), 'Library transcript');
+  remove();
+  await until(() => a.d.querySelector('sol-toast')?.textContent.includes('Library offline'), 'visible failure');
+  assert.ok(row(), 'offline failure retains the Library copy');
+  failDelete = false;
+  remove();
+  await until(() => !row() && a.$('#lib-note').hidden, 'removed Library copy');
+  assert.deepEqual(actions.map(x => [x.action, x.args.chat]), [
+    ['raygent.library_delete', 'lib-ski'], ['raygent.library_delete', 'lib-ski'],
+  ]);
+  a.d.dispatchEvent(new a.w.Event('visibilitychange'));
+  await sleep(100);
+  assert.ok(!row(), 'an in-flight or stale read cannot put the deleted row back');
+});
+
 test('360×740: monochrome light, dark and Follow Sol', async () => {
   localStorage.removeItem('raygent.appearance');
   const a = await app(360, 740);
@@ -647,8 +686,14 @@ test('360×740: monochrome light, dark and Follow Sol', async () => {
   assert.equal(picker.value, 'auto');
   choose('light'); assert.equal(colour(), '#111');
   choose('dark'); assert.equal(colour(), '#fff');
-  root.style.setProperty('--tint', '#2673ae');
-  choose('sol'); assert.equal(colour(), '#2673ae');
+  const black = () => ['#main','#side'].every(sel => a.w.getComputedStyle(a.$(sel)).backgroundColor === 'rgb(0, 0, 0)');
+  assert.ok(black(), 'dark main and sidebar are both #000000');
+  choose('sol');
+  root.dataset.theme = 'dark';
+  assert.ok(black(), 'Follow Sol dark stays true black');
+  assert.equal(colour(), a.w.getComputedStyle(root).getPropertyValue('--tint').trim());
+  const style = a.w.getComputedStyle(a.$('#sessions'));
+  assert.ok(style.scrollbarWidth === 'thin' || a.w.getComputedStyle(a.$('#sessions'), '::-webkit-scrollbar').width === '5px');
   assert.equal(localStorage.getItem('raygent.appearance'), 'sol');
   choose('auto');
 });

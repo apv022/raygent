@@ -26,6 +26,8 @@
      "input": {"type": "object"}, "effect": "read", "columns": ["chat", "title", "mode", "updated"]},
     {"name": "raygent.library_chat", "description": "One library chat's messages (user prompts, finished replies, errors, artifact references), once each by stable id, oldest first. No tool output, grants or tokens are ever in the library.",
      "input": {"type": "object", "required": ["chat"], "properties": {"chat": {"type": "string"}}}, "effect": "read"},
+    {"name": "raygent.library_delete", "description": "Remove a chat from the shared Library without deleting its live session or saved Drive files.",
+     "input": {"type": "object", "required": ["chat"], "properties": {"chat": {"type": "string"}}}, "effect": "write", "approval": "agents"},
     {"name": "raygent.session", "description": "One session and its events after a sequence number (after, default 0), oldest first. last_seq is where to continue from.",
      "input": {"type": "object", "required": ["session"], "properties": {"session": {"type": "string"}, "after": {"type": "integer"}}}, "effect": "read"},
     {"name": "raygent.cancel", "description": "Stop the running task of a session.",

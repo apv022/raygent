@@ -107,6 +107,7 @@ const (
 	EvConfirmed    EventType = "confirmed"     // Confirm.ID + Answer
 	EvTainted      EventType = "tainted"       // Text: why
 	EvState        EventType = "state"         // State
+	EvModelStart   EventType = "model_start"   // Text: main model requested for the in-flight call
 	EvUsage        EventType = "usage"         // Usage for one model call
 	EvError        EventType = "error"         // Text
 	EvDone         EventType = "done"          // the task finished; Text: final answer

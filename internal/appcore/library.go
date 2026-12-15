@@ -224,3 +224,16 @@ func (v libraryView) Chat(ctx context.Context, id string) (solapp.LibraryChat, e
 	out.Chat = m
 	return out, nil
 }
+
+func (v libraryView) Delete(ctx context.Context, id string) error {
+	disk, rd, err := v.source()
+	if err != nil {
+		return err
+	}
+	if disk != nil {
+		return disk.Delete(id)
+	}
+	ctx, cancel := context.WithTimeout(ctx, libraryTimeout)
+	defer cancel()
+	return rd.Delete(ctx, id)
+}

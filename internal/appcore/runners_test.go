@@ -2,6 +2,8 @@ package appcore
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -240,7 +242,7 @@ func TestChatDefaultsAreWebOnlyAndOnlyWhereTheyWork(t *testing.T) {
 func installFiles(t *testing.T, me *memsol.Person, drive string, down *atomic.Bool) {
 	t.Helper()
 	m, err := sol.ParseManifest([]byte(`{"id":"files","name":"Files","version":"1","exec":"files","scopes":["actions"],
- "actions":[{"name":"files.list","description":"List","input":{"type":"object"},"effect":"read"}]}`))
+ "actions":[{"name":"files.list","description":"List","input":{"type":"object"},"effect":"read"},{"name":"files.write","description":"Write","input":{"type":"object","properties":{"path":{"type":"string"},"text":{"type":"string"},"exclusive":{"type":"boolean"}}},"effect":"write"}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,6 +275,31 @@ func installFiles(t *testing.T, me *memsol.Person, drive string, down *atomic.Bo
 			out = append(out, row)
 		}
 		return map[string]any{"path": in.Path, "here": map[string]any{"type": "dir"}, "entries": out}, nil
+	})
+	act.Handle("files.write", func(_ context.Context, c sol.Call) (any, error) {
+		if down.Load() {
+			return nil, sol.Errorf("unavailable", "Drive offline")
+		}
+		var in struct {
+			Path      string
+			Text      string
+			Exclusive bool
+		}
+		if err := c.Decode(&in); err != nil || !in.Exclusive {
+			return nil, sol.Errorf("bad_request", "expected exclusive create")
+		}
+		f, err := os.OpenFile(filepath.Join(drive, filepath.FromSlash(in.Path)), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if errors.Is(err, fs.ErrExist) {
+			return nil, sol.Errorf("conflict", "already present")
+		}
+		if err != nil {
+			return nil, err
+		}
+		if _, err = f.WriteString(in.Text); err != nil {
+			f.Close()
+			return nil, err
+		}
+		return map[string]bool{"ok": true}, f.Close()
 	})
 	mux := http.NewServeMux()
 	mux.Handle("POST /_sol/actions/", act)
@@ -358,4 +385,64 @@ func TestClientReadsTheLibraryThroughFilesAndKeepsItOffline(t *testing.T) {
 	if ch, err = lib.Chat(ctx, string(b.ID)); err != nil || len(ch.Messages) != 2 {
 		t.Fatalf("second chat: %+v %v", ch, err)
 	}
+	d := lib.(interface {
+		Delete(context.Context, string) error
+	})
+	down.Store(true)
+	if err := d.Delete(ctx, string(a.ID)); err == nil {
+		t.Fatal("offline deletion must not succeed")
+	}
+	if _, ok := ll.Meta(string(a.ID)); !ok {
+		t.Fatal("offline attempt removed Library data")
+	}
+	down.Store(false)
+	if err := d.Delete(ctx, "../outside"); !errors.Is(err, chatlib.ErrInvalidChat) {
+		t.Fatalf("path traversal: %v", err)
+	}
+	if err := d.Delete(ctx, "missing"); err == nil {
+		t.Fatal("unknown chat removed")
+	}
+	approvalCtx, stopApproval := context.WithCancel(ctx)
+	defer stopApproval()
+	go func() {
+		tick := time.NewTicker(10 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case <-approvalCtx.Done():
+				return
+			case <-tick.C:
+				for _, it := range me.Inbox() {
+					if it.Kind == "approval" && it.Answer == "" {
+						_ = me.Answer(it.ID, true)
+						return
+					}
+				}
+			}
+		}
+	}()
+	if err := d.Delete(ctx, string(a.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Delete(ctx, string(a.ID)); err != nil {
+		t.Fatalf("repeat delete: %v", err)
+	}
+	if _, ok := ll.Meta(string(a.ID)); ok {
+		t.Fatal("desktop still lists phone-deleted Library copy")
+	}
+	if _, err := laptop.Session(ctx, a.ID); err != nil {
+		t.Fatal("Library deletion removed live runner session", err)
+	}
+	if _, err := ll.Migrate(ctx, laptop); err != nil {
+		t.Fatal(err)
+	}
+	down.Store(true)
+	list, err = lib.Chats(ctx)
+	if err != nil || !list.Stale || len(list.Chats) != 1 || list.Chats[0].Chat != string(b.ID) {
+		t.Fatalf("stale export resurrected deleted chat: %+v %v", list, err)
+	}
+	if _, err := lib.Chat(ctx, string(a.ID)); err == nil {
+		t.Fatal("deleted transcript remained directly readable offline")
+	}
+
 }

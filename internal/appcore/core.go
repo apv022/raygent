@@ -475,9 +475,19 @@ func (h *hotCore) Delete(ctx context.Context, id core.SessionID) error {
 	if err := c.Delete(ctx, id); err != nil {
 		return err
 	}
-	if remoteOn == "" && lib != nil {
-		if err := lib.lib.SetMeta(chatlib.Meta{Chat: chatlib.ChatID(id), Deleted: true}); err != nil {
-			return errors.New("runner deleted the chat but could not sync library removal")
+	if remoteOn == "" {
+		var out *chatlib.Lib
+		var err error
+		if lib != nil {
+			out = lib.lib
+		} else if root := h.chatsRoot(); root != "" {
+			out, err = chatlib.Open(root, "reader")
+		}
+		if err == nil && out != nil {
+			err = out.RecordSessionDelete(chatlib.ChatID(id))
+		}
+		if err != nil {
+			return fmt.Errorf("runner deleted the chat but could not sync library removal: %w", err)
 		}
 	}
 	// The session's artifacts go with it, on the device that holds both: here, or (through

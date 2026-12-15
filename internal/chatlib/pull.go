@@ -145,7 +145,7 @@ func (r *Reader) pullMetas(ctx context.Context, chat string) error {
 	}
 	dir := filepath.Join(r.root, chat)
 	for _, e := range ents {
-		if e.Type != "file" || e.Copy || !metaRE.MatchString(e.Name) || e.Blob == "" || e.Size > maxMeta {
+		if e.Type != "file" || e.Copy || (!metaRE.MatchString(e.Name) && e.Name != tombstoneName) || e.Blob == "" || e.Size > maxMeta {
 			continue
 		}
 		dst := filepath.Join(dir, e.Name)
@@ -155,6 +155,9 @@ func (r *Reader) pullMetas(ctx context.Context, chat string) error {
 		data, err := r.files.Blob(ctx, e.Blob, maxMeta)
 		if err != nil {
 			return err
+		}
+		if e.Name == tombstoneName && !validTombstone(chat, data) {
+			continue
 		}
 		if err := writeCache(dst, e.Blob, data); err != nil {
 			return err
@@ -181,6 +184,9 @@ func (r *Reader) Open(ctx context.Context, chat string) ([]Message, error) {
 func (r *Reader) pullMessages(ctx context.Context, chat string) error {
 	if err := r.pullMetas(ctx, chat); err != nil {
 		return err
+	}
+	if m, ok := r.cache.mergedMeta(chat); ok && m.Deleted {
+		return ErrChatNotFound
 	}
 	ents, err := r.files.List(ctx, path.Join(r.remote, chat, "m"))
 	if err != nil {

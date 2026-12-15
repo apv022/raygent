@@ -2,6 +2,7 @@ package solapp
 
 import (
 	"context"
+	"errors"
 
 	"github.com/apv022/raygent/internal/chatlib"
 	"github.com/apv022/sol/sdk/go/sol"
@@ -62,4 +63,34 @@ func (a *App) actLibraryChat(ctx context.Context, c sol.Call) (any, error) {
 		ch.Messages = []chatlib.Message{}
 	}
 	return ch, nil
+}
+
+func (a *App) actLibraryDelete(ctx context.Context, c sol.Call) (any, error) {
+	if !c.Caller.Self || c.Caller.IsAgent() {
+		return nil, sol.Errorf("forbidden", "only your own devices can delete Library copies")
+	}
+	var in struct {
+		Chat string `json:"chat"`
+	}
+	if err := c.Decode(&in); err != nil || in.Chat == "" {
+		return nil, sol.Errorf("bad_request", "chat is required")
+	}
+	d, ok := a.cfg.Library.(interface {
+		Delete(context.Context, string) error
+	})
+	if !ok {
+		return nil, sol.Errorf("not_implemented", "shared Library deletion is not available")
+	}
+	if c.DryRun {
+		return map[string]any{"dry_run": true, "would": "delete the shared Library copy only"}, nil
+	}
+	switch err := d.Delete(ctx, in.Chat); {
+	case errors.Is(err, chatlib.ErrInvalidChat):
+		return nil, sol.Errorf("bad_request", err.Error())
+	case errors.Is(err, chatlib.ErrChatNotFound):
+		return nil, sol.Errorf("not_found", err.Error())
+	case err != nil:
+		return nil, apiError(err)
+	}
+	return map[string]any{"ok": true}, nil
 }

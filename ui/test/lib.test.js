@@ -1,7 +1,7 @@
 // Tests for ui/lib.js: the timeline reducer, the markdown renderer and helpers. Run with
 // `make browser-test` (headless Firefox, no Node).
 import { test, assert } from '/kit/testing.js';
-import { Timeline, markdown, modeOf, artifactFileName, speakable, runnerLabel, turnLabel, clampPane, diffLines, changeGroups, taskChangeCount, handoff, fileBlock, splitAttachments, fileSize, artifactSegments, patchOf, Catalogs, pickerOptions, libraryTimeline, libraryPrompt, webLinks } from '../lib.js';
+import { Timeline, markdown, modeOf, artifactFileName, speakable, runnerLabel, turnLabel, turnModel, clampPane, diffLines, changeGroups, taskChangeCount, handoff, fileBlock, splitAttachments, fileSize, artifactSegments, patchOf, Catalogs, pickerOptions, libraryTimeline, libraryPrompt, webLinks } from '../lib.js';
 
 const ev = (seq, type, extra = {}) => ({ seq, type, time: '2026-12-13T00:00:00Z', ...extra });
 
@@ -252,7 +252,7 @@ test('only plain https links of an artifact are offered, once each', () => {
   assert.equal(webLinks(Array.from({ length: 40 }, (_, i) => `<a href="https://h${i}.example/">x</a>`).join(''), 'html').length, 12);
 });
 
-test('host and phone use the same main call, with no configured-model fallback', () => {
+test('host and phone retain the last model until the next request and its usage arrive', () => {
   const host = new Timeline(), phone = new Timeline();
   for (const tl of [host, phone]) {
     tl.apply(ev(1, 'user', {text:'hello'}));
@@ -261,8 +261,12 @@ test('host and phone use the same main call, with no configured-model fallback',
     assert.equal(turnLabel(tl.items,'desk',true),'provider/luna · desk');
     assert.equal(turnLabel(tl.items,'desk',false),'Offline · desk');
     tl.apply(ev(4, 'user', {text:'next'}));
-    assert.equal(turnLabel(tl.items,'desk',true),'Model unknown · desk');
-    tl.apply(ev(5, 'usage', {usage:{role:'main', model:'second'}}));
+    assert.equal(turnLabel(tl.items,'desk',true,true),'provider/luna · desk');
+    assert.ok(turnModel(tl.items).previous);
+    tl.apply(ev(5, 'model_start', {text:'requested/next'}));
+    assert.equal(turnLabel(tl.items,'desk',true,true),'requested/next · desk');
+    assert.ok(turnModel(tl.items).requested);
+    tl.apply(ev(6, 'usage', {usage:{role:'main', model:'second'}}));
     assert.equal(turnLabel(tl.items,'desk',true),'second · desk');
   }
 });

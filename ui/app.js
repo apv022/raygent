@@ -5,7 +5,7 @@ import { call, html, raw, render } from '/sol.js';
 import { toast } from '/kit/kit.js';
 import {
   Timeline, markdown, listTime, clock, fmtMillis, usageLine, prettyArgs, callSummary,
-  answerLabel, sendsOnKey, modeOf, artifactFileName, speakable, runnerLabel, turnLabel, clampPane, artifactSegments,
+  answerLabel, sendsOnKey, modeOf, artifactFileName, speakable, runnerLabel, turnLabel, turnModel, clampPane, artifactSegments,
   diffLines, changeGroups, taskChangeCount, statusWord, handoff, fileBlock, splitAttachments, fileSize, patchOf,
   Catalogs, pickerOptions, normBase, libraryTimeline, libraryPrompt, webLinks,
 } from '/lib.js';
@@ -55,11 +55,12 @@ const state = {
 
 const fail = (e) => toast(e?.message || String(e), { kind: 'error' });
 const enc = encodeURIComponent;
+const removedLib = new Set(); // A completed delete wins over a library response already in flight.
 // Chats that are in the shared library but not on the selected runner (a runner that is offline,
 // another device's chat). A chat the runner has is shown from the runner, never twice.
 function libOnly() {
   const have = new Set(state.sessions.map((s) => s.id));
-  return state.lib.chats.filter((c) => !have.has(c.chat)).map((c) => ({
+  return state.lib.chats.filter((c) => !have.has(c.chat) && !removedLib.has(c.chat)).map((c) => ({
     id: c.chat, title: c.title, updated: c.updated, archived: !!c.archived, owner: c.device, mode: c.mode, state: 'idle', library: true,
   }));
 }
@@ -97,8 +98,9 @@ function renderSessions() {
           ? html`<input class="rename" data-rename="${s.id}" value="${s.title || ''}" aria-label="Title">`
           : html`<button type="button" class="sess-open" data-id="${s.id}" title="${listTime(s.updated)}${s.owner ? ' · ' + s.owner : ''}${s.library ? ' · in your library' : ''}"><span class="sess-title">${s.title || 'Untitled'}</span>
             ${modeOf(s) === 'coder' ? html`<span class="sess-mode">Coder</span>` : ''}
+            ${s.library ? html`<span class="sess-mode" title="Read from your chat library">Library</span>` : ''}
             ${s.state === 'running' || s.state === 'confirming' ? html`<span class="sess-dot" aria-label="${s.state === 'running' ? 'Working' : 'Waiting for you'}"></span>` : ''}</button>
-            ${s.library ? html`<span class="sess-mode" title="Read from your chat library">Library</span>` : html`<button type="button" class="sess-more" data-menu="${s.id}" aria-label="More for ${s.title || 'this chat'}"><sol-icon name="more"></sol-icon></button>`}`}
+            <button type="button" class="sess-more" data-menu="${s.id}" aria-label="More for ${s.title || 'this chat'}"><sol-icon name="more"></sol-icon></button>`}
       </div>`)}${toggle}`);
     const r = $sessions.querySelector('[data-rename]');
     if (r) { r.focus(); r.select(); }
@@ -174,7 +176,12 @@ $menu.addEventListener('click', (e) => {
 
 // The ⋯ menu of a chat or a coding task: everything about this conversation.
 function showMenu(anchor, id) {
-  const s = state.sessions.find((x) => x.id === id);
+  const s = allSessions().find((x) => x.id === id);
+  if (!s) return;
+  if (s.library) {
+    popMenu(anchor, [{ act: 'delete', icon: 'trash', label: 'Delete library copy', danger: true }], { session: id });
+    return;
+  }
   const archived = !!s?.archived, coder = s ? modeOf(s) === 'coder' : false, here = id === state.cur;
   const running = here && ['running', 'confirming'].includes(current().state);
   const items = [{ act: 'rename', icon: 'edit', label: 'Rename' }];
@@ -239,25 +246,34 @@ $sessions.addEventListener('focusout', (e) => { const r = e.target.closest('[dat
 
 let deleting = null;
 function askDelete(id) {
-  deleting = id;
-  const s = state.sessions.find((x) => x.id === id);
-  $('del-text').textContent = `“${s?.title || 'This chat'}” will be deleted on its runner and hidden in the shared library after sync. Files saved to Drive stay there.`;
+  const s = allSessions().find((x) => x.id === id);
+  if (!s) return;
+  deleting = {id, library: !!s.library};
+  const name = s.title || 'This chat';
+  $('del-text').textContent = s.library
+    ? `Delete “${name}” from the shared Library on all your devices? This won’t delete a live session or any files saved to Drive.`
+    : `“${name}” will be deleted on its runner and hidden in the shared Library after sync. Files saved to Drive stay there.`;
   $('del-dialog').show();
 }
 $('del-cancel').addEventListener('click', () => { deleting = null; $('del-dialog').close?.(); $('del-dialog').removeAttribute('open'); });
 $('del-ok').addEventListener('click', async () => {
-  const id = deleting;
+  const target = deleting;
   deleting = null;
   $('del-dialog').close?.();
   $('del-dialog').removeAttribute('open');
-  if (!id) return;
+  if (!target) return;
+  const {id, library} = target;
   try {
-    await call('raygent.delete', { session: id });
+    if (library) await call('raygent.library_delete', { chat: id });
+    else await call('raygent.delete', { session: id });
+    removedLib.add(id);
     state.lib.chats = state.lib.chats.filter((x) => x.chat !== id);
-    state.sessions = state.sessions.filter((x) => x.id !== id);
-    if (state.cur === id) open(null);
+    if (!library) state.sessions = state.sessions.filter((x) => x.id !== id);
+    if (state.cur === id && (!library || !state.sessions.some((x) => x.id === id))) open(null);
     renderSessions();
-    toast('Chat deleted.');
+    renderHead();
+    toast(library ? 'Library copy deleted.' : 'Chat deleted.');
+    loadLibrary();
   } catch (err) { fail(err); }
 });
 
@@ -312,6 +328,8 @@ function listStream() {
     renderHead();
   });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) loadLibrary(); });
+  // A Library-only deletion on another device need not change this runner's session list.
+  setInterval(() => { if (!document.hidden) loadLibrary(); }, 20000);
 }
 
 // ---------- the shared chat library ----------
@@ -324,13 +342,20 @@ function libraryTick(key) { if (key !== libKey) { libKey = key; loadLibrary(); }
 async function loadLibrary() {
   if (libBusy) return;
   libBusy = true;
+  const before = state.lib;
   try {
     const r = await call('raygent.library', {});
-    state.lib = { chats: r.chats || [], stale: !!r.stale, error: r.error || '', loaded: true };
+    state.lib = { chats: (r.chats || []).filter((c) => !removedLib.has(c.chat)), stale: !!r.stale, error: r.error || '', loaded: true };
   } catch (e) {
     // No library here (not_implemented) or the Drive can't be read: keep what we have.
     if (state.lib.chats.length) state.lib = { ...state.lib, stale: true, error: e?.message || '' };
   } finally { libBusy = false; }
+  if (state.libChat && state.lib.loaded && !state.lib.stale && !state.sessions.some(s => s.id === state.cur)
+      && before.chats.some(c => c.chat === state.cur) && !state.lib.chats.some(c => c.chat === state.cur)) {
+    open(null);
+    return;
+  }
+  if (JSON.stringify(state.lib) === JSON.stringify(before)) return;
   renderSessions();
   renderHead();
   if (state.cur && !state.libChat && state.sessionsLoaded && !state.sessions.some((s) => s.id === state.cur) && libOnly().some((s) => s.id === state.cur)) follow(state.cur);
@@ -523,7 +548,7 @@ function renderHead() {
   $app.dataset.state = state.cur ? c.state : 'new';
   const mode = curMode();
   $app.dataset.mode = mode;
-  render($who, state.libChat ? html`<span class="who-title">${c.title}</span><span class="tag">Library</span>`
+  render($who, state.libChat ? html`<button type="button" class="who-btn" data-menu-cur aria-haspopup="menu" aria-label="${c.title}: more"><span class="who-title">${c.title}</span><sol-icon name="more"></sol-icon></button><span class="tag">Library</span>`
     : state.cur
     ? html`<button type="button" class="who-btn" data-menu-cur aria-haspopup="menu" aria-label="${c.title}: more"><span class="who-title">${c.title}</span><sol-icon name="more"></sol-icon></button>
       ${mode === 'coder' ? html`<span class="tag mode-coder">Coder</span>` : ''}${state.online ? '' : html`<span class="offline">Reconnecting…</span>`}`
@@ -532,12 +557,14 @@ function renderHead() {
   renderCoderBar(c, mode);
   const s = state.status;
   const owner = state.cur && (info()?.owner || state.settings?.host_name);
-  const label = owner ? turnLabel(state.tl.items, owner, state.online)
+  const label = owner ? turnLabel(state.tl.items, owner, state.online, running)
     : s?.model_configured ? s.model : 'Set up a model';
   const chip = $('model-chip');
   chip.textContent = label;
-  chip.title = label;
-  chip.setAttribute('aria-label', 'Model: ' + label);
+  const used = owner && state.online ? turnModel(state.tl.items) : null;
+  const provenance = used?.previous ? 'Last known model: ' : used?.requested ? 'Requested model: ' : 'Model: ';
+  chip.title = provenance + label;
+  chip.setAttribute('aria-label', provenance + label);
 }
 
 // ---------- the conversation ----------
@@ -562,6 +589,7 @@ function turns(items) {
   let t = null;
   const newTurn = (user) => { t = { user, parts: [], calls: [], usage: null }; out.push(t); };
   for (const it of items) {
+    if (it.kind === 'model') continue;
     if (it.kind === 'user') { newTurn(it); continue; }
     if (!t) newTurn(null);
     if (it.kind === 'call') { t.calls.push(it); continue; }

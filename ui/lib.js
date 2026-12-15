@@ -247,6 +247,9 @@ export class Timeline {
         this.state = e.state || this.state;
         this.running = this.state === 'running' || this.state === 'confirming';
         break;
+      case 'model_start':
+        this._push({ kind: 'model', model: e.text || '' });
+        break;
       case 'usage':
         this._addUsage(e.usage);
         if (e.usage) this._push({ kind: 'call', usage: e.usage, time: e.time });
@@ -616,19 +619,23 @@ export function webLinks(text, kind, max = 12) {
   return out;
 }
 
-// Turn usage comes from the runner even when its provider uses OAuth. A new
-// prompt invalidates the last label until the next main call reports usage.
-export function turnLabel(items, owner, online) {
-  if (!online) return 'Offline · ' + owner;
+// Prefer provider-reported usage for the active call. Before it arrives, show the
+// exact request model, or retain the last observed model for older runners.
+export function turnModel(items) {
+  let previous = false;
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i];
-    if (item.kind === 'user') break;
-    if (item.kind === 'call' && item.usage?.role === 'main') {
-      const model = item.usage.model;
-      if (typeof model === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9 ._+:/@-]{0,127}$/.test(model)
-          && !/sk-|bearer |:\/\//i.test(model)) return model + ' · ' + owner;
-      break;
-    }
+    if (item.kind === 'user') { previous = true; continue; }
+    const requested = item.kind === 'model';
+    const model = requested ? item.model : item.kind === 'call' && item.usage?.role === 'main' ? item.usage.model : null;
+    if (typeof model === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9 ._+:/@-]{0,127}$/.test(model)
+        && !/sk-|bearer |:\/\//i.test(model)) return { model, previous, requested };
   }
-  return 'Model unknown · ' + owner;
+  return null;
+}
+
+export function turnLabel(items, owner, online, running = false) {
+  if (!online) return 'Offline · ' + owner;
+  const m = turnModel(items);
+  return (m?.model || (running ? 'Selecting model…' : 'Model not reported')) + ' · ' + owner;
 }
