@@ -23,6 +23,13 @@ tar -xzf "$tmp/whisper.tar.gz" -C "$tmp/cpp" --strip-components=1
 cmake -S "$tmp/cpp" -B "$tmp/build" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_AVX2=OFF -DGGML_FMA=OFF -DGGML_F16C=OFF -DGGML_BMI2=OFF -DGGML_AVX=OFF -DGGML_SSE42=OFF -DWHISPER_BUILD_TESTS=OFF
 cmake --build "$tmp/build" --target whisper-cli --parallel "${VOICE_BUILD_JOBS:-4}"
 cp "$tmp/build/bin/whisper-cli" "$tmp/cpp/LICENSE" "$tmp/out/whisper/"
+# Keep the portable CLI for older hosts. The app selects the faster build
+# only when the CPU and operating system support every enabled extension.
+if [ "$(uname -m)" = x86_64 ]; then
+  cmake -S "$tmp/cpp" -B "$tmp/fast" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=OFF -DGGML_AVX=ON -DGGML_SSE42=ON -DWHISPER_BUILD_TESTS=OFF
+  cmake --build "$tmp/fast" --target whisper-cli --parallel "${VOICE_BUILD_JOBS:-4}"
+  cp "$tmp/fast/bin/whisper-cli" "$tmp/out/whisper/whisper-avx2"
+fi
 dl "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/$p.tar.gz" "$tmp/piper.tar.gz" "$hash"
 tar -xzf "$tmp/piper.tar.gz" -C "$tmp/out"
 [ -x "$tmp/out/piper/piper" ]

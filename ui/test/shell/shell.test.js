@@ -487,10 +487,31 @@ for (const [w, h] of [[360, 740], [1440, 900]]) {
   });
 }
 
+test('available workbox stays selected when changing another default tool', async () => {
+  const a = await app(1440, 850);
+  await until(() => a.$("#tools-chip").textContent.includes("Web search"), "initial grants");
+  const original = a.w.fetch.bind(a.w);
+  a.w.fetch = async (url, opts) => {
+    const req = typeof opts?.body === 'string' ? JSON.parse(opts.body) : {};
+    if (req.action === 'raygent.grants') return new Response(JSON.stringify({grants: [
+      {name:'web_read', label:'Read pages', available:true},
+      {name:'run', label:'Shell and Python', available:true},
+    ]}));
+    return original(url, opts);
+  };
+  click(a, '#tools-chip');
+  await until(() => a.$('#menu [data-arg="run"]:not(:disabled)'), 'workbox available');
+  click(a, '#menu [data-arg="web_read"]');
+  assert.equal(a.$('#tools-chip').textContent, 'Shell + Python');
+  click(a, '#menu [data-arg="run"]');
+  assert.equal(a.$('#tools-chip').textContent, 'No tools');
+});
+
 // Call shell tests use deterministic audio and exercise the real chat/event path.
-function stubAudio(a, { ready = true, deny = false, busy = false } = {}) {
+function stubAudio(a, { ready = true, deny = false, busy = false, echoCancellation = false } = {}) {
   const log = { opened: 0, enabled: false, stopped: 0, played: 0, uploads: 0 };
   const track = {
+    getSettings() { return {echoCancellation}; },
     addEventListener() {}, set enabled(v) { log.enabled = v; },
     stop() { log.stopped++; log.enabled = false; },
   };
@@ -521,7 +542,7 @@ function stubAudio(a, { ready = true, deny = false, busy = false } = {}) {
   };
   const old = a.w.fetch.bind(a.w);
   a.w.fetch = (path, opts) => {
-    if (path === '/api/voice/status') return Promise.resolve(new Response(JSON.stringify({ready})));
+    if (path === '/api/voice/status') return Promise.resolve(new Response(JSON.stringify({ready, max_seconds: 45})));
     if (path === '/api/voice/transcribe') {
       const wav = new DataView(opts.body);
       assert.equal(wav.getUint32(24, true), 16000);
@@ -588,7 +609,8 @@ test('call previews survive a pause, only the final is sent, and desktop playbac
     if (path !== '/api/voice/transcribe') return original(path, opts);
     const n = (opts.body.byteLength - 44) / 640;
     lengths.push(n);
-    const text = n < 500 ? 'Add' : 'Add Pray today at 4:44 PM';
+    if (n === 75 || n >= 1140) assert.equal(opts.headers['X-Raygent-Preview'], n === 75 ? '1' : '0');
+    const text = n < 1100 ? 'Add' : 'Add Pray today at 4:44 PM';
     return Promise.resolve(new Response(JSON.stringify({text})));
   };
   click(a, '#voice');
@@ -598,10 +620,10 @@ test('call previews survive a pause, only the final is sent, and desktop playbac
   frames(40, 0);
   await sleep(30);
   assert.ok(log.enabled && !a.$('.msg-user'), '800 ms pause does not send');
-  frames(400, 0.1);
+  frames(1000, 0.1);
   frames(50, 0);
   await until(() => log.played, 'reply');
-  assert.ok(lengths.at(-1) >= 540, 'includes the end of the instruction');
+  assert.ok(lengths.at(-1) >= 1140, 'includes the end of the instruction');
   assert.equal(a.d.querySelectorAll('.msg-user').length, 1);
   assert.ok(a.$('.msg-user').textContent.includes('Add Pray today at 4:44 PM'));
   Object.defineProperty(a.d, 'hidden', {value: true, configurable: true});
@@ -614,6 +636,37 @@ test('call previews survive a pause, only the final is sent, and desktop playbac
   await sleep(30);
   assert.ok(!a.$('#call-heard').textContent.includes('Hearing:'), 'late preview ignored');
   click(a, '#call-end');
+});
+
+test('a streamed sentence plays once and echo-cancelled interruption keeps the first word', async () => {
+  const a = await app(390, 850);
+  const log = stubAudio(a, {echoCancellation: true});
+  const original = a.w.fetch;
+  const spoken = [], lengths = [];
+  a.w.fetch = (path, opts) => {
+    if (path === '/api/voice/speak') spoken.push(JSON.parse(opts.body).text);
+    if (path === '/api/voice/transcribe') lengths.push((opts.body.byteLength - 44) / 640);
+    return original(path, opts);
+  };
+  const frames = (n, v) => { for (let i = 0; i < n; i++) log.frame(v); };
+  click(a, '#voice');
+  await until(() => log.enabled, 'mic');
+  frames(35, 0.1);
+  frames(33, 0);
+  await until(() => log.played && log.enabled && spoken.length > 1, 'prefetched tail and interruption ready');
+  assert.equal(spoken[0], 'Here is an interactive wave simulator: two travelling waves and their sum.');
+  assert.ok(!spoken.slice(1).join(' ').includes('two travelling waves'));
+  frames(4, 0.1);
+  frames(20, 0);
+  assert.equal(a.$('#call').dataset.phase, 'speaking', 'brief noise ignored');
+  frames(35, 0.1);
+  assert.equal(a.$('#call').dataset.phase, 'listening');
+  frames(33, 0);
+  await until(() => lengths.length === 2, 'next utterance');
+  assert.ok(lengths[1] >= 51, 'includes trigger speech and quiet tail');
+  click(a, '#call-end');
+  await sleep(50);
+  assert.equal(log.played, 1, 'cancelled playback does not restart');
 });
 
 test('mic denial closes the panel without hiding the composer', async () => {

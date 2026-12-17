@@ -33,22 +33,35 @@ export class CallAudio {
     this.preview = onPreview;
     this.track(true);
   }
+  monitor(onInterrupt) {
+    if (!this.stream?.getAudioTracks()[0]?.getSettings?.().echoCancellation) return;
+    this.pause();
+    this.interrupt = onInterrupt;
+    this.track(true);
+  }
   track(enabled) {
     for (const t of this.stream?.getAudioTracks() || []) t.enabled = enabled;
   }
   pause() {
     this.track(false);
-    this.cb = this.preview = null;
+    this.cb = this.preview = this.interrupt = null;
     this.candidate = false;
     this.pre = [];
     this.frames = null;
     this.quiet = this.loud = 0;
   }
   frame(f) {
-    if (!this.cb || this.closed) return;
+    if ((!this.cb && !this.interrupt) || this.closed) return;
     let sum = 0;
     for (const x of f) sum += x*x;
     const rms = Math.sqrt(sum / f.length), voiced = rms > 0.012;
+    if (this.interrupt) {
+      this.pre.push(f);
+      if (this.pre.length > 18) this.pre.shift();
+      this.loud = rms > 0.035 ? this.loud + 1 : 0;
+      if (this.loud >= 8) this.interrupt(this.pre);
+      return;
+    }
     if (this.onlevel && (this.levelTick = ((this.levelTick || 0) + 1) % 3) === 0) this.onlevel(rms); // every 60 ms
     if (!this.frames) {
       this.pre.push(f);
@@ -63,10 +76,10 @@ export class CallAudio {
     // silence, but invalidate that snapshot even for soft trailing sounds.
     const n = this.frames.length;
     if (rms > 0.004) this.candidate = false;
-    if (this.quiet < (n - this.quiet >= 75 ? 48 : 32) && n < 775) {
+    if (this.quiet < (n - this.quiet >= 75 ? 48 : 32) && n < (this.maxFrames || 775)) {
       const tail = this.quiet === 16 && n - this.quiet >= 13;
-      if (this.preview && (tail || (voiced && n % 100 === 75))) {
-        this.candidate = this.preview(wav(this.frames, this.ctx.sampleRate)) && tail;
+      if (this.preview && (tail || (voiced && n % (n < 500 ? 100 : 250) === 75))) {
+        this.candidate = this.preview(wav(this.frames, this.ctx.sampleRate), tail) && tail;
       }
       return;
     }

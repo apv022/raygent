@@ -1214,3 +1214,8 @@ Post-release mock check on 9f5fdb8. The original mock lacked raygent-terminal sc
   (agent_icon in settings.toml, a PNG data URL of at most 48 KB; the core refuses anything that isn't a
   PNG, SVG included). It shows on a new chat, in the call view and as the browser tab's icon; "Use
   Raygent's mark" goes back. The Android launcher icon stays Raygent's (Android can't change it at runtime).
+
+### Voice and workbox follow-up
+- New hosts advertise 45 s WAV support (44.5 s browser capture). Older hosts retain the 16 s limit. Display-only partials use a reduced Whisper context and greedy decoding. Finals keep full search. The first plain sentence can play before completion. During completed replies, browsers reporting echo cancellation can interrupt playback with sustained speech. Test the threshold on real speakers and phones. Hands-free interruption while the model is still running remains open.
+- Cloud Linux x86-64, two CPU quota, identical 10.88 s Piper instruction. v0.3.2 CLI timed out at 55 s. The same pinned model with AVX2 and two threads took 2.21, 1.88, 1.69 s. It rendered the time as “444 in the afternoon”. Portable CLI retained. Piper two-sentence median synthesis 748 to 627 ms over three trials, median audio 4.06 to 3.70 s. No physical Android or subjective voice-quality claim.
+- New chat UI now reflects the existing automatic Podman shell grant when available and keeps it when toggling another tool. Explicit opt-outs, approvals and isolation unchanged. Verified in Chromium with simulated runner status. Per-runner saved presets remain open.

@@ -30,10 +30,11 @@ func (a *App) handleVoice(w http.ResponseWriter, r *http.Request) {
 			}
 			b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, voice.MaxWAV))
 			if err != nil || !voice.ValidWAV(b) {
-				bad(400, "Expected up to 16 seconds of mono 16 kHz PCM WAV.")
+				bad(400, "Expected up to 45 seconds of mono 16 kHz PCM WAV.")
 				return
 			}
 			q.WAV = b
+			q.Preview = r.Header.Get("X-Raygent-Preview") == "1"
 		case "speak":
 			if media != "application/json" {
 				bad(415, "Expected JSON speech text.")

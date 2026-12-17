@@ -8,25 +8,31 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"golang.org/x/sys/cpu"
 )
 
-const MaxWAV = 44 + 16*16000*2
+const MaxWAV = 44 + 45*16000*2
 const MaxText = 1800
 const MaxOutput = 16 << 20
 
 type Request struct {
-	Op   string `json:"op"`
-	WAV  []byte `json:"wav,omitempty"`
-	Text string `json:"text,omitempty"`
+	Preview bool   `json:"preview,omitempty"`
+	Op      string `json:"op"`
+	WAV     []byte `json:"wav,omitempty"`
+	Text    string `json:"text,omitempty"`
 }
 type Result struct {
-	Ready bool   `json:"ready"`
-	Error string `json:"error,omitempty"`
-	WAV   []byte `json:"wav,omitempty"`
-	Text  string `json:"text,omitempty"`
+	MaxSeconds int    `json:"max_seconds,omitempty"`
+	Ready      bool   `json:"ready"`
+	Error      string `json:"error,omitempty"`
+	WAV        []byte `json:"wav,omitempty"`
+	Text       string `json:"text,omitempty"`
 }
 type Service interface {
 	Voice(context.Context, Request) (Result, error)
@@ -53,6 +59,12 @@ func Local(ctx context.Context, q Request) (Result, error) {
 	}
 	dir := filepath.Join(filepath.Dir(exe), "voice")
 	whisper := filepath.Join(dir, "whisper", "whisper-cli")
+	if cpu.X86.HasAVX && cpu.X86.HasAVX2 && cpu.X86.HasSSE42 && cpu.X86.HasFMA && cpu.X86.HasF16C {
+		fast := filepath.Join(dir, "whisper", "whisper-avx2")
+		if st, err := os.Stat(fast); err == nil && st.Mode().IsRegular() && st.Mode()&0111 != 0 {
+			whisper = fast
+		}
+	}
 	model := filepath.Join(dir, "ggml-tiny.en-q5_1.bin")
 	piper := filepath.Join(dir, "piper", "piper")
 	voiceModel := filepath.Join(dir, "voice.onnx")
@@ -66,7 +78,7 @@ func Local(ctx context.Context, q Request) (Result, error) {
 		}
 	}
 	if q.Op == "status" {
-		return Result{Ready: true}, nil
+		return Result{Ready: true, MaxSeconds: (MaxWAV - 44) / 32000}, nil
 	}
 	select {
 	case slot <- struct{}{}:
@@ -84,14 +96,21 @@ func Local(ctx context.Context, q Request) (Result, error) {
 	switch q.Op {
 	case "transcribe":
 		if !ValidWAV(q.WAV) {
-			return Result{}, errors.New("Expected up to 16 seconds of mono 16 kHz PCM WAV.")
+			return Result{}, errors.New("Expected up to 45 seconds of mono 16 kHz PCM WAV.")
 		}
 		input := filepath.Join(temp, "input.wav")
 		out := filepath.Join(temp, "transcript")
 		if e = os.WriteFile(input, q.WAV, 0600); e != nil {
 			return Result{}, e
 		}
-		cmd := exec.CommandContext(ctx, whisper, "-m", model, "-f", input, "-t", "4", "-nt", "-otxt", "-of", out)
+		args := []string{"-m", model, "-f", input, "-t", strconv.Itoa(min(4, runtime.GOMAXPROCS(0))), "-nt", "-otxt", "-of", out}
+		if q.Preview {
+			// Whisper encodes 30 s even for a short clip. Use a smaller context
+			// (50 steps/s plus padding) and greedy search for display only.
+			steps := min(1500, max(256, (len(q.WAV)-44)/640+100))
+			args = append(args, "-ac", strconv.Itoa(steps), "-bs", "1", "-bo", "1", "-nf")
+		}
+		cmd := exec.CommandContext(ctx, whisper, args...)
 		if e = cmd.Run(); e != nil {
 			return Result{}, errors.New("Local transcription failed.")
 		}
@@ -106,7 +125,7 @@ func Local(ctx context.Context, q Request) (Result, error) {
 			return Result{}, errors.New("Invalid speech text.")
 		}
 		out := filepath.Join(temp, "speech.wav")
-		cmd := exec.CommandContext(ctx, piper, "--model", voiceModel, "--output_file", out)
+		cmd := exec.CommandContext(ctx, piper, "--model", voiceModel, "--sentence_silence", "0.08", "--length_scale", "0.94", "--output_file", out)
 		cmd.Stdin = bytes.NewBufferString(strings.Join(strings.Fields(text), " ") + "\n")
 		if e = cmd.Run(); e != nil {
 			return Result{}, errors.New("Local speech playback synthesis failed.")

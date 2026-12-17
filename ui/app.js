@@ -51,9 +51,8 @@ const state = {
   // agent. Coder: the agent's shell and files on the device it runs on, only ever chosen on
   // purpose (New coding task, Continue in Coder). An open session keeps its own mode.
   mode: 'chat',
-  // The tools the next new chat starts with (each a separate grant the agent enforces; none by
-  // default). An open chat keeps its own, changed through raygent.grant.
-  grants: null, // a new chat: null = the host's defaults (web search and reading); [] = none on purpose
+  // An open chat keeps its own grants, changed through raygent.grant.
+  grants: null, // a new chat: null = the host's defaults (available web and workbox tools); [] = none on purpose
   grantInfo: null, // raygent.grants: each grant and whether it works on this node
   tabs: [], // open artifact tabs of the canvas: { id, rev, title, kind, source }
   canvas: null, // { id, rev, meta, content, source } for an artifact, { changes: true, path, diff } for changes
@@ -121,7 +120,7 @@ function renderSessions() {
 function startNew(mode = 'chat') {
   if (voice.on) endCall();
   state.mode = mode;
-  state.grants = null; // a new chat starts with the host's defaults (web search and reading), shown on the chip
+  state.grants = null; // a new chat starts with the host's defaults (available web and workbox tools), shown on the chip
   if (state.cur) open(null);
   else { closeCanvas(); renderAll(true); renderSessions(); }
   if (mode === 'coder') { if (!state.settings) loadSettings(false); loadWorkspace(null); }
@@ -685,7 +684,7 @@ function renderFiles() {
 // never hidden. Choosing changes the open chat (between tasks) or the next new one.
 const GRANT_SHORT = { web_search: 'Web search', web_read: 'Read pages', tasks: 'Tasks', calendar: 'Calendar', skills: 'Skills', run: 'Shell + Python' };
 const GRANT_ORDER = Object.keys(GRANT_SHORT);
-const DEFAULT_GRANTS = ['web_search', 'web_read'];
+const DEFAULT_GRANTS = ['web_search', 'web_read', 'run'];
 // The chip of a new chat names what the host will give it by default (what works here), so
 // nothing is hidden; once the owner picks, the list is theirs.
 function curGrants() {
@@ -693,7 +692,7 @@ function curGrants() {
   if (state.cur) return s?.grants || [];
   if (state.grants) return state.grants;
   const ok = (state.grantInfo || []).filter((g) => g.available && DEFAULT_GRANTS.includes(g.name)).map((g) => g.name);
-  return state.grantInfo ? ok : DEFAULT_GRANTS;
+  return ok;
 }
 function renderTools() {
   const g = curGrants();
@@ -1498,6 +1497,8 @@ async function voiceFetch(route, init = {}) {
 }
 
 function abortVoiceRequest() {
+  voice.finishLead?.('');
+  voice.finishLead = null;
   voice.request?.abort();
   voice.request = null;
 }
@@ -1515,6 +1516,7 @@ async function startCall() {
     const status = await (await voiceFetch('status', { signal: request.signal })).json();
     if (voice.audio !== audio) return;
     if (!status.ready) throw new Error(status.error || 'The selected Raygent host does not have the voice package.');
+    if (status.max_seconds >= 45) audio.maxFrames = 2225; // older hosts accept only 16 s
     await audio.open();
     if (voice.audio !== audio) return;
     voice.request = null;
@@ -1570,13 +1572,13 @@ function listen() {
   // the last one before submitting a final. Only the final can call said().
   const req = voice.request = new AbortController();
   let pending, busy = false;
-  const decode = (wav) => voiceFetch('transcribe', {
-    method: 'POST', body: wav, headers: { 'Content-Type': 'audio/wav' }, signal: req.signal,
+  const decode = (wav, partial = false) => voiceFetch('transcribe', {
+    method: 'POST', body: wav, headers: { 'Content-Type': 'audio/wav', 'X-Raygent-Preview': partial ? '1' : '0' }, signal: req.signal,
   }).then(r => r.json());
-  function preview(wav) {
+  function preview(wav, tail) {
     if (busy) return false;
     busy = true;
-    pending = decode(wav).catch(() => null).then(out => {
+    pending = decode(wav, !tail).catch(() => null).then(out => {
       busy = false;
       if (voice.request === req && voice.phase === 'listening' && out?.text?.trim()) {
         voice.partial = out.text.trim();
@@ -1609,7 +1611,20 @@ function listen() {
   renderCall();
 }
 
-async function speak(text) {
+// Only listen over playback where the browser confirms echo cancellation.
+// Replay the trigger frames into ordinary capture so the first word survives.
+function allowInterruption() {
+  if (voice.waiting || voice.muted || voice.phase !== 'speaking') return;
+  const audio = voice.audio;
+  audio.monitor(frames => {
+    abortVoiceRequest();
+    audio.stopPlaying();
+    listen();
+    for (const frame of frames) audio.frame(frame);
+  });
+}
+
+async function speak(text, lead = false) {
   if (!voice.on) return;
   if (!text) { listen(); return; }
   abortVoiceRequest();
@@ -1619,6 +1634,8 @@ async function speak(text) {
   voice.phase = 'speaking';
   renderCall();
   const req = voice.request = new AbortController();
+  const remainder = lead ? new Promise(resolve => { voice.finishLead = resolve; }) : null;
+  allowInterruption();
   try {
     // Split long replies at word boundaries; cap each request by UTF-8 worst case.
     const parts = speechParts(text);
@@ -1630,6 +1647,20 @@ async function speak(text) {
     let next = parts.length ? fetchPart(parts[0]) : null;
     for (let i = 0; i < parts.length && voice.request === req; i++) {
       const bytes = await next;
+      if (voice.request !== req) return;
+      if (remainder && i === 0) {
+        // Wait for the final text and play the opening sentence concurrently.
+        // Prefetch the rest once the host finishes synthesizing the opening.
+        const tail = remainder.then(rest => {
+          if (!rest || voice.request !== req) return;
+          parts.push(...speechParts(rest));
+          if (parts.length > 1) return fetchPart(parts[1]);
+        });
+        tail.catch(() => {});
+        await audio.play(bytes);
+        next = await tail;
+        continue;
+      }
       next = i + 1 < parts.length ? fetchPart(parts[i + 1]) : null;
       next?.catch(() => {});
       if (voice.request === req) await audio.play(bytes);
@@ -1637,7 +1668,12 @@ async function speak(text) {
   } catch (err) {
     if (voice.request === req) voice.note = 'Could not play the reply: ' + err.message;
   } finally {
-    if (voice.request === req) { voice.request = null; listen(); }
+    if (voice.request === req) {
+      voice.finishLead = null;
+      voice.request = null;
+      audio.pause();
+      listen();
+    }
   }
 }
 
@@ -1652,6 +1688,8 @@ async function said(text) {
   voice.heard = `You: ${text}`;
   voice.phase = 'thinking';
   voice.toldConfirm = false;
+  voice.lead = '';
+  voice.silenced = false;
   voice.cued = false;
   stopWorkingCue();
   renderCall();
@@ -1703,6 +1741,19 @@ function stopWorkingCue() {
 // voiceSaw reads the open session's events for the reply to what was just said.
 function voiceSaw(id, ev) {
   if (!voice.on || !voice.waiting || id !== voice.session || ev.seq <= voice.afterSeq) return;
+  if (ev.type === 'text' && !voice.lead && !voice.silenced && !voice.toldConfirm && voice.phase === 'thinking') {
+    // A complete plain first sentence is stable across Markdown rendering.
+    // Avoid speaking unfinished links, code, tables or artifact payloads.
+    const item = state.tl.items.at(-1);
+    const first = item?.kind === 'assistant' && item.text.match(/^\s*([^.!?\n`*_[\]<>|#~$]{15,200}[.!?])\s/);
+    if (first && !first[1].includes('://') && speechParts(first[1]).length === 1) {
+      voice.lead = first[1].trim();
+      voice.cued = true;
+      stopWorkingCue();
+      speak(voice.lead, true);
+    }
+    return;
+  }
   if (ev.type === 'confirm' && !voice.toldConfirm) {
     voice.toldConfirm = true;
     speak('Raygent is waiting for you to approve a step on the screen.');
@@ -1720,7 +1771,14 @@ function voiceSaw(id, ev) {
   const made = t ? t.parts.filter((p) => p.kind === 'artifact').map((p) => p.ref.title || 'an artifact') : [];
   if (made.length) text += ` I put ${made.join(' and ')} on the screen.`;
   if (ev.type === 'error') text = `That stopped with an error. ${ev.text || ''}`;
-  speak(text.trim());
+  text = text.trim();
+  if (voice.silenced && ev.type !== 'error') { listen(); return; }
+  if (voice.finishLead) {
+    const finish = voice.finishLead;
+    voice.finishLead = null;
+    finish(text.startsWith(voice.lead) ? text.slice(voice.lead.length).trim() : text);
+    allowInterruption();
+  } else speak(text);
 }
 
 $('voice').addEventListener('click', () => { if (voice.on) endCall(); else startCall(); });
@@ -1745,10 +1803,12 @@ $('call-mute').addEventListener('click', () => {
     else renderCall();
   } else {
     voice.note = '';
-    if (voice.phase === 'muted') listen(); else renderCall();
+    if (voice.phase === 'muted') listen(); else { allowInterruption(); renderCall(); }
   }
 });
 $('call-quiet').addEventListener('click', () => {
+  if (voice.waiting) voice.silenced = true;
+  voice.audio?.pause();
   abortVoiceRequest();
   voice.audio?.stopPlaying();
   listen();

@@ -126,10 +126,8 @@ func chatlibOpen(h *hotCore) (*chatlib.Lib, error) {
 	return chatlib.Open(h.chatsRoot(), "reader")
 }
 
-// defaultChatGrants are the tools a regular Chat has unless the owner chose none: web search and
-// page reading, whichever work on this host. They are ordinary grants (the chip shows them, the
-// owner can turn them off), not a mode, and web content stays untrusted data. Nothing broader
-// (tasks, calendar, skills, run) is ever added without the owner.
+// New chats default to available web tools and the Podman workbox.
+// Explicit selections (including no tools) override these defaults.
 func (h *hotCore) defaultChatGrants(ctx context.Context) []string {
 	return chatDefaults(h.GrantStatus(ctx))
 }

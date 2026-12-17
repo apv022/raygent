@@ -71,6 +71,16 @@ func TestVoiceHTTP(t *testing.T) {
 	if w.Code != 200 || !bytes.Equal(c.seen.WAV, b) {
 		t.Fatalf("transcribe: %d %s", w.Code, w.Body)
 	}
+	for _, size := range []int{44 + 30*32000, voice.MaxWAV, voice.MaxWAV + 2} {
+		long := make([]byte, size)
+		copy(long, b)
+		u.PutUint32(long[4:], uint32(size-8))
+		u.PutUint32(long[40:], uint32(size-44))
+		w = request(http.MethodPost, "transcribe", "audio/wav", "same-origin", long, true)
+		if (w.Code == 200) != (size <= voice.MaxWAV) {
+			t.Fatalf("WAV size %d: %d", size, w.Code)
+		}
+	}
 	b[20] = 3
 	w = request(http.MethodPost, "transcribe", "audio/wav", "same-origin", b, true)
 	if w.Code != 400 {
