@@ -172,7 +172,7 @@ func ServeConn(ctx context.Context, c core.Core, conn net.Conn, caller sol.Calle
 
 func serve(ctx context.Context, c core.Core, q request) (any, error) {
 	switch q.M {
-	case "voice":
+	case "voice", "kokoro":
 		if q.Voice == nil {
 			return nil, errors.New("missing voice request")
 		}
@@ -300,7 +300,7 @@ func (c *Client) call(ctx context.Context, q request, out any) error {
 	if q.M == "project-start" {
 		timeout = 6 * time.Minute
 	}
-	if q.M == "voice" {
+	if q.M == "voice" || q.M == "kokoro" {
 		timeout = 60 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -323,7 +323,9 @@ func (c *Client) call(ctx context.Context, q request, out any) error {
 	if q.M == "shared-index" {
 		reader = io.LimitReader(conn, 512<<10)
 	}
-	if q.M == "voice" {
+	if q.M == "voice" || q.M == "kokoro" {
+		stop := context.AfterFunc(ctx, func() { conn.Close() })
+		defer stop()
 		reader = io.LimitReader(conn, 23<<20)
 	}
 	line, err := bufio.NewReader(reader).ReadBytes('\n')
@@ -571,6 +573,10 @@ func (c *Client) GrantStatus(ctx context.Context) []tools.GrantInfo {
 
 func (c *Client) Voice(ctx context.Context, q voice.Request) (voice.Result, error) {
 	var out voice.Result
-	err := c.call(ctx, request{M: "voice", Voice: &q}, &out)
+	method := "voice"
+	if q.Engine == "kokoro" {
+		method = "kokoro"
+	}
+	err := c.call(ctx, request{M: method, Voice: &q}, &out)
 	return out, err
 }

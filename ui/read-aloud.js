@@ -1,10 +1,11 @@
-// ReadAloud plays one assistant reply through the voice host's Piper engine, outside any call.
+// ReadAloud plays one assistant reply through the voice host's selected engine, outside any call.
 // It plays through an audio element, so it keeps going when the tab is in the background, and it
 // never opens the microphone.
 import { speechParts } from '/lib.js';
 
 export class ReadAloud {
-  constructor(fetchSpeech) {
+  constructor(fetchSpeech, split = speechParts) {
+    this.split = split;
     this.fetchSpeech = fetchSpeech; // (text, signal) => Promise<ArrayBuffer of WAV>
     this.key = null;
     this.onchange = null;
@@ -24,7 +25,7 @@ export class ReadAloud {
     this.key = key;
     this.onchange?.();
     try {
-      const parts = speechParts(text);
+      const parts = this.split(text);
       // Fetch the next part while this one plays, so long replies have no gap between parts.
       let next = parts.length ? this.fetchSpeech(parts[0], req.signal) : null;
       for (let i = 0; i < parts.length && this.request === req; i++) {

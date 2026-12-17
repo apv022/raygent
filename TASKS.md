@@ -74,7 +74,8 @@ Each item below needs a verified path in the Go agent and its relevant clients. 
 - [ ] Recheck Tasks and Calendar on a physical paired phone after Sol revocation. The beta 7 desktop-only per-chat grant issue was superseded by automatic availability on the runner. Verify same-chat revocation, no phone fallback and Sol approval for invitations and deletion.
 - [ ] On a physical phone, start a call with mic and notification access. After the ongoing notification appears, press Home and lock. Check two turns, return, mute, notification End and permission revocation. Repeat with notifications disabled (foreground only). Verify swipe-away stops the service. Force-stop and process death must never restart recording.
   Android now owns PCM capture and playback while the authenticated page coordinates turns. A stalled renderer ends the call. Check OEM background limits and Bluetooth separately.
-- [ ] Offer Kokoro as an optional local voice even when slower. Keep Piper installed and selected by default. Test a warm worker with short natural chunks, audible start, sustained speed, gaps and interruption. Require faster end-to-end audio and verified offline upgrades only for a future default change. Linux x64 sherpa-onnx 1.12.23 with kokoro-en-v0_19 took about 2.9 s for a short phrase versus 0.7 s with Piper (warm filesystem, fresh processes, two CPU quota). Keep Piper.
+- [x] Optional local Kokoro on Linux x64. See [install, licensing and measurements](docs/VOICE-NOTICES.md#optional-english-kokoro-voice). Piper stays the default. Verified warm reuse, short chunks, interruption, paired synthesis and desktop/narrow Settings.
+- [ ] Verify Kokoro on actual runner and phone hardware, speaker dropouts, client switching and upgrades. Investigate gaps under sustained Whisper load. Require faster end-to-end speech, offline upgrade coverage and full redistribution clearance before considering a default change.
 
 ## Beta release integration
 

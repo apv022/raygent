@@ -29,3 +29,78 @@ executable and exchanges plaintext and WAV audio. Raygent does not link the
 Piper or eSpeak libraries. The dependency notices do not change Raygent's own
 license. All release/archive and model inputs are content-pinned by SHA-256 in
 the adjacent Raygent release source's `scripts/vendor-voice*.sh`.
+
+## Optional English Kokoro voice
+
+Piper remains the default. To try Kokoro on a Linux x86-64 runner, use
+the account that runs Raygent. Install the ordinary voice-enabled release.
+From the matching Raygent source checkout, run the following command with
+a C compiler, curl, GNU tar, bzip2 and sha256sum available.
+
+```sh
+bash scripts/voice/install-kokoro.sh
+```
+
+The installer downloads two pinned archives over HTTPS. For offline setup,
+pass the local model archive and runtime archive as the first and second
+arguments. The installer verifies both SHA-256 hashes before extraction.
+Allow about 800 MiB free during installation and 382 MiB afterward. Keep
+the install outside SolDrive and the Workbox. Reopen Settings on the
+client, check the selected runner and choose **Speaking voice → Kokoro**.
+That browser remembers the choice for calls and read-aloud. If another
+runner lacks the pack, choose Piper or install the pack there.
+
+The client never runs the model. A private worker on the runner receives
+one line of text per request and returns mono 24 kHz PCM over pipes. No
+network service or Python runtime is needed. It exits after three idle
+minutes. Cancellation during synthesis terminates the worker and discards
+the pending chunk. The next request starts cold. To uninstall, select
+Piper, stop Raygent, and remove only the installed
+`raygent/kokoro-v1` directory under the runner's XDG config directory
+(default `~/.config`). The installer refuses to overwrite an existing pack.
+
+The optional archives are downloaded directly from upstream. No model,
+voices, libraries or compiled worker are included in the APK or desktop
+release. Check the upstream notices before redistributing any pack.
+
+- [sherpa-onnx 1.12.23](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v1.12.23)
+  uses Apache 2.0. Its shared runtime includes [ONNX Runtime](https://github.com/microsoft/onnxruntime),
+  MIT, and uses [eSpeak NG](https://github.com/espeak-ng/espeak-ng), GPL v3 or later.
+- [kokoro-en-v0_19](https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models)
+  ships a model LICENSE under Apache 2.0. The installer keeps the model
+  README, license, voices and eSpeak data together. See the
+  [model card](https://huggingface.co/hexgrad/Kokoro-82M). This trial uses
+  voice index 0. Separate permission to redistribute all voice assets
+  has not been established.
+
+### Fixture measurements
+
+Linux x86-64, AMD EPYC 9V74 with a two-CPU cgroup quota. Both engines
+used the same Raygent Local speech path and prompts. The load test ran
+the bundled Whisper Tiny AVX2 CLI continuously on a fixture with two
+threads. Cold means first call with a new process and cached files. Piper
+starts a fresh process for every chunk. Repeat ranges cover two further
+calls. Onset adds WAV generation time to the offset of the first sample
+above 1% full scale. This excludes transport, decoding, output hardware
+and the model's time to produce a sentence.
+
+| Load and engine | Short onset cold / repeat (s) | Four chunks onset cold / repeat (s) | Four chunks RTF cold / repeat | Estimated gap cold / repeats (s) |
+|---|---|---|---|---|
+| Idle Piper | 1.09 / 0.68–0.70 | 0.68 / 0.62–0.81 | 0.39 / 0.36–0.37 | 0 / 0, 0 |
+| Idle Kokoro | 3.07 / 1.84–1.87 | 2.83 / 1.86–2.20 | 0.54 / 0.49–0.51 | 0 / 0, 0 |
+| Whisper + Piper | 1.18 / 1.35–1.40 | 1.46 / 1.00–1.06 | 0.66 / 0.57–0.59 | 0 / 0, 0 |
+| Whisper + Kokoro | 5.76 / 2.42–2.79 | 4.74 / 2.52–2.75 | 1.06 / 0.80–0.88 | 0.70 / 1.06, 0 |
+
+RTF is synthesis time divided by generated duration. Estimated starvation
+sums the time each next chunk exceeded the previous chunk's playback
+duration with one chunk prefetched. Real speaker dropouts remain unmeasured.
+After a 100 ms interrupt, cold / repeat cancellation overhead was 3 / 4 ms
+for Piper and 3 / 16 ms for Kokoro at idle. Under load it was 3 / 6 ms
+and 10 / 21 ms respectively. A separate paired memsol cancellation
+completed in 105 ms including the 100 ms delay and a fresh reply succeeded.
+
+To reproduce, compile the internal/voice and internal/remote Go tests
+with `go test -c` alongside the release's voice directory. Run the
+binaries with `RAYGENT_TEST_SPEECH=1` and `-test.run SpeechPack -test.v`.
+For the loaded benchmark set `RAYGENT_WHISPER_LOAD` to the path of a
+16 kHz mono PCM speech WAV.

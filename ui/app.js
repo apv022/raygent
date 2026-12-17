@@ -17,10 +17,10 @@ const $app = $('app'), $sessions = $('sessions'), $timeline = $('timeline'), $sc
 const $who = $('who'), $text = $('text'), $cancel = $('cancel'), $notes = $('notes');
 
 // ---------- reading a reply aloud ----------
-// The speaker button under a reply reads it with the host's Piper voice, outside any call.
+// The speaker button under a reply reads it with the host's selected voice, outside any call.
 const reader = new ReadAloud(async (text, signal) => (await voiceFetch('speak', {
   method: 'POST', body: JSON.stringify({ text }), headers: { 'Content-Type': 'application/json' }, signal,
-})).arrayBuffer());
+})).arrayBuffer(), voiceParts);
 reader.onchange = () => renderTimeline();
 
 const state = {
@@ -1456,7 +1456,18 @@ function renderCall() {
   $('voice').setAttribute('aria-label', voice.on ? 'End voice call' : 'Start a voice call');
 }
 
+function usesKokoro() {
+  return localStorage.getItem('raygent.voice') === 'kokoro';
+}
+
+function voiceParts(text) {
+  return speechParts(text, usesKokoro());
+}
+
 async function voiceFetch(route, init = {}) {
+  if (route === 'speak' && usesKokoro()) {
+    init.body = JSON.stringify({...JSON.parse(init.body), engine: 'kokoro'});
+  }
   const response = await fetch('/api/voice/' + route, { cache: 'no-store', ...init });
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
@@ -1485,6 +1496,7 @@ async function startCall() {
     const status = await (await voiceFetch('status', { signal: request.signal })).json();
     if (voice.audio !== audio) return;
     if (!status.ready) throw new Error(status.error || 'The selected Raygent host does not have the voice package.');
+    if (usesKokoro() && !status.kokoro) throw new Error('Install Kokoro on the runner or choose Piper in Settings.');
     if (status.max_seconds >= 45) audio.maxFrames = 2225; // older hosts accept only 16 s
     await audio.open();
     if (voice.audio !== audio) return;
@@ -1675,7 +1687,7 @@ async function speak(text, lead = false) {
   allowInterruption();
   try {
     // Split long replies at word boundaries; cap each request by UTF-8 worst case.
-    const parts = speechParts(text);
+    const parts = voiceParts(text);
     const fetchPart = (part) => voiceFetch('speak', {
       method: 'POST', body: JSON.stringify({text: part}),
       headers: { 'Content-Type': 'application/json' }, signal: req.signal,
@@ -1690,7 +1702,7 @@ async function speak(text, lead = false) {
         // Prefetch the rest once the host finishes synthesizing the opening.
         const tail = remainder.then(rest => {
           if (!rest || voice.request !== req) return;
-          parts.push(...speechParts(rest));
+          parts.push(...voiceParts(rest));
           if (parts.length > 1) return fetchPart(parts[1]);
         });
         tail.catch(() => {});
@@ -1785,7 +1797,7 @@ function voiceSaw(id, ev) {
     const item = state.tl.items.at(-1);
     const first = item?.kind === 'assistant' && item.text.match(/^\s*([^.!?\n`[\]<>|#~$]{15,200}[.!?])\s/);
     const opening = first && speakable(first[1]);
-    if (opening && !first[1].includes('://') && !/[*_]/.test(opening) && speechParts(opening).length === 1) {
+    if (opening && !first[1].includes('://') && !/[*_]/.test(opening) && voiceParts(opening).length === 1) {
       voice.lead = opening;
       voice.cued = true;
       stopWorkingCue();
@@ -2514,6 +2526,14 @@ function renderSettings() {
   const rf = st.rules.find((r) => r.name === sel);
   render($('settings-body'), html`
     ${runnerPanel(st, s)}
+    <section class="sec">
+      <h2>Speaking voice</h2>
+      <select class="select" data-speech aria-label="Speaking voice">
+        <option value="piper">Piper · default</option>
+        <option value="kokoro" disabled>Kokoro · English</option>
+      </select>
+      <p class="why" data-speech-note role="status">Checking the selected runner…</p>
+    </section>
     ${chatToolsPanel()}
     ${appearancePanel()}
     ${globalThis.RaygentAndroid ? html`<section class="sec"><h2>Sol on this phone</h2>
@@ -2587,6 +2607,21 @@ function renderSettings() {
 }
 
 function afterSettingsRender() {
+  const picker = $('settings-body').querySelector('[data-speech]');
+  if (picker) {
+    const note = $('settings-body').querySelector('[data-speech-note]');
+    picker.value = usesKokoro() ? 'kokoro' : 'piper';
+    picker.onchange = () => {
+      localStorage.setItem('raygent.voice', picker.value);
+      reader.stop();
+    };
+    voiceFetch('status').then(r => r.json()).then(status => {
+      picker.options[1].disabled = !status.kokoro;
+      note.textContent = !status.ready ? status.error || 'Speech unavailable on this runner.'
+        : status.kokoro ? 'Calls and read-aloud on this client use the selected runner. Kokoro can take longer to start.'
+        : 'Kokoro needs the optional Linux x64 pack on the runner. Run scripts/voice/install-kokoro.sh there or choose Piper.';
+    }).catch(() => { note.textContent = 'Cannot check speech on this runner.'; });
+  }
   for (const f of $('settings-body').querySelectorAll('form.setup')) {
     cats.select(f.dataset.role, usesMain(f) ? '' : formBase(f));
     updatePicker(f);

@@ -53,6 +53,10 @@ func TestVoiceHTTP(t *testing.T) {
 	if w.Code != 200 || c.seen.Text != "play this" || w.Header().Get("Content-Type") != "audio/wav" {
 		t.Fatalf("speak: %d %s", w.Code, w.Body)
 	}
+	w = request(http.MethodPost, "speak", "application/json", "same-origin", []byte(`{"text":"hello","engine":"kokoro"}`), true)
+	if w.Code != 200 || c.seen.Engine != "kokoro" {
+		t.Fatal("lost selected engine")
+	}
 	b := make([]byte, 46)
 	copy(b, "RIFF")
 	copy(b[8:], "WAVEfmt ")

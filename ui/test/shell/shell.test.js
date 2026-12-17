@@ -1087,3 +1087,39 @@ for (const width of [360,1440]) test(`${width}: correct a shared fact without ch
   assert.equal(saved.after,'# lab\n\nPort 8443.');
   noSideScroll(a);
 });
+
+for (const width of [360,1440]) test(`${width}: opt in to Kokoro only on a ready runner`, async () => {
+  const a = await app(width, 820);
+  const log = stubAudio(a);
+  const fallback = a.w.fetch.bind(a.w);
+  let installed = false, engine = '';
+  a.w.fetch = (path, opts) => {
+    if (path === '/api/voice/status') return Promise.resolve(new Response(JSON.stringify({ready:true,kokoro:installed})));
+    if (path === '/api/voice/speak') engine = JSON.parse(opts.body).engine;
+    return fallback(path, opts);
+  };
+  try {
+    click(a, '#status-btn');
+    await until(() => a.$('[data-speech-note]')?.textContent.includes('Linux'), 'missing pack');
+    const first = a.$('[data-speech]');
+    assert.equal(first.value, 'piper');
+    assert.ok(first.options[1].disabled);
+    noSideScroll(a);
+    click(a, '#settings-back');
+    installed = true;
+    click(a, '#status-btn');
+    await until(() => a.$('[data-speech]') && !a.$('[data-speech]').options[1].disabled, 'pack ready');
+    const picker = a.$('[data-speech]');
+    picker.value = 'kokoro';
+    picker.dispatchEvent(new a.w.Event('change', {bubbles:true}));
+    click(a, '#settings-back');
+    click(a, '#voice');
+    await until(() => log.enabled, 'listening');
+    for (let i = 0; i < 35; i++) log.frame(0.1);
+    for (let i = 0; i < 33; i++) log.frame(0);
+    await until(() => log.played === 1, 'reply');
+    assert.equal(engine, 'kokoro');
+  } finally {
+    localStorage.removeItem('raygent.voice');
+  }
+});

@@ -41,7 +41,8 @@ func (a *App) handleVoice(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			var in struct {
-				Text string `json:"text"`
+				Text   string `json:"text"`
+				Engine string `json:"engine"`
 			}
 			dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, voice.MaxText*6+64))
 			if dec.Decode(&in) != nil || dec.Decode(new(any)) != io.EOF || len(in.Text) > voice.MaxText || strings.TrimSpace(in.Text) == "" {
@@ -49,6 +50,7 @@ func (a *App) handleVoice(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			q.Text = in.Text
+			q.Engine = in.Engine
 		}
 	}
 	engine := voice.Local

@@ -383,17 +383,17 @@ export function speakable(md, max = 1200) {
  * speechParts splits text for the voice engine at word boundaries: each part is at most 330
  * characters (the host caps a request by its UTF-8 worst case) and breaks after 210 when it can.
  */
-export function speechParts(text) {
+export function speechParts(text, short = false) {
   const parts = [];
   let chars = Array.from(text);
   while (chars.length) {
-    let stop = Math.min(330, chars.length);
+    let stop = Math.min(short ? 110 : 330, chars.length);
     // The first part ends with the first sentence: Piper takes about 0.55 s for a sentence and
     // 1.2 s for 300 characters, so the reply starts sooner while the rest is synthesized.
-    const first = parts.length ? -1 : chars.slice(0, stop).join('').search(/[.!?](\s|$)/);
+    const first = parts.length && !short ? -1 : chars.slice(0, stop).join('').search(/[.!?](\s|$)/);
     if (first >= 15 && first + 1 < stop) stop = Array.from(chars.join('').slice(0, first + 1)).length;
     else if (stop < chars.length) {
-      for (let i = stop - 1; i >= 210; i--) {
+      for (let i = stop - 1; i >= (short ? 65 : 210); i--) {
         if (/\s/.test(chars[i])) { stop = i + 1; break; }
       }
     }

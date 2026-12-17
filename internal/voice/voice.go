@@ -22,12 +22,14 @@ const MaxText = 1800
 const MaxOutput = 16 << 20
 
 type Request struct {
+	Engine  string `json:"engine,omitempty"`
 	Preview bool   `json:"preview,omitempty"`
 	Op      string `json:"op"`
 	WAV     []byte `json:"wav,omitempty"`
 	Text    string `json:"text,omitempty"`
 }
 type Result struct {
+	Kokoro     bool   `json:"kokoro,omitempty"`
 	MaxSeconds int    `json:"max_seconds,omitempty"`
 	Ready      bool   `json:"ready"`
 	Error      string `json:"error,omitempty"`
@@ -110,7 +112,13 @@ func Local(ctx context.Context, q Request) (Result, error) {
 		}
 	}
 	if q.Op == "status" {
-		return Result{Ready: true, MaxSeconds: (MaxWAV - 44) / 32000}, nil
+		return Result{Ready: true, Kokoro: pack() != "", MaxSeconds: (MaxWAV - 44) / 32000}, nil
+	}
+	if q.Engine != "" {
+		if q.Engine == "kokoro" && q.Op == "speak" {
+			return kokoro(ctx, q.Text)
+		}
+		return Result{}, errors.New("Unsupported speech engine.")
 	}
 	select {
 	case slot <- struct{}{}:

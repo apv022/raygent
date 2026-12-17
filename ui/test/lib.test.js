@@ -65,6 +65,7 @@ test('speechParts keeps every word and breaks at spaces within the engine limit'
   assert.equal(parts.join(' '), text);
   assert.deepEqual(speechParts('  '), []);
   assert.deepEqual(speechParts('Sure, I can do that. ' + 'More words here. '.repeat(3)), ['Sure, I can do that.', 'More words here. '.repeat(3).trim()], 'the first sentence goes first');
+  assert.deepEqual(speechParts("The meeting starts at ten. Your notes are ready for review. We can go over the schedule together.", true), ["The meeting starts at ten.", "Your notes are ready for review.", "We can go over the schedule together."]);
   assert.deepEqual(speechParts('Hi. Then more.'), ['Hi. Then more.'], 'too short to split');
 });
 
