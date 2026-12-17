@@ -47,6 +47,14 @@
       <div id="scroll" class="scroll">
         <div id="timeline" class="timeline" role="log" aria-live="polite"></div>
       </div>
+      <section id="phone-call" class="call" aria-label="Hands-free call" hidden>
+        <div class="call-top"><span class="call-dot"></span><span id="phone-phase" class="call-phase" role="status"></span>
+          <span class="grow"></span>
+          <button type="button" class="mini" id="phone-chat" hidden>Show chat</button>
+          <button type="button" class="mini" id="phone-rejoin" hidden>Reconnect</button>
+          <button type="button" class="mini mini-no" id="phone-stop">End call</button>
+        </div>
+      </section>
       <section id="call" class="call" aria-label="Voice call" hidden>
         <div class="call-top"><span class="call-dot" aria-hidden="true"></span><span id="call-phase" class="call-phase" role="status" aria-live="polite"></span>
           <span class="grow"></span>

@@ -1,30 +1,46 @@
-# Android voice lifecycle
+# Hands-free calls on Android
 
-The native foreground service owns audio resources and the Stop notification.
-The authenticated activity WebView still coordinates speech turns with the
-selected Raygent runner. A foreground call can continue after Home or lock
-only while that renderer remains available. Task removal, renderer death,
-or a missing response ends the call. Android must not silently start another
-microphone session. The service reports ready only after native playback and
-capture devices initialize; ready does not imply that a remote turn connected.
+Choose a paired computer explicitly under **Run tasks on**. In a new Chat,
+tap the phone button and confirm **Start call** in the Android dialog.
+If Android asks for microphone access, grant it and tap Call again.
+Notifications and the call channel must be enabled. Assistant invocation
+alone never starts this flow. Existing chats and Coder retain the previous
+renderer-dependent call path.
 
-## Next seam: make task removal independent of the renderer
+The foreground service owns a PhoneWorker, the recorder, playback and the
+wake lock. It retains no activity or renderer. The native client holds an
+authenticated loopback response for up to 30 minutes. The server pins one
+configured remote client and checks speech readiness before capture.
+Changing the runner or rebuilding the client ends the call. A missing
+heartbeat, transport failure, revoked audio or notification access, task
+removal or process loss must never restart recording.
 
-Keep the backend local and authenticated. After a visible, explicit start,
-hand the service one opaque call ID for the selected runner, not credentials
-or broad action grants. A sole owner must be able to open the bounded audio
-stream, read ordered state events, drop buffered output on interrupt, and end
-idempotently by ID. A renderer may attach as a status consumer on reopen;
-reattaching must not start another microphone or switch runners. An expired,
-revoked, wrong-runner, wrong-owner or missing session yields terminal status.
-A process restart must not revive recording. No new network listener or
-external caller authority is needed for this seam.
+Use short turns. The service listens between replies and waits for one
+second of quiet. The 15-second capture limit includes onset and trailing
+silence. Excess input ends the call without submitting a partial command.
+The selected runner transcribes the WAV, runs an ordinary Chat turn and
+synthesizes the reply with Piper. The service plays mono PCM at 16 kHz.
+There is no simultaneous listening during playback. No automatic retries.
 
-Verify on the physical Pixel separately: select the default assistant, invoke
-from two apps, deny microphone, start and finish an explicit call, Home then
-lock and unlock, reconnect to the same runner, handle a Bluetooth route
-change, swipe away, revoke microphone or the notification channel, and
-force-stop. Check that the persistent notification ends the exact current
-call, no stale notification affects another call, and no capture resumes
-without another explicit start. The host-side VoiceStartTest tests command
-classification only; the emulator assist test covers the launch gateway only.
+Return through the notification or reopen Raygent. The authenticated page
+reads the current generation and offers Show chat and End call. Reconnect
+only refreshes status. End stops capture and playback, cancels outstanding
+speech work and discards late replies. A Chat task already accepted by the
+runner may continue. Check the chat before repeating an uncertain command.
+
+## Evidence and device checks
+
+Run `make check`, `android/test.sh` and `make browser-test`. The Java test
+uses the production PhoneConversation and PhoneLink with synthetic PCM
+and the real authenticated Go handler. Speech is a local fixture and Chat
+requests use paired in-memory Sol devices with scripted answers. It checks
+two turns, status rejoin, End and cancellation during transcription. Browser
+tests simulate the Android bridge and replace the entire renderer.
+
+On an authorized disposable emulator, verify the chooser, permission denial,
+foreground notification, Home, renderer loss, rejoin and exact Stop.
+On a physical phone separately verify lock, Doze, audio route changes,
+other recorders, channel revocation, task removal and process death. Check
+the microphone indicator and verify that neither capture nor the last
+prompt returns after termination. Host tests cannot establish OS behavior,
+speech accuracy or real-device latency.

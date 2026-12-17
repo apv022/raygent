@@ -21,6 +21,8 @@ final class NativeVoiceControl {
         this.secret = secret;
     }
 
+    PhoneLink phoneLink() { return new PhoneLink(origin, cookie, secret); }
+
     boolean check(String runner) {
         if (!origin.matches("http://127\\.0\\.0\\.1:[0-9]{1,5}")) return false;
         HttpURLConnection open = null;

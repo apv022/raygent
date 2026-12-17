@@ -22,6 +22,7 @@ type androidVoiceControl struct {
 	secret   string
 	sessions voice.Sessions
 	mu       sync.Mutex
+	phone    *phoneCall
 	ticket   string
 	until    time.Time
 }
@@ -55,7 +56,16 @@ func (c *androidVoiceControl) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 			write(map[string]any{"control_connected": false})
 			return
 		}
-		write(map[string]any{"control_connected": true, "runner": call.Runner, "id": hex.EncodeToString(call.ID[:])})
+		id := hex.EncodeToString(call.ID[:])
+		data := map[string]any{"control_connected": true, "runner": call.Runner, "id": id}
+		c.mu.Lock()
+		if p := c.phone; p != nil && p.id == id && p.ctx.Err() == nil {
+			data["audio"] = true
+			data["busy"] = p.busy
+			data["chat"] = p.chat
+		}
+		c.mu.Unlock()
+		write(data)
 		return
 	}
 	// Mutations are for an explicit native user gesture only. The HttpOnly
@@ -66,6 +76,8 @@ func (c *androidVoiceControl) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	switch r.URL.Path {
+	case androidVoicePrefix + "turn":
+		c.turn(w, r)
 	case androidVoicePrefix + "ticket":
 		var raw [24]byte
 		if _, err := rand.Read(raw[:]); err != nil {
@@ -76,11 +88,13 @@ func (c *androidVoiceControl) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 		c.mu.Lock()
 		c.ticket, c.until = ticket, time.Now().Add(15*time.Second)
 		c.mu.Unlock()
+		w.Header().Set("X-Raygent-Ticket", ticket)
 		write(map[string]string{"ticket": ticket})
 	case androidVoicePrefix + "hold":
 		var in struct {
 			Ticket string
 			Runner string
+			Audio  bool
 		}
 		if !readNativeVoice(w, r, &in) {
 			return
@@ -122,7 +136,11 @@ func (c *androidVoiceControl) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 		}
 		defer c.sessions.Stop(owner, call.ID)
 		_ = c.sessions.Run(owner, call, func(ctx context.Context) error {
-			// This stream owns only the control lifetime, no PCM/provider.
+			if in.Audio {
+				c.stream(ctx, w, r, call)
+				return nil
+			}
+			// The diagnostic probe never handles PCM or provider requests.
 			write(map[string]string{"id": hex.EncodeToString(call.ID[:]), "runner": host})
 			fl.Flush()
 			select {

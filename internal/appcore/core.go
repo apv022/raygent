@@ -43,6 +43,7 @@ type hotCore struct {
 	settingsMu sync.Mutex
 	mu         sync.RWMutex
 	remoteOn   string // the device whose agent this one uses; "" runs its own
+	phoneHost  string // explicit device ID associated with the installed remote client
 	c          core.Core
 	built      *cli.BuiltCore
 	libMu      sync.Mutex
@@ -147,6 +148,10 @@ func (h *hotCore) Rebuild() error {
 				_ = h.built.Agent.Close()
 			}
 			h.c, h.built, h.err, h.remoteOn = client, nil, nil, st.HostName
+			h.phoneHost = ""
+			if !st.HostAuto && !st.Local {
+				h.phoneHost = st.Host
+			}
 			return nil
 		}
 		// Never fall back to running here: the owner chose the device.
@@ -820,4 +825,25 @@ func (h *hotCore) Voice(ctx context.Context, q voice.Request) (voice.Result, err
 		return voice.Result{Error: "The selected execution device is unavailable."}, nil
 	}
 	return voice.Local(ctx, q)
+}
+
+// PhoneRunner pins the exact client, including its dial target. Never use the
+// mutable hotCore as the speech or chat destination of a background call.
+func (h *hotCore) PhoneRunner(ctx context.Context, host string) (core.Core, func() bool) {
+	h.mu.RLock()
+	client, ok := h.c.(*remote.Client)
+	bound := h.phoneHost
+	h.mu.RUnlock()
+	if !ok || bound == "" || bound != host {
+		return nil, nil
+	}
+	info, err := client.Hello(ctx)
+	if remote.State(info, err) != remote.StateReady || !info.ModelConfigured {
+		return nil, nil
+	}
+	return client, func() bool {
+		h.mu.RLock()
+		defer h.mu.RUnlock()
+		return h.c == client && h.phoneHost == host
+	}
 }

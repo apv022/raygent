@@ -31,6 +31,7 @@ import android.widget.TextView;
 public class MainActivity extends Activity implements Backend.Listener {
     private static final int CONNECT = 1;
     private static final int MIC = 2;
+    private static final int PHONE_MIC = 3;
     private static final String RECORD_AUDIO = "android.permission.RECORD_AUDIO";
     private PermissionRequest micRequest;
     private VoiceService.Listener voiceOwner;
@@ -226,7 +227,57 @@ public class MainActivity extends Activity implements Backend.Listener {
         return false;
     }
 
+    private void confirmPhoneCall(WebView current, String runner) {
+        NativeVoiceControl control = voiceControl;
+        if (control == null || !trustedVoicePage(current) || !current.hasWindowFocus()
+                || voiceOwner != null || VoiceService.phone() != null) return;
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("Start a hands-free call?")
+            .setMessage("A new chat on " + runner + " will receive your speech. Allow microphone use after Home or lock for up to 30 minutes. Speak in short turns and wait for each reply. Use End call in the notification to stop. Tasks already sent can continue.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Start call", (dialog, which) -> {
+                if (!trustedVoicePage(current) || control != voiceControl || !current.isShown()
+                        || !resumed) return;
+                if (checkSelfPermission(RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(new String[]{RECORD_AUDIO}, PHONE_MIC);
+                    return;
+                }
+                VoiceService.begin(this, new PhoneWorker(control.phoneLink(), runner));
+            }).show();
+    }
+
+    private boolean resumed;
+    @Override protected void onResume() { super.onResume(); resumed = true; }
+    @Override protected void onPause() { resumed = false; super.onPause(); }
+
     final class AndroidBridge {
+        @JavascriptInterface public void startPhoneCall(String runner) {
+            if (runner == null || !runner.matches("[a-zA-Z0-9_.:@/-]{1,256}")) return;
+            runOnUiThread(() -> {
+                WebView current = web;
+                if (!trustedVoicePage(current) || !current.hasWindowFocus()) return;
+                current.evaluateJavascript("globalThis.raygentPhoneIntent?.(" + org.json.JSONObject.quote(runner) + ")", result -> {
+                    if ("true".equals(result)) confirmPhoneCall(current, runner);
+                });
+            });
+        }
+
+        @JavascriptInterface public String phonePhase(String id) {
+            PhoneWorker worker = VoiceService.phone();
+            return worker != null && id != null && id.equals(worker.id) ? worker.call.phase() : "";
+        }
+
+        @JavascriptInterface public void stopPhoneCall(String id) {
+            if (id == null || !id.matches("[0-9a-f]{32}")) return;
+            runOnUiThread(() -> {
+                WebView current = web;
+                if (!trustedVoicePage(current)) return;
+                current.evaluateJavascript("globalThis.raygentPhoneStop?.('" + id + "')", result -> {
+                    if ("true".equals(result) && trustedVoicePage(current)) VoiceService.stopPhone(id);
+                });
+            });
+        }
+
         @JavascriptInterface public void checkVoiceControl(String runner) {
             if (runner == null || runner.isEmpty() || runner.length() > 256) return;
             runOnUiThread(() -> {
@@ -366,6 +417,11 @@ public class MainActivity extends Activity implements Backend.Listener {
 
     @Override public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
         super.onRequestPermissionsResult(req, perms, res);
+        if (req == PHONE_MIC) {
+            android.widget.Toast.makeText(this, checkSelfPermission(RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                ? "Tap Call again to start." : "Microphone permission is required.", android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
         if (req != MIC || micRequest == null) return;
         PermissionRequest request = micRequest;
         micRequest = null;
@@ -460,7 +516,7 @@ public class MainActivity extends Activity implements Backend.Listener {
         handler.removeCallbacks(retry);
         Backend.removeListener(this);
         dropWebView();
-        if (isFinishing()) Backend.stop(); // leaving the app stops its UI server; nothing runs in the background
+        if (isFinishing() && VoiceService.phone() == null) Backend.stop();
         super.onDestroy();
     }
 }

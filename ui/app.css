@@ -566,6 +566,7 @@ sol-toast, sol-toast .toast { pointer-events: none; }
 @keyframes call-pulse { 50% { transform: scale(1.5); opacity: .5; } }
 @media (prefers-reduced-motion: reduce) { .call-dot { animation: none !important; } }
 .call-phase { font-weight: 600; }
+#phone-phase { overflow-wrap: anywhere; min-width: 0; }
 .call-line { margin: 6px 0 0; color: var(--ink-2); overflow-wrap: anywhere; }
 .call-line:empty, .call-note:empty { display: none; }
 .call-note { margin: 6px 0 0; }

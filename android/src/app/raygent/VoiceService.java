@@ -14,14 +14,37 @@ public final class VoiceService extends Service {
     private static final String CHANNEL = "voice_calls";
     private static final int ID = 638;
     private static final String END = "app.raygent.END_CALL";
-    interface Listener {
+    interface Owner { void stopped(boolean hangUp); }
+    interface Listener extends Owner {
         void ready();
         void tick(String args, android.webkit.ValueCallback<String> callback);
-        void stopped(boolean hangUp);
     }
-    private static Listener owner;
+    private static volatile Owner owner;
     private static int generation;
-    private Listener active;
+    private Owner active;
+    private static VoiceService running;
+    private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+
+    static PhoneWorker phone() {
+        Owner current = owner;
+        return current instanceof PhoneWorker ? (PhoneWorker) current : null;
+    }
+
+    static void stopPhone(String id) {
+        PhoneWorker worker = phone();
+        if (worker != null && id != null && id.equals(worker.id) && running != null && running.active == worker)
+            running.stopCall(true);
+    }
+
+    private void checkPhone(PhoneWorker worker) {
+        if (worker != active || worker != owner) return;
+        if (worker.link.stalled() || !canShowStop(this) || checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            stopCall(true);
+            return;
+        }
+        main.postDelayed(() -> checkPhone(worker), 500);
+    }
     private CallPump pump;
     private android.os.PowerManager.WakeLock wake;
 
@@ -39,7 +62,7 @@ public final class VoiceService extends Service {
         return channel != null && channel.getImportance() != NotificationManager.IMPORTANCE_NONE;
     }
 
-    static void begin(MainActivity activity, Listener listener) {
+    static void begin(MainActivity activity, Owner listener) {
         if (owner != null) {
             listener.stopped(false);
             return;
@@ -48,6 +71,8 @@ public final class VoiceService extends Service {
         nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Voice calls",
                 NotificationManager.IMPORTANCE_LOW));
         if (!canShowStop(activity)) {
+            if (listener instanceof PhoneWorker) android.widget.Toast.makeText(activity,
+                    "Allow Raygent call notifications so End call stays available.", android.widget.Toast.LENGTH_LONG).show();
             listener.stopped(false);
             return;
         }
@@ -56,6 +81,8 @@ public final class VoiceService extends Service {
             activity.startForegroundService(new Intent(activity, VoiceService.class)
                     .putExtra("generation", ++generation));
         } catch (RuntimeException denied) {
+            if (listener instanceof PhoneWorker) android.widget.Toast.makeText(activity,
+                    "Android could not start the microphone service.", android.widget.Toast.LENGTH_LONG).show();
             owner = null;
             listener.stopped(false);
         }
@@ -110,7 +137,21 @@ public final class VoiceService extends Service {
             wake = getSystemService(android.os.PowerManager.class).newWakeLock(
                     android.os.PowerManager.PARTIAL_WAKE_LOCK, "raygent:call");
             wake.acquire();
-            Listener session = active;
+            if (active instanceof PhoneWorker) {
+                running = this;
+                PhoneWorker worker = (PhoneWorker) active;
+                checkPhone(worker);
+                if (active == worker) worker.begin(() -> main.post(() -> {
+                    if (worker == active && worker == owner) {
+                        android.widget.Toast.makeText(this, worker.id == null
+                            ? "Call unavailable. Check the runner, its model and speech package."
+                            : "Call ended. Check the chat before repeating a request.", android.widget.Toast.LENGTH_LONG).show();
+                        stopCall(true);
+                    }
+                }));
+                return START_NOT_STICKY;
+            }
+            Listener session = (Listener) active;
             pump = new CallPump(session, () -> {
                 if (session == active && session == owner) stopCall(true);
             });
@@ -122,8 +163,9 @@ public final class VoiceService extends Service {
     }
 
     private void stopCall(boolean hangUp) {
+        if (running == this) running = null;
         releaseAudio();
-        Listener listener = owner;
+        Owner listener = owner;
         owner = null;
         active = null;
         stopForeground(STOP_FOREGROUND_REMOVE);
@@ -132,6 +174,8 @@ public final class VoiceService extends Service {
     }
 
     @Override public void onDestroy() {
+        if (running == this) running = null;
+        main.removeCallbacksAndMessages(null);
         releaseAudio();
         if (active != null && active == owner) {
             owner = null;

@@ -1845,7 +1845,79 @@ function voiceSaw(id, ev) {
   } else speak(text);
 }
 
-$('voice').addEventListener('click', () => { if (voice.on) endCall(); else startCall(); });
+// The service owns a hands-free call. A new renderer can observe and end
+// that generation, but cannot restore recording or resend a spoken turn.
+let phoneCall = null, phoneIntent = '', phoneStop = '', checkingPhone = false;
+globalThis.raygentPhoneIntent = runner => {
+  const ok = !!runner && runner === phoneIntent && !voice.on && !phoneCall && !state.cur &&
+    curMode() === 'chat' && !document.hidden && state.settings?.host === runner && !state.settings.host_auto;
+  phoneIntent = '';
+  return ok;
+};
+globalThis.raygentPhoneStop = id => {
+  const ok = !!id && phoneStop === id && phoneCall?.id === id;
+  phoneStop = '';
+  return ok;
+};
+async function observePhone() {
+  const bridge = globalThis.RaygentAndroid;
+  if (!bridge?.startPhoneCall || checkingPhone || document.hidden) return;
+  checkingPhone = true;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 3000);
+  try {
+    const r = await fetch('/api/android/voice-control/status', {cache:'no-store', signal:controller.signal});
+    if (!r.ok) throw new Error();
+    const data = await r.json();
+    phoneCall = data.audio && data.control_connected ? data : null;
+    $('phone-call').hidden = !phoneCall;
+    $('phone-rejoin').hidden = true;
+    if (phoneCall) {
+      const name = state.settings?.host === data.runner ? state.settings.host_name : '';
+      const phase = bridge.phonePhase?.(data.id) || (data.busy ? 'Waiting for reply' : 'Call active');
+      $('phone-phase').textContent = phase + ' · ' + (name || data.runner);
+      $('phone-chat').hidden = !data.chat || state.cur === data.chat;
+    }
+  } catch {
+    if (phoneCall) {
+      $('phone-phase').textContent = 'Connection lost. Check the call notification.';
+      $('phone-rejoin').hidden = false;
+      $('phone-chat').hidden = true;
+    }
+  } finally { clearTimeout(timeout); checkingPhone = false; }
+}
+$('phone-rejoin').addEventListener('click', observePhone);
+$('phone-stop').addEventListener('click', () => {
+  if (!phoneCall) return;
+  phoneStop = phoneCall.id;
+  globalThis.RaygentAndroid.stopPhoneCall(phoneStop);
+});
+$('phone-chat').addEventListener('click', () => {
+  if (phoneCall?.chat) open(phoneCall.chat);
+});
+document.addEventListener('visibilitychange', observePhone);
+if (globalThis.RaygentAndroid?.startPhoneCall) {
+  observePhone();
+  setInterval(observePhone, 1000);
+}
+$('voice').addEventListener('click', async () => {
+  if (voice.on) { endCall(); return; }
+  if (phoneCall) { $('phone-stop').focus(); return; }
+  if (globalThis.RaygentAndroid?.startPhoneCall && !state.cur && curMode() === 'chat') {
+    await loadSettings(false);
+    if (state.cur || voice.on || phoneCall || curMode() !== 'chat') return;
+    if (!state.settings?.host || state.settings.host_auto) {
+      toast('Choose a paired runner for a hands-free call.');
+      $('runner-chip').click();
+      return;
+    }
+    reader.stop();
+    phoneIntent = state.settings.host;
+    globalThis.RaygentAndroid.startPhoneCall(phoneIntent);
+    return;
+  }
+  startCall();
+});
 $('call-end').addEventListener('click', endCall);
 $('call-view').addEventListener('click', () => {
   voice.focus = !voice.focus;
@@ -3124,7 +3196,7 @@ resizer('canvas-resizer', { cssVar: '--canvas-w', key: 'raygent.canvasw', min: 3
 // Notification intents navigate only. They never answer an approval.
 globalThis.raygentFocusPrompt = () => {
   // Never interrupt a live call, an approval dialog or an in-flight submission.
-  if (voice.on || state.sending || document.querySelector('dialog[open]')) return false;
+  if (voice.on || phoneCall || state.sending || document.querySelector('dialog[open]')) return false;
   closeSettings();
   if (!assistantPrompt) {
     startNew('chat');

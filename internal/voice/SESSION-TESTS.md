@@ -1,7 +1,9 @@
 # Voice control contract and acceptance
 
 The authenticated Android loopback probe exercises the process-local control
-contract over HTTP without streaming audio. Bind Start to an authenticated, explicitly initiated UI admission on
+contract over HTTP without streaming audio. The separate hands-free path uses
+the same control lifetime and authenticated, ordered WAV turns. See
+android/VOICE-LIFECYCLE.md for the host and device checks. Bind Start to an authenticated, explicitly initiated UI admission on
 the chosen runner, not to an untrusted request flag. Keep one audio worker
 per generation. Observe is status only. Closing the audio transport stops the
 generation; reopening an Android activity or reconnecting a transport may

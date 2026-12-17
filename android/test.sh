@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Plain-Java tests for the Android code that has no Android dependency (MicOrigin).
+# Host-side Java checks and a native conversation against the loopback Go fixture.
 set -euo pipefail
 cd "$(dirname "$0")"
 TC=${TC:-$HOME/.local/share/android-toolchain}
@@ -14,3 +14,5 @@ trap 'rm -rf "$out"' EXIT
 for perm in RECORD_AUDIO MODIFY_AUDIO_SETTINGS; do
   grep -q "android:name=\"android.permission.$perm\"" AndroidManifest.xml || { echo "manifest lacks $perm" >&2; exit 1; }
 done
+"$JAVAC" -d "$out" src/app/raygent/PhoneConversation.java src/app/raygent/PhoneLink.java test/app/raygent/PhoneConversationTest.java
+(cd .. && RAYGENT_PHONE_CLASSES="$out" RAYGENT_TEST_JAVA="${JAVAC%javac}java" go test -race -count=1 -v ./internal/solapp -run '^TestPhonePCMWithJava$')

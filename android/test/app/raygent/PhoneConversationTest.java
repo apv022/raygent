@@ -1,0 +1,89 @@
+package app.raygent;
+
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+// Run by TestPhonePCMWithJava against the app's real authenticated HTTP handler.
+public final class PhoneConversationTest {
+    static String status(String origin) throws Exception {
+        HttpURLConnection c = (HttpURLConnection)new URL(origin + "/api/android/voice-control/status").openConnection();
+        c.setRequestProperty("Cookie", "raygent_ui=fixture");
+        c.setReadTimeout(2000);
+        try { return new String(c.getInputStream().readAllBytes(), StandardCharsets.UTF_8); }
+        finally { c.disconnect(); }
+    }
+
+    public static void main(String[] args) throws Exception {
+        String origin = args[0];
+        PhoneConversation call = new PhoneConversation();
+        PhoneLink link = new PhoneLink(origin, "fixture", "native-fixture");
+        String id = link.open("anchor");
+        AtomicBoolean lost = new AtomicBoolean();
+        Thread monitor = new Thread(() -> {
+            try { link.monitor(); } catch (Exception ignored) {}
+            finally { lost.set(true); }
+        });
+        monitor.start();
+        if (args.length == 2) {
+            // Stop while transcription is in flight. No final or replay is allowed.
+            AtomicBoolean replied = new AtomicBoolean();
+            Thread send = new Thread(() -> {
+                try {
+                    byte[] loud = new byte[PhoneConversation.FRAME];
+                    Arrays.fill(loud, (byte)10);
+                    for (int i=0;i<25;i++) call.accept(loud);
+                    byte[] wav = null;
+                    while (wav == null) wav = call.accept(new byte[PhoneConversation.FRAME]);
+                    link.turn(wav);
+                    replied.set(true);
+                } catch (java.io.IOException expected) {}
+            });
+            send.start();
+            // The Go fixture signals from inside transcription, after the WAV upload.
+            if (System.in.read() != 1 || !status(origin).contains("\"busy\":true"))
+                throw new AssertionError("no pending turn");
+            call.stop();
+            link.close();
+            send.join(3000);
+            monitor.join(3000);
+            if (send.isAlive() || replied.get() || !lost.get()) throw new AssertionError("late audio");
+            return;
+        }
+        try {
+            call.run(new PhoneConversation.Audio() {
+                int i, plays;
+                boolean listening;
+                public void listen() {
+                    if (listening || plays >= 2) throw new AssertionError("capture restarted");
+                    listening = true; i = 0;
+                }
+                public void read(byte[] frame) {
+                    if (!listening || ++i > 110) throw new AssertionError("no endpoint");
+                    Arrays.fill(frame, (byte)0);
+                    if (i > 10 && i <= 40) {
+                        for (int j=0; j<frame.length/2; ++j) {
+                            short x = (short)(8000 * Math.sin(2*Math.PI*400*j/16000));
+                            frame[2*j]=(byte)x; frame[2*j+1]=(byte)(x>>8);
+                        }
+                    }
+                }
+                public void pause() { listening = false; }
+                public void play(byte[] pcm) throws Exception {
+                    if (listening || i != 90 || pcm.length != 3200 || pcm[0] != 42) throw new AssertionError("bad playback");
+                    if (++plays == 1) {
+                        // A new observer after a renderer gap must see the same generation.
+                        Thread.sleep(1100);
+                        String snapshot = status(origin);
+                        if (lost.get() || !snapshot.contains(id) || !snapshot.contains("fixture-chat")) throw new AssertionError(snapshot);
+                    } else call.stop();
+                }
+            }, link);
+        } finally { link.close(); }
+        monitor.join(3000);
+        if (!lost.get() || !status(origin).contains("\"control_connected\":false")) throw new AssertionError("still active");
+        System.out.println("Two native PCM turns, status rejoin and End passed");
+    }
+}

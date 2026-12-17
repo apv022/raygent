@@ -470,6 +470,9 @@ func TestFreshPhonePrefersSolAnchor(t *testing.T) {
 	if st := cli.LoadSettings(paths); st.Host != anchor.ID || !st.HostAuto {
 		t.Fatalf("expected Studio, got %q: %s", st.HostName, status(ctx).Note)
 	}
+	if client, _ := h.PhoneRunner(ctx, anchor.ID); client != nil {
+		t.Fatal("automatic host authorized hands-free audio")
+	}
 	if live := status(ctx); live.Model != "fixture" || live.CoderShell != "host-auto" || !live.Remote {
 		t.Fatalf("runner status lost: %+v", live)
 	}
@@ -484,6 +487,19 @@ func TestFreshPhonePrefersSolAnchor(t *testing.T) {
 	}
 	if st := cli.LoadSettings(paths); st.Host != laptop.ID || st.HostAuto {
 		t.Fatal("overrode explicit runner")
+	}
+	if client, _ := h.PhoneRunner(ctx, anchor.ID); client != nil {
+		t.Fatal("wrong runner accepted")
+	}
+	client, current := h.PhoneRunner(ctx, laptop.ID)
+	if client == nil || !current() {
+		t.Fatal("explicit runner unavailable")
+	}
+	if err := h.SaveSettings(ctx, settingsHost(anchor.ID, anchor.Name)); err != nil {
+		t.Fatal(err)
+	}
+	if current() {
+		t.Fatal("voice call survived runner switch")
 	}
 }
 

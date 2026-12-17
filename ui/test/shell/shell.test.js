@@ -1244,3 +1244,59 @@ test('owner reviews the exact recipe and can archive it', async () => {
   await until(() => a.$('[data-act="restore"]'), 'archived recipe');
   assert.equal(actions[1].action, 'archive');
 });
+
+test('phone call survives a fresh renderer and stops by exact generation without replay', async () => {
+  const id = 'a'.repeat(32), starts = [], ends = [], forbidden = [];
+  let active = false, disconnected = false;
+  async function renderer() {
+    const a = await app(360, 740);
+    const original = a.w.fetch.bind(a.w);
+    a.w.RaygentAndroid = {
+      solConnected: () => true,
+      startPhoneCall(runner) {
+        if (a.w.raygentPhoneIntent(runner)) { starts.push(runner); active = true; }
+      },
+      phonePhase: () => 'Listening',
+      stopPhoneCall(call) {
+        if (a.w.raygentPhoneStop(call)) { ends.push(call); active = false; }
+      },
+    };
+    a.w.fetch = async (url, opts) => {
+      const req = typeof opts?.body === 'string' ? JSON.parse(opts.body) : {};
+      if (req.action === 'raygent.settings') return new Response(JSON.stringify({
+        sol:true, client_only:true, host:'studio', host_name:'Studio', rules:[],
+        devices:[{id:'studio',name:'Studio',state:'ready',model_configured:true}],
+      }));
+      if (disconnected && url === '/api/android/voice-control/status') throw new Error('renderer gap');
+      if (url === '/api/android/voice-control/status') return new Response(JSON.stringify(
+        active ? {id, audio:true, control_connected:true, runner:'studio'} : {}));
+      if (String(url).startsWith('/api/voice/') || ['raygent.start','raygent.prompt'].includes(req.action)) forbidden.push(url);
+      return original(url,opts);
+    };
+    a.d.dispatchEvent(new a.w.Event('visibilitychange'));
+    return a;
+  }
+  let a = await renderer();
+  assert.ok(!a.w.raygentPhoneIntent('studio'));
+  assert.ok(a.w.raygentFocusPrompt());
+  assert.equal(starts.length, 0);
+  click(a,'#voice');
+  await until(() => starts.length, 'explicit phone call');
+  a = await renderer();
+  await until(() => !a.$('#phone-call').hidden, 'fresh renderer attached');
+  assert.ok(a.$('#phone-phase').textContent.includes('Listening'));
+  disconnected = true;
+  a.d.dispatchEvent(new a.w.Event('visibilitychange'));
+  await until(() => !a.$('#phone-rejoin').hidden, 'call connection interrupted');
+  disconnected = false;
+  click(a,'#phone-rejoin');
+  await until(() => a.$('#phone-rejoin').hidden, 'status rejoined');
+  assert.ok(!a.w.raygentPhoneStop(id));
+  assert.equal(starts.join(','),'studio');
+  noSideScroll(a);
+  click(a,'#phone-stop');
+  assert.equal(ends.join(','),id);
+  a.d.dispatchEvent(new a.w.Event('visibilitychange'));
+  await until(() => a.$('#phone-call').hidden, 'call ended');
+  assert.equal(forbidden.length,0);
+});
