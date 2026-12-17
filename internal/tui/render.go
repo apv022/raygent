@@ -164,7 +164,7 @@ func (t *ui) drawInput(b *strings.Builder, pad string, inner int, lines []string
 		}
 		b.WriteString("\x1b[2K" + pad + bar + "▌" + reset + inputBg + "  " + padRight(text, inner-3) + reset + "\r\n")
 	}
-	model := muted + t.o.Model + reset + inputBg
+	model := muted + "[" + t.o.Node + "] " + t.o.Model + reset + inputBg
 	if t.o.Auto {
 		model += muted + "  auto" + reset + inputBg
 	}
@@ -208,7 +208,9 @@ func (t *ui) statusLine(w int) string {
 		r = gold + t.flash + reset
 	} else if t.running() {
 		r = accent + spinner[t.spin%len(spinner)] + " working" + reset + muted + "   esc stop" + reset
-	} else if !t.o.Shell {
+	} else if strings.HasPrefix(string(t.input), "/") {
+		r = accent + slashHints(string(t.input)) + reset
+	} else if !t.o.Shell && !t.o.Remote {
 		r = muted + "no shell  " + reset + r
 	}
 	gap := w - visLen(l) - visLen(r)
@@ -560,4 +562,14 @@ func ms(n int64) string {
 		return fmt.Sprintf("%.1fs", float64(n)/1000)
 	}
 	return fmt.Sprintf("%dms", n)
+}
+
+func slashHints(prefix string) string {
+	var found []string
+	for _, cmd := range strings.Fields("/new /resume /status /memory /models /skill /help /quit") {
+		if strings.HasPrefix(cmd, prefix) {
+			found = append(found, cmd)
+		}
+	}
+	return strings.Join(found, "  ")
 }

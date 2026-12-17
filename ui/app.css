@@ -480,7 +480,8 @@ sol-toast, sol-toast .toast { pointer-events: none; }
 .coder-bar[hidden] { display: none; }
 .cb-item { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; }
 .cb-item sol-icon { width: 14px; height: 14px; flex: none; }
-.cb-dir code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 34ch; }
+.cb-dir code { overflow-wrap: anywhere; min-width: 0; }
+.cb-access { color: var(--ink); font-weight: 600; overflow-wrap: anywhere; }
 .cb-branch { padding: 2px 8px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--ink) 5%, transparent); color: inherit; font: inherit; cursor: pointer; }
 .cb-branch:hover { background: color-mix(in srgb, var(--ink) 10%, transparent); }
 .cb-br { font-family: var(--mono); font-size: .75rem; font-stretch: 87.5%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 22ch; }
@@ -710,3 +711,7 @@ sol-toast, sol-toast .toast { pointer-events: none; }
 #drive-results .mini { text-align:left; white-space:normal; overflow-wrap:anywhere; height:auto; min-height:40px; }
 #drive-results pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:38vh; overflow:auto; user-select:text; }
 #drive-status { overflow-wrap:anywhere; }
+
+#runner-chip { max-width: 28%; background: var(--paper); color: var(--ink); }
+#runner-chip[hidden] { display: none; }
+#runner-chip::after { content: none; }

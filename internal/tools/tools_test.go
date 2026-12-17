@@ -337,3 +337,20 @@ func TestList(t *testing.T) {
 		t.Fatalf("%q", out)
 	}
 }
+
+// A starting folder is not confinement for an explicitly enabled Coder host shell.
+func TestCoderHostFolderBoundary(t *testing.T) {
+	home := t.TempDir()
+	drive := filepath.Join(home, "SolDrive")
+	if err := os.Mkdir(drive, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "sibling"), []byte("synthetic"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := NewSet(Config{AgentDir: agentDir(t), Sandbox: &sandbox.Host{Workspace: drive}, ShellDir: drive})
+	res, _ := run(t, s, s.NewSession("coder", nil), "shell", map[string]any{"command": "pwd; cat ../sibling"})
+	if res.IsError || !strings.Contains(res.Output, "/SolDrive\nsynthetic") {
+		t.Fatalf("%+v", res)
+	}
+}

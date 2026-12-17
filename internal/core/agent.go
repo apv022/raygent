@@ -94,6 +94,8 @@ type Approval struct {
 
 // Options configure an Agent.
 type Options struct {
+	// SharedContext reads the Anchor index for a local execution override.
+	SharedContext func(context.Context) (string, error)
 	// Node is this node's name.
 	Node string
 	// AgentDir is the agent/ directory: the brain (AGENT.md, memory, skills, rules).
@@ -141,6 +143,8 @@ type Options struct {
 
 // Agent implements Core.
 type Agent struct {
+	sharedContext func(context.Context) (string, error)
+
 	node     string
 	dir      string // the brain
 	state    string // node-local: sessions, metrics, workspace
@@ -198,6 +202,8 @@ func New(o Options) (*Agent, error) {
 		return nil, err
 	}
 	a := &Agent{
+		sharedContext: o.SharedContext,
+
 		node:     o.Node,
 		dir:      dir,
 		state:    state,

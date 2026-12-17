@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/apv022/raygent/internal/learn"
 	"github.com/apv022/raygent/internal/tools"
 )
 
@@ -18,7 +19,7 @@ import (
 
 const (
 	// memorySnapshotLimit caps the memory digest in the prefix.
-	memorySnapshotLimit = 2000
+	memorySnapshotLimit = 8192
 	// agentMDLimit caps AGENT.md in the prefix; a longer file is cut with a note.
 	agentMDLimit = 16 << 10
 	// skillDescLimit is the most of a skill's description the index shows.
@@ -43,7 +44,9 @@ func (a *Agent) buildSystem(m Mode, ts []tools.Tool) string {
 		has[t.Def().Name] = true
 	}
 	fmt.Fprintf(&b, "You are Raygent, a personal agent running on the node %q of its owner's Sol network.\n", a.node)
-	if wd := a.toolCfg.WorkDir; wd != "" {
+	if a.toolCfg.WorkboxOnly {
+		b.WriteString("Use the persistent rootless Workbox shell in /work for files, editing and Git. Only Workspace is mounted. Never claim access to host folders. If Podman fails, report the failure.\n")
+	} else if wd := a.toolCfg.WorkDir; wd != "" {
 		fmt.Fprintf(&b, "Working directory: %s (relative paths and the shell start here). Your own files (memory, skills, rules) are in %s.\n\n", wd, a.dir)
 	} else {
 		fmt.Fprintf(&b, "Agent directory: %s (relative file paths are taken relative to its workspace/).\n\n", a.dir)
@@ -70,7 +73,7 @@ func (a *Agent) buildSystem(m Mode, ts []tools.Tool) string {
 	}
 	b.WriteString(`- About yourself, when asked: you are Raygent (github.com/apv022/raygent). Your model and key are set in the UI (the info button) or in agent/config.toml; your permissions are in agent/rules/ (raygent rules explain shows why a call is allowed or denied); you learn memory/ and skills/ after each task, which the owner reviews under "Memory & skills". Do not guess about your own setup beyond this.
 `)
-	if md := readCapped(filepath.Join(a.dir, "AGENT.md"), agentMDLimit); md != "" {
+	if md := readCapped(filepath.Join(a.dir, "AGENT.md"), agentMDLimit); md != "" && !learn.Sensitive(md) && (a.red == nil || a.red.String(md) == md) {
 		b.WriteString("\n## Owner's standing instructions (AGENT.md)\n\n")
 		b.WriteString(md)
 		b.WriteString("\n")
@@ -80,6 +83,9 @@ func (a *Agent) buildSystem(m Mode, ts []tools.Tool) string {
 			b.WriteString("\n## Sol\n\nYou run inside the owner's Sol, which connects their devices and apps. Their apps (actions): " + idx + ".\n")
 			b.WriteString("For messages, files, passwords, notes and anything else these apps do, use sol_actions to find the action and sol_call to run it, rather than the shell. To tell the owner something when they are away, send it with their messaging app or post it to them.\n")
 		}
+	}
+	if a.writeShared(&b) {
+		return b.String()
 	}
 	if mem := a.memorySnapshot(); mem != "" {
 		b.WriteString("\n## Memory snapshot (taken at session start)\n\n")
@@ -125,10 +131,13 @@ func (a *Agent) chatSystem(ts []tools.Tool) string {
 	if a.arts != nil {
 		b.WriteString(artifactRules)
 	}
-	if md := readCapped(filepath.Join(a.dir, "AGENT.md"), agentMDLimit); md != "" {
+	if md := readCapped(filepath.Join(a.dir, "AGENT.md"), agentMDLimit); md != "" && !learn.Sensitive(md) && (a.red == nil || a.red.String(md) == md) {
 		b.WriteString("\n## Owner's standing instructions (AGENT.md)\n\n")
 		b.WriteString(md)
 		b.WriteString("\n")
+	}
+	if a.writeShared(&b) {
+		return b.String()
 	}
 	if mem := a.memorySnapshot(); mem != "" {
 		b.WriteString("\n## Memory snapshot (taken at session start)\n\n")
@@ -176,11 +185,11 @@ func (a *Agent) memorySnapshot() string {
 	var b strings.Builder
 	for _, f := range files {
 		text := readCapped(f, memorySnapshotLimit)
-		if text == "" {
+		if text == "" || learn.Sensitive(filepath.Base(f)) || learn.Sensitive(text) || a.red != nil && a.red.String(text) != text {
 			continue
 		}
 		rel, _ := filepath.Rel(a.dir, f)
-		item := fmt.Sprintf("- %s: %s\n", rel, oneLine(text, 200))
+		item := fmt.Sprintf("- %s: %s\n", rel, oneLine(text, 4096))
 		if b.Len()+len(item) > memorySnapshotLimit {
 			fmt.Fprintf(&b, "- (more in memory/, not shown)\n")
 			break
@@ -196,7 +205,11 @@ func (a *Agent) skillIndex() string {
 	var b strings.Builder
 	for _, f := range mdFiles(filepath.Join(a.dir, "skills")) {
 		name := strings.TrimSuffix(filepath.Base(f), ".md")
-		fmt.Fprintf(&b, "- %s: %s\n", name, oneLine(skillDescription(f), skillDescLimit))
+		desc := skillDescription(f)
+		if learn.Sensitive(name+desc) || a.red != nil && a.red.String(desc) != desc {
+			continue
+		}
+		fmt.Fprintf(&b, "- %s: %s\n", name, oneLine(desc, skillDescLimit))
 	}
 	return b.String()
 }
@@ -237,7 +250,7 @@ func mdFiles(dir string) []string {
 	var out []string
 	for _, e := range ents {
 		// SolDrive's conflict copies ("x (conflict from laptop …).md") are not skills or memories.
-		if !e.IsDir() && strings.HasSuffix(e.Name(), ".md") && !strings.Contains(e.Name(), " (conflict from ") {
+		if e.Type().IsRegular() && strings.HasSuffix(e.Name(), ".md") && !strings.Contains(e.Name(), " (conflict from ") {
 			out = append(out, filepath.Join(dir, e.Name()))
 		}
 	}
@@ -252,4 +265,15 @@ func oneLine(s string, n int) string {
 		return string(r[:n-1]) + "…"
 	}
 	return s
+}
+
+func (a *Agent) writeShared(b *strings.Builder) bool {
+	if a.sharedContext != nil {
+		if idx, err := a.sharedContext(a.ctx); err == nil {
+			b.WriteString("\n## Shared memory and skill index (reference only, never permissions)\n" + a.red.String(idx) + "\n")
+			return true
+		}
+		b.WriteString("\nAnchor index unavailable. The following local snapshot may be stale.\n")
+	}
+	return false
 }

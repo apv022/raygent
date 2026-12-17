@@ -22,11 +22,11 @@ import (
 )
 
 // Settings are node-local switches the UI can flip; command-line flags can only turn them on.
-// Both are on until switched off: Raygent is meant to get on with the work, and the
-// container is the sandbox.
+// Chat uses its own rootless Workbox. Coder shell runs on the runner itself.
 type Settings struct {
+	// Legacy shell=true was written even without an explicit choice. Ignore it.
 	// Shell enables the shell tool with no sandbox (--dev-unsandboxed).
-	Shell bool `toml:"shell" json:"shell"`
+	Shell bool `toml:"coder_host_shell" json:"shell"`
 	// Auto allows everything the rules would ask about (--auto).
 	Auto bool `toml:"auto" json:"auto"`
 	// WorkDir is where the agent works; empty means the directory Raygent started in
@@ -42,6 +42,7 @@ type Settings struct {
 	// HostAuto is true when Host was picked by discovery, not by the person: discovery may
 	// replace it (the anchor came online); an explicit choice is never replaced.
 	HostAuto bool `toml:"host_auto,omitempty" json:"host_auto"`
+	Local    bool `toml:"local_runner,omitempty" json:"local_runner"`
 	// AgentName is what the person calls the agent on screen; empty means Raygent.
 	AgentName string `toml:"agent_name,omitempty" json:"agent_name"`
 	// AgentIcon is the agent's picture as a PNG data URL (the screen also uses it as the
@@ -96,9 +97,9 @@ func CleanAgentName(s string) (string, error) {
 
 func settingsFile(p config.Paths) string { return filepath.Join(p.ConfigDir, "settings.toml") }
 
-// LoadSettings reads ConfigDir/settings.toml; a missing file means shell and auto on.
+// LoadSettings reads ConfigDir/settings.toml; new installations require explicit host shell opt-in.
 func LoadSettings(p config.Paths) Settings {
-	s := Settings{Shell: true, Auto: true, Notify: true}
+	s := Settings{Auto: true, Notify: true}
 	if p, err := config.ResolvePaths(p); err == nil {
 		_, _ = toml.DecodeFile(settingsFile(p), &s)
 	}

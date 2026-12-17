@@ -1,5 +1,20 @@
 # TASKS.md
 
+## Coder host boundary and Chat persistence
+
+- [x] Reproduced the Android Coder report with synthetic files. In 0.3.8 Settings defaulted shell and auto on. ParseFlags enabled sandbox.Host, and ResolveWorkDir could choose ~/SolDrive under Sol. A host shell can read a permitted sibling outside that starting folder. This required neither a Podman failure nor a fallback. The screenshot alone cannot identify the installed runner build, effective UID or its full permissions. The second physical screenshot confirmed sibling directory names were visible. Fresh installs and legacy shell=true settings now use Workbox. Host mode needs an explicit launch override or the new coder_host_shell setting on the runner. The paired CLI fixture confirmed Podman failure left the host untouched. The real Podman fixture confirmed Coder saw the Chat package and /work but could not see a synthetic host sibling. Display runner-reported mode, auto approval and the task workspace. Treat missing mode as unknown.
+- [ ] Restore structured editing and diff previews through an isolated Workbox API. Default Coder now edits with the Workbox shell, with host file tools, raw Sol CLI and host Git inspection disabled. Project narrowing inside shared Workspace remains open. Verify with a real paired phone after updating both devices. A working directory alone gives no confinement.
+- [x] TestChatWorkboxRestart used two scripted Chat sessions with a local Debian package and rootless Podman. The offline container ID and package survived stop/start. The explicit pasta box had its own ID and package state but saw the same /work file. This covers a runner restart, not a device reboot. Enable with RAYGENT_TEST_CHAT_PODMAN=1 and a cached managed image.
+- [ ] Keep authorized SSH to owner machines separate from ordinary Chat. Define explicit destinations and revocation before enabling it. No ambient keys, socket forwarding, host mounts or implicit LAN access. Sol actions stay in the trusted runner.
+
+## Shared agent and execution targets
+
+- [x] Prefer the Sol Anchor on desktop, phone and terminal. Keep explicit overrides, block silent fallback, and expose the runner in Chat and the terminal. See [shared agent notes and upstream comparison](docs/SHARED-AGENT.md).
+- [x] Use one bounded read-only index across paired clients, exact paragraph correction and serialized local writes. Keep automatic learning on the Anchor when configured. Preserve existing rules and runner credentials. Review OpenCode Markdown locally with import-plan.
+- [ ] Verify on physical laptop and phone with a live provider, including recovery from offline SolDrive edits. Check the import plan against owner-supplied sanitized examples. No actual import or rule migration.
+- [ ] Consider provider availability and unread/approval state on session rows. Defer provider-specific history transfer.
+
+
 ## Private SolDrive selections in Chat
 
 - [x] Open **+ → Browse SolDrive privately** or type “what's in SolDrive/Docs?”, “read SolDrive/Docs/a.txt” or “summarize SolDrive/Docs/a.txt”. The UI handles these explicit selections on the selected runner outside Chat history and model requests. Summary extracts opening points. Text limit is 64 KiB. Count offline uses only the built v1 image, read-only stdin, no mounts, no network, a short timeout and automatic removal. No output is saved.
@@ -22,7 +37,7 @@
 
 ## Chat and voice follow-up
 
-- [ ] Confirm new chat Tasks and Calendar defaults against a paired Anchor and real rootless Podman. Verify explicit opt-out persists, and invitations and deletion still ask in Sol.
+- [ ] Recheck Tasks and Calendar on a physical paired phone after Sol revocation. The beta 7 desktop-only per-chat grant issue was superseded by automatic availability on the runner. Verify same-chat revocation, no phone fallback and Sol approval for invitations and deletion.
 - [ ] On a physical phone, start a call with mic and notification access. After the ongoing notification appears, press Home and lock. Check two turns, return, mute, notification End and permission revocation. Repeat with notifications disabled (foreground only). Verify swipe-away stops the service. Force-stop and process death must never restart recording.
   Android now owns PCM capture and playback while the authenticated page coordinates turns. A stalled renderer ends the call. Check OEM background limits and Bluetooth separately.
 - [ ] Reconsider Kokoro only with faster end-to-end audio and verified offline upgrades across targets. Linux x64 sherpa-onnx 1.12.23 with kokoro-en-v0_19 took about 2.9 s for a short phrase versus 0.7 s with Piper (warm filesystem, fresh processes, two CPU quota). Keep Piper.
@@ -377,10 +392,6 @@ alias, packaged Raygent, synthetic model. No real account, key, shell task or li
 
 - [ ] On Android, when a paired laptop or anchor runs the chat, show the actual model alongside the host (e.g. `GPT-6 Luna · solarae`), including when the host uses provider OAuth. Read the effective model from the remote session/turn metadata, never the phone default; show an honest unknown/offline state and update the label when the host switches models. Do not expose credentials. Verify with a paired device and compare the phone label with the host for the same turn.
 
-## Phone-to-desktop Calendar access (2026-12-14)
-
-- [ ] **Calendar works from the phone, but its per-chat grant must be set on the desktop (APV, physical phone).** With Raygent beta 7 / Sol beta 9, selecting the desktop runner is not enough: APV must enable Calendar for that conversation on the laptop, then the same chat can use Calendar from the phone. Let the owner see and turn on that Calendar grant from the phone for the selected desktop chat. Use the same rules and approval checks as on desktop; no default grant or additional write permissions. Test with a synthetic event: ungranted chat is denied, owner enables Calendar from the phone without touching the laptop, the same chat reads the event on the desktop host, and revocation blocks access again. Also verify the grant does not affect another chat and no phone-local fallback occurs.
-
 ## Beta 9: APV’s real-device Raygent test (2026-12-13)
 
 Desktop Coder on solarae worked with APV's GPT OAuth account; preserve that path. This proves the
@@ -396,12 +407,6 @@ notes as beta 8 history. No fixes, builds, or releases were made in this documen
   the tool list and runtime must reflect the current approved settings without a new chat or lost
   context. Test grant, deny and revoke in one conversation; revocation must block later calls
   even if the model still sees an older tool list. Never broaden access without user approval.
-- [ ] **Chat gets a shell without setup friction.** Ordinary Chat can run a basic, permitted
-  `curl` without switching to Coder or picking a project. Make the shell a normal capability
-  rather than an on/off setting. Default both modes on supported runners to the same persistent
-  rootless Podman workbox. If isolation is unavailable, report why and do not run on the host or
-  silently switch runners. Keep approvals and network policy; never mount the whole drive, Raygent
-  brain, host credentials, OAuth tokens, or vault into the shell.
 - [ ] **Raygent owns its workspace.** Start in `SolDrive/Raygent/Workspace` automatically; let
   projects be ordinary child folders there, not a required picker or Git repo. Use the built-in
   Coder for small tasks, not as a Codex/Claude Code replacement. Show the selected host, folder,
@@ -718,11 +723,9 @@ call; background/lock-screen calling and automatic barge-in are not in this chan
 
 ## Beta 8 priority: persistent sandboxed workbox and remote chat
 
-- [ ] Route normal Coder shell/Python execution through a rootless Podman runner (or equivalent on the explicitly selected host). If isolation is unavailable, leave shell off and explain why. Never fall back to host execution or a different device. Ordinary Chat remains shell-free.
 - [ ] **Manual host-mode override:** only the user can deliberately opt out, on the selected device and workspace after an explicit warning that commands run as their OS user outside the sandbox. Keep a clear “unsandboxed” indicator, default back to isolation on a fresh task, and never let model output, skills, or remote requests enable the override.
-- [ ] **One persistent workbox per execution host:** use a named rootless Podman container (Debian stable preferred; alternatives optional). Reuse it across conversations and browser/app restarts; normal stop/start must preserve installed system packages as well as tool caches and Python environments. No per-chat container and no `--rm` for the normal workbox. Keep the container filesystem and live volumes device-local. Cancellation ends jobs, not the workbox.
 - [ ] **SolDrive and workspace:** permanently mount only the dedicated `SolDrive/Raygent/Workspace` as the workbox's default work directory; scripts, inputs and outputs there sync with Sol. Do not sync the OS filesystem, live cache or virtualenvs. Coder may access only its explicitly selected repo; keep other repos out of reach even with a reused runner. The trusted core manages brain sync separately: never mount rules, memory, skills stores, home, secrets, vault or host control sockets into the shell. Make network permissions explicit and show device, workspace and isolation state before execution.
-- [ ] Verify benign commands on local and paired runners, a test package stays installed across chats and a stop/start, scripts sync without container state, a missing sandbox fails closed, explicit host mode never leaks into another task, and synthetic secrets and sibling workspaces remain inaccessible. Prioritize for beta 8: fix the missing `dial` scope, connect from a paired phone to an online laptop or VM, open its history and start a fresh chat, and use a test package installed earlier in the same persistent workbox after a stop/start. Verify that a synced script can run there without reinstalling, and that an offline host fails clearly with no local execution. Keep unfinished shell paths disabled without holding back unrelated beta features.
+- [ ] Verify on physical paired runners that scripts sync without container state, a missing sandbox fails closed, explicit host mode never leaks into another task, and synthetic secrets and sibling workspaces remain inaccessible. Prioritize for beta 8: fix the missing `dial` scope, connect from a paired phone to an online laptop or VM, open its history and start a fresh chat, and use a test package installed earlier in the same persistent workbox after a stop/start. Verify that a synced script can run there without reinstalling, and that an offline host fails clearly with no local execution. Keep unfinished shell paths disabled without holding back unrelated beta features.
 
 ## Run tasks on a paired desktop from the phone
 

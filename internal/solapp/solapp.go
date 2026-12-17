@@ -35,7 +35,8 @@ import (
 // Status is what raygent.status reports besides the node name: the facts of this node that the
 // core does not own.
 type Status struct {
-	Remote bool // A remote runner owns provider setup.
+	CoderShell string // Empty for an unknown or older runner.
+	Remote     bool   // A remote runner owns provider setup.
 	// ModelConfigured is whether the main model has an endpoint and a key.
 	ModelConfigured bool
 	// Model is the main model's name, when configured.

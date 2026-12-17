@@ -23,10 +23,11 @@ import (
 
 // Options describe what the status line shows and what the slash commands can do.
 type Options struct {
-	Model string
-	Node  string
-	Auto  bool
-	Shell bool
+	Remote bool
+	Model  string
+	Node   string
+	Auto   bool
+	Shell  bool
 	// Draft makes a skill from a session (/skill); nil hides the command.
 	Draft func(ctx context.Context, id core.SessionID) (string, error)
 	// Learned summarises memory and skills (/memory); nil hides the command.
@@ -178,6 +179,7 @@ type ui struct {
 	pickSel    int
 
 	quit       bool
+	quitUntil  time.Time
 	flash      string
 	flashUntil time.Time
 	spin       int
@@ -317,8 +319,14 @@ func (t *ui) send(text string) {
 	}
 	t.scroll = 0
 	if t.cur == "" {
-		info, err := t.c.Start(t.ctx, core.NewSession{Prompt: text, Origin: core.OriginClient})
+		mode := core.ModeCoder
+		if t.o.Remote {
+			mode = core.ModeChat
+		}
+		info, err := t.c.Start(t.ctx, core.NewSession{Mode: mode, Prompt: text, Origin: core.OriginClient})
 		if err != nil {
+			t.input = []rune(text)
+			t.cursor = len(t.input)
 			t.say(err.Error())
 			return
 		}
@@ -326,21 +334,25 @@ func (t *ui) send(text string) {
 		return
 	}
 	if err := t.c.Prompt(t.ctx, t.cur, text); err != nil {
+		t.input = []rune(text)
+		t.cursor = len(t.input)
 		t.say(err.Error())
 	}
 }
 
-const help = "/new  /sessions  /models  /model <name>  /skill  /memory  /help  /exit   ·   enter send · alt+enter newline · esc stop · ctrl+n new · ctrl+p sessions · pgup/pgdn scroll · ctrl+c quit"
+const help = "/new  /resume  /status  /sessions  /models  /model <name>  /skill  /memory  /help  /exit   ·   enter send · alt+enter newline · esc stop · ctrl+n new · ctrl+p sessions · pgup/pgdn scroll · ctrl+c interrupt · twice to quit"
 
 func (t *ui) command(cmd string) bool {
 	switch strings.Fields(cmd)[0] {
 	case "/new":
 		t.reset("")
-	case "/sessions":
+	case "/resume", "/sessions":
 		t.openPicker()
 	case "/exit", "/quit":
 		t.quit = true
-	case "/help":
+	case "/status":
+		t.blocks = append(t.blocks, &block{kind: bNotice, text: fmt.Sprintf("Runner %s · model %s · session %s · %s", t.o.Node, t.o.Model, t.cur, t.state)})
+	case "/", "/help":
 		t.blocks = append(t.blocks, &block{kind: bNotice, text: help})
 	case "/skill":
 		if t.o.Draft == nil || t.cur == "" {
@@ -435,6 +447,7 @@ type keyKind int
 
 const (
 	kRune keyKind = iota
+	kTab
 	kEnter
 	kNewline
 	kBack
@@ -561,6 +574,8 @@ func parseKey(b []byte) (key, int) {
 			return key{kind: kNewline}, used
 		}
 		return key{kind: -1}, used
+	case c == '\t':
+		return key{kind: kTab}, 1
 	case c == '\r':
 		return key{kind: kEnter}, 1
 	case c == '\n':
@@ -590,6 +605,9 @@ func parseKey(b []byte) (key, int) {
 
 // key handles one key and reports whether to quit.
 func (t *ui) key(k key) bool {
+	if k.kind != kCtrlC {
+		t.quitUntil = time.Time{}
+	}
 	if k.kind == kQuit {
 		return true
 	}
@@ -645,6 +663,13 @@ func (t *ui) key(k key) bool {
 		}
 	}
 	switch k.kind {
+	case kTab:
+		if strings.HasPrefix(string(t.input), "/") {
+			if matches := strings.Fields(slashHints(string(t.input))); len(matches) == 1 {
+				t.input = []rune(matches[0])
+				t.cursor = len(t.input)
+			}
+		}
 	case kRune:
 		t.insert(string(k.r))
 	case kPaste:
@@ -694,20 +719,40 @@ func (t *ui) key(k key) bool {
 	case kPgDn:
 		t.scroll = max(0, t.scroll-t.h/2)
 	case kEsc:
+		if strings.HasPrefix(string(t.input), "/") && slashHints(string(t.input)) != "" {
+			t.input = nil
+			t.cursor = 0
+			return false
+		}
 		if t.running() {
-			_ = t.c.Cancel(t.ctx, t.cur)
-			t.say("Stopped.")
+			if err := t.c.Cancel(t.ctx, t.cur); err != nil {
+				t.say(err.Error())
+			} else {
+				t.say("Stopping…")
+			}
 		}
 	case kCtrlN:
 		t.reset("")
 	case kCtrlP:
 		t.openPicker()
 	case kCtrlC:
+		if t.running() {
+			if err := t.c.Cancel(t.ctx, t.cur); err != nil {
+				t.say(err.Error())
+			} else {
+				t.say("Stopping…")
+			}
+			return false
+		}
 		if len(t.input) > 0 {
 			t.input, t.cursor = nil, 0
 			return false
 		}
-		return true
+		if time.Now().Before(t.quitUntil) {
+			return true
+		}
+		t.quitUntil = time.Now().Add(2 * time.Second)
+		t.say("Press Ctrl+C again to quit")
 	}
 	return false
 }

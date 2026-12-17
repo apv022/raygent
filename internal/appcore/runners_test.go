@@ -448,7 +448,7 @@ func TestClientReadsTheLibraryThroughFilesAndKeepsItOffline(t *testing.T) {
 type configuredRunner struct{ *fakecore.Core }
 
 func (configuredRunner) Hello(context.Context) remote.Info {
-	return remote.Info{ModelConfigured: true, Model: "fixture"}
+	return remote.Info{ModelConfigured: true, Model: "fixture", CoderShell: "host-auto"}
 }
 
 func TestFreshPhonePrefersSolAnchor(t *testing.T) {
@@ -469,6 +469,9 @@ func TestFreshPhonePrefersSolAnchor(t *testing.T) {
 	defer h.Close()
 	if st := cli.LoadSettings(paths); st.Host != anchor.ID || !st.HostAuto {
 		t.Fatalf("expected Studio, got %q: %s", st.HostName, status(ctx).Note)
+	}
+	if live := status(ctx); live.Model != "fixture" || live.CoderShell != "host-auto" || !live.Remote {
+		t.Fatalf("runner status lost: %+v", live)
 	}
 	if _, err := h.Start(ctx, core.NewSession{Mode: core.ModeChat, Prompt: "hello", Origin: core.OriginClient}); err != nil {
 		t.Fatal(err)
@@ -506,5 +509,29 @@ func TestPhoneWithUnconfiguredAnchor(t *testing.T) {
 	}
 	if sessions, err := host.Sessions(ctx); err != nil || len(sessions) != 0 {
 		t.Fatal("prompt sent to demo")
+	}
+}
+
+func TestDesktopPicksAnchorAndPreservesLocalChoice(t *testing.T) {
+	t.Setenv("RAYGENT_CLIENT_ONLY", "0")
+	t.Setenv("RAYGENT_SOLDRIVE", "off")
+	p := phonePaths(t)
+	me := memsol.New().AddPerson("owner")
+	me.Devices[0].Anchor = false
+	a := me.AddDevice("Lab", true)
+	h, _, err := New(t.Context(), p, sollink.FromAPI(me.Devices[0].Client("raygent"), "raygent"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	if s := cli.LoadSettings(p); s.Host != a.ID || !s.HostAuto {
+		t.Fatal("did not pick Anchor")
+	}
+	if err := h.SaveSettings(t.Context(), settingsHost("local", "")); err != nil {
+		t.Fatal(err)
+	}
+	_ = h.Rebuild()
+	if s := cli.LoadSettings(p); !s.Local || s.Host != "" {
+		t.Fatal("lost local choice")
 	}
 }

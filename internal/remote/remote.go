@@ -106,6 +106,21 @@ func ServeConn(ctx context.Context, c core.Core, conn net.Conn, caller sol.Calle
 		writeLine(conn, answer{E: "bad request"})
 		return
 	}
+	if req.M == "shared-index" {
+		host, ok := c.(indexHost)
+		if !ok {
+			writeLine(conn, answer{E: "runner needs an update"})
+			return
+		}
+		idx, err := host.SharedIndex(ctx, caller)
+		if err != nil {
+			writeLine(conn, answer{E: "shared memory unavailable"})
+			return
+		}
+		data, _ := json.Marshal(idx)
+		writeLine(conn, answer{R: data})
+		return
+	}
 	if req.M == driveCapability {
 		if h, ok := c.(DriveHost); ok {
 			receiveSelection(ctx, conn, br, h, caller, req.Device)
@@ -282,6 +297,9 @@ func (c *Client) call(ctx context.Context, q request, out any) error {
 		return err
 	}
 	var reader io.Reader = conn
+	if q.M == "shared-index" {
+		reader = io.LimitReader(conn, 512<<10)
+	}
 	if q.M == "voice" {
 		reader = io.LimitReader(conn, 23<<20)
 	}

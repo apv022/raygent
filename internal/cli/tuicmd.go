@@ -17,7 +17,24 @@ import (
 func cmdTUI(ctx context.Context, g globals, args []string, env Env) error {
 	o := CoreOptions{Paths: g.paths, Verbose: g.verbose} // no log: it would scribble over the screen
 	o.Sol = SolLink(ctx, g.paths)
-	rest := o.ParseFlags(args)
+	choice, tail, err := targetArgs(args)
+	if err != nil {
+		return err
+	}
+	rest := o.ParseFlags(tail)
+	c, i, err := terminalTarget(ctx, g.paths, o.Sol, choice)
+	if err != nil {
+		return err
+	}
+	if c != nil {
+		return tui.Run(ctx, c, tui.Options{Node: c.Node(), Model: i.Model, Prompt: joinArgs(rest), Remote: true, WorkDir: coderLocation(i.CoderShell), Learned: func() string {
+			idx, e := c.Index(ctx)
+			if e != nil {
+				return "Shared memory unavailable"
+			}
+			return idx.Summary()
+		}})
+	}
 	b, err := BuildCore(o)
 	if err != nil && strings.Contains(err.Error(), "[models.main]") {
 		// First run: ask for a model here, then start.
@@ -30,8 +47,12 @@ func cmdTUI(ctx context.Context, g globals, args []string, env Env) error {
 		return err
 	}
 	defer b.Agent.Close()
+	where := "Workbox /work"
+	if b.HostShell {
+		where = "Host shell · " + b.WorkDir
+	}
 	return tui.Run(ctx, b.Agent, tui.Options{
-		Model: b.Model, Node: b.Agent.Node(), Auto: b.Auto, Shell: b.Shell, WorkDir: b.WorkDir,
+		Model: b.Model, Node: b.Agent.Node(), Auto: b.Auto, Shell: b.Shell, WorkDir: where,
 		Models: b.Models, SwitchModel: b.SwitchModel,
 		Prompt: strings.TrimSpace(strings.Join(rest, " ")),
 		Draft: func(ctx context.Context, id core.SessionID) (string, error) {
@@ -98,4 +119,15 @@ func askModel(g globals, env Env) error {
 	}
 	fmt.Fprintln(env.Stderr, "Saved. Change it any time in the web UI's settings (raygent web).")
 	return nil
+}
+
+func coderLocation(mode string) string {
+	switch mode {
+	case "workbox":
+		return "Workbox /work"
+	case "host", "host-auto":
+		return "Host shell · runner account access"
+	default:
+		return "Runner access unverified"
+	}
 }

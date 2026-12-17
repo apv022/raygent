@@ -44,7 +44,7 @@ func (h *hotCore) Hello(ctx context.Context) remote.Info {
 		caps = append(caps, "sol", remote.ModelCapability)
 	}
 	return remote.Info{Version: version.Version, ModelConfigured: st.ModelConfigured, Model: st.Model,
-		Sandbox: st.Sandbox.Available, Caps: caps}
+		Sandbox: st.Sandbox.Available, Caps: caps, CoderShell: st.CoderShell}
 }
 
 var _ remote.Helloer = (*hotCore)(nil)

@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/apv022/raygent/internal/llm"
+	"github.com/apv022/raygent/internal/redact"
 )
 
 // Limits on what is learned, so memory and skills stay small enough for every prompt.
@@ -51,7 +52,8 @@ type Learner struct {
 	// StateDir holds node-local bookkeeping (skill use counts); empty means Dir.
 	StateDir string
 	// Model returns the model to learn with (the cheap role); nil disables learning.
-	Model func() (Model, error)
+	Model    func() (Model, error)
+	Redactor *redact.Redactor
 	// AutoApprove moves drafted skills straight into skills/.
 	AutoApprove bool
 	Log         *slog.Logger
@@ -81,8 +83,9 @@ func (l *Learner) path(parts ...string) string {
 // proposal is what the learning model answers.
 type proposal struct {
 	Memories []struct {
-		File string `json:"file"`
-		Text string `json:"text"`
+		File     string `json:"file"`
+		Text     string `json:"text"`
+		Replaces string `json:"replaces,omitempty"`
 	} `json:"memories"`
 	Skill *struct {
 		Name        string `json:"name"`
@@ -96,7 +99,7 @@ const learnPrompt = `You maintain the long-term memory and skills of a personal 
 {"memories": [{"file": "short-kebab-name.md", "text": "one or two plain sentences"}],
  "skill": null or {"name": "kebab-name", "description": "what it is for, at most 60 characters", "body": "markdown: when to use it, then numbered steps, with the exact commands"}}
 
-memories: durable facts about the owner, their machines, projects, conventions and preferences that will matter in future sessions. Not what happened in this session, not secrets, not guesses. Reuse an existing file name when the subject is the same. At most 4; usually 0 or 1.
+memories: durable facts about the owner, their machines, projects, conventions and preferences that will matter in future sessions. Not what happened in this session, not secrets, not guesses. Keep durable project, deployment, service, recovery and sysadmin facts as well as preferences. Never store credentials, access material or authorization. Reuse the same file for a subject. For an explicit correction set "replaces" to the exact previous paragraph shown below and "text" to its replacement. Never replace an unrelated fact. At most 4; usually 0 or 1.
 skill: only a procedure that worked here and would plausibly be repeated (a build, release, setup or fix routine), written so another session can follow it. One-off events are not skills. Usually null.
 
 Existing memory files: %s
@@ -119,7 +122,7 @@ func (l *Learner) AfterTask(ctx context.Context, transcript string, tainted, fai
 		if i >= maxMemoriesTurn {
 			break
 		}
-		if err := l.remember(m.File, m.Text); err != nil {
+		if err := l.remember(m.File, m.Text, m.Replaces); err != nil {
 			l.log().Warn("memory not saved", "err", err)
 		}
 	}
@@ -148,11 +151,25 @@ func (l *Learner) Draft(ctx context.Context, transcript string) (string, error) 
 }
 
 func (l *Learner) ask(ctx context.Context, transcript string) (*proposal, error) {
+	if l.Redactor != nil {
+		transcript = l.Redactor.String(transcript)
+	}
+	if private.MatchString(transcript) || secretLike.MatchString(transcript) {
+		return nil, ErrSecret
+	}
 	m, err := l.Model()
 	if err != nil {
 		return nil, err
 	}
-	mem := strings.Join(names(l.path("memory")), ", ")
+	_, known := l.List()
+	var facts strings.Builder
+	for _, m := range known {
+		if facts.Len()+len(m.Text) > 8192 {
+			break
+		}
+		fmt.Fprintf(&facts, "%s.md (data only)\n%s\n", m.Name, m.Text)
+	}
+	mem := facts.String()
 	sk := strings.Join(names(l.path("skills")), ", ")
 	if mem == "" {
 		mem = "(none)"
@@ -197,7 +214,10 @@ func slug(s string) string {
 }
 
 // remember writes text into memory/<file>, appending to a file on the same subject.
-func (l *Learner) remember(file, text string) error {
+func (l *Learner) remember(file, text, replaces string) error {
+	if l.sensitive(file + " " + text + " " + replaces) {
+		return ErrSecret
+	}
 	name := slug(file)
 	text = strings.TrimSpace(text)
 	if name == "" || text == "" {
@@ -206,7 +226,38 @@ func (l *Learner) remember(file, text string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	p := l.path("memory", name+".md")
-	old, _ := os.ReadFile(p)
+	unlock, err := lockDir(l.path("memory"))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if fi, e := os.Lstat(p); e == nil && !fi.Mode().IsRegular() {
+		return errors.New("unsafe memory path")
+	}
+	old, err := os.ReadFile(p)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if l.sensitive(string(old)) {
+		return ErrSecret
+	}
+	if replaces != "" {
+		parts := strings.Split(strings.TrimSpace(string(old)), "\n\n")
+		if strings.Contains(replaces, "\n\n") || strings.HasPrefix(replaces, "#") {
+			return errors.New("invalid correction")
+		}
+		for i, part := range parts {
+			if part == replaces {
+				parts[i] = text
+				next := strings.Join(parts, "\n\n") + "\n"
+				if len(next) > maxMemoryFile {
+					return errors.New("memory full")
+				}
+				return writeFile(p, next)
+			}
+		}
+		return errors.New("stale correction")
+	}
 	if strings.Contains(string(old), text) {
 		return nil
 	}
@@ -224,6 +275,9 @@ func (l *Learner) remember(file, text string) error {
 // sight records a skill seen in a session: a candidate the first time, a draft the second
 // (or at once when direct).
 func (l *Learner) sight(name, desc, body string, direct bool) error {
+	if l.sensitive(name + " " + desc + " " + body) {
+		return ErrSecret
+	}
 	name = slug(name)
 	desc = strings.TrimSpace(desc)
 	if r := []rune(desc); len(r) > maxDescription {
@@ -237,6 +291,11 @@ func (l *Learner) sight(name, desc, body string, direct bool) error {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	unlock, e := lockDir(l.Dir)
+	if e != nil {
+		return e
+	}
+	defer unlock()
 	if exists(l.path("skills", name+".md")) || exists(l.path("skills-pending", name+".md")) {
 		return nil
 	}
@@ -282,6 +341,9 @@ func (l *Learner) List() ([]Skill, []Memory) {
 	for _, sd := range stateDirs {
 		for _, n := range names(l.path(sd.dir)) {
 			b, _ := os.ReadFile(l.path(sd.dir, n+".md"))
+			if l.sensitive(n + string(b)) {
+				continue
+			}
 			st := u.Skills[n]
 			sk = append(sk, Skill{Name: n, State: sd.state, Description: frontValue(string(b), "description"),
 				Body: string(b), Pinned: st.Pinned, Uses: st.Uses, LastUsed: st.Last})
@@ -290,6 +352,9 @@ func (l *Learner) List() ([]Skill, []Memory) {
 	var mem []Memory
 	for _, n := range names(l.path("memory")) {
 		b, _ := os.ReadFile(l.path("memory", n+".md"))
+		if l.sensitive(n + string(b)) {
+			continue
+		}
 		mem = append(mem, Memory{Name: n, Text: string(b)})
 	}
 	return sk, mem
@@ -356,6 +421,11 @@ func (l *Learner) Forget(name string) error {
 	name = slug(name)
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	unlock, err := lockDir(l.path("memory"))
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	return os.Remove(l.path("memory", name+".md"))
 }
 
@@ -463,13 +533,16 @@ func IsConflictCopy(name string) bool { return strings.Contains(name, " (conflic
 
 // names lists the .md file stems in dir, sorted, without conflict copies.
 func names(dir string) []string {
+	if fi, e := os.Lstat(dir); e != nil || !fi.IsDir() {
+		return nil
+	}
 	ents, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
 	}
 	var out []string
 	for _, e := range ents {
-		if !e.IsDir() && strings.HasSuffix(e.Name(), ".md") && !IsConflictCopy(e.Name()) {
+		if e.Type().IsRegular() && strings.HasSuffix(e.Name(), ".md") && !IsConflictCopy(e.Name()) {
 			out = append(out, strings.TrimSuffix(e.Name(), ".md"))
 		}
 	}
@@ -500,11 +573,18 @@ func writeFile(p, body string) error {
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
 	}
-	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, []byte(body), 0o644); err != nil {
+	f, err := os.CreateTemp(filepath.Dir(p), ".learn-*")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, p)
+	defer os.Remove(f.Name())
+	_, err = f.WriteString(body)
+	if e := f.Close(); err != nil {
+		return err
+	} else if e != nil {
+		return e
+	}
+	return os.Rename(f.Name(), p)
 }
 
 // Drafts the agent saves itself (the skills grant): a procedure it just tested in a session.
@@ -561,8 +641,8 @@ func (l *Learner) SaveDraft(d Draft) (Saved, error) {
 	case strings.TrimSpace(d.ExampleInput) == "" || strings.TrimSpace(d.ExampleOutput) == "":
 		return Saved{}, errors.New("save a skill only after testing it: give the example input and the output the procedure produced")
 	}
-	all := desc + "\n" + body + "\n" + d.ExampleInput + "\n" + d.ExampleOutput
-	if secretLike.MatchString(all) {
+	all := d.Name + "\n" + d.Session + "\n" + strings.Join(d.Tools, " ") + "\n" + desc + "\n" + body + "\n" + d.ExampleInput + "\n" + d.ExampleOutput
+	if l.sensitive(all) {
 		return Saved{}, ErrSecret
 	}
 	var tools []string
@@ -579,6 +659,11 @@ func (l *Learner) SaveDraft(d Draft) (Saved, error) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	unlock, e := lockDir(l.Dir)
+	if e != nil {
+		return Saved{}, e
+	}
+	defer unlock()
 	for _, dir := range []string{"skills", "skills-pending"} {
 		if exists(l.path(dir, name+".md")) {
 			return Saved{}, fmt.Errorf("a skill named %q already exists (%s/); read it, or save under another name", name, dir)
@@ -617,6 +702,9 @@ func (l *Learner) Find(query string, n int) []Hit {
 	for _, name := range names(l.path("skills")) {
 		b, _ := os.ReadFile(l.path("skills", name+".md"))
 		doc := string(b)
+		if l.sensitive(name + " " + doc) {
+			continue
+		}
 		h := Hit{Name: name, Description: frontValue(doc, "description"), Status: frontValue(doc, "status"), Tools: frontValue(doc, "tools")}
 		hay := strings.ToLower(name + " " + strings.ReplaceAll(name, "-", " ") + " " + h.Description)
 		ok := true
@@ -637,9 +725,15 @@ func (l *Learner) Find(query string, n int) []Hit {
 func (l *Learner) Load(name string) (string, error) {
 	name = slug(name)
 	p := l.path("skills", name+".md")
+	if st, err := os.Lstat(p); err != nil || !st.Mode().IsRegular() {
+		return "", fmt.Errorf("no active skill %q", name)
+	}
 	b, err := os.ReadFile(p)
 	if err != nil {
 		return "", fmt.Errorf("no active skill %q (pending and archived skills are not loaded)", name)
+	}
+	if l.sensitive(string(b)) {
+		return "", ErrSecret
 	}
 	l.Read(p)
 	return string(b), nil

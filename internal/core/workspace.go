@@ -31,6 +31,9 @@ func (a *Agent) baselinePath(id SessionID) string {
 // later be told apart from ones that were already there. It never fails the session: without
 // a baseline the session still works, and its changes just aren't compared.
 func (a *Agent) recordBaseline(id SessionID) {
+	if a.toolCfg.WorkboxOnly {
+		return
+	}
 	dir := a.workDir()
 	if dir == "" {
 		return
@@ -55,6 +58,9 @@ func (a *Agent) Workspace(ctx context.Context, id SessionID) (workspace.Status, 
 }
 
 func (a *Agent) workspace(ctx context.Context, id SessionID) (workspace.Status, bool, error) {
+	if a.toolCfg.WorkboxOnly {
+		return workspace.Status{Dir: "/work"}, false, nil
+	}
 	if id == "" {
 		st, err := workspace.Read(ctx, a.workDir())
 		return st, false, err
@@ -87,6 +93,9 @@ func (a *Agent) workspace(ctx context.Context, id SessionID) (workspace.Status, 
 // WorkspaceDiff returns the diff of one changed file of a session's working folder. Only a file
 // the status lists can be read, and the text is redacted like tool output.
 func (a *Agent) WorkspaceDiff(ctx context.Context, id SessionID, path string) (workspace.FileDiff, error) {
+	if a.toolCfg.WorkboxOnly {
+		return workspace.FileDiff{}, ErrNoWorkspace
+	}
 	st, _, err := a.workspace(ctx, id)
 	if err != nil {
 		return workspace.FileDiff{}, err

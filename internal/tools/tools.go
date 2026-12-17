@@ -117,6 +117,7 @@ type DelegateFunc func(ctx context.Context, r DelegateRequest) (DelegateResult, 
 
 // Config configures the tool set of a node.
 type Config struct {
+	WorkboxOnly bool // No host filesystem tools or raw host CLI for container Coder.
 	// AgentDir is the resolved agent directory. Relative file paths are taken
 	// relative to AgentDir/workspace.
 	AgentDir string
@@ -206,14 +207,15 @@ func NewSet(cfg Config) *Set {
 	if cfg.Sandbox != nil {
 		s.tools = append(s.tools, &shellTool{cfg: cfg})
 	}
-	s.tools = append(s.tools,
-		&readTool{cfg: cfg},
-		&listTool{cfg: cfg},
-		&writeTool{cfg: cfg},
-		&editTool{cfg: cfg},
-		newFetchTool(cfg.Fetch),
-		&solTool{cfg: cfg},
-	)
+	if !cfg.WorkboxOnly {
+		s.tools = append(s.tools,
+			&readTool{cfg: cfg},
+			&listTool{cfg: cfg},
+			&writeTool{cfg: cfg},
+			&editTool{cfg: cfg}, newFetchTool(cfg.Fetch), &solTool{cfg: cfg})
+	} else {
+		s.tools = append(s.tools, newFetchTool(cfg.Fetch))
+	}
 	if cfg.Sol != nil {
 		s.tools = append(s.tools, &solActionsTool{cfg: cfg}, &solCallTool{cfg: cfg})
 	}

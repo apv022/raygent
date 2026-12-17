@@ -1,0 +1,93 @@
+package core
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/apv022/raygent/internal/llm"
+	"github.com/apv022/raygent/internal/runner"
+	"github.com/apv022/raygent/internal/sandbox"
+	"github.com/apv022/raygent/internal/tools"
+)
+
+// Requires a local managed image and rootless Podman with pasta.
+func TestChatWorkboxRestart(t *testing.T) {
+	if os.Getenv("RAYGENT_TEST_CHAT_PODMAN") != "1" {
+		t.Skip("opt-in Podman integration")
+	}
+	pod := func(args ...string) string {
+		b, e := exec.Command("podman", args...).CombinedOutput()
+		if e != nil {
+			t.Fatalf("%v: %v %s", args, e, b)
+		}
+		return strings.TrimSpace(string(b))
+	}
+	if pod("info", "--format", "{{.Host.Security.Rootless}}") != "true" {
+		t.Fatal("requires rootless Podman")
+	}
+	pod("image", "exists", runner.DefaultImage)
+	root := t.TempDir()
+	w := root + "/Workspace"
+	if err := os.WriteFile(root+"/sibling", []byte("private"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	name := fmt.Sprintf("raygent-chat-test-%d", time.Now().UnixNano())
+	for _, n := range []string{name, name + "-net"} {
+		t.Cleanup(func() { pod("rm", "-f", "--ignore", n) })
+	}
+	chat := func(net bool, cmd string) SessionID {
+		n := name
+		if net {
+			n += "-net"
+		}
+		p := &runner.Podman{Name: n, WorkDir: w, Network: net}
+		sc := &script{steps: []func(llm.Request) llm.Response{
+			call(tc("a", "run", map[string]string{"language": "sh", "script": "set -e\n" + cmd + "\necho passed-fixture"})), say("done")}}
+		a, err := New(Options{Node: "desk", AgentDir: t.TempDir(), Decider: decider(allowAll), Models: func(string) (Model, error) { return Model{Client: sc, Name: "m"}, nil }, Tools: tools.Config{Runner: p}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer a.Close()
+		s := startWait(t, a, NewSession{Prompt: "yes, run the package fixture", Mode: ModeChat, Grants: []string{"run"}})
+		if len(sc.reqs) < 2 || !strings.Contains(lastTool(sc.reqs[1]), "passed-fixture") {
+			t.Fatalf("chat %s failed: %+v", s.ID, sc.reqs[len(sc.reqs)-1].Messages)
+		}
+		return s.ID
+	}
+	first := chat(false, `mkdir -p pkg/DEBIAN pkg/usr/share
+printf 'Package: fixture-raygent\nVersion: 1\nArchitecture: all\nMaintainer: Test <fixture@example.invalid>\nDescription: fixture\n' >pkg/DEBIAN/control
+echo ok >pkg/usr/share/fixture-raygent
+dpkg-deb --build pkg fixture.deb
+dpkg -i fixture.deb
+echo shared >/work/example`)
+	inspect := func(n string) string { return pod("inspect", "--format", "{{.Id}} {{.HostConfig.NetworkMode}}", n) }
+	id := inspect(name)
+	pod("stop", "-t", "1", name)
+	second := chat(false, `dpkg-query -W fixture-raygent
+grep ok /usr/share/fixture-raygent
+grep shared /work/example`)
+	if first == second || id != inspect(name) || !strings.HasSuffix(id, " none") {
+		t.Fatal("expected separate chats in the same offline box")
+	}
+	box := runner.CoderShell{Box: &runner.Podman{Name: name, WorkDir: w}}
+	result, err := box.Run(t.Context(), sandbox.Request{Dir: "/work", Command: `set -e
+pwd
+test ! -e /run/podman/podman.sock
+test ! -e /var/run/docker.sock
+test ! -e /work/../sibling
+test -z "$SSH_AUTH_SOCK"
+grep ok /usr/share/fixture-raygent
+grep shared /work/example`})
+	if err != nil || result.ExitCode != 0 || string(result.Output) != "/work\nok\nshared\n" {
+		t.Fatalf("Coder: %+v %v", result, err)
+	}
+	chat(true, `test ! -e /usr/share/fixture-raygent
+grep shared /work/example`)
+	if other := inspect(name + "-net"); !strings.HasSuffix(other, " pasta") || strings.Fields(other)[0] == strings.Fields(id)[0] {
+		t.Fatalf("unexpected network box %s", other)
+	}
+}

@@ -80,7 +80,25 @@ func (h *hotCore) Rebuild() error {
 	// A saved choice is never ignored: without Sol the chosen device can't be reached, and
 	// tasks fail instead of running here.
 	st := cli.LoadSettings(h.paths)
-	if clientOnly() && (st.Host == "" || st.HostAuto) {
+	if !st.Local && (st.Host == "" || st.HostAuto) && h.sol != nil {
+		anchor, err := cli.Anchor(context.Background(), h.sol)
+		if err != nil && st.Host == "" {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			if h.built != nil {
+				_ = h.built.Agent.Close()
+			}
+			h.c, h.built, h.err, h.remoteOn = noRunner(err.Error()), nil, err, "none"
+			return err
+		}
+		if anchor.ID != "" && (anchor.ID != st.Host || anchor.Name != st.HostName) {
+			st.Host, st.HostName, st.HostAuto = anchor.ID, anchor.Name, true
+			if err := cli.SaveSettings(h.paths, st); err != nil {
+				log.Printf("could not remember the Anchor: %v", err)
+			}
+		}
+	}
+	if clientOnly() && st.Host == "" {
 		// A client never runs an agent. With no explicit choice it finds a runner: the one
 		// reachable, or the configured anchor. An automatic pick may move (the anchor came
 		// online); the person's own choice (HostAuto false) is never replaced.
@@ -226,7 +244,7 @@ func (h *hotCore) Settings(context.Context) (map[string]any, error) {
 		"agent_md": cli.AgentMD(h.paths), "rules": files,
 		"workdir": st.WorkDir, "workdir_now": cli.ResolveWorkDir(h.paths, ""), "agent_name": st.AgentName, "agent_icon": st.AgentIcon,
 		"soldrive": config.SolDrive() != "", "brain": h.brainDir(),
-		"client_only": clientOnly(), "host_auto": st.HostAuto, "sol": h.sol != nil, "host": st.Host, "host_name": st.HostName, "devices": h.devices(),
+		"client_only": clientOnly(), "host_auto": st.HostAuto, "local_runner": st.Local, "sol": h.sol != nil, "host": st.Host, "host_name": st.HostName, "devices": h.devices(),
 	}
 	if b != nil {
 		out["sandbox"] = b.Sandbox
@@ -282,7 +300,14 @@ func (h *hotCore) SaveSettings(_ context.Context, c solapp.SettingsChange) error
 			st.NotifyDevice = id
 		}
 		if c.Host != nil {
-			st.Host, st.HostName, st.HostAuto = c.Host.ID, c.Host.Name, false // the person's choice
+			if c.Host.ID == "local" && clientOnly() {
+				return errors.New("choose a paired runner on this client")
+			}
+			st.Local = c.Host.ID == "local" && !clientOnly()
+			st.Host, st.HostName, st.HostAuto = c.Host.ID, c.Host.Name, false
+			if st.Local {
+				st.Host, st.HostName = "", ""
+			}
 		}
 		if c.WorkDir != nil {
 			d := strings.TrimSpace(*c.WorkDir)
@@ -371,6 +396,10 @@ func (h *hotCore) Status(ctx context.Context) solapp.Status {
 				st.Note = "Check model setup on " + on + " or choose another runner in Settings."
 			default:
 				st.ModelConfigured = true
+				st.CoderShell = info.CoderShell
+				if info.Model != "" {
+					st.Model = info.Model
+				}
 			}
 		}
 		return st
@@ -384,7 +413,13 @@ func (h *hotCore) Status(ctx context.Context) solapp.Status {
 		}
 		return solapp.Status{Note: note}
 	}
-	st := solapp.Status{ModelConfigured: true, Model: b.Model, Sandbox: b.Sandbox}
+	st := solapp.Status{ModelConfigured: true, Model: b.Model, Sandbox: b.Sandbox, CoderShell: "workbox"}
+	if b.HostShell {
+		st.CoderShell = "host"
+		if b.Auto {
+			st.CoderShell = "host-auto"
+		}
+	}
 	return st
 }
 
@@ -638,7 +673,32 @@ func (h *hotCore) learner() *cli.BuiltCore {
 	return h.built
 }
 
+func (h *hotCore) SharedIndex(ctx context.Context, c sol.Caller) (learn.Index, error) {
+	if h.sol == nil {
+		return learn.Index{}, errNoModel
+	}
+	me, err := h.sol.API().WhoAmI(ctx)
+	if err != nil || !h.AllowModel(ctx, c, me.Device.ID) {
+		return learn.Index{}, errNoModel
+	}
+	if b := h.learner(); b != nil {
+		return b.Learner.Index(), nil
+	}
+	return learn.Index{}, errNoModel
+}
 func (h *hotCore) List() ([]learn.Skill, []learn.Memory) {
+	if c, ok := h.cur().(*remote.Client); ok {
+		idx, err := c.Index(context.Background())
+		if err != nil {
+			return nil, nil
+		}
+		var skills []learn.Skill
+		for _, s := range idx.Skills {
+			skills = append(skills, learn.Skill{Name: s.Name, State: "active", Description: s.Description})
+		}
+		return skills, idx.Memories
+	}
+
 	if b := h.learner(); b != nil {
 		return b.Learner.List()
 	}

@@ -425,6 +425,7 @@ func (a *App) actStatus(ctx context.Context, _ sol.Call) (any, error) {
 		"node":             a.cfg.Core.Node(),
 		"version":          versionString(),
 		"model_configured": st.ModelConfigured,
+		"coder_shell":      st.CoderShell,
 		"remote":           st.Remote,
 		"model":            st.Model,
 		"sandbox":          sandboxInfo{Available: sb.Available, Reason: sb.Reason, Landlock: sb.Landlock, NetNS: sb.NetNS, RootFS: sb.RootFS},

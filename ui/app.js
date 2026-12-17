@@ -531,12 +531,13 @@ function renderCoderBar(c, mode) {
   const s = state.status || {}, st = state.settings;
   const i = info();
   const device = i?.owner || (st?.host ? st.host_name || 'another device' : s.node || 'this device');
-  const perm = !st ? '' : !st.shell ? 'No shell' : st.auto ? 'Shell, auto' : 'Shell, asks first';
+  const perm = coderAccess(s.coder_shell);
+  const folder = s.coder_shell === 'workbox' ? '/work' : state.ws?.dir || (!s.remote && !st?.host && st?.workdir_now);
   bar.hidden = false;
   render(bar, html`<span class="cb-item" title="Runs on"><sol-icon name="device"></sol-icon>${device}</span>
-    ${st?.workdir_now && !st.host ? html`<span class="cb-item cb-dir" title="Working folder: ${st.workdir_now}"><sol-icon name="folder"></sol-icon><code>${st.workdir_now}</code></span>` : ''}
+    ${folder ? html`<span class="cb-item cb-dir" title="Starting folder"><sol-icon name="folder"></sol-icon><code>${folder}</code></span>` : 'Folder unverified'}
     ${branchChip()}
-    ${perm ? html`<span class="cb-item" title="What the agent may do"><sol-icon name="lock"></sol-icon>${perm}</span>` : ''}
+    ${perm ? html`<span class="cb-item cb-access" title="Coder works on the runner filesystem"><sol-icon name="alert"></sol-icon>${perm}</span>` : ''}
     ${state.cur ? html`<span class="cb-item cb-state st-${c.state}" role="status">${RUN_LABEL[c.state] || c.state}</span>` : html`<span class="cb-item cb-state">Nothing runs until you send</span>`}`);
 }
 
@@ -559,6 +560,12 @@ function renderHead() {
   const owner = state.cur && (info()?.owner || state.settings?.host_name);
   const label = owner ? turnLabel(state.tl.items, owner, state.online, running)
     : s?.remote || s?.model_configured ? s.model : 'Set up a model';
+  const runner = $('runner-chip');
+  const st = state.settings;
+  runner.hidden = (!st && !s) || curMode() === 'coder';
+  runner.textContent = st?.host_name || (s?.remote && s.node !== 'none' ? s.node : '') || (st?.client_only || s?.remote ? 'Select runner' : 'Local');
+  runner.title = 'Run tasks on ' + runner.textContent + (st?.host_auto ? ' (automatic)' : '');
+  runner.setAttribute('aria-label', runner.title);
   const chip = $('model-chip');
   chip.textContent = label;
   const used = owner && state.online ? turnModel(state.tl.items) : null;
@@ -1136,6 +1143,14 @@ let wsTimer = 0;
 function wsSoon(id) {
   clearTimeout(wsTimer);
   wsTimer = setTimeout(() => { if (state.cur === id) loadWorkspace(id); }, 400);
+}
+
+function coderAccess(mode) {
+  if (mode === 'workbox') return 'Rootless Workbox · /work';
+  if (mode === 'off') return 'Host files · shell off';
+  if (mode === 'host-auto') return 'Host shell · auto approval · runner account access';
+  if (mode === 'host') return 'Host shell · rules apply · runner account access';
+  return 'Host access possible · verify runner settings';
 }
 
 function branchChip() {
@@ -2118,6 +2133,10 @@ async function loadStatus() {
 
 // ---------- settings ----------
 
+$('runner-chip').addEventListener('click', async () => {
+  await openSettings();
+  $('settings-body').querySelector('[data-host]')?.focus();
+});
 function showStatus() { openSettings(); }
 
 async function openSettings() {
@@ -2438,7 +2457,8 @@ function runnerPanel(st, status) {
       ${st.host_auto ? html`<span>Automatic</span>` : ''}</div>
     <p class="why" role="status">${detail}</p>
     ${st.sol ? html`<select class="select" data-host aria-label="Run tasks on">
-      <option value="" ${!st.host || st.host_auto ? raw('selected') : ''}>${st.client_only ? 'Choose automatically' : 'This device'}</option>
+      <option value="" ${(!st.host && !st.local_runner) || st.host_auto ? raw('selected') : ''}>Choose automatically</option>
+      ${!st.client_only ? html`<option value="local" ${st.local_runner ? raw('selected') : ''}>This device</option>` : ''}
       ${st.host && !st.host_auto && !host ? html`<option selected disabled value="${st.host}">${name} (unavailable)</option>` : ''}
       ${devices.map(d => html`<option value="${d.id}" data-name="${d.name}" ${d.id === st.host && !st.host_auto ? raw('selected') : ''}>${d.anchor ? 'Anchor · ' : ''}${runnerLabel(d)}</option>`)}
     </select>` : ''}
@@ -2500,15 +2520,15 @@ function renderSettings() {
     ${st.client_only || st.host ? '' : html`<section class="sec"><h2>Shell and approvals</h2>
 
       <label class="switch"><input type="checkbox" data-setting="shell" ${st.shell ? raw('checked') : ''} ${st.shell_locked ? raw('disabled') : ''}>
-        <span><strong>Coder shell</strong>
-        <span class="why">Lets the agent run commands, as you.${st.shell_locked ? ' Turned on when Raygent was started.' : ''}</span></span></label>
+        <span><strong>Use host shell for Coder</strong>
+        <span class="why">Runs directly on this device outside the Chat Workbox. Commands may access other folders readable by the runner.${st.shell_locked ? ' Turned on when Raygent was started.' : ''}</span></span></label>
       <label class="switch"><input type="checkbox" data-setting="auto" ${st.auto ? raw('checked') : ''} ${st.auto_locked ? raw('disabled') : ''}>
         <span><strong>Auto mode</strong>
         <span class="why">Don't stop to ask about steps your rules mark for review. Denied steps stay denied.${st.auto_locked ? ' Turned on when Raygent was started.' : ''}</span></span></label>
     </section>
 
     <section class="sec"><h2>Working folder</h2>
-      <p class="why">Where the agent works: the shell starts here and relative paths resolve here. Empty means the folder Raygent was started in (~/SolDrive when Sol starts it). Now: <code>${st.workdir_now || ''}</code></p>
+      <p class="why">Only used with host shell enabled. Workbox always starts in /work. Empty means the folder Raygent was started in (~/SolDrive when Sol starts it). Now: <code>${st.workdir_now || ''}</code></p>
       <form id="workdir" class="explain"><input name="dir" placeholder="e.g. ~/code/myproject" value="${st.workdir || ''}"><button type="submit" class="mini mini-go">Save</button></form>
     </section>
 
@@ -2614,6 +2634,11 @@ $('settings-body').addEventListener('change', async (e) => {
     if (t.value.trim()) refreshCatalog(f.dataset.role, f, true);
   }
   if (!t.dataset.setting) return;
+  if (t.dataset.setting === 'shell' && t.checked &&
+      !window.confirm('Allow Coder to run directly on this device? It can read or change files outside its starting folder using the runner account. This applies to paired Coder sessions too.')) {
+    t.checked = false;
+    return;
+  }
   try {
     state.settings = await call('raygent.save_settings', { [t.dataset.setting]: t.checked });
     toast(t.checked ? `${t.dataset.setting === 'shell' ? 'Shell' : 'Auto mode'} on. The agent restarted.` : `${t.dataset.setting === 'shell' ? 'Shell' : 'Auto mode'} off. The agent restarted.`);
@@ -2760,6 +2785,18 @@ async function loadLearned() {
 function renderLearned() {
   const L = state.learned;
   if (!L) return;
+  if (state.status?.remote || state.settings?.host) {
+    render($('learned-body'), html`
+      <p class="why">Shared memory and active skills. Manage these on ${state.settings?.host_name || state.status?.node || 'the runner'}.</p>
+      <section class="group"><h3>Memory</h3>
+        ${L.memories.map(m => html`<details class="item"><summary>${m.name}</summary><pre class="item-body">${m.text}</pre></details>`)}
+      </section>
+      <section class="group"><h3>Skills</h3>
+        ${L.skills.map(s => html`<p class="why"><strong>${s.name}</strong> · ${s.description}</p>`)}
+      </section>
+      ${!L.memories.length && !L.skills.length ? html`<p class="why">No entries available. Check the runner connection and version.</p>` : ''}`);
+    return;
+  }
   const skill = (s) => html`<details class="item" data-key="sk-${s.name}" ${state.open.has('sk-' + s.name) ? raw('open') : ''}>
     <summary><span class="item-name">${s.name}</span><span class="item-desc">${s.description || ''}</span>
       <span class="item-meta">${s.pinned ? 'pinned' : ''}${s.uses ? html` ${s.uses} use${s.uses === 1 ? '' : 's'}` : ''}</span></summary>
@@ -2856,12 +2893,17 @@ async function openCoderDialog({ from = null }) {
 function coderFields() {
   const st = state.settings || {}, dev = $('cf-device').value;
   const remote = dev !== '';
-  $('cf-folder-row').hidden = remote;
-  const perm = !st.shell ? 'no shell' : st.auto ? 'shell, auto mode' : 'shell, asks first';
+  const boxed = dev === (st.host || '') && state.status?.coder_shell === 'workbox';
+  $('cf-folder-row').hidden = remote || boxed;
+  if (boxed) {
+    $('cf-note').textContent = 'Rootless Workbox · /work. Uses the same Workspace as Chat. Nothing runs until you send.';
+    return;
+  }
+  const perm = coderAccess(dev === (st.host || '') ? state.status?.coder_shell : '');
   $('cf-note').textContent = (remote
     ? 'It works in the working folder set in Raygent on that device. '
     : 'It works in this folder on this device. ') +
-    `Permission: ${perm}. ` + (dev !== (st.host || '') ? 'Changing the device also changes Run tasks on, for Chat too. ' : '') +
+    `${perm}. The starting folder does not restrict host access. ` + (dev !== (st.host || '') ? 'Changing the device also changes Run tasks on, for Chat too. ' : '') +
     'Nothing runs until you send.';
 }
 $('cf-device').addEventListener('change', coderFields);
@@ -2871,7 +2913,7 @@ $('coder-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const st = state.settings || {}, device = $('cf-device').value;
   const args = { device };
-  if (device === '') args.folder = $('cf-folder').value.trim();
+  if (device === '' && !$('cf-folder-row').hidden) args.folder = $('cf-folder').value.trim();
   if (coderDlg.from) args.session = coderDlg.from;
   if (coderDlg.draft) args.draft = coderDlg.draft;
   $('cf-open').disabled = true;
@@ -2961,8 +3003,8 @@ globalThis.raygentChat = (id) => {
 // ---------- start ----------
 
 listStream();
-loadLearned();
 loadStatus().then((s) => {
+  if (s && !s.remote) loadLearned();
   renderHead();
   if (s) {
     $('foot-node').textContent = s.node || 'Raygent';

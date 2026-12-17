@@ -194,6 +194,7 @@ for (const [w, h] of [[360, 740], [1440, 900]]) {
     a.$('#cf-open').click();
     await until(() => a.$('#app').dataset.mode === 'coder' && !a.$('#coder-dialog dialog[open]'), 'the Coder task');
     assert.ok(!a.$('#coder-bar').hidden, 'the Coder strip shows');
+    assert.ok(/Host/.test(a.$('#coder-bar .cb-access').textContent), 'show host boundary even when runner mode is unknown');
     assert.ok(/Nothing runs until you send/.test(a.$('#coder-bar').textContent));
     assert.equal(await sessions(), before, 'nothing started');
     noSideScroll(a);
@@ -267,6 +268,9 @@ for (const width of [360,1440]) test(`${width}: paired phone shows its Anchor wi
   assert.ok(panel.scrollWidth <= panel.clientWidth + 1);
   click(a, '#settings-back');
   assert.equal(a.$('#text').value, 'keep my draft');
+  assert.equal(a.$('#runner-chip').textContent, 'Studio');
+  assert.ok(!a.$('#runner-chip').hidden);
+  noSideScroll(a);
 });
 
 // ---------- settings: the model pickers ----------

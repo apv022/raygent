@@ -15,6 +15,7 @@ const ProtoVersion = 1
 // error: whether it has a model set up and a sandbox, and which request kinds it serves. No
 // secrets, paths or session content.
 type Info struct {
+	CoderShell      string   `json:"coder_shell,omitempty"`
 	Node            string   `json:"node"`
 	Version         string   `json:"version,omitempty"`
 	Proto           int      `json:"proto"`

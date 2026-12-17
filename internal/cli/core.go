@@ -55,16 +55,17 @@ type CoreOptions struct {
 
 // BuiltCore is a running agent and what was used to build it.
 type BuiltCore struct {
-	Agent   *core.Agent
-	Rules   *rules.Engine
-	Config  *config.Config
-	Model   string // the main model, for status
-	Sandbox sandbox.Status
-	Shell   bool
-	Auto    bool
-	WorkDir string
-	Learner *learn.Learner
-	Sol     *sollink.Link // nil without Sol
+	Agent     *core.Agent
+	Rules     *rules.Engine
+	Config    *config.Config
+	Model     string // the main model, for status
+	Sandbox   sandbox.Status
+	HostShell bool
+	Shell     bool
+	Auto      bool
+	WorkDir   string
+	Learner   *learn.Learner
+	Sol       *sollink.Link // nil without Sol
 	// ChatGPT is the sign-in the model calls use when a role has provider "chatgpt" (nil
 	// otherwise): Settings signs in and out through it, so refreshes stay serialized.
 	ChatGPT *chatgpt.Auth
@@ -194,7 +195,7 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 		defer mu.Unlock()
 		return l.listFor(ctx, config.RoleMain) // the same credentials as model calls, Raypass included
 	}
-	b.Learner = &learn.Learner{Dir: l.paths.AgentDir, StateDir: l.paths.StateDir, AutoApprove: o.Auto, Log: l.log, Model: func() (learn.Model, error) {
+	b.Learner = &learn.Learner{Redactor: l.red, Dir: l.paths.AgentDir, StateDir: l.paths.StateDir, AutoApprove: o.Auto, Log: l.log, Model: func() (learn.Model, error) {
 		m, err := models(config.RoleCheap)
 		return learn.Model{Client: m.Client, Name: m.Name}, err
 	}}
@@ -220,6 +221,19 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 		SaveApproval: func(ap core.Approval) error {
 			return eng.SaveApproval(ap.Call.Tool, rules.ExactMatch(ap.Call))
 		},
+	}
+	// The Anchor is the background learner. An explicit execution override
+	// still reads SolDrive, without racing the Anchor's automatic updates.
+	if o.Sol != nil {
+		if anchor, err := Anchor(context.Background(), o.Sol); err != nil || anchor.ID != "" {
+			opts.AfterTask = nil
+			if anchor.ID != "" {
+				opts.SharedContext = func(ctx context.Context) (string, error) {
+					idx, e := readAnchor(ctx, o.Sol, anchor)
+					return idx.Summary(), e
+				}
+			}
+		}
 	}
 	opts.Tools.WorkDir = ResolveWorkDir(o.Paths, o.WorkDir)
 	opts.Tools.Skills = b.Learner
@@ -288,9 +302,14 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 		}
 		b.Sandbox = h.Status()
 		b.Shell = true
+		b.HostShell = true
 		l.log.Debug("shell on, running as this user")
 	} else {
-		b.Sandbox = sandbox.Status{Reason: "no sandbox yet; start with --dev-unsandboxed to enable shell"}
+		shell := runner.CoderShell{Box: box}
+		opts.Sandbox = shell
+		opts.Tools.WorkboxOnly = true
+		opts.Tools.WorkDir, opts.Tools.ShellDir = "/work", "/work"
+		b.WorkDir, b.Shell, b.Sandbox = "/work", true, shell.Status()
 	}
 	a, err := core.New(opts)
 	if err != nil {
@@ -313,11 +332,28 @@ func workboxDir(p config.Paths) string {
 // confirmations on stdin. With no prompt it reads prompts interactively.
 func cmdRun(ctx context.Context, g globals, args []string, env Env) error {
 	o := CoreOptions{Paths: g.paths, Log: env.Stderr, Verbose: g.verbose}
-	rest := o.ParseFlags(args)
+	choice, tail, err := targetArgs(args)
+	if err != nil {
+		return err
+	}
+	rest := o.ParseFlags(tail)
 	o.Sol = SolLink(ctx, g.paths)
 	if len(rest) == 0 && env.Stdin != nil && isTerminal(env.Stdin) {
 		// Interactive with no task: the full-screen UI is the better way to talk.
 		return cmdTUI(ctx, g, args, env)
+	}
+	c, _, err := terminalTarget(ctx, g.paths, o.Sol, choice)
+	if err != nil {
+		return err
+	}
+	if c != nil {
+		return runOn(ctx, c, env, joinArgs(rest))
+	}
+	fmt.Fprintln(env.Stderr, "[runner local]")
+	if o.Unsandboxed {
+		fmt.Fprintln(env.Stderr, "Host shell · runner account access ·", ResolveWorkDir(o.Paths, o.WorkDir))
+	} else if o.WorkDir != "" {
+		return fmt.Errorf("Coder Workbox starts in /work. Put the project in Workspace before running without a host directory override")
 	}
 	b, err := BuildCore(o)
 	if err != nil {
