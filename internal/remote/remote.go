@@ -23,6 +23,7 @@ import (
 
 	"github.com/apv022/raygent/internal/artifact"
 	"github.com/apv022/raygent/internal/core"
+	"github.com/apv022/raygent/internal/learn"
 	"github.com/apv022/raygent/internal/tools"
 	"github.com/apv022/raygent/internal/voice"
 	"github.com/apv022/raygent/internal/workspace"
@@ -40,19 +41,20 @@ var errNoArchive = errors.New("the agent on that device can't archive chats yet 
 const Path = "/_raygent/remote"
 
 type request struct {
-	RequestID string           `json:"request_id,omitempty"`
-	Device    string           `json:"device,omitempty"`
-	Voice     *voice.Request   `json:"voice,omitempty"`
-	Coding    *coding.Request  `json:"coding,omitempty"`
-	M         string           `json:"m"`
-	ID        core.SessionID   `json:"id,omitempty"`
-	Text      string           `json:"text,omitempty"`
-	After     int64            `json:"after,omitempty"`
-	New       *core.NewSession `json:"new,omitempty"`
-	ConfirmA  core.Answer      `json:"answer,omitempty"`
-	ConfirmI  string           `json:"confirm,omitempty"`
-	Art       *artReq          `json:"art,omitempty"`
-	Grants    []string         `json:"grants,omitempty"`
+	Correction *learn.Correction `json:"correction,omitempty"`
+	RequestID  string            `json:"request_id,omitempty"`
+	Device     string            `json:"device,omitempty"`
+	Voice      *voice.Request    `json:"voice,omitempty"`
+	Coding     *coding.Request   `json:"coding,omitempty"`
+	M          string            `json:"m"`
+	ID         core.SessionID    `json:"id,omitempty"`
+	Text       string            `json:"text,omitempty"`
+	After      int64             `json:"after,omitempty"`
+	New        *core.NewSession  `json:"new,omitempty"`
+	ConfirmA   core.Answer       `json:"answer,omitempty"`
+	ConfirmI   string            `json:"confirm,omitempty"`
+	Art        *artReq           `json:"art,omitempty"`
+	Grants     []string          `json:"grants,omitempty"`
 }
 
 type answer struct {
@@ -105,6 +107,15 @@ func ServeConn(ctx context.Context, c core.Core, conn net.Conn, caller sol.Calle
 	var req request
 	if err := json.Unmarshal(line, &req); err != nil {
 		writeLine(conn, answer{E: "bad request"})
+		return
+	}
+	if req.M == "memory-correct" {
+		host, ok := c.(correctionHost)
+		if !ok || req.Correction == nil || !host.ReceiveCorrection(ctx, caller, *req.Correction) {
+			writeLine(conn, answer{E: "memory correction refused"})
+			return
+		}
+		writeLine(conn, answer{R: json.RawMessage("true")})
 		return
 	}
 	if req.M == "shared-index" {

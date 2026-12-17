@@ -2798,20 +2798,60 @@ const SKILL_GROUPS = [
 ];
 
 async function loadLearned() {
-  try { state.learned = await call('raygent.learned', {}); } catch (e) { fail(e); return; }
+  try { state.learned = await call('raygent.learned', {}); } catch (e) {
+    state.learned = null;
+    $('learned-body').textContent = e?.message || 'Memory unavailable. Check the selected runner.';
+    return;
+  }
   const pending = state.learned.skills.filter((s) => s.state === 'pending').length;
   render($('learned-count'), pending ? html`${pending}` : html``);
   renderLearned();
 }
 
+function memoryEditor(m, panel) {
+  if (!panel.memory_device || !m.text.startsWith('# ')) return html`<pre class="item-body">${m.text}</pre>`;
+  const body = m.text.substring(m.text.indexOf('\n') + 1).trim();
+  return html`<form class="editor" data-memory="${m.name}">
+    <textarea aria-label="Edit ${m.name}" rows="5">${body}</textarea>
+    <p class="why" role="status">Use in new sessions. Keep passwords and keys out of memory.</p>
+    <button class="mini mini-go" type="submit">Save on ${panel.memory_name || 'runner'}</button>
+  </form>`;
+}
+
+$('learned-body').addEventListener('submit', async e => {
+  const form = e.target.closest('[data-memory]');
+  if (!form) return;
+  e.preventDefault();
+  const panel = state.learned;
+  const fact = panel.memories.find(m => m.name === form.dataset.memory);
+  const input = form.querySelector('textarea'), status = form.querySelector('[role=status]');
+  const body = input.value.trim();
+  if (!fact || !body) { status.textContent = 'Enter the corrected facts.'; return; }
+  const button = form.querySelector('button');
+  button.disabled = true;
+  input.readOnly = true;
+  try {
+    const response = await fetch('/api/memory-correction', {
+      method: 'POST', headers: {'Content-Type':'application/json', 'X-Raygent-Settings':'memory'},
+      body: JSON.stringify({ device: panel.memory_device, name: fact.name, before: fact.text,
+        after: fact.text.split('\n')[0] + '\n\n' + body }),
+    });
+    if (!response.ok) throw new Error(await response.text());
+    toast('Memory corrected for new sessions.');
+    await loadLearned();
+  } catch (err) {
+    status.textContent = err?.message || 'Save unconfirmed. Keep your edit and check the runner.';
+  } finally { button.disabled = false; input.readOnly = false; }
+});
+
 function renderLearned() {
   const L = state.learned;
   if (!L) return;
-  if (state.status?.remote || state.settings?.host) {
+  if (L.shared || state.status?.remote || state.settings?.host) {
     render($('learned-body'), html`
-      <p class="why">Shared memory and active skills. Manage these on ${state.settings?.host_name || state.status?.node || 'the runner'}.</p>
+      <p class="why">Shared memory and active skills on ${L.memory_name || state.settings?.host_name || state.status?.node || 'the runner'}.</p>
       <section class="group"><h3>Memory</h3>
-        ${L.memories.map(m => html`<details class="item"><summary>${m.name}</summary><pre class="item-body">${m.text}</pre></details>`)}
+        ${L.memories.map(m => html`<details class="item"><summary>${m.name}</summary>${memoryEditor(m, L)}</details>`)}
       </section>
       <section class="group"><h3>Skills</h3>
         ${L.skills.map(s => html`<p class="why"><strong>${s.name}</strong> · ${s.description}</p>`)}
@@ -2840,7 +2880,7 @@ function renderLearned() {
     <section class="group"><h3>Memory</h3>
       ${L.memories.length ? L.memories.map((m) => html`<details class="item" data-key="mem-${m.name}" ${state.open.has('mem-' + m.name) ? raw('open') : ''}>
         <summary><span class="item-name">${m.name}</span><span class="item-desc">${m.text.replace(/^#.*\n+/, '').split('\n')[0]}</span></summary>
-        <pre class="item-body">${m.text}</pre>
+        ${memoryEditor(m, L)}
         <div class="item-actions"><button type="button" class="mini mini-no" data-forget="${m.name}">Forget</button></div>
       </details>`) : html`<p class="why">Nothing remembered yet. Facts about you and your projects show up here as Raygent learns them.</p>`}
     </section>`);

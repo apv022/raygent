@@ -81,6 +81,15 @@ func (a *App) actLearned(ctx context.Context, _ sol.Call) (any, error) {
 	if err != nil {
 		return map[string]any{"skills": []learn.Skill{}, "memories": []learn.Memory{}}, nil
 	}
+	if v, ok := l.(interface {
+		MemoryView(context.Context) (map[string]any, error)
+	}); ok && a.dev != "" {
+		data, err := v.MemoryView(ctx)
+		if err != nil {
+			return nil, sol.Errorf("unavailable", "Shared memory is unavailable. Check the Anchor and its Raygent version.")
+		}
+		return data, nil
+	}
 	sk, mem := l.List()
 	if sk == nil {
 		sk = []learn.Skill{}

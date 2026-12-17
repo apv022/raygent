@@ -180,12 +180,12 @@ func readCapped(p string, limit int) string {
 	return s
 }
 
-// memorySnapshot is a capped digest of memory/: each file's name and first
-// lines, in name order, until the cap. Everything else is read on demand.
+// Give newly corrected facts priority when the snapshot would overflow.
 func (a *Agent) memorySnapshot() string {
-	files := mdFiles(filepath.Join(a.dir, "memory"))
+	dir := filepath.Join(a.dir, "memory")
 	var b strings.Builder
-	for _, f := range files {
+	for _, name := range learn.RecentMemoryNames(dir) {
+		f := filepath.Join(dir, name+".md")
 		text := readCapped(f, memorySnapshotLimit)
 		if text == "" || learn.Sensitive(filepath.Base(f)) || learn.Sensitive(text) || a.red != nil && a.red.String(text) != text {
 			continue

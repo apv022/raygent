@@ -36,3 +36,13 @@ Update both client and runner. New coding tasks require an existing Linux projec
 Each task gets a new rootless Debian slim container. Its sole application mount is the selected directory at /work. Git and edits run there through the shell. Returning to the same task reuses its packages. A second task starts clean and sees project files written by the first if you choose that same project. Delete the task to remove its container. The project remains on disk. Host file tools and the host diff viewer are unavailable.
 
 Chat continues to use its own persistent Workbox per runner and network mode. Installed packages stay on that device. The UI Coder path ignores old shell settings and host flags. Start a new project task for older Coder sessions. No host command runs when Podman is missing. The standalone command-line development override remains separate.
+
+### Correcting a shared note
+
+Open the memory panel and check the named device before editing. Keep the
+heading and save the revised body. A paired owner sends the edit directly
+to the Anchor without a model call. The runner locks the file and compares
+the full previous note before writing. Reload after a conflict. Recent edits
+get priority in the bounded prompt snapshot. This lock covers writers on
+the same runner. Offline edits through independent sync clients can still
+conflict.

@@ -1058,3 +1058,32 @@ for (const width of [360,1440]) test(`${width}: Configure model sends a write-on
   assert.equal(f.elements.model.value, 'mock');
   assert.deepEqual(exposed, []);
 });
+
+for (const width of [360,1440]) test(`${width}: correct a shared fact without changing the execution runner`, async () => {
+  const a = await app(width,800), original = a.w.fetch.bind(a.w);
+  let saved, fact = '# lab\n\nPort 7443.\n';
+  a.w.fetch = async (url, opts) => {
+    const req = typeof opts?.body === 'string' ? JSON.parse(opts.body) : {};
+    if (req.action === 'raygent.learned') return new Response(JSON.stringify({
+      skills:[], memories:[{name:'lab',text:fact}], shared:true, memory_device:'anchor', memory_name:'Studio',
+    }));
+    if (url === '/api/memory-correction') {
+      saved = req;
+      fact = req.after;
+      return new Response(null,{status:204});
+    }
+    return original(url,opts);
+  };
+  a.$('#learned-btn').click();
+  await until(() => a.$('[data-memory="lab"]'), 'shared editor');
+  a.$('#learned-body summary').click();
+  const editor = a.$('[data-memory="lab"]');
+  assert.ok(editor.querySelector('button').textContent.includes('Studio'));
+  editor.querySelector('textarea').value = 'Port 8443.';
+  editor.requestSubmit();
+  await until(() => saved, 'memory correction');
+  assert.equal(saved.device,'anchor');
+  assert.equal(saved.before,'# lab\n\nPort 7443.\n');
+  assert.equal(saved.after,'# lab\n\nPort 8443.');
+  noSideScroll(a);
+});

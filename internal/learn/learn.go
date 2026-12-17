@@ -350,7 +350,7 @@ func (l *Learner) List() ([]Skill, []Memory) {
 		}
 	}
 	var mem []Memory
-	for _, n := range names(l.path("memory")) {
+	for _, n := range RecentMemoryNames(l.path("memory")) {
 		b, _ := os.ReadFile(l.path("memory", n+".md"))
 		if l.sensitive(n + string(b)) {
 			continue

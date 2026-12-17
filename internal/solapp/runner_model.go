@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/apv022/raygent/internal/learn"
 	"github.com/apv022/raygent/internal/remote"
 )
 
@@ -30,6 +31,28 @@ func (a *App) runnerModel(w http.ResponseWriter, r *http.Request) {
 	}
 	if !h.ConfigureRunner(r.Context(), in) {
 		http.Error(w, "Could not confirm the save. Check the selected runner, its Raygent version and the endpoint. Reuse requires the exact saved endpoint and an available key.", 409)
+		return
+	}
+	w.WriteHeader(204)
+}
+
+// Never expose memory writes as a model tool or a generic settings patch.
+func (a *App) correctMemory(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	h, ok := a.cfg.Core.(interface {
+		CorrectMemory(context.Context, learn.Correction) bool
+	})
+	if !ok || r.Header.Get("Sol-Agent") != "" || r.Header.Get("Sec-Fetch-Site") != "same-origin" ||
+		r.Header.Get("Content-Type") != "application/json" || r.Header.Get("X-Raygent-Settings") != "memory" ||
+		r.Header.Get("Sol-Device") != a.dev || r.Header.Get("Sol-Person") != a.me || a.dev == "" || a.me == "" {
+		http.Error(w, "Use the paired owner interface.", 403)
+		return
+	}
+	var edit learn.Correction
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32768))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&edit) != nil || dec.Decode(new(any)) != io.EOF || !h.CorrectMemory(r.Context(), edit) {
+		http.Error(w, "Could not confirm the edit. Reload memory and check the runner, heading, size and private information.", 409)
 		return
 	}
 	w.WriteHeader(204)

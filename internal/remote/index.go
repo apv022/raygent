@@ -2,6 +2,7 @@ package remote
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/apv022/raygent/internal/learn"
@@ -18,4 +19,21 @@ func (c *Client) Index(ctx context.Context) (learn.Index, error) {
 	var idx learn.Index
 	err := c.call(ctx, request{M: "shared-index"}, &idx)
 	return idx, err
+}
+
+type correctionHost interface {
+	ReceiveCorrection(context.Context, sol.Caller, learn.Correction) bool
+}
+
+func (c *Client) CorrectMemory(ctx context.Context, in learn.Correction) error {
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	var accepted bool
+	if err := c.call(ctx, request{M: "memory-correct", Correction: &in}, &accepted); err != nil {
+		return err
+	}
+	if !accepted {
+		return errors.New("memory correction refused")
+	}
+	return nil
 }
