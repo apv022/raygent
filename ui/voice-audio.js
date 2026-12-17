@@ -22,29 +22,38 @@ export class CallAudio {
     this.stream = stream;
     this.source = this.ctx.createMediaStreamSource(stream);
     this.tap = new AudioWorkletNode(this.ctx, 'raygent-mic', { outputChannelCount: [1] });
-    this.tap.port.onmessage = ({data}) => this.frame(data);
+    this.captureGeneration = 0;
+    this.tap.port.onmessage = ({data}) => {
+      if (data.generation === this.captureGeneration) this.frame(data.frame);
+    };
     this.source.connect(this.tap).connect(this.ctx.destination); // the processor outputs silence
     for (const track of stream.getTracks()) track.addEventListener('ended', () => this.onlost?.());
     this.pause();
   }
-  capture(onSpeech, onPreview) {
+  capture(onSpeech, onPreview, onResume) {
     this.pause();
     this.cb = onSpeech;
+    this.onResume = onResume;
     this.preview = onPreview;
     this.track(true);
   }
-  monitor(onInterrupt) {
+  monitor(onInterrupt, playing) {
     if (!this.stream?.getAudioTracks()[0]?.getSettings?.().echoCancellation) return;
     this.pause();
     this.interrupt = onInterrupt;
+    this.trigger = playing ? 0.035 : 0.015;
+    this.window = [];
     this.track(true);
   }
   track(enabled) {
+    // Queued worklet messages from before a mute cannot enter the next turn.
+    this.tap?.port.postMessage({enabled, generation: ++this.captureGeneration});
     for (const t of this.stream?.getAudioTracks() || []) t.enabled = enabled;
   }
   pause() {
     this.track(false);
-    this.cb = this.preview = this.interrupt = null;
+    this.cb = this.preview = this.interrupt = this.onResume = null;
+    this.finishing = false;
     this.candidate = false;
     this.pre = [];
     this.frames = null;
@@ -58,11 +67,27 @@ export class CallAudio {
     if (this.interrupt) {
       this.pre.push(f);
       if (this.pre.length > 18) this.pre.shift();
-      this.loud = rms > 0.035 ? this.loud + 1 : 0;
-      if (this.loud >= 8) this.interrupt(this.pre);
+      // Allow brief dips between syllables without accepting isolated clicks.
+      this.window.push(rms > this.trigger);
+      if (this.window.length > 10) this.window.shift();
+      if (this.window.filter(Boolean).length >= 8) this.interrupt(this.pre);
       return;
     }
     if (this.onlevel && (this.levelTick = ((this.levelTick || 0) + 1) % 3) === 0) this.onlevel(rms); // every 60 ms
+    if (this.finishing) {
+      // Keep a short lead-in while the host decodes. If speech restarts,
+      // invalidate the pending final and extend this same recording.
+      this.pre.push(f);
+      if (this.pre.length > 12) this.pre.shift();
+      this.loud = voiced ? this.loud + 1 : 0;
+      if (this.loud >= 3) {
+        this.frames.push(...this.pre);
+        this.finishing = this.candidate = false;
+        this.quiet = 0;
+        this.onResume();
+      }
+      return;
+    }
     if (!this.frames) {
       this.pre.push(f);
       if (this.pre.length > 12) this.pre.shift();
@@ -83,11 +108,13 @@ export class CallAudio {
       }
       return;
     }
-    const cb = this.cb, frames = this.frames, preview = this.preview, reuse = this.candidate;
-    const click = frames.length - this.quiet < 13;
-    this.pause();
-    // Avoid sending clicks/taps as prompts; keep some tail for unvoiced consonants.
-    if (click) { this.capture(cb, preview); return; }
+    const cb = this.cb, frames = this.frames, reuse = this.candidate;
+    if (n - this.quiet < 13) { this.capture(cb, this.preview, this.onResume); return; }
+    if (this.onResume && n + 12 < (this.maxFrames || 775)) {
+      this.finishing = true;
+      this.pre = [];
+      this.loud = 0;
+    } else this.pause();
     cb(wav(frames, this.ctx.sampleRate), reuse);
   }
   // cue plays a quiet tone: 'working' is a soft tick, 'done' two rising notes. Generated, no files.

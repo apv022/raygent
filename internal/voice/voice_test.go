@@ -66,3 +66,12 @@ func TestSpeechModel(t *testing.T) {
 		t.Fatal("long utterance")
 	}
 }
+
+func TestTranscriptLoop(t *testing.T) {
+	if out, err := transcript([]byte("Add a task at " + strings.Repeat("4 ", 60))); err == nil || out.Text != "" {
+		t.Fatal("repeated hallucination submitted")
+	}
+	if out, err := transcript([]byte("  four four four PM\n")); err != nil || out.Text != "four four four PM" {
+		t.Fatal("legitimate repetition dropped")
+	}
+}

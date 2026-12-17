@@ -562,7 +562,11 @@ function stubAudio(a, { ready = true, deny = false, busy = false, echoCancellati
     }
   };
   a.w.AudioWorkletNode = class {
-    constructor() { this.port = { close() {} }; log.frame = (v) => this.port.onmessage({data: new Float32Array(960).fill(v)}); }
+    constructor() {
+      this.port = { close() {}, postMessage({generation}) { log.generation = generation; } };
+      log.frame = (v, generation = log.generation) =>
+        this.port.onmessage({data: {generation, frame: new Float32Array(960).fill(v)}});
+    }
     connect(n) { return n; }
     disconnect() {}
   };
@@ -588,10 +592,13 @@ for (const width of [390, 1440]) test(`${width}: microphone to chat to speaker, 
   click(a, '#voice');
   await until(() => log.enabled, 'listening');
   assert.ok(a.$('#text') && !a.$('#call-type'), 'only the normal composer');
+  const beforeMute = log.generation;
   click(a, '#call-mute');
   assert.ok(!log.enabled);
   click(a, '#call-mute');
   await until(() => log.enabled, 'unmuted');
+  for (let i = 0; i < 80; i++) log.frame(0.1, beforeMute);
+  assert.equal(log.uploads, 0, 'stale audio never reaches the host');
   // The focused call view: the conversation steps aside and the picture fills the room.
   assert.equal(a.$('#app').dataset.callView, 'focus');
   assert.equal(a.w.getComputedStyle(a.$('#scroll')).display, 'none');
@@ -685,8 +692,9 @@ test('a streamed sentence plays once and echo-cancelled interruption keeps the f
   frames(4, 0.1);
   frames(20, 0);
   assert.equal(a.$('#call').dataset.phase, 'speaking', 'brief noise ignored');
-  frames(35, 0.1);
+  frames(4, 0.1); frames(2, 0); frames(4, 0.1);
   assert.equal(a.$('#call').dataset.phase, 'listening');
+  frames(25, 0.1);
   frames(33, 0);
   await until(() => lengths.length === 2, 'next utterance');
   assert.ok(lengths[1] >= 51, 'includes trigger speech and quiet tail');
@@ -722,6 +730,40 @@ test('Android keeps a hidden call only after foreground notification confirmatio
   assert.ok(!log.enabled && a.$('#call').hidden);
   assert.deepEqual(changes, [true,false,true,false]);
   assert.equal(log.stopped, 2);
+});
+
+test('speech during a slow final extends the turn and discards the stale result', async () => {
+  const a = await app(390, 850);
+  const log = stubAudio(a);
+  const original = a.w.fetch;
+  const frames = (n, v) => { for (let i = 0; i < n; i++) log.frame(v); };
+  let release;
+  const lengths = [];
+  a.w.fetch = (path, opts) => {
+    if (path !== '/api/voice/transcribe') return original(path, opts);
+    lengths.push((opts.body.byteLength - 44) / 640);
+    if (lengths.length === 1) return new Promise(resolve => {
+      release = () => resolve(new Response(JSON.stringify({text:'Add'})));
+    });
+    return Promise.resolve(new Response(JSON.stringify({text:'Add Pray today at 4:44 PM'})));
+  };
+  click(a, '#voice');
+  await until(() => log.enabled, 'listening');
+  frames(35, 0.1);
+  frames(70, 0);
+  assert.equal(a.$('#call').dataset.phase, 'transcribing');
+  assert.ok(log.enabled);
+  frames(35, 0.1);
+  assert.equal(a.$('#call').dataset.phase, 'listening');
+  frames(50, 0);
+  assert.equal(lengths.length, 1, 'no competing requests');
+  release();
+  await until(() => a.$('.msg-user'), 'one final');
+  assert.equal(lengths.length, 2);
+  assert.ok(lengths[1] > 110, 'both segments retained');
+  assert.equal(a.d.querySelectorAll('.msg-user').length, 1);
+  assert.ok(a.$('.msg-user').textContent.includes('4:44 PM'));
+  click(a, '#call-end');
 });
 
 test('mic denial closes the panel without hiding the composer', async () => {

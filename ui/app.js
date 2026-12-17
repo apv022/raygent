@@ -1595,7 +1595,7 @@ document.addEventListener('visibilitychange', () => {
 // The native app calls this when it goes to the background.
 globalThis.raygentEndVoice = () => { if (voice.on && voice.phase !== 'starting') endCall(); };
 
-function listen() {
+function listen(echo = '') {
   if (!voice.on) return;
   if (voice.muted || voice.waiting) {
     voice.phase = voice.waiting ? 'thinking' : 'muted';
@@ -1607,7 +1607,7 @@ function listen() {
   // Whisper has one slot per host. Drop overlapping previews and drain
   // the last one before submitting a final. Only the final can call said().
   const req = voice.request = new AbortController();
-  let pending, busy = false;
+  let pending, busy = false, revision = 0;
   const decode = (wav, partial = false) => voiceFetch('transcribe', {
     method: 'POST', body: wav, headers: { 'Content-Type': 'audio/wav', 'X-Raygent-Preview': partial ? '1' : '0' }, signal: req.signal,
   }).then(r => r.json());
@@ -1626,38 +1626,62 @@ function listen() {
   }
   voice.audio.capture(async (wav, reuse) => {
     if (voice.request !== req) return;
+    const at = revision;
+    const current = () => voice.request === req && revision === at;
     voice.phase = 'transcribing';
     voice.note = '';
     renderCall();
     try {
       const last = await pending;
-      if (voice.request !== req) return;
-      const out = reuse && last?.text?.trim() ? last : await decode(wav);
-      if (voice.request !== req) return;
+      if (!current()) return;
+      let out = last;
+      if (!reuse || !last?.text?.trim()) {
+        busy = true;
+        const final = decode(wav).finally(() => { busy = false; });
+        pending = final.catch(() => null);
+        out = await final;
+      }
+      if (!current()) return;
       voice.request = null;
-      await said(out.text || '');
+      const text = out.text || '';
+      // Only suppress an overlapping playback fragment, never a regular turn.
+      const words = s => s.toLowerCase().match(/[a-z0-9]+/g) || [];
+      const heard = words(text);
+      if (echo && heard.length >= 3 && (' ' + words(echo).join(' ') + ' ').includes(' ' + heard.join(' ') + ' ')) {
+        listen();
+        return;
+      }
+      await said(text);
     } catch (err) {
-      if (voice.request !== req) return;
+      if (!current()) return;
       voice.request = null;
+      voice.audio.pause();
       voice.note = err.message;
-      voice.muted = true; // avoid a retry loop; unmute explicitly after checking the host
+      voice.muted = true;
       listen();
     }
-  }, preview);
+  }, preview, () => {
+    revision++;
+    voice.phase = 'listening';
+    renderCall();
+  });
   renderCall();
 }
 
-// Only listen over playback where the browser confirms echo cancellation.
-// Replay the trigger frames into ordinary capture so the first word survives.
+// Listen over generation and playback with browser echo cancellation.
+// Preserve the trigger frames and leave running tools and approvals alone.
 function allowInterruption() {
-  if (voice.waiting || voice.muted || voice.phase !== 'speaking') return;
+  if (voice.muted || voice.toldConfirm || !['thinking', 'speaking'].includes(voice.phase)) return;
   const audio = voice.audio;
   audio.monitor(frames => {
+    const echo = voice.phase === 'speaking' ? voice.playingText : '';
+    stopWorkingCue();
+    voice.waiting = false;
     abortVoiceRequest();
     audio.stopPlaying();
-    listen();
+    listen(echo);
     for (const frame of frames) audio.frame(frame);
-  });
+  }, voice.phase === 'speaking');
 }
 
 async function speak(text, lead = false) {
@@ -1667,6 +1691,7 @@ async function speak(text, lead = false) {
   const audio = voice.audio;
   audio.pause();
   audio.stopPlaying();
+  voice.playingText = text;
   voice.phase = 'speaking';
   renderCall();
   const req = voice.request = new AbortController();
@@ -1740,6 +1765,7 @@ async function said(text) {
       Object.assign(voice, { session: state.cur, afterSeq: state.tl.lastSeq, waiting: true });
       await call('raygent.prompt', { session: state.cur, text: spokenPrompt(text) });
     }
+    if (voice.waiting && voice.phase === 'thinking') allowInterruption();
     workingCue();
     return true;
   } catch (err) {
@@ -1781,9 +1807,10 @@ function voiceSaw(id, ev) {
     // A complete plain first sentence is stable across Markdown rendering.
     // Avoid speaking unfinished links, code, tables or artifact payloads.
     const item = state.tl.items.at(-1);
-    const first = item?.kind === 'assistant' && item.text.match(/^\s*([^.!?\n`*_[\]<>|#~$]{15,200}[.!?])\s/);
-    if (first && !first[1].includes('://') && speechParts(first[1]).length === 1) {
-      voice.lead = first[1].trim();
+    const first = item?.kind === 'assistant' && item.text.match(/^\s*([^.!?\n`[\]<>|#~$]{15,200}[.!?])\s/);
+    const opening = first && speakable(first[1]);
+    if (opening && !first[1].includes('://') && !/[*_]/.test(opening) && speechParts(opening).length === 1) {
+      voice.lead = opening;
       voice.cued = true;
       stopWorkingCue();
       speak(voice.lead, true);
@@ -1812,8 +1839,8 @@ function voiceSaw(id, ev) {
   if (voice.finishLead) {
     const finish = voice.finishLead;
     voice.finishLead = null;
+    voice.playingText = text;
     finish(text.startsWith(voice.lead) ? text.slice(voice.lead.length).trim() : text);
-    allowInterruption();
   } else speak(text);
 }
 

@@ -64,6 +64,24 @@ func speechModel(dir string, accelerated bool, q Request) string {
 	return filepath.Join(dir, "ggml-tiny.en-q5_1.bin")
 }
 
+// A partial ending in a clipped word can put Whisper into a repetition
+// loop. Reject the whole hypothesis, never turn a truncated prefix into a
+// command. Preview errors are disposable and final errors are shown.
+func transcript(b []byte) (Result, error) {
+	text := strings.TrimSpace(string(b))
+	previous, run := "", 0
+	for word := range strings.FieldsSeq(text) {
+		if word != previous {
+			previous, run = word, 0
+		}
+		run++
+		if run >= 12 {
+			return Result{}, errors.New("Speech recognition got stuck repeating a word. Please try again.")
+		}
+	}
+	return Result{Text: text}, nil
+}
+
 func Local(ctx context.Context, q Request) (Result, error) {
 	exe, err := os.Executable()
 	if err != nil {
@@ -133,7 +151,7 @@ func Local(ctx context.Context, q Request) (Result, error) {
 		if e != nil || len(b) > 8192 {
 			return Result{}, errors.New("Local transcription returned invalid text.")
 		}
-		return Result{Text: strings.TrimSpace(string(b))}, nil
+		return transcript(b)
 	case "speak":
 		text := strings.TrimSpace(q.Text)
 		if text == "" || len(text) > MaxText || !utf8.ValidString(text) {
