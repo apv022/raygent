@@ -27,9 +27,10 @@ export class CallAudio {
     for (const track of stream.getTracks()) track.addEventListener('ended', () => this.onlost?.());
     this.pause();
   }
-  capture(onSpeech) {
+  capture(onSpeech, onPreview) {
     this.pause();
     this.cb = onSpeech;
+    this.preview = onPreview;
     this.track(true);
   }
   track(enabled) {
@@ -37,7 +38,8 @@ export class CallAudio {
   }
   pause() {
     this.track(false);
-    this.cb = null;
+    this.cb = this.preview = null;
+    this.candidate = false;
     this.pre = [];
     this.frames = null;
     this.quiet = this.loud = 0;
@@ -57,12 +59,23 @@ export class CallAudio {
     }
     this.frames.push(f);
     this.quiet = voiced ? 0 : this.quiet + 1;
-    if (this.quiet < 32 && this.frames.length < 775) return;
-    const cb = this.cb, frames = this.frames;
+    // Give longer instructions room for a pause. Start decoding during the
+    // silence, but invalidate that snapshot even for soft trailing sounds.
+    const n = this.frames.length;
+    if (rms > 0.004) this.candidate = false;
+    if (this.quiet < (n - this.quiet >= 75 ? 48 : 32) && n < 775) {
+      const tail = this.quiet === 16 && n - this.quiet >= 13;
+      if (this.preview && (tail || (voiced && n % 100 === 75))) {
+        this.candidate = this.preview(wav(this.frames, this.ctx.sampleRate)) && tail;
+      }
+      return;
+    }
+    const cb = this.cb, frames = this.frames, preview = this.preview, reuse = this.candidate;
+    const click = frames.length - this.quiet < 13;
     this.pause();
     // Avoid sending clicks/taps as prompts; keep some tail for unvoiced consonants.
-    if (frames.length - this.quiet < 13) { this.capture(cb); return; }
-    cb(wav(frames, this.ctx.sampleRate));
+    if (click) { this.capture(cb, preview); return; }
+    cb(wav(frames, this.ctx.sampleRate), reuse);
   }
   // cue plays a quiet tone: 'working' is a soft tick, 'done' two rising notes. Generated, no files.
   cue(kind) {

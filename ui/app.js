@@ -1471,7 +1471,8 @@ function renderCall() {
   box.dataset.muted = String(voice.muted);
   const phase = PHASE[voice.phase] || '';
   $('call-phase').textContent = phase.startsWith(' ') ? agentName(state.settings) + phase : phase;
-  $('call-heard').textContent = voice.heard;
+  const previewing = voice.partial && ['listening', 'transcribing'].includes(voice.phase);
+  $('call-heard').textContent = previewing ? `Hearing: ${voice.partial}…` : voice.heard;
   $('call-note').textContent = voice.note;
   $('call-mute').textContent = voice.muted ? 'Unmute' : 'Mute';
   $('call-mute').disabled = voice.phase === 'starting';
@@ -1544,11 +1545,15 @@ function endCall() {
   stopWorkingCue();
   abortVoiceRequest();
   voice.audio?.close();
-  Object.assign(voice, { audio: null, on: false, phase: '', waiting: false, heard: '', note: '' });
+  Object.assign(voice, { audio: null, on: false, phase: '', waiting: false, partial: '', heard: '', note: '' });
   renderCall();
 }
 globalThis.addEventListener('pagehide', () => { if (voice.on) endCall(); });
-document.addEventListener('visibilitychange', () => { if (voice.on && document.hidden) endCall(); });
+document.addEventListener('visibilitychange', () => {
+  if (!voice.on) return;
+  if (document.hidden && globalThis.RaygentAndroid) endCall();
+  else if (!document.hidden && voice.audio.ctx.state === 'suspended') voice.audio.ctx.resume().catch(() => {});
+});
 // The native app calls this when it goes to the background.
 globalThis.raygentEndVoice = () => { if (voice.on && voice.phase !== 'starting') endCall(); };
 
@@ -1559,31 +1564,49 @@ function listen() {
     renderCall();
     return;
   }
+  voice.partial = '';
   voice.phase = 'listening';
-  voice.audio.capture(transcribe);
-  renderCall();
-}
-
-async function transcribe(wav) {
-  if (!voice.on || voice.phase !== 'listening') return;
-  voice.phase = 'transcribing';
-  voice.note = '';
-  renderCall();
+  // Whisper has one slot per host. Drop overlapping previews and drain
+  // the last one before submitting a final. Only the final can call said().
   const req = voice.request = new AbortController();
-  try {
-    const out = await (await voiceFetch('transcribe', {
-      method: 'POST', body: wav, headers: { 'Content-Type': 'audio/wav' }, signal: req.signal,
-    })).json();
-    if (voice.request !== req) return;
-    voice.request = null;
-    await said(out.text || '');
-  } catch (err) {
-    if (voice.request !== req) return;
-    voice.request = null;
-    voice.note = err.message;
-    voice.muted = true; // avoid a retry loop; unmute explicitly after checking the host
-    listen();
+  let pending, busy = false;
+  const decode = (wav) => voiceFetch('transcribe', {
+    method: 'POST', body: wav, headers: { 'Content-Type': 'audio/wav' }, signal: req.signal,
+  }).then(r => r.json());
+  function preview(wav) {
+    if (busy) return false;
+    busy = true;
+    pending = decode(wav).catch(() => null).then(out => {
+      busy = false;
+      if (voice.request === req && voice.phase === 'listening' && out?.text?.trim()) {
+        voice.partial = out.text.trim();
+        renderCall();
+      }
+      return out;
+    });
+    return true;
   }
+  voice.audio.capture(async (wav, reuse) => {
+    if (voice.request !== req) return;
+    voice.phase = 'transcribing';
+    voice.note = '';
+    renderCall();
+    try {
+      const last = await pending;
+      if (voice.request !== req) return;
+      const out = reuse && last?.text?.trim() ? last : await decode(wav);
+      if (voice.request !== req) return;
+      voice.request = null;
+      await said(out.text || '');
+    } catch (err) {
+      if (voice.request !== req) return;
+      voice.request = null;
+      voice.note = err.message;
+      voice.muted = true; // avoid a retry loop; unmute explicitly after checking the host
+      listen();
+    }
+  }, preview);
+  renderCall();
 }
 
 async function speak(text) {

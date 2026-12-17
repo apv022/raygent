@@ -578,6 +578,44 @@ for (const width of [390, 1440]) test(`${width}: microphone to chat to speaker, 
   assert.equal(log.stopped, 1);
 });
 
+test('call previews survive a pause, only the final is sent, and desktop playback survives hiding', async () => {
+  const a = await app(1440, 850);
+  const log = stubAudio(a);
+  const original = a.w.fetch;
+  const frames = (count, value) => { for (let i = 0; i < count; i++) log.frame(value); };
+  const lengths = [];
+  a.w.fetch = (path, opts) => {
+    if (path !== '/api/voice/transcribe') return original(path, opts);
+    const n = (opts.body.byteLength - 44) / 640;
+    lengths.push(n);
+    const text = n < 500 ? 'Add' : 'Add Pray today at 4:44 PM';
+    return Promise.resolve(new Response(JSON.stringify({text})));
+  };
+  click(a, '#voice');
+  await until(() => log.enabled, 'listening');
+  frames(100, 0.1);
+  await until(() => a.$('#call-heard').textContent === 'Hearing: Add…', 'preview');
+  frames(40, 0);
+  await sleep(30);
+  assert.ok(log.enabled && !a.$('.msg-user'), '800 ms pause does not send');
+  frames(400, 0.1);
+  frames(50, 0);
+  await until(() => log.played, 'reply');
+  assert.ok(lengths.at(-1) >= 540, 'includes the end of the instruction');
+  assert.equal(a.d.querySelectorAll('.msg-user').length, 1);
+  assert.ok(a.$('.msg-user').textContent.includes('Add Pray today at 4:44 PM'));
+  Object.defineProperty(a.d, 'hidden', {value: true, configurable: true});
+  a.d.dispatchEvent(new a.w.Event('visibilitychange'));
+  assert.equal(a.$('#call').dataset.phase, 'speaking');
+  click(a, '#call-quiet');
+  await until(() => log.enabled, 'interrupt resumes capture');
+  frames(80, 0.1);
+  click(a, '#call-mute');
+  await sleep(30);
+  assert.ok(!a.$('#call-heard').textContent.includes('Hearing:'), 'late preview ignored');
+  click(a, '#call-end');
+});
+
 test('mic denial closes the panel without hiding the composer', async () => {
   const a = await app(390, 850);
   const log = stubAudio(a, { deny: true });
