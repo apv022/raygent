@@ -35,7 +35,8 @@ import (
 
 // CoreOptions say how to build the real agent.
 type CoreOptions struct {
-	Paths config.Paths
+	ProjectOnly bool // UI Coder never honors a host shell override.
+	Paths       config.Paths
 	// Unsandboxed enables the shell tool with no isolation (--dev-unsandboxed).
 	// Without it the shell tool is off until the sandbox lands (milestone M3).
 	Unsandboxed bool
@@ -273,7 +274,13 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 		b.Sol = link
 	}
 	b.WorkDir = opts.Tools.WorkDir
-	if o.Unsandboxed {
+	if o.ProjectOnly {
+		projects := &runner.Projects{State: l.paths.StateDir, Drive: config.SolDrive(), Private: []string{l.paths.AgentDir, l.paths.ConfigDir}, Network: box.Network}
+		opts.Sandbox = projects
+		opts.Tools.WorkboxOnly = true
+		opts.Tools.WorkDir, opts.Tools.ShellDir = "/work", "/work"
+		b.WorkDir, b.Shell, b.Sandbox = "/work", true, projects.Status()
+	} else if o.Unsandboxed {
 		ws := filepath.Join(l.paths.StateDir, "workspace")
 		h := &sandbox.Host{Workspace: ws, DefaultTimeout: 2 * time.Minute}
 		if uid, gid, ok := shellUser(); ok {

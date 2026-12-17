@@ -336,7 +336,7 @@ func (a *Agent) Start(ctx context.Context, ns NewSession) (SessionInfo, error) {
 	if ns.Prompt == "" {
 		return SessionInfo{}, errEmptyPrompt
 	}
-	s, err := a.newSession(ns)
+	s, err := a.newSession(ctx, ns)
 	if err != nil {
 		return SessionInfo{}, err
 	}
@@ -364,6 +364,15 @@ func (a *Agent) Prompt(ctx context.Context, id SessionID, text string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.info.Mode != ModeChat {
+		if p, ok := a.toolCfg.Sandbox.(projectSandbox); ok {
+			if err := p.Check(string(id), s.info.Project); err != nil {
+				return err
+			}
+		} else if s.info.Project != "" {
+			return errors.New("reopen the project on its original Coder runner")
+		}
+	}
 	if s.task != nil {
 		s.queue = append(s.queue, text)
 		s.emitLocked(Event{Type: EvQueued, Text: a.red.String(text)})
@@ -530,6 +539,7 @@ func (a *Agent) Delete(ctx context.Context, id SessionID) error {
 	}
 	s.mu.Lock()
 	t := s.task
+	project := s.info.Project
 	s.mu.Unlock()
 	if t != nil {
 		t.cancel(ErrCanceled)
@@ -538,6 +548,15 @@ func (a *Agent) Delete(ctx context.Context, id SessionID) error {
 		case <-time.After(10 * time.Second):
 		case <-ctx.Done():
 			return ctx.Err()
+		}
+	}
+	if project != "" {
+		if projects, ok := a.toolCfg.Sandbox.(projectSandbox); ok {
+			if err := projects.Remove(ctx, string(id)); err != nil {
+				return err
+			}
+		} else {
+			return errors.New("delete this project task on its original runner")
 		}
 	}
 	a.mu.Lock()

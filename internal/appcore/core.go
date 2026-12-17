@@ -162,7 +162,7 @@ func (h *hotCore) Rebuild() error {
 	h.mu.Lock()
 	h.remoteOn = ""
 	h.mu.Unlock()
-	o := cli.CoreOptions{Paths: h.paths, Log: os.Stderr, Sol: h.sol, Artifacts: h.arts}
+	o := cli.CoreOptions{ProjectOnly: true, Paths: h.paths, Log: os.Stderr, Sol: h.sol, Artifacts: h.arts}
 	o.ParseFlags(h.args)
 	b, err := cli.BuildCore(o)
 	h.mu.Lock()
@@ -413,7 +413,7 @@ func (h *hotCore) Status(ctx context.Context) solapp.Status {
 		}
 		return solapp.Status{Note: note}
 	}
-	st := solapp.Status{ModelConfigured: true, Model: b.Model, Sandbox: b.Sandbox, CoderShell: "workbox"}
+	st := solapp.Status{ModelConfigured: true, Model: b.Model, Sandbox: b.Sandbox, CoderShell: "project"}
 	if b.HostShell {
 		st.CoderShell = "host"
 		if b.Auto {
@@ -464,11 +464,30 @@ func (h *hotCore) Node() string { return h.cur().Node() }
 func (h *hotCore) Start(ctx context.Context, s core.NewSession) (core.SessionInfo, error) {
 	h.mu.RLock()
 	local := h.remoteOn == ""
+	target := h.c
+	ready := h.built != nil && h.err == nil
 	h.mu.RUnlock()
+	if s.Mode != core.ModeChat && s.Project != "" {
+		if local && !ready {
+			return core.SessionInfo{}, errors.New("configure the selected runner before opening a project")
+		}
+		if local && s.ProjectDevice != "" {
+			if h.sol == nil {
+				return core.SessionInfo{}, errors.New("project runner unavailable")
+			}
+			me, e := h.sol.API().WhoAmI(ctx)
+			if e != nil || me.Device.ID != s.ProjectDevice {
+				return core.SessionInfo{}, errors.New("project runner changed, choose the project again")
+			}
+		}
+		if !local && (s.ProjectDevice == "" || s.ProjectDevice != cli.LoadSettings(h.paths).Host) {
+			return core.SessionInfo{}, errors.New("project runner changed, choose the project again")
+		}
+	}
 	if local && s.Mode == core.ModeChat {
 		s.Grants = h.defaultChatGrants(ctx) // the host decides, so a phone and a laptop agree
 	}
-	info, err := h.cur().Start(ctx, s)
+	info, err := target.Start(ctx, s)
 	if err == nil {
 		h.mirrored(info.ID)
 	}
@@ -476,6 +495,15 @@ func (h *hotCore) Start(ctx context.Context, s core.NewSession) (core.SessionInf
 }
 func (h *hotCore) Prompt(ctx context.Context, id core.SessionID, text string) error {
 	c := h.cur()
+	if client, ok := c.(*remote.Client); ok {
+		current, err := client.Session(ctx, id)
+		if err != nil {
+			return err
+		}
+		if current.Mode != core.ModeChat && current.Project == "" {
+			return errors.New("open a new isolated Coder task and select a project on the updated runner")
+		}
+	}
 	if a, ok := c.(*core.Agent); ok {
 		if info, err := a.Session(ctx, id); err == nil && info.Mode == core.ModeChat {
 			if err := a.UseChatTools(id, chatDefaults(a.GrantStatus(ctx))); err != nil {

@@ -187,14 +187,17 @@ for (const [w, h] of [[360, 740], [1440, 900]]) {
     click(a, '#plus');
     a.d.querySelector('#menu [data-act="new-coder"]').click();
     await until(() => a.$('#coder-dialog dialog[open]') && a.$('#cf-device option'), 'the dialog');
-    assert.ok(a.$('#cf-folder').value, 'the folder is filled in');
+    assert.equal(a.$('#cf-folder').value, '', 'no ambient project');
+    assert.ok(!a.$('#cf-folder').checkValidity(), 'explicit project required');
+    a.$('#cf-folder').value = '~/code/demo';
     await settled(a, '#coder-dialog dialog');
     assert.ok(/Nothing runs until you send/.test(a.$('#cf-note').textContent), a.$('#cf-note').textContent);
     reachable(a, '#cf-open');
     a.$('#cf-open').click();
     await until(() => a.$('#app').dataset.mode === 'coder' && !a.$('#coder-dialog dialog[open]'), 'the Coder task');
     assert.ok(!a.$('#coder-bar').hidden, 'the Coder strip shows');
-    assert.ok(/Host/.test(a.$('#coder-bar .cb-access').textContent), 'show host boundary even when runner mode is unknown');
+    assert.ok(/Dedicated container/.test(a.$('#coder-bar .cb-access').textContent));
+    assert.ok(a.$('#coder-bar').textContent.includes('~/code/demo'));
     assert.ok(/Nothing runs until you send/.test(a.$('#coder-bar').textContent));
     assert.equal(await sessions(), before, 'nothing started');
     noSideScroll(a);
@@ -213,6 +216,7 @@ test('360×740: Continue in Coder carries the last exchange as an editable draft
   a.d.querySelector('#menu [data-act="continue-coder"]').click();
   await until(() => !a.$('#cf-preview').hidden, 'the preview');
   assert.ok(a.$('#cf-preview').textContent.includes('I asked: Explain what pairing does'));
+  a.$('#cf-folder').value = '~/code/demo';
   a.$('#cf-open').click();
   await until(() => a.$('#app').dataset.mode === 'coder' && a.$('#text').value, 'the Coder draft');
   assert.ok(a.$('#text').value.includes('Continuing from the chat'), a.$('#text').value);
@@ -230,7 +234,8 @@ test('360×740: an unreachable paired desktop fails in the dialog; nothing runs,
   await until(() => a.$('#cf-device option[value="dev-desktop"]'), 'the device list');
   a.$('#cf-device').value = 'dev-desktop';
   a.$('#cf-device').dispatchEvent(new a.w.Event('change'));
-  assert.ok(a.$('#cf-folder-row').hidden, 'the remote folder is set there');
+  assert.ok(!a.$('#cf-folder-row').hidden, 'explicit remote project');
+  a.$('#cf-folder').value = '~/code/demo';
   a.$('#cf-open').click();
   await until(() => !a.$('#cf-error').hidden, 'the error');
   await settled(a, '#coder-dialog dialog');

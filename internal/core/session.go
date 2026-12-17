@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"time"
@@ -200,8 +201,14 @@ func (s *session) tool(name string) tools.Tool {
 	return nil
 }
 
+type projectSandbox interface {
+	Bind(context.Context, string, string) (string, error)
+	Check(string, string) error
+	Remove(context.Context, string) error
+}
+
 // newSession creates a session, its log and its fixed prompt prefix.
-func (a *Agent) newSession(ns NewSession) (*session, error) {
+func (a *Agent) newSession(ctx context.Context, ns NewSession) (*session, error) {
 	if ns.Origin == "" {
 		ns.Origin = OriginClient
 	}
@@ -233,6 +240,32 @@ func (a *Agent) newSession(ns NewSession) (*session, error) {
 			Updated:   now,
 		},
 	}
+	if mode != ModeChat {
+		if projects, ok := a.toolCfg.Sandbox.(projectSandbox); ok {
+			if ns.Project == "" || ns.Origin != OriginClient || ns.Parent != "" {
+				return nil, errors.New("choose a project on the runner for this Coder task")
+			}
+			if len(grants) != 0 {
+				return nil, errors.New("Chat grants cannot be attached to project containers")
+			}
+			s.info.Project, err = projects.Bind(ctx, string(s.info.ID), ns.Project)
+			if err != nil {
+				return nil, err
+			}
+		} else if ns.Project != "" {
+			return nil, errors.New("update the runner to support isolated Coder projects")
+		}
+	}
+	opened := false
+	if s.info.Project != "" {
+		defer func() {
+			if !opened {
+				clean, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer cancel()
+				_ = a.toolCfg.Sandbox.(projectSandbox).Remove(clean, string(s.info.ID))
+			}
+		}()
+	}
 	s.tools = a.toolsFor(mode, grants)
 	s.defs = tools.Defs(s.tools)
 	s.system = a.buildSystem(mode, s.tools)
@@ -248,6 +281,7 @@ func (a *Agent) newSession(ns NewSession) (*session, error) {
 	if err := s.log.append(entry{Type: "session", Term: s.term, Time: now, Session: &info, System: s.system, Tools: names}); err != nil {
 		return nil, err
 	}
+	opened = true
 	return s, nil
 }
 

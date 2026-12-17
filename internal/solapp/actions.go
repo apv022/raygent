@@ -220,9 +220,11 @@ func (a *App) actAsk(ctx context.Context, c sol.Call) (any, error) {
 
 func (a *App) actStart(ctx context.Context, c sol.Call) (any, error) {
 	var in struct {
-		Prompt string    `json:"prompt"`
-		Mode   string    `json:"mode"`
-		Grants *[]string `json:"grants"` // omitted or null: the app's defaults; [] means none on purpose
+		Prompt        string    `json:"prompt"`
+		Mode          string    `json:"mode"`
+		Project       string    `json:"project"`
+		ProjectDevice string    `json:"project_device"`
+		Grants        *[]string `json:"grants"` // omitted or null: the app's defaults; [] means none on purpose
 	}
 	if err := c.Decode(&in); err != nil {
 		return nil, sol.Errorf("bad_request", "bad arguments")
@@ -246,7 +248,10 @@ func (a *App) actStart(ctx context.Context, c sol.Call) (any, error) {
 	if c.DryRun {
 		return map[string]any{"dry_run": true, "would": "start a session"}, nil
 	}
-	info, err := a.cfg.Core.Start(ctx, core.NewSession{Prompt: p, Origin: core.OriginClient, Mode: mode, Grants: grants,
+	if in.Project != "" && (!c.Caller.Self || c.Caller.IsAgent() || mode != core.ModeCoder) {
+		return nil, sol.ErrForbidden
+	}
+	info, err := a.cfg.Core.Start(ctx, core.NewSession{Prompt: p, Project: in.Project, ProjectDevice: in.ProjectDevice, Origin: core.OriginClient, Mode: mode, Grants: grants,
 		NoDefaultGrants: in.Grants != nil && len(grants) == 0})
 	if err != nil {
 		return nil, apiError(err)

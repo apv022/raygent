@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 
@@ -29,6 +30,9 @@ func (a *Agent) SetGrants(_ context.Context, id SessionID, grants []string) (Ses
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.info.Project != "" {
+		return SessionInfo{}, errors.New("project containers cannot use Chat grants")
+	}
 	if s.task == nil {
 		s.pending = nil
 		if slices.Equal(gs, s.info.Grants) {

@@ -1,0 +1,166 @@
+//go:build linux
+
+package appcore
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/apv022/raygent/internal/cli"
+	"github.com/apv022/raygent/internal/config"
+	"github.com/apv022/raygent/internal/core"
+	"github.com/apv022/raygent/internal/remote"
+	"github.com/apv022/raygent/internal/solapp"
+	"github.com/apv022/raygent/internal/sollink"
+	"github.com/apv022/sol/sdk/go/sol"
+	"github.com/apv022/sol/sdk/go/sol/memsol"
+)
+
+// Exercise the browser action on a paired client, including the runner's
+// real settings, registration, synthetic provider and command output.
+func TestProjectStartAction(t *testing.T) {
+	realBox := os.Getenv("RAYGENT_TEST_CODER_PODMAN") == "1"
+	if !realBox {
+		t.Setenv("RAYGENT_PODMAN", filepath.Join(t.TempDir(), "missing"))
+	}
+	t.Setenv("RAYGENT_SOLDRIVE", "off")
+	t.Setenv("RAYGENT_DEV_UNSANDBOXED", "1")
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	home := t.TempDir()
+	project := home + "/demo"
+	if err := os.Mkdir(project, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(home+"/sibling", []byte("private"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var q struct {
+			Messages []struct{ Role, Content string }
+			Tools    []struct{ Function struct{ Name string } }
+		}
+		if err := json.NewDecoder(r.Body).Decode(&q); err != nil {
+			t.Error(err)
+			return
+		}
+		for _, d := range q.Tools {
+			switch d.Function.Name {
+			case "read", "write", "edit", "list", "run", "sol":
+				t.Errorf("unexpected capability: %s", d.Function.Name)
+			}
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		last := q.Messages[len(q.Messages)-1]
+		if last.Role == "user" && (last.Content == "first" || last.Content == "follow") {
+			cmd := "set -e; test ! -e ../sibling; test ! -e /var/run/docker.sock; test -z \"$SSH_AUTH_SOCK\"; pwd; "
+			if last.Content == "first" {
+				cmd += "echo task > /usr/local/marker; echo first > output"
+			} else {
+				cmd += "grep task /usr/local/marker; echo follow >> output"
+			}
+			args, _ := json.Marshal(map[string]string{"command": cmd})
+			fmt.Fprintf(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_%s","type":"function","function":{"name":"shell","arguments":%q}}]},"finish_reason":"tool_calls"}]}`+"\n\n", last.Content, string(args))
+		} else {
+			if last.Role == "tool" && !strings.Contains(last.Content, "/work") {
+				t.Errorf("unexpected shell result %q", last.Content)
+			}
+			fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"{}"},"finish_reason":"stop"}]}`+"\n\n")
+		}
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer provider.Close()
+	me := memsol.New().AddPerson("owner")
+	phone := me.Devices[0]
+	phone.Anchor = false
+	host := me.AddDevice("Lab", true)
+	hp, lp := phonePaths(t), phonePaths(t)
+	hp.Node = "lab"
+	if err := cli.SetupRole(hp, config.RoleMain, provider.URL+"/v1", "fixture", "synthetic"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hp.ConfigDir+"/settings.toml", []byte("shell=true\ncoder_host_shell=true\nauto=true\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runner, _, err := New(ctx, hp, sollink.FromAPI(host.Client("raygent"), "raygent"), "--dev-unsandboxed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runner.Close()
+	me.OnDial("raygent", func(c net.Conn, caller sol.Caller, _ string) { remote.ServeConn(ctx, runner, c, caller) })
+	api := phone.Client("raygent")
+	client, status, err := New(ctx, lp, sollink.FromAPI(api, "raygent"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if st := status(ctx); !st.Remote || st.CoderShell != "project" {
+		t.Fatalf("runner: %+v", st)
+	}
+	app := solapp.New(api, solapp.Config{Core: client, Settings: client, Status: status})
+	if err := app.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	call := func(name string, args any, ok bool) string {
+		t.Helper()
+		body, _ := json.Marshal(args)
+		req := httptest.NewRequest("POST", "/_sol/actions/raygent."+name, bytes.NewReader(body))
+		req.Header.Set("Sol-Self", "1")
+		req.Header.Set("Sol-Person", me.ID)
+		req.Header.Set("Sol-Device", phone.ID)
+		rec := httptest.NewRecorder()
+		app.Handler().ServeHTTP(rec, req)
+		if (rec.Code == 200) != ok {
+			t.Fatalf("%s %d: %s", name, rec.Code, rec.Body.String())
+		}
+		return rec.Body.String()
+	}
+	args := map[string]string{"mode": "coder", "prompt": "first", "project_device": host.ID}
+	call("start", args, false)
+	args["project"] = project
+	args["project_device"] = "wrong"
+	call("start", args, false)
+	args["project_device"] = host.ID
+	result := call("start", args, realBox)
+	if !realBox {
+		if !strings.Contains(strings.ToLower(result), "podman") {
+			t.Fatal(result)
+		}
+		if _, e := os.Stat(project + "/output"); !os.IsNotExist(e) {
+			t.Fatal("ran without Podman")
+		}
+		return
+	}
+	var out struct {
+		Session core.SessionID
+		Info    core.SessionInfo
+	}
+	if json.Unmarshal([]byte(result), &out) != nil || out.Info.Project != project || out.Session == "" {
+		t.Fatalf("bad project receipt %s", result)
+	}
+	defer func() {
+		if err := runner.Delete(ctx, out.Session); err != nil {
+			t.Error(err)
+		}
+	}()
+	if _, err := runner.Wait(ctx, out.Session); err != nil {
+		t.Fatal(err)
+	}
+	call("prompt", map[string]string{"session": string(out.Session), "text": "follow"}, true)
+	if _, err := runner.Wait(ctx, out.Session); err != nil {
+		t.Fatal(err)
+	}
+	if b, e := os.ReadFile(project + "/output"); e != nil || string(b) != "first\nfollow\n" {
+		t.Fatalf("missing project output %q, %v", b, e)
+	}
+}

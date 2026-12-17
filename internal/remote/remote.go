@@ -193,7 +193,10 @@ func serve(ctx context.Context, c core.Core, q request) (any, error) {
 		return c.Sessions(ctx)
 	case "session":
 		return c.Session(ctx, q.ID)
-	case "start":
+	case "start", "project-start":
+		if q.M == "project-start" && (q.New == nil || q.New.Project == "" || q.New.ProjectDevice == "" || q.New.Mode != core.ModeCoder) {
+			return nil, errors.New("select a project and runner")
+		}
 		if q.New == nil {
 			return nil, errors.New("start needs a session")
 		}
@@ -277,6 +280,9 @@ func NewClient(dial DialFunc, node string) *Client { return &Client{dial: dial, 
 
 func (c *Client) call(ctx context.Context, q request, out any) error {
 	timeout := 30 * time.Second
+	if q.M == "project-start" {
+		timeout = 6 * time.Minute
+	}
 	if q.M == "voice" {
 		timeout = 60 * time.Second
 	}
@@ -347,7 +353,11 @@ func oldHost(err error) error {
 // answered by a host that does not know modes (it would run a full-tool session) is stopped
 // and deleted there at once, and fails here, so a phone never widens a Chat by dispatch.
 func (c *Client) Start(ctx context.Context, s core.NewSession) (info core.SessionInfo, err error) {
-	if err = c.call(ctx, request{M: "start", New: &s}, &info); err != nil {
+	method := "start"
+	if s.Project != "" {
+		method = "project-start"
+	}
+	if err = c.call(ctx, request{M: method, New: &s}, &info); err != nil {
 		return info, err
 	}
 	if s.Mode == core.ModeChat && info.Mode != core.ModeChat {

@@ -44,7 +44,9 @@ func (a *Agent) buildSystem(m Mode, ts []tools.Tool) string {
 		has[t.Def().Name] = true
 	}
 	fmt.Fprintf(&b, "You are Raygent, a personal agent running on the node %q of its owner's Sol network.\n", a.node)
-	if a.toolCfg.WorkboxOnly {
+	if _, project := a.toolCfg.Sandbox.(projectSandbox); project {
+		b.WriteString("Coder runs in a dedicated rootless Debian container. Only the selected project is mounted at /work. Use shell commands for editing and Git. No host access or shared Chat packages.\n")
+	} else if a.toolCfg.WorkboxOnly {
 		b.WriteString("Use the persistent rootless Workbox shell in /work for files, editing and Git. Only Workspace is mounted. Never claim access to host folders. If Podman fails, report the failure.\n")
 	} else if wd := a.toolCfg.WorkDir; wd != "" {
 		fmt.Fprintf(&b, "Working directory: %s (relative paths and the shell start here). Your own files (memory, skills, rules) are in %s.\n\n", wd, a.dir)

@@ -16,6 +16,11 @@ import (
 //go:embed Containerfile
 var recipe []byte
 
+//go:embed Coderfile
+var coderRecipe []byte
+
+const coderImage = "localhost/raygent-coder:v1"
+
 // The old python-only container and user-selected images are never removed
 // or retagged. /work stays at the same host path across image generations.
 const DefaultImage = "localhost/raygent-workbox:v1"
@@ -43,7 +48,11 @@ func (p *Podman) prepareImage(ctx context.Context) error {
 	if p.Image != "" {
 		return nil
 	}
-	out, err := p.podman(ctx, "image", "exists", DefaultImage)
+	contents := recipe
+	if p.project != "" {
+		contents = coderRecipe
+	}
+	out, err := p.podman(ctx, "image", "exists", p.image())
 	if err == nil {
 		return nil
 	}
@@ -55,14 +64,14 @@ func (p *Podman) prepareImage(ctx context.Context) error {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	if err = os.WriteFile(filepath.Join(dir, "Containerfile"), recipe, 0600); err != nil {
+	if err = os.WriteFile(filepath.Join(dir, "Containerfile"), contents, 0600); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	out, err = p.podman(ctx, "build", "--http-proxy=false", "--tag", DefaultImage, dir)
+	out, err = p.podman(ctx, "build", "--http-proxy=false", "--tag", p.image(), dir)
 	if err != nil {
-		return fmt.Errorf("%w: building %s failed. Check rootless Podman, subordinate IDs, disk space and build access to Docker Hub and snapshot.debian.org, then retry: %s", ErrUnavailable, DefaultImage, lastLine(out, err))
+		return fmt.Errorf("%w: building %s failed. Check rootless Podman, subordinate IDs, disk space and build access to Docker Hub and snapshot.debian.org, then retry: %s", ErrUnavailable, p.image(), lastLine(out, err))
 	}
 	return nil
 }
@@ -85,7 +94,7 @@ func (p *Podman) checkBox(ctx context.Context) error {
 	b := boxes[0]
 	if b.Config.Labels["app"] != "raygent-workbox" || b.HostConfig.Privileged || len(b.Mounts) != 1 || b.Mounts[0].Destination != "/work" || filepath.Clean(b.Mounts[0].Source) != filepath.Clean(p.WorkDir) ||
 		(!p.Network && b.HostConfig.NetworkMode != "none") || (p.Network && b.HostConfig.NetworkMode != "pasta") ||
-		(p.Image == "" && b.ImageName != DefaultImage) {
+		(p.Image == "" && b.ImageName != p.image()) {
 		return fmt.Errorf("%w: %s has different isolation, workspace or image settings. Inspect it with podman container inspect and rename it to preserve it before retrying", ErrUnavailable, p.name())
 	}
 	return nil

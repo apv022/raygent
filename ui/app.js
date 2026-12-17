@@ -116,6 +116,7 @@ function renderSessions() {
 function startNew(mode = 'chat') {
   if (voice.on) endCall();
   state.mode = mode;
+  state.coderProject = null;
   if (state.cur) open(null);
   else { closeCanvas(); renderAll(true); renderSessions(); }
   if (mode === 'coder') { if (!state.settings) loadSettings(false); loadWorkspace(null); }
@@ -531,13 +532,13 @@ function renderCoderBar(c, mode) {
   const s = state.status || {}, st = state.settings;
   const i = info();
   const device = i?.owner || (st?.host ? st.host_name || 'another device' : s.node || 'this device');
-  const perm = coderAccess(s.coder_shell);
-  const folder = s.coder_shell === 'workbox' ? '/work' : state.ws?.dir || (!s.remote && !st?.host && st?.workdir_now);
+  const folder = state.cur ? i?.project : state.coderProject?.path;
+  const perm = folder ? 'Dedicated container · /work' : 'Project required · start a new Coder task';
   bar.hidden = false;
   render(bar, html`<span class="cb-item" title="Runs on"><sol-icon name="device"></sol-icon>${device}</span>
     ${folder ? html`<span class="cb-item cb-dir" title="Starting folder"><sol-icon name="folder"></sol-icon><code>${folder}</code></span>` : 'Folder unverified'}
     ${branchChip()}
-    ${perm ? html`<span class="cb-item cb-access" title="Coder works on the runner filesystem"><sol-icon name="alert"></sol-icon>${perm}</span>` : ''}
+    ${perm ? html`<span class="cb-item cb-access" title="Only the chosen project is mounted"><sol-icon name="folder"></sol-icon>${perm}</span>` : ''}
     ${state.cur ? html`<span class="cb-item cb-state st-${c.state}" role="status">${RUN_LABEL[c.state] || c.state}</span>` : html`<span class="cb-item cb-state">Nothing runs until you send</span>`}`);
 }
 
@@ -1145,14 +1146,6 @@ function wsSoon(id) {
   wsTimer = setTimeout(() => { if (state.cur === id) loadWorkspace(id); }, 400);
 }
 
-function coderAccess(mode) {
-  if (mode === 'workbox') return 'Rootless Workbox · /work';
-  if (mode === 'off') return 'Host files · shell off';
-  if (mode === 'host-auto') return 'Host shell · auto approval · runner account access';
-  if (mode === 'host') return 'Host shell · rules apply · runner account access';
-  return 'Host access possible · verify runner settings';
-}
-
 function branchChip() {
   const ws = state.ws;
   if (!ws) return '';
@@ -1728,7 +1721,7 @@ async function said(text) {
   try {
     if (!state.cur || state.libChat) {
       const prompt = spokenPrompt(state.libChat ? libraryPrompt(state.libChat.messages, text) : text);
-      const out = await call('raygent.start', { prompt, mode: state.libChat ? 'chat' : state.mode });
+      const out = await call('raygent.start', newTask(prompt));
       if (voice.audio !== audio) return true;
       Object.assign(voice, { session: out.session, afterSeq: 0, waiting: true });
       open(out.session);
@@ -2103,7 +2096,7 @@ $('compose').addEventListener('submit', async (e) => {
       // A library-only chat continues as a new chat on the selected runner (no replay: the
       // earlier messages go in as quoted context).
       const prompt = state.libChat ? libraryPrompt(state.libChat.messages, text) : text;
-      const out = await call('raygent.start', { prompt, mode: state.libChat ? 'chat' : state.mode });
+      const out = await call('raygent.start', newTask(prompt));
       if (out.info && !state.sessions.some((x) => x.id === out.info.id)) state.sessions.unshift(out.info);
       $text.value = '';
       clearDraft();
@@ -2517,19 +2510,11 @@ function renderSettings() {
       </select></label>
       <p class="why">Remote notices need both devices online and notifications allowed in Sol on the receiving device. No offline queue. Tap a notice to open the chat.</p>
     </section>` : ''}
-    ${st.client_only || st.host ? '' : html`<section class="sec"><h2>Shell and approvals</h2>
-
-      <label class="switch"><input type="checkbox" data-setting="shell" ${st.shell ? raw('checked') : ''} ${st.shell_locked ? raw('disabled') : ''}>
-        <span><strong>Use host shell for Coder</strong>
-        <span class="why">Runs directly on this device outside the Chat Workbox. Commands may access other folders readable by the runner.${st.shell_locked ? ' Turned on when Raygent was started.' : ''}</span></span></label>
+    ${st.client_only || st.host ? '' : html`<section class="sec"><h2>Coder and approvals</h2>
+      <p class="why">Each Coder task uses a new rootless Debian container. Only the selected project is mounted at /work. Chat keeps its own Workbox.</p>
       <label class="switch"><input type="checkbox" data-setting="auto" ${st.auto ? raw('checked') : ''} ${st.auto_locked ? raw('disabled') : ''}>
         <span><strong>Auto mode</strong>
         <span class="why">Don't stop to ask about steps your rules mark for review. Denied steps stay denied.${st.auto_locked ? ' Turned on when Raygent was started.' : ''}</span></span></label>
-    </section>
-
-    <section class="sec"><h2>Working folder</h2>
-      <p class="why">Only used with host shell enabled. Workbox always starts in /work. Empty means the folder Raygent was started in (~/SolDrive when Sol starts it). Now: <code>${st.workdir_now || ''}</code></p>
-      <form id="workdir" class="explain"><input name="dir" placeholder="e.g. ~/code/myproject" value="${st.workdir || ''}"><button type="submit" class="mini mini-go">Save</button></form>
     </section>
 
     <section class="sec"><h2>Instructions</h2>
@@ -2634,11 +2619,6 @@ $('settings-body').addEventListener('change', async (e) => {
     if (t.value.trim()) refreshCatalog(f.dataset.role, f, true);
   }
   if (!t.dataset.setting) return;
-  if (t.dataset.setting === 'shell' && t.checked &&
-      !window.confirm('Allow Coder to run directly on this device? It can read or change files outside its starting folder using the runner account. This applies to paired Coder sessions too.')) {
-    t.checked = false;
-    return;
-  }
   try {
     state.settings = await call('raygent.save_settings', { [t.dataset.setting]: t.checked });
     toast(t.checked ? `${t.dataset.setting === 'shell' ? 'Shell' : 'Auto mode'} on. The agent restarted.` : `${t.dataset.setting === 'shell' ? 'Shell' : 'Auto mode'} off. The agent restarted.`);
@@ -2879,7 +2859,7 @@ async function openCoderDialog({ from = null }) {
   render($('cf-device'), html`<option value="">${st.client_only ? 'Choose automatically' : 'This device'}${!st.client_only && state.status?.node ? ` (${state.status.node})` : ''}</option>
     ${(st.devices || []).map((d) => html`<option value="${d.id}" ${d.id === st.host ? raw('selected') : ''}>${runnerLabel(d)}</option>`)}`);
   $('cf-device').value = st.host || '';
-  $('cf-folder').value = st.workdir_now || '';
+  $('cf-folder').value = '';
   coderFields();
   if (from) {
     try {
@@ -2891,29 +2871,31 @@ async function openCoderDialog({ from = null }) {
 }
 
 function coderFields() {
-  const st = state.settings || {}, dev = $('cf-device').value;
-  const remote = dev !== '';
-  const boxed = dev === (st.host || '') && state.status?.coder_shell === 'workbox';
-  $('cf-folder-row').hidden = remote || boxed;
-  if (boxed) {
-    $('cf-note').textContent = 'Rootless Workbox · /work. Uses the same Workspace as Chat. Nothing runs until you send.';
-    return;
-  }
-  const perm = coderAccess(dev === (st.host || '') ? state.status?.coder_shell : '');
-  $('cf-note').textContent = (remote
-    ? 'It works in the working folder set in Raygent on that device. '
-    : 'It works in this folder on this device. ') +
-    `${perm}. The starting folder does not restrict host access. ` + (dev !== (st.host || '') ? 'Changing the device also changes Run tasks on, for Chat too. ' : '') +
-    'Nothing runs until you send.';
+  const label = $('cf-device').selectedOptions[0]?.textContent || 'selected runner';
+  $('cf-note').textContent = 'Use an existing project on ' + label +
+    '. It is mounted read/write at /work in a new Debian container. Files persist. Installed packages stay with this task. Nothing runs until you send.';
 }
-$('cf-device').addEventListener('change', coderFields);
+$('cf-device').addEventListener('change', () => { $('cf-folder').value = ''; coderFields(); });
+
+function newTask(prompt) {
+  const mode = state.libChat ? 'chat' : state.mode;
+  if (mode !== 'coder') return { prompt, mode };
+  const p = state.coderProject;
+  if (!p?.path || p.device !== (state.settings?.host || '')) throw new Error('Choose a project on the current runner in New coding task.');
+  return { prompt, mode, project: p.path, project_device: p.device };
+}
 $('cf-cancel').addEventListener('click', () => $('coder-dialog').close());
 
 $('coder-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const st = state.settings || {}, device = $('cf-device').value;
   const args = { device };
-  if (device === '' && !$('cf-folder-row').hidden) args.folder = $('cf-folder').value.trim();
+  const project = { path: $('cf-folder').value.trim(), device };
+  if (!project.path || (st.client_only && !device)) {
+    $('cf-error').hidden = false;
+    $('cf-error').textContent = 'Select a runner and an existing project directory.';
+    return;
+  }
   if (coderDlg.from) args.session = coderDlg.from;
   if (coderDlg.draft) args.draft = coderDlg.draft;
   $('cf-open').disabled = true;
@@ -2923,13 +2905,13 @@ $('coder-form').addEventListener('submit', async (e) => {
     $('coder-dialog').close();
     if (out.changed.includes('host')) {
       // The agent this page talks to changed: reload, then open the task from here.
-      sessionStorage.setItem('raygent.coderDraft', JSON.stringify({ draft: out.draft }));
+      sessionStorage.setItem('raygent.coderDraft', JSON.stringify({ draft: out.draft, project }));
       location.hash = '';
       location.reload();
       return;
     }
     await loadSettings(false);
-    enterCoder(out.draft, out);
+    enterCoder(out.draft, out, project);
   } catch (err) {
     $('cf-error').textContent = err?.message || String(err);
     $('cf-error').hidden = false;
@@ -2938,14 +2920,15 @@ $('coder-form').addEventListener('submit', async (e) => {
   }
 });
 
-function enterCoder(draft, out) {
+function enterCoder(draft, out, project) {
   startNew('coder');
+  state.coderProject = project;
   $text.value = draft || '';
   autosize();
   keepDraft();
   renderHead();
   $text.focus();
-  toast(`Coder is ready on ${out?.device_name || 'this device'}. Nothing runs until you send.`);
+  toast(`Project selected on ${out?.device_name || 'this device'}. Nothing runs until you send.`);
 }
 
 // ---------- resizable panes ----------
@@ -3016,7 +2999,7 @@ loadStatus().then((s) => {
   const pending = sessionStorage.getItem('raygent.coderDraft');
   if (pending) {
     sessionStorage.removeItem('raygent.coderDraft');
-    try { const p = JSON.parse(pending); loadSettings(false).then(() => enterCoder(p.draft, { device_name: state.settings?.host_name })); } catch {}
+    try { const p = JSON.parse(pending); loadSettings(false).then(() => enterCoder(p.draft, { device_name: state.settings?.host_name }, p.project)); } catch {}
   }
 }
 restoreDraft(state.cur);

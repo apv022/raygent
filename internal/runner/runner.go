@@ -80,9 +80,11 @@ type Podman struct {
 	// Env is extra environment for podman itself (CONTAINERS_CONF and the like), never for jobs.
 	Env []string
 
-	mu     sync.Mutex
-	status error
-	ready  bool
+	requireExisting bool
+	project         string // Expected identity of an existing Coder project, never created implicitly.
+	mu              sync.Mutex
+	status          error
+	ready           bool
 }
 
 func (p *Podman) bin() string {
@@ -111,6 +113,9 @@ func (p *Podman) name() string {
 func (p *Podman) image() string {
 	if p.Image != "" {
 		return p.Image
+	}
+	if p.project != "" {
+		return coderImage
 	}
 	return DefaultImage
 }
@@ -176,6 +181,9 @@ func (p *Podman) CreateArgs() []string {
 	} else {
 		args = append(args, "--userns=keep-id")
 	}
+	if p.project != "" {
+		return append(args, "--env", "HOME=/root", "--workdir", "/work", "-v", p.WorkDir+":/work:rw", p.image(), "sleep", "infinity")
+	}
 	return append(args,
 		"--env", "HOME=/work/.home", "--workdir", "/work",
 		"-v", p.WorkDir+":/work:rw,Z",
@@ -210,10 +218,16 @@ func (p *Podman) ensureLocked(ctx context.Context) error {
 		if !errors.As(err, &ee) || ee.ExitCode() != 1 {
 			return fmt.Errorf("%w: podman container exists: %s", ErrUnavailable, lastLine(out, err))
 		}
+		if p.requireExisting {
+			return fmt.Errorf("%w: the project container was removed. Start a new Coder task", ErrUnavailable)
+		}
 		if err := p.checkLegacy(ctx); err != nil {
 			return err
 		}
 		if err := p.prepareImage(ctx); err != nil {
+			return err
+		}
+		if err := p.workspace(); err != nil {
 			return err
 		}
 		if out, err := p.podman(ctx, p.CreateArgs()...); err != nil {
@@ -225,6 +239,15 @@ func (p *Podman) ensureLocked(ctx context.Context) error {
 	}
 	if out, err := p.podman(ctx, "start", p.name()); err != nil {
 		return fmt.Errorf("%w: starting the workbox: %s", ErrUnavailable, lastLine(out, err))
+	}
+	if p.project != "" {
+		if err := p.workspace(); err != nil {
+			return err
+		}
+		out, err := p.podman(ctx, "exec", p.name(), "stat", "-c", "%d:%i", "/work")
+		if err != nil || strings.TrimSpace(string(out)) != p.project {
+			return fmt.Errorf("%w: project mount identity mismatch", ErrUnavailable)
+		}
 	}
 	// Single-ID rootless installations cannot switch to Debian's _apt
 	// account. Keep the normal downloader sandbox on multi-ID hosts.
@@ -387,6 +410,12 @@ func lastLine(out []byte, err error) string {
 }
 
 func (p *Podman) workspace() error {
+	if p.project != "" {
+		if id, err := projectIdentity(p.WorkDir); err != nil || id != p.project {
+			return fmt.Errorf("%w: Coder project changed", ErrUnavailable)
+		}
+		return nil
+	}
 	// Do not let a synchronized Raygent or Workspace link select a different
 	// mount. Check components before creating anything through them.
 	if filepath.Base(p.WorkDir) == "Workspace" && filepath.Base(filepath.Dir(p.WorkDir)) == "Raygent" {

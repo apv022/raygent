@@ -43,6 +43,15 @@ func (c CoderShell) Run(ctx context.Context, r sandbox.Request) (sandbox.Result,
 	cmd.Stdout, cmd.Stderr = &out, &out
 	start := time.Now()
 	err = cmd.Run()
+	if p.project != "" && ctx.Err() != nil {
+		// Killing a Podman client alone leaves the command alive. Only stop the
+		// dedicated task container, preserving its filesystem for the next turn.
+		stop, cancelStop := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancelStop()
+		if _, stopErr := p.podman(stop, "stop", "--time", "1", p.name()); stopErr != nil {
+			return sandbox.Result{}, errors.New("Coder interruption requested but container stop is unconfirmed")
+		}
+	}
 	result := sandbox.Result{Output: out, Duration: time.Since(start)}
 	var ee *exec.ExitError
 	switch {

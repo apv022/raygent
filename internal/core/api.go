@@ -64,10 +64,11 @@ const (
 
 // SessionInfo is a session as listed.
 type SessionInfo struct {
-	ID     SessionID `json:"id"`
-	Title  string    `json:"title"`
-	Owner  string    `json:"owner"` // node name
-	Origin Origin    `json:"origin"`
+	Project string    `json:"project,omitempty"`
+	ID      SessionID `json:"id"`
+	Title   string    `json:"title"`
+	Owner   string    `json:"owner"` // node name
+	Origin  Origin    `json:"origin"`
 	// Mode is chat or coder. Sessions from before modes load as coder and keep the tools
 	// their log recorded, never more.
 	Mode Mode `json:"mode,omitempty"`
@@ -207,8 +208,10 @@ type UsageInfo struct {
 
 // NewSession describes a session to start.
 type NewSession struct {
-	Prompt string `json:"prompt"`
-	Origin Origin `json:"origin"`
+	Project       string `json:"project,omitempty"`
+	ProjectDevice string `json:"project_device,omitempty"`
+	Prompt        string `json:"prompt"`
+	Origin        Origin `json:"origin"`
 	// Mode is chat or coder; empty is coder (see ParseMode).
 	Mode Mode `json:"mode,omitempty"`
 	// Grants turn on separately scoped tools for this conversation (see SessionInfo.Grants).

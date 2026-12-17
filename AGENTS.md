@@ -68,3 +68,7 @@ agents may be working on this repo at the same time, possibly on different machi
 ## Branches
 
 Default branch only (APV, 2026-12-12): no feature branches, worktrees or PRs. Pull, small green commit, push; revert on the default branch if needed. Two files are canonical in every repo: AGENTS.md (rules; this file) and TASKS.md (open work, briefs, handoffs). Read both before starting; update TASKS.md in the same commit as the work.
+
+## Runner isolation
+
+Ordinary Chat shares one persistent rootless Workbox per execution device, with explicit networking kept separate. Every new UI Coder task requires an explicit project directory on the selected runner. Bind only that canonical project read/write at /work in a dedicated rootless Podman container. Reuse it across turns and reconnects of that task alone. Use pinned official Debian slim with basic development tools. No shared dependency cache, host fallback, stale host-shell opt-in, parent mount, implicit credential or socket mount. Project selection never changes the owner's shared memory or identity.
