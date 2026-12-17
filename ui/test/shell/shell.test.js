@@ -421,6 +421,38 @@ test('360×740: no listing, a refused key and manual entry; the saved model is k
   assert.equal(st.cheap, null);
 });
 
+for (const w of [360,1440]) test(`${w}: private files never enter a model request`, async () => {
+  const a = await app(w, 800);
+  const original = a.w.fetch.bind(a.w);
+  const seen = [];
+  a.w.fetch = async (url, opts) => {
+    const req = typeof opts?.body === 'string' ? JSON.parse(opts.body) : {};
+    if (req.action === 'raygent.settings') return new Response(JSON.stringify({host:'paired', host_name:'Homelab'}));
+    if (url === '/api/drive-selection') {
+      seen.push(req);
+      return new Response(JSON.stringify(req.op === 'list'
+        ? {entries:[{name:'a.txt',type:'file',size:7}]} : {text:'<b>private</b>'}));
+    }
+    if (['raygent.start','raygent.prompt'].includes(req.action)) seen.push('model');
+    return original(url,opts);
+  };
+  type(a, "what's in SolDrive/Docs?");
+  click(a, '#send');
+  await until(() => a.$('#drive-results').textContent.includes('a.txt'), 'folder loaded');
+  assert.equal(seen.length,1);
+  assert.equal(seen[0].folder,'Docs');
+  assert.equal(seen[0].device,'paired');
+  a.$('#drive-results button:last-child').click();
+  await until(() => a.$('#drive-results pre'), 'file loaded');
+  assert.equal(seen.length,2);
+  assert.equal(seen[1].name,'a.txt');
+  assert.equal(a.$('#drive-results pre').textContent,'<b>private</b>');
+  assert.ok(!a.$('#drive-results b'));
+  noSideScroll(a);
+  a.$('#drive-picker').close();
+  await until(() => !a.$('#drive-results').textContent, 'preview discarded');
+});
+
 for (const w of [360,1440]) test(`${w}: ordinary tools are automatic and status is read only`, async () => {
   const a = await app(w, 800);
   assert.ok(!a.$('#tools-chip'));

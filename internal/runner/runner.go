@@ -387,6 +387,20 @@ func lastLine(out []byte, err error) string {
 }
 
 func (p *Podman) workspace() error {
+	// Do not let a synchronized Raygent or Workspace link select a different
+	// mount. Check components before creating anything through them.
+	if filepath.Base(p.WorkDir) == "Workspace" && filepath.Base(filepath.Dir(p.WorkDir)) == "Raygent" {
+		for _, d := range []string{filepath.Dir(filepath.Dir(p.WorkDir)), filepath.Dir(p.WorkDir)} {
+			fi, err := os.Lstat(d)
+			if err != nil && !os.IsNotExist(err) {
+				return err
+			}
+			if err == nil && !fi.IsDir() {
+				return fmt.Errorf("%w: SolDrive and Raygent must be plain directories", ErrUnavailable)
+			}
+		}
+	}
+
 	if err := os.MkdirAll(p.WorkDir, 0755); err != nil {
 		return err
 	}

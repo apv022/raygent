@@ -705,3 +705,8 @@ sol-toast, sol-toast .toast { pointer-events: none; }
 #native-output:empty { display:none; }
 #native-form :is(input,textarea,select) { width:100%; box-sizing:border-box; }
 @media (min-height: 500px) { #model-chip { white-space: normal; overflow-wrap: anywhere; } }
+
+#drive-results { display:grid; gap:6px; grid-template-columns:minmax(0,1fr); }
+#drive-results .mini { text-align:left; white-space:normal; overflow-wrap:anywhere; height:auto; min-height:40px; }
+#drive-results pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:38vh; overflow:auto; user-select:text; }
+#drive-status { overflow-wrap:anywhere; }

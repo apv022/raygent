@@ -106,6 +106,12 @@ func ServeConn(ctx context.Context, c core.Core, conn net.Conn, caller sol.Calle
 		writeLine(conn, answer{E: "bad request"})
 		return
 	}
+	if req.M == driveCapability {
+		if h, ok := c.(DriveHost); ok {
+			receiveSelection(ctx, conn, br, h, caller, req.Device)
+		}
+		return
+	}
 	if req.M == ModelCapability {
 		if host, ok := c.(ModelHost); ok {
 			receiveModel(ctx, conn, br, host, caller, req.Device)

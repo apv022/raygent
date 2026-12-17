@@ -1,5 +1,13 @@
 # TASKS.md
 
+## Private SolDrive selections in Chat
+
+- [x] Open **+ → Browse SolDrive privately** or type “what's in SolDrive/Docs?”, “read SolDrive/Docs/a.txt” or “summarize SolDrive/Docs/a.txt”. The UI handles these explicit selections on the selected runner outside Chat history and model requests. Summary extracts opening points. Text limit is 64 KiB. Count offline uses only the built v1 image, read-only stdin, no mounts, no network, a short timeout and automatic removal. No output is saved.
+- [x] Recheck paired ownership and Sol file access, verify exact path and blob digest, exclude hidden paths, Shared and private Raygent folders. The desktop app needs Sol's blobs scope to resolve files.read results. The phone and shell receive no blob credential. No new desktop mirror, workspace move or upload. Tested with disposable paired Sol nodes, desktop and narrow Chromium, and rootless Podman.
+- [ ] Sol Files returns a whole folder and a content hash. It has no cursor or path-bound read ticket. Raygent limits results to 30 per page, rejects oversized responses and limits selection to the owner UI. Keep model-driven browsing closed until Sol supports revocable path-scoped authority. No cloud summary, private file export, arbitrary processing or write-back. Require a separate owner-selected destination and exclusive creation for any future export.
+- [ ] Check the signed upgrade and scope consent on physical devices. Confirm private preview on an Android client paired to the updated desktop. Test recovery from forced OS termination.
+
+
 ## Automatic Chat tools and Workbox v1
 
 - [x] Use available tools on the selected runner automatically, including for existing chats. Settings reports status. Sol approvals and Coder boundaries remain independent. Show actual shell availability and skill save failures.

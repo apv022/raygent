@@ -43,8 +43,10 @@ func serveSol(ctx context.Context) int {
 		return exitFail
 	}
 	link := sollink.FromAPI(api, raygent.AppID)
-	cli.UseSol(link)                     // Raypass keys through the app API (a phone has no sol command)
-	syncBrain := config.SolDrive() == "" // SolDrive not on this disk: a phone; pull the brain through Files
+	cli.UseSol(link) // Raypass keys through the app API (a phone has no sol command)
+	// The desktop app can now retrieve selected blobs. Don't start a new
+	// recursive mirror into local agent state on a desktop without SolDrive.
+	syncBrain := secret != "" && config.SolDrive() == "" && os.Getenv("RAYGENT_SOLDRIVE") != "off"
 	if syncBrain {
 		pullBrain(ctx, link, paths.AgentDir)
 	}

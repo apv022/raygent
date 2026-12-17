@@ -143,6 +143,15 @@
     <div class="row-actions del-actions"><button id="cf-cancel" type="button" class="mini">Cancel</button><button id="cf-open" type="submit" class="mini mini-go">Open Coder</button></div>
   </form>
 </sol-dialog>
+<sol-dialog id="drive-picker" heading="SolDrive">
+  <p id="drive-runner" class="why"></p>
+  <form class="coder-form" id="drive-form" autocomplete="off">
+    <label>Folder<input id="drive-path" placeholder="SolDrive/" maxlength="1024"></label>
+    <button class="mini" type="submit">List folder</button>
+  </form>
+  <p id="drive-status" class="why" role="status"></p>
+  <div id="drive-results"></div>
+</sol-dialog>
 <sol-dialog id="learned" heading="Memory &amp; skills"><div id="learned-body"></div></sol-dialog>
 <script type="module" src="/app.js"></script>
 </body>

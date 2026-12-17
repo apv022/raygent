@@ -6,7 +6,7 @@
   "exec": "raygent",
   "ui": "/",
   "icon": "icon.svg",
-  "scopes": ["actions", "inbox", "people", "dial"],
+  "scopes": ["actions", "inbox", "people", "dial", "blobs"],
   "runs_on": ["any"],
   "actions": [
     {"name":"raygent.coding","description":"List, start, resume or stop a native coding session on a selected paired host. Owner only.","input":{"type":"object","required":["host","op"],"properties":{"host":{"type":"string"},"op":{"type":"string","enum":["list","start","resume","stop"]},"id":{"type":"string"},"token":{"type":"string"},"runner":{"type":"string"},"project":{"type":"string"},"prompt":{"type":"string","secret":true}}},"effect":"write","approval":"agents"},
