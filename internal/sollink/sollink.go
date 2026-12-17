@@ -213,13 +213,44 @@ func (l *Link) Search(ctx context.Context, query string, limit int) ([]ActionInf
 // ErrDenied is returned when the person denied an approval.
 var ErrDenied = errors.New("the owner denied this in the Sol inbox")
 
+// Only routine owner edits may use the existing local CLI authorization.
+// In particular, sharing, invites, imports, deletion and unknown writes must
+// pass through Sol's cross-app approval path even in Auto mode.
+func (l *Link) useOwner(ctx context.Context, action, person string) bool {
+	if !l.Direct {
+		return false
+	}
+	app, _, _ := strings.Cut(action, ".")
+	if app != "tasks" && app != "calendar" {
+		return true
+	}
+	if person != "" {
+		return false
+	}
+	switch action {
+	case "tasks.add", "tasks.update", "tasks.complete", "calendar.add", "calendar.update":
+	default:
+		return false
+	}
+	cat, err := l.Catalog(ctx)
+	if err != nil {
+		return false
+	}
+	for _, a := range cat {
+		if a.Name == action {
+			return a.Effect == sol.EffectWrite && (a.Approval == "" || a.Approval == sol.ApprovalNever) && !a.OutputSecret && !a.SecretArgs()
+		}
+	}
+	return false
+}
+
 // Call runs an action. When Sol asks the person to approve it, Call waits (up to wait) for
 // the answer in the inbox and returns the approved action's output.
 func (l *Link) Call(ctx context.Context, action string, args json.RawMessage, person string, wait time.Duration) (json.RawMessage, error) {
 	if len(args) == 0 {
 		args = json.RawMessage("{}")
 	}
-	if l.Direct {
+	if l.useOwner(ctx, action, person) {
 		return solDo(ctx, action, args, person)
 	}
 	res, err := l.api.CallAction(ctx, sol.ActionCall{Action: action, Args: args, Person: person})

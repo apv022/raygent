@@ -88,7 +88,9 @@ events() { act raygent.session "{\"session\":\"$1\"}"; }
 waitfor() { for _ in $(seq 150); do events "$1" | grep -q "$2" && return 0; sleep 0.1; done; return 1; }
 # chat PROMPT GRANTS: start a Chat with these grants, wait until it is idle, print its id.
 chat() {
-  s=$(act raygent.start "{\"prompt\":\"$1\",\"mode\":\"chat\",\"grants\":$2}" | sid)
+  extra=""
+  if [ "$#" -gt 1 ]; then extra=",\"grants\":$2"; fi
+  s=$(act raygent.start "{\"prompt\":\"$1\",\"mode\":\"chat\"$extra}" | sid)
   [ -n "$s" ] || { echo "start failed: $1" >&2; return 1; }
   waitfor "$s" '"type":"done"\|"type":"error"' || true
   echo "$s"
@@ -107,13 +109,18 @@ if events "$s" | grep -q 'From the page: Wombats have cube-shaped droppings' && 
   && act raygent.sessions '{}' | grep -q "\"id\":\"$s\"[^}]*\"tainted\":true"; then ok "web search + read (tainted)"; else bad "web search + read"; [ -z "${DEBUG:-}" ] || { events "$s"; act raygent.sessions '{}'; }; fi
 
 # 3. Tasks through the Sol link; calendar.add through the tasks tool is refused.
-s=$(chat "addtask oat milk" '["tasks"]')
+s=$(chat "addtask oat milk")
 if state | grep -q '"title":"Synthetic: buy oat milk"' && ! state | grep -q '"approvals":0' && events "$s" | grep -q 'only tasks' && ! state | grep -q 'should not exist'; then
   ok "Sol Tasks add; scoped to tasks.*"; else bad "Sol Tasks ($(state))"; fi
 
 # 4. Calendar through the Sol link, keeping the zone.
-s=$(chat "addevent standup" '["calendar"]')
+s=$(chat "addevent standup")
 state | grep -q '"zone":"America/Los_Angeles"' && state | grep -q '"title":"Synthetic standup"' && ok "Sol Calendar add" || bad "Sol Calendar ($(state))"
+
+s=$(chat "plannercheck")
+if events "$s" | grep -q 'Synthetic: buy oat milk' && events "$s" | grep -q 'Synthetic standup'; then
+  ok "new Chat reads Tasks and Calendar without grant setup"
+else bad "new Chat planner reads"; fi
 
 # 5. An injected page never becomes a skill.
 s=$(chat "inject test" '["web_search","web_read","skills"]')

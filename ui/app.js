@@ -52,7 +52,7 @@ const state = {
   // purpose (New coding task, Continue in Coder). An open session keeps its own mode.
   mode: 'chat',
   // An open chat keeps its own grants, changed through raygent.grant.
-  grants: null, // a new chat: null = the host's defaults (available web and workbox tools); [] = none on purpose
+  grants: null, // a new chat: null = the host's defaults (available web, planner and workbox tools); [] = none on purpose
   grantInfo: null, // raygent.grants: each grant and whether it works on this node
   tabs: [], // open artifact tabs of the canvas: { id, rev, title, kind, source }
   canvas: null, // { id, rev, meta, content, source } for an artifact, { changes: true, path, diff } for changes
@@ -120,7 +120,7 @@ function renderSessions() {
 function startNew(mode = 'chat') {
   if (voice.on) endCall();
   state.mode = mode;
-  state.grants = null; // a new chat starts with the host's defaults (available web and workbox tools), shown on the chip
+  state.grants = null; // a new chat starts with the host's defaults (available web, planner and workbox tools), shown on the chip
   if (state.cur) open(null);
   else { closeCanvas(); renderAll(true); renderSessions(); }
   if (mode === 'coder') { if (!state.settings) loadSettings(false); loadWorkspace(null); }
@@ -691,7 +691,7 @@ function curGrants() {
   const s = info();
   if (state.cur) return s?.grants || [];
   if (state.grants) return state.grants;
-  const ok = (state.grantInfo || []).filter((g) => g.available && DEFAULT_GRANTS.includes(g.name)).map((g) => g.name);
+  const ok = (state.grantInfo || []).filter((g) => g.available && (g.default || DEFAULT_GRANTS.includes(g.name))).map((g) => g.name);
   return ok;
 }
 function renderTools() {
@@ -699,7 +699,7 @@ function renderTools() {
   const b = $('tools-chip');
   b.classList.toggle('on', g.length > 0);
   // Narrow screens name one grant, or count several; the title and the menu always list them.
-  const narrow = matchMedia('(max-width: 600px)').matches;
+  const narrow = g.length > 3 || matchMedia('(max-width: 600px)').matches;
   b.textContent = !g.length ? 'No tools' : g.length === 1 || !narrow ? g.map((x) => GRANT_SHORT[x] || x).join(' · ') : `${g.length} tools`;
   const what = g.length ? `This chat may use: ${g.map((x) => GRANT_SHORT[x] || x).join(', ')}. ${g.includes('run') ? 'Commands use the workbox.' : 'No shell access.'}` : 'This chat has no tools.';
   b.title = what;

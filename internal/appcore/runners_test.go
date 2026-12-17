@@ -213,9 +213,7 @@ func TestLocalChatsAreMirroredIntoTheLibrary(t *testing.T) {
 	}
 }
 
-// Regular Chat defaults to web search and page reading, only where each works, and never to
-// anything broader.
-func TestChatDefaultsAreWebOnlyAndOnlyWhereTheyWork(t *testing.T) {
+func TestChatDefaultsUseAvailableWorkboxAndPlannerTools(t *testing.T) {
 	st := func(avail ...string) []tools.GrantInfo {
 		var out []tools.GrantInfo
 		for _, g := range tools.GrantNames {
@@ -223,10 +221,10 @@ func TestChatDefaultsAreWebOnlyAndOnlyWhereTheyWork(t *testing.T) {
 		}
 		return out
 	}
-	if got := chatDefaults(st("web_search", "web_read", "tasks", "run")); strings.Join(got, ",") != "web_search,web_read,run" {
+	if got := chatDefaults(st("web_search", "web_read", "tasks", "run")); strings.Join(got, ",") != "web_search,web_read,tasks,run" {
 		t.Fatalf("all working: %v", got)
 	}
-	if got := chatDefaults(st("web_read", "tasks", "calendar", "skills")); strings.Join(got, ",") != "web_read" {
+	if got := chatDefaults(st("web_read", "tasks", "calendar", "skills")); strings.Join(got, ",") != "web_read,tasks,calendar" {
 		t.Fatalf("no search provider: %v", got)
 	}
 	if got := chatDefaults(st("web_search", "web_read")); strings.Join(got, ",") != "web_search,web_read" {

@@ -151,3 +151,30 @@ func TestDirectFilesStatMiss(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPlannerOwnerBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		name, person string
+		want         bool
+	}{
+		{"tasks.add", "", true}, {"calendar.update", "", true}, {"tasks.add", "other", false},
+		{"tasks.delete", "", false}, {"calendar.share", "", false}, {"calendar.invite", "", false}, {"tasks.future", "", false},
+	} {
+		a := sol.ActionSpec{Name: tc.name, Effect: sol.EffectWrite}
+		l := Link{catalog: []sol.ActionSpec{a}, fetched: time.Now()}
+		check := func(want bool) {
+			t.Helper()
+			if l.useOwner(context.Background(), tc.name, tc.person) != want {
+				t.Errorf("%s %q owner expected %v", tc.name, tc.person, want)
+			}
+		}
+		check(false)
+		l.Direct = true
+		check(tc.want)
+		l.catalog[0].OutputSecret = true
+		check(false)
+		l.catalog[0].OutputSecret = false
+		l.catalog[0].Approval = sol.ApprovalAlways
+		check(false)
+	}
+}

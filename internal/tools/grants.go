@@ -1,8 +1,7 @@
 package tools
 
-// Grants are the tools a conversation is given one by one, each an explicit, visible switch the
-// owner turns on for that conversation (spec: "Replace Alfred" in TASKS.md). None of them is a
-// shell or the file tools, so a Chat with grants still can't run commands or touch files:
+// Grants are visible and revocable per chat. The workbox only sees /work.
+// The host supplies its own defaults when a new chat omits the list.
 //
 //	web_search  public web search through the configured provider (untrusted results)
 //	web_read    fetch one public URL as text (untrusted page content)
@@ -26,6 +25,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -36,6 +36,7 @@ import (
 	"github.com/apv022/raygent/internal/preview"
 	"github.com/apv022/raygent/internal/rules"
 	"github.com/apv022/raygent/internal/runner"
+	"github.com/apv022/raygent/internal/sollink"
 	"github.com/apv022/raygent/internal/websearch"
 )
 
@@ -171,10 +172,20 @@ func (s *Set) Lookup(name string) Tool {
 
 // GrantInfo is a grant as the UI lists it: whether it can work on this node right now.
 type GrantInfo struct {
+	Default   bool   `json:"default,omitempty"`
 	Name      string `json:"name"`
 	Label     string `json:"label"`
 	Available bool   `json:"available"`
 	Reason    string `json:"reason,omitempty"`
+}
+
+// DefaultChatTool describes the defaults this host advertises to clients.
+func DefaultChatTool(name string) bool {
+	switch name {
+	case GrantTasks, GrantCalendar, GrantWebRead, GrantWebSearch, GrantRun:
+		return true
+	}
+	return false
 }
 
 // GrantStatus says which grants can work here. A grant that can't is still offered when asked
@@ -191,7 +202,9 @@ func (s *Set) GrantStatus(ctx context.Context) []GrantInfo {
 		case GrantTasks, GrantCalendar:
 			if s.cfg.Sol == nil {
 				gi.Available, gi.Reason = false, "Sol is not connected"
-			} else if found, err := s.cfg.Sol.Search(ctx, g, 1); err != nil || len(found) == 0 {
+			} else if found, err := s.cfg.Sol.Search(ctx, g, 0); err != nil || !slices.ContainsFunc(found, func(a sollink.ActionInfo) bool {
+				return a.Name == g+".add" || a.Name == "tasks.list" && g == GrantTasks || a.Name == "calendar.agenda" && g == GrantCalendar
+			}) {
 				gi.Available, gi.Reason = false, "the "+GrantLabels[g]+" app is not on this Sol"
 			}
 		case GrantSkills:
@@ -205,6 +218,7 @@ func (s *Set) GrantStatus(ctx context.Context) []GrantInfo {
 				gi.Available, gi.Reason = false, err.Error()
 			}
 		}
+		gi.Default = gi.Available && DefaultChatTool(g)
 		out = append(out, gi)
 	}
 	return out
@@ -477,6 +491,19 @@ type solScopedTool struct {
 	cfg Config
 }
 
+// Only known planner actions. Exports, subscription keys and future
+// capabilities require separate review before becoming chat tools.
+func plannerAction(name string) bool {
+	switch name {
+	case "tasks.list", "tasks.list_lists", "tasks.today", "tasks.search", "tasks.get",
+		"tasks.add", "tasks.update", "tasks.complete", "tasks.move", "tasks.delete", "tasks.share",
+		"calendar.upcoming", "calendar.agenda", "calendar.search", "calendar.get", "calendar.list_calendars",
+		"calendar.add", "calendar.update", "calendar.move", "calendar.delete", "calendar.share", "calendar.invite", "calendar.respond":
+		return true
+	}
+	return false
+}
+
 func (t *solScopedTool) Def() llm.Tool {
 	verbs := map[string]string{
 		"tasks":    "list, today, search, get, add, update, complete, move",
@@ -518,7 +545,7 @@ func (t *solScopedTool) Prepare(_ *Session, args string) (*Prepared, error) {
 			}
 			var mine []any
 			for _, f := range found {
-				if strings.HasPrefix(f.Name, t.app+".") {
+				if strings.HasPrefix(f.Name, t.app+".") && plannerAction(f.Name) {
 					mine = append(mine, f)
 				}
 			}
@@ -532,6 +559,10 @@ func (t *solScopedTool) Prepare(_ *Session, args string) (*Prepared, error) {
 	app, verb, _ := strings.Cut(act, ".")
 	if app != t.app || verb == "" || strings.ContainsAny(verb, "./ ") {
 		return nil, fmt.Errorf("this tool runs only %s.* actions; %q is outside this conversation's %s grant", t.app, a.Action, t.app)
+	}
+	// Bulk exports and subscription credentials aren't routine chat access.
+	if !plannerAction(act) {
+		return nil, fmt.Errorf("use Sol directly for %s", act)
 	}
 	if act == "calendar.upcoming" {
 		var in struct {

@@ -126,7 +126,7 @@ func chatlibOpen(h *hotCore) (*chatlib.Lib, error) {
 	return chatlib.Open(h.chatsRoot(), "reader")
 }
 
-// New chats default to available web tools and the Podman workbox.
+// New chats default to available web tools, Tasks, Calendar and the Podman workbox.
 // Explicit selections (including no tools) override these defaults.
 func (h *hotCore) defaultChatGrants(ctx context.Context) []string {
 	return chatDefaults(h.GrantStatus(ctx))
@@ -135,7 +135,7 @@ func (h *hotCore) defaultChatGrants(ctx context.Context) []string {
 func chatDefaults(status []tools.GrantInfo) []string {
 	var out []string
 	for _, g := range status {
-		if g.Available && (g.Name == tools.GrantWebSearch || g.Name == tools.GrantWebRead || g.Name == tools.GrantRun) {
+		if g.Available && tools.DefaultChatTool(g.Name) {
 			out = append(out, g.Name)
 		}
 	}

@@ -1,5 +1,11 @@
 # TASKS.md
 
+## Chat and voice follow-up
+
+- [ ] Confirm new chat Tasks and Calendar defaults against a paired Anchor and real rootless Podman. Verify explicit opt-out persists, and invitations and deletion still ask in Sol.
+- [ ] Verify Android background audio through Home and lock with a notification End control on a physical phone.
+- [ ] Reconsider Kokoro only with faster end-to-end audio and verified offline upgrades across targets. Linux x64 sherpa-onnx 1.12.23 with kokoro-en-v0_19 took about 2.9 s for a short phrase versus 0.7 s with Piper (warm filesystem, fresh processes, two CPU quota). Keep Piper.
+
 ## Beta release integration
 
 Pin Sol beta 9 source afadee09b219. Validate with GOWORK=off against the published bundled app inputs. Physical upgrade, phone handoff and device-only checks remain open. Preserve previous installers and data.
