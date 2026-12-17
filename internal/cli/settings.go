@@ -226,7 +226,7 @@ func ModelOf(p config.Paths, role string) (config.ModelConfig, bool) {
 	if err != nil {
 		return config.ModelConfig{}, false
 	}
-	cfg, err := config.Load(p.ConfigFile())
+	cfg, err := loadConfig(p)
 	if err != nil {
 		return config.ModelConfig{}, false
 	}

@@ -59,6 +59,8 @@ func (a *App) ExternalHandler(addr, secret string) http.Handler {
 		}
 		// The cookie is the sign-in: whoever holds it is my own WebView, so it is me.
 		r.Header.Set("Sol-Self", "1")
+		r.Header.Set("Sol-Person", a.me)
+		r.Header.Set("Sol-Device", a.dev)
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; media-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'")
 		mux.ServeHTTP(w, r)
 	})

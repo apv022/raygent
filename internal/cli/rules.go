@@ -51,7 +51,7 @@ func rulesConfig(p config.Paths) (rules.Config, error) {
 		SecretsFile: p.Secrets,
 	}
 	if _, err := os.Stat(p.ConfigFile()); err == nil {
-		cfg, err := config.Load(p.ConfigFile())
+		cfg, err := loadConfig(p)
 		if err != nil {
 			return rc, err
 		}

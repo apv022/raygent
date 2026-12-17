@@ -40,6 +40,7 @@ var errNoArchive = errors.New("the agent on that device can't archive chats yet 
 const Path = "/_raygent/remote"
 
 type request struct {
+	Device   string           `json:"device,omitempty"`
 	Voice    *voice.Request   `json:"voice,omitempty"`
 	Coding   *coding.Request  `json:"coding,omitempty"`
 	M        string           `json:"m"`
@@ -103,6 +104,12 @@ func ServeConn(ctx context.Context, c core.Core, conn net.Conn, caller sol.Calle
 	var req request
 	if err := json.Unmarshal(line, &req); err != nil {
 		writeLine(conn, answer{E: "bad request"})
+		return
+	}
+	if req.M == ModelCapability {
+		if host, ok := c.(ModelHost); ok {
+			receiveModel(ctx, conn, br, host, caller, req.Device)
+		}
 		return
 	}
 	ctx, cancel := context.WithCancel(ctx)

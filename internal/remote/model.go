@@ -1,0 +1,75 @@
+package remote
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"time"
+
+	"github.com/apv022/sol/sdk/go/sol"
+)
+
+// ModelSetup is deliberately separate from actions, chat, tools and generic settings.
+// No role selection, arbitrary key reference, sign-in token or settings patch.
+type ModelSetup struct {
+	Device  string `json:"device"`
+	BaseURL string `json:"base_url"`
+	Model   string `json:"model"`
+	Key     string `json:"key"`
+	Reuse   bool   `json:"reuse"`
+}
+
+const ModelCapability = "runner-model-v1"
+
+type ModelHost interface {
+	AllowModel(context.Context, sol.Caller, string) bool
+	StoreModel(context.Context, sol.Caller, ModelSetup) bool
+}
+
+type receipt struct {
+	Device string `json:"device"`
+	Saved  bool   `json:"saved"`
+}
+
+// Bind the physical destination on the same authenticated stream before
+// transmitting a credential. Old runners see only a capability and device ID.
+func SendModel(ctx context.Context, dial DialFunc, in ModelSetup) bool {
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	conn, err := dial(ctx)
+	if err != nil {
+		return false
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	deadline, _ := ctx.Deadline()
+	conn.SetDeadline(deadline)
+	dec := json.NewDecoder(io.LimitReader(conn, 4096))
+	var ready, done receipt
+	return in.Device != "" && writeLine(conn, request{M: ModelCapability, Device: in.Device}) == nil &&
+		dec.Decode(&ready) == nil && ready.Device == in.Device && !ready.Saved &&
+		writeLine(conn, in) == nil && dec.Decode(&done) == nil && done.Saved && done.Device == in.Device
+}
+
+func receiveModel(ctx context.Context, conn net.Conn, br *bufio.Reader, host ModelHost, caller sol.Caller, id string) {
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	conn.SetDeadline(deadline)
+	if id == "" || caller.Device == "" || caller.Person == "" || caller.Device == id || !host.AllowModel(ctx, caller, id) {
+		return
+	}
+	if writeLine(conn, receipt{Device: id}) != nil {
+		return
+	}
+	var in ModelSetup
+	dec := json.NewDecoder(io.LimitReader(br, 16384))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&in) != nil || in.Device != id {
+		return
+	}
+	writeLine(conn, receipt{Device: id, Saved: host.StoreModel(ctx, caller, in)})
+}

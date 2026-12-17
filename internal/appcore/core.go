@@ -40,14 +40,15 @@ type hotCore struct {
 	sol    *sollink.Link // nil without Sol
 	arts   *artifact.Store
 
-	mu       sync.RWMutex
-	remoteOn string // the device whose agent this one uses; "" runs its own
-	c        core.Core
-	built    *cli.BuiltCore
-	libMu    sync.Mutex
-	reader   *chatlib.Reader // the library copy made through Files, for a device without SolDrive on disk
-	lib      *library        // mirrors local chats into the shared library; nil when remote or no SolDrive
-	err      error
+	settingsMu sync.Mutex
+	mu         sync.RWMutex
+	remoteOn   string // the device whose agent this one uses; "" runs its own
+	c          core.Core
+	built      *cli.BuiltCore
+	libMu      sync.Mutex
+	reader     *chatlib.Reader // the library copy made through Files, for a device without SolDrive on disk
+	lib        *library        // mirrors local chats into the shared library; nil when remote or no SolDrive
+	err        error
 
 	gpt gptState
 }
@@ -165,6 +166,11 @@ func (h *hotCore) Rebuild() error {
 }
 
 func (h *hotCore) Setup(ctx context.Context, s solapp.Setup) error {
+	h.settingsMu.Lock()
+	defer h.settingsMu.Unlock()
+	if clientOnly() || cli.LoadSettings(h.paths).Host != "" {
+		return errors.New("use Configure model under Run tasks on for the selected runner")
+	}
 	role := s.Role
 	if role == "" {
 		role = config.RoleMain
@@ -229,6 +235,8 @@ func (h *hotCore) Settings(context.Context) (map[string]any, error) {
 }
 
 func (h *hotCore) SaveSettings(_ context.Context, c solapp.SettingsChange) error {
+	h.settingsMu.Lock()
+	defer h.settingsMu.Unlock()
 	if c.AgentMD != nil {
 		if err := cli.SaveAgentMD(h.paths, *c.AgentMD); err != nil {
 			return err
@@ -322,6 +330,8 @@ func (h *hotCore) ListModels(ctx context.Context, role, baseURL, key string) ([]
 }
 
 func (h *hotCore) SetModel(_ context.Context, name string) error {
+	h.settingsMu.Lock()
+	defer h.settingsMu.Unlock()
 	h.mu.RLock()
 	b := h.built
 	h.mu.RUnlock()
@@ -667,7 +677,7 @@ func (h *hotCore) devices() []map[string]any {
 	var out []map[string]any
 	for _, r := range h.runners(context.Background()) {
 		out = append(out, map[string]any{"id": r.ID, "name": r.Name, "online": r.Online, "anchor": r.Anchor, "state": r.State,
-			"model_configured": r.Info.ModelConfigured, "sandbox": r.Info.Sandbox, "version": r.Info.Version})
+			"configure_model": slices.Contains(r.Info.Caps, remote.ModelCapability), "model_configured": r.Info.ModelConfigured, "sandbox": r.Info.Sandbox, "version": r.Info.Version})
 	}
 	return out
 }

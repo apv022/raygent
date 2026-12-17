@@ -1,5 +1,9 @@
 # TASKS.md
 
+## Paired runner model setup
+
+- [ ] Verify Settings → Run tasks on → Configure model on a physical paired laptop and phone. Check switching to the Anchor, replacing a key, an offline save, and optional reuse of an existing unlocked SolCrypt reference. Remote setup uses a runner-local main model override and the runner’s private secrets file. Both devices need a compatible Raygent. OAuth stays local.
+
 ## Chat and voice follow-up
 
 - [ ] Confirm new chat Tasks and Calendar defaults against a paired Anchor and real rootless Podman. Verify explicit opt-out persists, and invitations and deletion still ask in Sol.

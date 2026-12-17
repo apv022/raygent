@@ -1007,3 +1007,39 @@ test('360×740: native sessions require an explicit host and do not start on ope
   assert.equal(a.$('#native-runner').options.length, 2);
   a.$('#native-panel').close();
 });
+
+for (const width of [360,1440]) test(`${width}: Configure model sends a write-only key only to the selected runner`, async () => {
+  const a = await app(width, 800), original = a.w.fetch.bind(a.w);
+  const saves = [], exposed = [];
+  a.w.fetch = async (url, opts) => {
+    const req = typeof opts?.body === 'string' ? JSON.parse(opts.body) : {};
+    if (url === '/api/runner-model') {
+      saves.push(req);
+      return new Response(null, {status:409});
+    }
+    if (String(opts?.body).includes('synthetic-test-key')) exposed.push(url);
+    if (req.action === 'raygent.settings') return new Response(JSON.stringify({
+      sol:true, client_only:width===360, host:'home', host_name:'Homelab', rules:[],
+      devices:[{id:'home', name:'Homelab', anchor:true, state:'ready', configure_model:true}],
+    }));
+    return original(url, opts);
+  };
+  click(a, '#status-btn');
+  await until(() => a.$('.runner-setup summary'), 'setup control');
+  click(a, '.runner-setup summary');
+  const f = a.$('[data-runner-model]');
+  assert.ok(a.$('.runner-setup summary').textContent.includes('Homelab'));
+  assert.equal(f.elements.key.type, 'password');
+  assert.ok(f.scrollWidth <= f.clientWidth+1);
+  f.elements.base_url.value = 'https://example.invalid/v1';
+  f.elements.model.value = 'mock';
+  f.elements.key.value = 'synthetic-test-key';
+  f.requestSubmit();
+  await until(() => f.querySelector('[role=status]').textContent.includes('unconfirmed'), 'offline');
+  assert.equal(saves.length, 1);
+  assert.equal(saves[0].device, 'home');
+  assert.equal(saves[0].key, 'synthetic-test-key');
+  assert.equal(f.elements.key.value, '');
+  assert.equal(f.elements.model.value, 'mock');
+  assert.deepEqual(exposed, []);
+});

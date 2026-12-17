@@ -194,3 +194,42 @@ func TestVaultTransitionNoReplay(t *testing.T) {
 		}
 	}
 }
+
+func TestRunnerReusesOnlyLinkedVaultKey(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "sol")
+	if err := os.WriteFile(bin, []byte(fakeSol), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("RAYGENT_SOL", bin)
+	t.Setenv("FAKESOL_LOG", filepath.Join(dir, "add.json"))
+	p := config.Paths{AgentDir: dir + "/agent", ConfigDir: dir + "/cfg", Secrets: dir + "/cfg/secrets.toml", Node: "runner"}
+	const base = "https://api.openai.com/v1"
+	ctx := context.Background()
+	if err := SetupRoleRaypass(ctx, p, "main", base, "first", "synthetic-token"); err != nil {
+		t.Fatal(err)
+	}
+	if SetupRunnerModel(ctx, p, "https://other.invalid/v1", "second", "", true) || !SetupRunnerModel(ctx, p, base, "second", "", true) {
+		t.Fatal("vault endpoint binding")
+	}
+	if err := os.Remove(filepath.Join(dir, "add.json")); err != nil {
+		t.Fatal(err)
+	}
+	if SetupRunnerModel(ctx, p, base, "third", "", true) {
+		t.Fatal("missing vault item accepted")
+	}
+	m, _ := ModelOf(p, "main")
+	if m.Model != "second" || !VaultReference(m.Key) {
+		t.Fatal("lost the vault reference")
+	}
+	if b, _ := os.ReadFile(runnerFile(p)); strings.Contains(string(b), "sk-from-raypass") {
+		t.Fatal("stored decrypted value")
+	}
+	if SetupRunnerModel(ctx, p, "https://user:password@example.org", "model", "secret", false) {
+		t.Fatal("userinfo accepted")
+	}
+	t.Setenv("RAYGENT_SOLDRIVE", p.ConfigDir)
+	if SetupRunnerModel(ctx, p, base, "third", "secret", false) {
+		t.Fatal("accepted synced secrets directory")
+	}
+}

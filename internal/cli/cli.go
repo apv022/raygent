@@ -216,7 +216,7 @@ func load(g globals, env Env) (*loaded, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := config.Load(p.ConfigFile())
+	cfg, err := loadConfig(p)
 	if err != nil {
 		return nil, err
 	}

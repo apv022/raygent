@@ -2098,6 +2098,8 @@ async function openSettings() {
 }
 
 function closeSettings() {
+  const key = $('settings-body').querySelector('[data-runner-model] [name=key]');
+  if (key) key.value = '';
   $('settings').hidden = true;
   $('chat').hidden = false;
 }
@@ -2260,6 +2262,8 @@ function openPicker(f, anchor) {
 
 let endpointTimer = 0;
 $('settings-body').addEventListener('input', (e) => {
+  if (e.target.name === 'base_url' && e.target.form?.hasAttribute('data-runner-model'))
+    e.target.form.elements.namedItem('key').value = '';
   const f = e.target.closest('form.setup');
   if (!f) return;
   if (e.target.matches('[data-endpoint]')) {
@@ -2357,6 +2361,29 @@ function appearancePanel() {
   </section>`;
 }
 
+// Remote keys must never reach the local catalog picker or an action.
+function runnerSetup(host) {
+  if (host?.state !== 'ready') return '';
+  if (!host.configure_model) return html`<p class="why">Update Raygent on ${host.name} to configure its model here.</p>`;
+  return html`<details class="runner-setup">
+    <summary>Configure model on ${host.name}</summary>
+    <form method="post" autocomplete="off" data-runner-model="${host.id}">
+      <p class="why">Use an OpenAI-compatible endpoint. The key stays on ${host.name}. Saving restarts its agent.</p>
+      <label>Endpoint<input name="base_url" type="url" required placeholder="https://api.openai.com/v1" spellcheck="false" autocapitalize="none"></label>
+      <label>Model<input name="model" required placeholder="Exact model name" spellcheck="false" autocapitalize="none"></label>
+      <label>Credential<select name="credential" class="select">
+        <option value="new">Save a new key</option>
+        ${host.model_configured ? html`<option value="reuse">Reuse saved key at this exact endpoint</option>` : ''}
+        <option value="none">Endpoint needs no key</option>
+      </select></label>
+      <label>API key<input name="key" type="password" autocomplete="new-password" placeholder="Enter a new or replacement key" required></label>
+      <p class="why">Reuse keeps the runner’s current key, including a linked SolCrypt key if unlocked. ChatGPT sign-in stays separate.</p>
+      <div class="row-actions"><button class="save" type="submit">Save on ${host.name}</button></div>
+      <p role="status" class="why"></p>
+    </form>
+  </details>`;
+}
+
 function runnerPanel(st, status) {
   const remote = st.host || st.client_only;
   const devices = st.devices || [];
@@ -2382,6 +2409,7 @@ function runnerPanel(st, status) {
       ${st.host && !st.host_auto && !host ? html`<option selected disabled value="${st.host}">${name} (unavailable)</option>` : ''}
       ${devices.map(d => html`<option value="${d.id}" data-name="${d.name}" ${d.id === st.host && !st.host_auto ? raw('selected') : ''}>${d.anchor ? 'Anchor · ' : ''}${runnerLabel(d)}</option>`)}
     </select>` : ''}
+    ${st.sol ? runnerSetup(host) : ''}
     ${st.client_only && st.sol && (!st.host || st.host_auto) ? html`<button class="mini" type="button" data-discover>Find runners again</button>` : ''}
   </section>`;
 }
@@ -2490,6 +2518,14 @@ $('settings-back').addEventListener('click', closeSettings);
 
 $('settings-body').addEventListener('change', async (e) => {
   const t = e.target;
+  if (t.name === 'credential' && t.form?.hasAttribute('data-runner-model')) {
+    const key = t.form.elements.namedItem('key');
+    key.value = '';
+    key.disabled = t.value !== 'new';
+    key.required = !key.disabled;
+    key.closest('label').hidden = key.disabled;
+    return;
+  }
   if (t.id === 'agent-icon-file') {
     const file = t.files?.[0];
     t.value = '';
@@ -2619,7 +2655,29 @@ $('settings-body').addEventListener('submit', async (e) => {
   const btn = f.querySelector('button[type=submit]');
   if (btn) btn.disabled = true;
   try {
-    if (f.classList.contains('setup')) {
+    if (f.hasAttribute('data-runner-model')) {
+      const device = f.dataset.runnerModel, chooser = $('settings-body').querySelector('[data-host]');
+      const status = f.querySelector('[role=status]');
+      if (!chooser || state.settings.host !== device || chooser.value !== (state.settings.host_auto ? '' : device)) {
+        status.textContent = 'Runner changed. Reopen Settings.';
+        return;
+      }
+      chooser.disabled = true;
+      status.textContent = 'Saving on the selected runner…';
+      const body = JSON.stringify({device, base_url:data.get('base_url'), model:data.get('model'),
+        key:data.get('key') || '', reuse:data.get('credential') === 'reuse'});
+      f.elements.namedItem('key').value = '';
+      try {
+        const res = await fetch('/api/runner-model', {method:'POST', redirect:'error', headers:{
+          'Content-Type':'application/json', 'X-Raygent-Settings':'model'}, body});
+        if (res.status !== 204) throw new Error();
+      } catch {
+        status.textContent = 'Save unconfirmed. Check pairing, runner version and endpoint. Reuse needs the exact saved URL and an unlocked credential.';
+        return;
+      } finally { chooser.disabled = false; }
+      toast('Model saved on ' + state.settings.host_name + '.');
+      await Promise.all([loadStatus(), loadSettings()]);
+    } else if (f.classList.contains('setup')) {
       if (f.dataset.role === 'main' && !String(data.get('model')).trim()) { toast('Choose a model, or enter its name by hand.', { kind: 'error' }); f.querySelector('[data-picker]:not([hidden]), [name=model]:not([hidden])')?.focus(); return; }
       await call('raygent.setup', { role: f.dataset.role, base_url: data.get('base_url'), model: data.get('model'), key: data.get('key'), solcrypt: data.get('solcrypt') === 'on' });
       toast('Model saved. The agent restarted.');

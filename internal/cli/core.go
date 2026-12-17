@@ -174,10 +174,10 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 			return err
 		}
 		_ = cur
-		if err := setModelName(l.paths.ConfigFile(), config.RoleMain, name); err != nil {
+		if err := setModelName(modelFile(l.paths, config.RoleMain), config.RoleMain, name); err != nil {
 			return err
 		}
-		cfg, err := config.Load(l.paths.ConfigFile())
+		cfg, err := loadConfig(l.paths)
 		if err != nil {
 			return err
 		}

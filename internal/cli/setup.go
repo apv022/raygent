@@ -97,7 +97,7 @@ func setupRole(p config.Paths, role, baseURL, model, key, keyRef string) error {
 // (or, for a role without one, main's) when that was saved for the same endpoint; "" when
 // none was saved. A key saved for another endpoint is an error: type the key for the new one.
 func savedKey(p config.Paths, role, baseURL string) (string, error) {
-	c, err := config.Load(p.ConfigFile())
+	c, err := loadConfig(p)
 	if err != nil {
 		return "", nil // no config yet: nothing saved
 	}
@@ -148,7 +148,8 @@ func hostOf(raw string) string {
 // replaceRole writes table as [models.<role>] in config.toml, replacing the old table, and
 // keeps the old file when the new one would not load.
 func replaceRole(p config.Paths, role, table string) error {
-	old, err := os.ReadFile(p.ConfigFile())
+	file := modelFile(p, role)
+	old, err := os.ReadFile(file)
 	if err != nil {
 		return err
 	}
@@ -165,11 +166,11 @@ func replaceRole(p config.Paths, role, table string) error {
 		}
 	}
 	body := strings.TrimRight(strings.Join(out, "\n"), "\n") + "\n\n[models." + role + "]\n" + table
-	if err := os.WriteFile(p.ConfigFile(), []byte(body), 0o644); err != nil {
+	if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
 		return err
 	}
-	if _, err := config.Load(p.ConfigFile()); err != nil {
-		_ = os.WriteFile(p.ConfigFile(), old, 0o644)
+	if _, err := config.Load(file); err != nil {
+		_ = os.WriteFile(file, old, 0o644)
 		return fmt.Errorf("config.toml would not load after the change, so it was left as it was: %w", err)
 	}
 	return nil
