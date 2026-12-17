@@ -1156,9 +1156,9 @@ Post-release mock check on 9f5fdb8. The original mock lacked raygent-terminal sc
   Verified v0.3.2 (11 signed-channel assets, app.raygent 30299), next 0.3.3 / 30399,
   changed and unchanged ranges, four synthetic voice archives and rejection of a missing one,
   actionlint, make check, six Android checks and 63 browser checks via Sol's test-firefox.sh.
-  Before signing, configure master-only deployment and the required reviewer in the empty
-  GitHub release environment, then provision ANDROID_STORE_B64, ANDROID_STORE_PASS,
-  ANDROID_STORE_ALIAS and CHANNEL_KEY_B64 through the approved key custodian.
+  APV approved GitHub signing for the master-only release environment without routine
+  review. Verified the branch restriction and presence of ANDROID_STORE_B64,
+  ANDROID_STORE_PASS, ANDROID_STORE_ALIAS and CHANNEL_KEY_B64 by name.
   Hosted signed draft and physical upgrade remain unverified. Retain Android confirmation.
 - **Android call: "Could not start audio source".** That text is Chromium's NotReadableError from
   getUserMedia. The call's first step (the voice status request to the paired host) had already succeeded,

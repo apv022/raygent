@@ -52,7 +52,7 @@ jobs:
     needs: [plan, voice]
     runs-on: ubuntu-latest
     timeout-minutes: 55
-    # Configure branch restrictions and required reviewers in Settings → Environments.
+    # APV approved the master-only release environment without a routine reviewer.
     environment: release
     permissions:
       contents: write
