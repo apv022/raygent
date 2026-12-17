@@ -1,5 +1,6 @@
 name: Build desktop voice payloads
 on:
+  workflow_call:
   workflow_dispatch:
 permissions:
   contents: read

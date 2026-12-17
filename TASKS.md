@@ -1150,10 +1150,16 @@ Post-release mock check on 9f5fdb8. The original mock lacked raygent-terminal sc
 - [ ] **Reduce repetitive tool-grant setup.** The user reports friction from enabling Calendar and shell access repeatedly. Investigate opt-in saved permission presets or explicit remembered defaults scoped to the user and runner, with visible active grants and straightforward revocation. Keep least-privilege defaults, sensitive-action approval boundaries, and Sol's own authorization intact; never silently broaden permissions. Verify that a new chat can reuse deliberately chosen defaults and that revoking a grant takes effect on subsequent calls.
 - Signed Latest stopped at "Prepare Android SDK": `sdkmanager: command not found` (it isn't on the runner's
   PATH). It now calls `$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager`.
-- Signed Latest is gated like Sol's: no default token permissions, secrets only in the `release` environment
-  (APV adds a required reviewer and moves ANDROID_STORE_B64, ANDROID_STORE_PASS, ANDROID_STORE_ALIAS and
-  CHANNEL_KEY_B64 there), tests run with keys and tokens unset, and a manual run defaults to `stop: draft`
-  (signed, verified draft release; no tag, no promote). The release scripts come from sol 76f0f8e.
+- Signed Latest uses Sol 1513fe73 on master. The read-only plan checks both the push
+  and net changes since Latest. Keep scripts/release/changed aligned with shipped inputs.
+  The four native voice smoke builds feed desktop packaging. Manual runs default to draft.
+  Verified v0.3.2 (11 signed-channel assets, app.raygent 30299), next 0.3.3 / 30399,
+  changed and unchanged ranges, four synthetic voice archives and rejection of a missing one,
+  actionlint, make check, six Android checks and 63 browser checks via Sol's test-firefox.sh.
+  Before signing, configure master-only deployment and the required reviewer in the empty
+  GitHub release environment, then provision ANDROID_STORE_B64, ANDROID_STORE_PASS,
+  ANDROID_STORE_ALIAS and CHANNEL_KEY_B64 through the approved key custodian.
+  Hosted signed draft and physical upgrade remain unverified. Retain Android confirmation.
 - **Android call: "Could not start audio source".** That text is Chromium's NotReadableError from
   getUserMedia. The call's first step (the voice status request to the paired host) had already succeeded,
   and the microphone permission was granted (a refusal is NotAllowedError), so the first failing stage is

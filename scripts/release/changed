@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Both this push and the net change since Latest must affect shipped inputs.
+set -euo pipefail
+prior=$1
+before=$2
+head=$3
+[[ $prior =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+git merge-base --is-ancestor "$prior" "$head"
+for base in "$before" "$prior"; do
+  # A manual drill has no push range.
+  [[ -n $base ]] || continue
+  if git diff --quiet "$base" "$head" -- \
+    '*.go' go.mod go.sum app.json ui internal/agentdir/template \
+    android/AndroidManifest.xml android/build.sh android/res android/src \
+    scripts/vendor-voice.sh \
+    ':!**/*_test.go' ':!ui/test' ':!cmd/raygent-mock*' ':!cmd/browsertest' \
+    ':!cmd/raygent-dev' ':!internal/fakecore'; then
+    echo changed=false
+    exit 0
+  else
+    status=$?
+    [[ $status == 1 ]] || exit "$status"
+  fi
+done
+echo changed=true
