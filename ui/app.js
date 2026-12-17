@@ -2120,7 +2120,7 @@ $('compose').addEventListener('submit', async (e) => {
       // A library-only chat continues as a new chat on the selected runner (no replay: the
       // earlier messages go in as quoted context).
       const prompt = state.libChat ? libraryPrompt(state.libChat.messages, text) : text;
-      const out = await call('raygent.start', newTask(prompt));
+      const out = await startTypedTask(newTask(prompt));
       if (out.info && !state.sessions.some((x) => x.id === out.info.id)) state.sessions.unshift(out.info);
       $text.value = '';
       clearDraft();
@@ -2139,7 +2139,13 @@ $('compose').addEventListener('submit', async (e) => {
 // Preserve one admission ID across ambiguous network errors and reloads.
 // No extra copy of the prompt or attachment is written to browser storage.
 const pendingSend = new Map();
-async function sendFollowUp(session, text) {
+function startTypedTask(task) {
+  return admitSend('start', JSON.stringify(task), id => call('raygent.start', {...task, request_id:id}));
+}
+function sendFollowUp(session, text) {
+  return admitSend(session, text, id => call('raygent.prompt', { session, text, request_id:id }));
+}
+async function admitSend(session, text, send) {
   const key = 'raygent.send.' + session;
   let saved = pendingSend.get(session);
   let digest = '';
@@ -2153,13 +2159,14 @@ async function sendFollowUp(session, text) {
   pendingSend.set(session, { id, digest, text: digest ? '' : text });
   if (digest) try { sessionStorage.setItem(key, JSON.stringify({ id, digest })); } catch {}
   try {
-    await call('raygent.prompt', { session, text, request_id: id });
+    const result = await send(id);
+    clearPendingSend(session);
+    return result;
   } catch (err) {
     if (!err?.message?.includes('delivery unconfirmed after interruption')) throw err;
     clearPendingSend(session);
     throw err;
   }
-  clearPendingSend(session);
 }
 function clearPendingSend(session) {
   pendingSend.delete(session);

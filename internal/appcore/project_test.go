@@ -126,6 +126,7 @@ func TestProjectStartAction(t *testing.T) {
 		return rec.Body.String()
 	}
 	args := map[string]string{"mode": "coder", "prompt": "first", "project_device": host.ID}
+	args["request_id"] = strings.Repeat("a", 32)
 	call("start", args, false)
 	args["project"] = project
 	args["project_device"] = "wrong"
@@ -156,6 +157,12 @@ func TestProjectStartAction(t *testing.T) {
 	if _, err := runner.Wait(ctx, out.Session); err != nil {
 		t.Fatal(err)
 	}
+	var again struct{ Session core.SessionID }
+	if e := json.Unmarshal([]byte(call("start", args, true)), &again); e != nil || again.Session != out.Session {
+		t.Fatalf("duplicate task on retry: %v %v", again, e)
+	}
+	args["prompt"] = "changed"
+	call("start", args, false)
 	call("prompt", map[string]string{"session": string(out.Session), "text": "follow"}, true)
 	if _, err := runner.Wait(ctx, out.Session); err != nil {
 		t.Fatal(err)

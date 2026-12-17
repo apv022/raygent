@@ -157,7 +157,7 @@ func (l *sessionLog) append(e entry) error {
 	if _, err := l.f.Write(b); err != nil {
 		return err
 	}
-	if e.Type == entStarted || e.Type == entAdmission || e.Type == entReceipt {
+	if e.Type == entSession && e.RequestID != "" || e.Type == entStarted || e.Type == entAdmission || e.Type == entReceipt {
 		return l.f.Sync()
 	}
 	return nil

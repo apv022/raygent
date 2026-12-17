@@ -21,7 +21,8 @@ const subscriberBuffer = 1024
 
 // session is one session's state. mu guards every field below it.
 type session struct {
-	a *Agent
+	startID, startDigest string // immutable once published
+	a                    *Agent
 
 	mu   sync.Mutex
 	info SessionInfo
@@ -280,7 +281,12 @@ func (a *Agent) newSession(ctx context.Context, ns NewSession) (*session, error)
 		names[i] = t.Def().Name
 	}
 	info := s.info
-	if err := s.log.append(entry{Type: "session", Term: s.term, Time: now, Session: &info, System: s.system, Tools: names}); err != nil {
+	first := ""
+	if ns.RequestID != "" {
+		s.startID, s.startDigest = ns.RequestID, startDigest(ns)
+		first = ns.Prompt
+	}
+	if err := s.log.append(entry{Type: entSession, RequestID: s.startID, Digest: s.startDigest, Text: first, Term: s.term, Time: now, Session: &info, System: s.system, Tools: names}); err != nil {
 		return nil, err
 	}
 	opened = true

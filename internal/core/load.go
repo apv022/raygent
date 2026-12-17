@@ -69,6 +69,9 @@ func (a *Agent) loadSession(id SessionID) (*session, error) {
 	r.flushOutstanding()
 	s := r.s
 	s.info.StreamEpoch = randomHex(16)
+	if r.first != "" {
+		s.emitLocked(Event{Type: EvWaiting, RequestID: s.startID, Text: r.first})
+	}
 	for _, f := range r.admitted {
 		if prev := s.receipts[f.id]; prev.state == EvQueued {
 			prev.state = EvWaiting
@@ -130,6 +133,7 @@ func (a *Agent) toolsNamed(names []string) []tools.Tool {
 
 // replay rebuilds a session's history and events from log entries.
 type replay struct {
+	first     string
 	admitted  []followUp
 	a         *Agent
 	s         *session
@@ -166,6 +170,10 @@ func (r *replay) entry(e entry) {
 	ev := Event{Time: e.Time}
 	switch e.Type {
 	case entSession:
+		if e.RequestID != "" {
+			s.startID, s.startDigest = e.RequestID, e.Digest
+			r.first = e.Text
+		}
 		if e.Session != nil {
 			s.info = *e.Session
 		}
@@ -214,6 +222,7 @@ func (r *replay) entry(e entry) {
 		}
 		ev.Type, ev.Artifact = EvArtifact, e.Artifact
 	case entUser:
+		r.first = ""
 		r.flushOutstanding()
 		s.lastUser = int64(len(s.events)) + 1
 		s.history = append(s.history, llm.Message{Role: llm.RoleUser, Content: e.Text})

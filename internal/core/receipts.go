@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -75,5 +76,58 @@ func (a *Agent) receiptLocked(s *session, f followUp, typ EventType) {
 	s.receipts[f.id] = prev
 	if f.queued || typ == EvWaiting {
 		s.emitLocked(Event{Type: typ, RequestID: f.id, Text: a.red.String(f.text)})
+	}
+}
+
+// The request ID is scoped to this runner and retained with its session.
+// Compare the entire request, including project and grants, before returning
+// an earlier admission. Never hold the agent mutex during container setup.
+func startDigest(ns NewSession) string {
+	if ns.Origin == "" {
+		ns.Origin = OriginClient
+	}
+	b, _ := json.Marshal(ns)
+	return fmt.Sprintf("%x", sha256.Sum256(b))
+}
+
+func (a *Agent) reserveStart(ctx context.Context, ns NewSession) (*session, func(), error) {
+	id := ns.RequestID
+	if !validRequest.MatchString(id) {
+		return nil, nil, errors.New("invalid session request ID")
+	}
+	digest := startDigest(ns)
+	for {
+		a.mu.Lock()
+		if wait := a.starting[id]; wait != nil {
+			a.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return nil, nil, ctx.Err()
+			case <-wait:
+				continue
+			}
+		}
+		for _, s := range a.sessions {
+			if s.startID != id {
+				continue
+			}
+			a.mu.Unlock()
+			if s.startDigest != digest {
+				return nil, nil, errors.New("session request changed, check history before starting again")
+			}
+			return s, nil, nil
+		}
+		if a.starting == nil {
+			a.starting = make(map[string]chan struct{})
+		}
+		done := make(chan struct{})
+		a.starting[id] = done
+		a.mu.Unlock()
+		return nil, func() {
+			a.mu.Lock()
+			delete(a.starting, id)
+			close(done)
+			a.mu.Unlock()
+		}, nil
 	}
 }

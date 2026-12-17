@@ -114,3 +114,71 @@ func TestUnconfirmedReceiptRequiresReview(t *testing.T) {
 		t.Fatal("missing review notice")
 	}
 }
+
+func TestStartReceiptConcurrentRetryAndRestart(t *testing.T) {
+	sc := &script{steps: []func(llm.Request) llm.Response{say("first")}}
+	a := newAgent(t, sc, allowAll)
+	ctx := t.Context()
+	ns := NewSession{RequestID: strings.Repeat("c", 32), Prompt: "make one task", Mode: ModeChat}
+	results := make(chan SessionID, 12)
+	for range 12 {
+		go func() {
+			info, e := a.Start(ctx, ns)
+			if e != nil {
+				t.Error(e)
+			}
+			results <- info.ID
+		}()
+	}
+	id := <-results
+	for range 11 {
+		if next := <-results; next != id || next == "" {
+			t.Fatal("duplicate session", id, next)
+		}
+	}
+	if _, e := a.Wait(ctx, id); e != nil {
+		t.Fatal(e)
+	}
+	b := reopenSession(t, a, sc)
+	got, e := b.Start(ctx, ns)
+	if e != nil || got.ID != id {
+		t.Fatal(got, e)
+	}
+	ns.Project = "/tmp/another-project"
+	if _, e := b.Start(ctx, ns); e == nil {
+		t.Fatal("changed target accepted")
+	}
+	ns.RequestID = "invalid"
+	if _, e := b.Start(ctx, ns); e == nil {
+		t.Fatal("bad request ID accepted")
+	}
+	if list, _ := b.Sessions(ctx); len(list) != 1 {
+		t.Fatal(len(list))
+	}
+}
+
+func TestStartReceiptBeforeFirstTurn(t *testing.T) {
+	sc := &script{}
+	a := newAgent(t, sc, allowAll)
+	ctx := t.Context()
+	ns := NewSession{RequestID: randomHex(16), Prompt: "protect " + secret, Mode: ModeChat}
+	s, err := a.newSession(ctx, ns)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.log.close(); err != nil {
+		t.Fatal(err)
+	}
+	b := reopenSession(t, a, sc)
+	info, err := b.Start(ctx, ns)
+	if err != nil || info.ID != s.info.ID || info.State != StateIdle {
+		t.Fatal("restarted unconfirmed turn", info, err)
+	}
+	data, err := os.ReadFile(logPath(a.dir, info.ID, "desk", 1))
+	if err != nil || strings.Contains(string(data), secret) {
+		t.Fatal("unredacted initial admission")
+	}
+	if !hasEvent(events(t, b, info.ID), EvWaiting) {
+		t.Fatal("missing review notice")
+	}
+}

@@ -1123,3 +1123,27 @@ for (const width of [360,1440]) test(`${width}: opt in to Kokoro only on a ready
     localStorage.removeItem('raygent.voice');
   }
 });
+
+test('a lost first reply keeps the same admission ID without copying the prompt', async () => {
+  const a = await app(390, 820);
+  const original = a.w.fetch.bind(a.w), seen = [];
+  a.w.fetch = async (url, opts) => {
+    const req = typeof opts?.body === 'string' ? JSON.parse(opts.body) : {};
+    if (req.action === 'raygent.start') {
+      seen.push(req.args.request_id);
+      if (seen.length === 1) throw new Error('simulated network loss');
+    }
+    return original(url, opts);
+  };
+  type(a, 'single admission fixture');
+  click(a, '#send');
+  await until(() => seen.length === 1, 'first attempt');
+  assert.ok(/^[a-f0-9]{32}$/.test(seen[0]));
+  const key = 'raygent.send.start';
+  assert.ok(!sessionStorage.getItem(key)?.includes('single admission fixture'));
+  assert.equal(a.$('#text').value, 'single admission fixture');
+  click(a, '#send');
+  await until(() => seen.length === 2 && !a.$('#text').value, 'retry');
+  assert.equal(seen[1], seen[0]);
+  assert.ok(!sessionStorage.getItem(key));
+});

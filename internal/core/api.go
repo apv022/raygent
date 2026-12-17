@@ -210,6 +210,7 @@ type UsageInfo struct {
 
 // NewSession describes a session to start.
 type NewSession struct {
+	RequestID     string `json:"request_id,omitempty"`
 	Project       string `json:"project,omitempty"`
 	ProjectDevice string `json:"project_device,omitempty"`
 	Prompt        string `json:"prompt"`

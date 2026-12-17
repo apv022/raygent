@@ -169,6 +169,7 @@ type Agent struct {
 	wg       sync.WaitGroup // running tasks
 	mu       sync.Mutex
 	sessions map[SessionID]*session
+	starting map[string]chan struct{}
 }
 
 var _ Core = (*Agent)(nil)
@@ -335,6 +336,16 @@ func (a *Agent) Start(ctx context.Context, ns NewSession) (SessionInfo, error) {
 	}
 	if ns.Prompt == "" {
 		return SessionInfo{}, errEmptyPrompt
+	}
+	if ns.RequestID != "" {
+		prev, release, e := a.reserveStart(ctx, ns)
+		if e != nil {
+			return SessionInfo{}, e
+		}
+		if prev != nil {
+			return prev.snapshot(), nil
+		}
+		defer release()
 	}
 	s, err := a.newSession(ctx, ns)
 	if err != nil {
