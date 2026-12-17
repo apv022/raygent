@@ -277,9 +277,6 @@ sol-toast, sol-toast .toast { pointer-events: none; }
 .chip { max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 5px 10px; border: 0; border-radius: 8px; background: none; color: var(--ink-2); cursor: pointer; font-size: var(--t-small); }
 .chip:hover { background: var(--paper); color: var(--ink); }
 /* The chat's tools: quiet when none, tinted when the chat has some (a visible boundary). */
-.tools-chip.on { background: var(--paper); color: var(--ink); }
-.field-row > .tools-chip { flex-shrink: 0; max-width: 40%; }
-.chip.tools-chip::after { content: none; }
 .send { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 10px; background: var(--beam); color: var(--on-beam); cursor: pointer; }
 .send:hover { filter: brightness(1.08); }
 .send[hidden] { display: none; }

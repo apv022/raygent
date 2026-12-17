@@ -1,0 +1,11 @@
+# Workbox v1. Pin the multi-architecture Debian 13 Python base and the
+# signed Debian snapshot used at build time. Keep normal mirrors for apt.
+FROM docker.io/library/python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+RUN set -eu; \
+    src=/etc/apt/sources.list.d/debian.sources; cp "$src" /tmp/debian.sources; \
+    sed -i -e 's|http://deb.debian.org/debian-security$|http://snapshot.debian.org/archive/debian-security/20261201T000000Z|' \
+           -e 's|http://deb.debian.org/debian$|http://snapshot.debian.org/archive/debian/20261201T000000Z|' "$src"; \
+    apt-get -o Acquire::Check-Valid-Until=false -o APT::Update::Error-Mode=any update; \
+    apt-get install -y --no-install-recommends ca-certificates curl git jq; \
+    mv /tmp/debian.sources "$src"; rm -rf /var/lib/apt/lists/*; \
+    git --version && curl --version && jq --version && python3 -m venv --help >/dev/null

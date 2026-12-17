@@ -87,3 +87,31 @@ func TestCopyBrainOnce(t *testing.T) {
 		t.Fatal("copied twice")
 	}
 }
+
+func TestInstallGuidancePreservesOwnerEdits(t *testing.T) {
+	d, state := t.TempDir(), t.TempDir()
+	f := filepath.Join(d, "AGENT.md")
+	write := func(s string) {
+		t.Helper()
+		if err := os.WriteFile(f, []byte(s), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("Custom rules")
+	for i := 0; i < 2; i++ {
+		if err := UpgradeInstructions(d, state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b, err := os.ReadFile(f)
+	if err != nil || string(b) != "Custom rules\n- Before installing any software, including packages in the workbox, ask APV in chat and wait for an explicit yes.\n" {
+		t.Fatalf("%q %v", b, err)
+	}
+	write("Revised")
+	if err := UpgradeInstructions(d, state); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ = os.ReadFile(f); string(b) != "Revised" {
+		t.Fatal(string(b))
+	}
+}

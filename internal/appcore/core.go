@@ -430,7 +430,7 @@ func (h *hotCore) Start(ctx context.Context, s core.NewSession) (core.SessionInf
 	h.mu.RLock()
 	local := h.remoteOn == ""
 	h.mu.RUnlock()
-	if local && s.Mode == core.ModeChat && len(s.Grants) == 0 && !s.NoDefaultGrants {
+	if local && s.Mode == core.ModeChat {
 		s.Grants = h.defaultChatGrants(ctx) // the host decides, so a phone and a laptop agree
 	}
 	info, err := h.cur().Start(ctx, s)
@@ -440,7 +440,15 @@ func (h *hotCore) Start(ctx context.Context, s core.NewSession) (core.SessionInf
 	return info, err
 }
 func (h *hotCore) Prompt(ctx context.Context, id core.SessionID, text string) error {
-	err := h.cur().Prompt(ctx, id, text)
+	c := h.cur()
+	if a, ok := c.(*core.Agent); ok {
+		if info, err := a.Session(ctx, id); err == nil && info.Mode == core.ModeChat {
+			if err := a.UseChatTools(id, chatDefaults(a.GrantStatus(ctx))); err != nil {
+				return err
+			}
+		}
+	}
+	err := c.Prompt(ctx, id, text)
 	if err == nil {
 		h.mirrored(id)
 	}
@@ -469,7 +477,11 @@ var _ core.Granter = (*hotCore)(nil)
 
 // SetGrants forwards to the current core; a remote desktop's agent doesn't take it yet.
 func (h *hotCore) SetGrants(ctx context.Context, id core.SessionID, grants []string) (core.SessionInfo, error) {
-	if g, ok := h.cur().(core.Granter); ok {
+	c := h.cur()
+	if info, err := c.Session(ctx, id); err == nil && info.Mode == core.ModeChat {
+		return info, nil
+	}
+	if g, ok := c.(core.Granter); ok {
 		return g.SetGrants(ctx, id, grants)
 	}
 	return core.SessionInfo{}, errors.New("changing a conversation's tools isn't available here yet")

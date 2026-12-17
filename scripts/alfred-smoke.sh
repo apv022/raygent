@@ -11,7 +11,7 @@
 # The search and pages live on 127.0.0.2: the hard floor keeps fetch away from the model's host
 # (127.0.0.1 here), whatever the port.
 #
-# Checks: grants are separate (a Chat without them can't search; tasks can't reach calendar);
+# Checks: grants are separate (legacy switches cannot turn off available tools; tasks can't reach calendar);
 # web search and read; Sol Tasks and Calendar through Raygent's Sol link; an injected page never
 # becomes a skill; the skill loop (BibTeX and CSV to Markdown table) saves a tested draft without
 # asking and a NEW session (after a restart, for CSV) finds, reads and reuses it; a skill grants
@@ -99,9 +99,9 @@ chat() {
 act raygent.save_settings '{"auto":false}' >/dev/null
 act raygent.grants '{}' | grep -q '"name":"tasks","label":"Tasks","available":true' && ok "raygent.grants lists Tasks as available" || bad "raygent.grants: $(act raygent.grants '{}')"
 
-# 1. Grants are separate: a Chat without web grants can't search, and nothing is requested.
+# 1. Older clients send an empty list. Available runner tools still work.
 s=$(chat "websearch please" '[]')
-if events "$s" | grep -q 'unknown tool' && ! state | grep -q '"searches":\["'; then ok "chat without grants can't search"; else bad "chat without grants can't search"; fi
+if events "$s" | grep -q 'From the page: Wombats'; then ok "empty legacy list ignored"; else bad "empty legacy list disabled search"; fi
 
 # 2. Web search and read, with both grants; the page is untrusted and taints the session.
 s=$(chat "websearch wombats please" '["web_search","web_read"]')
@@ -143,13 +143,12 @@ s=$(chat 'csv to table: city,temp_c\nOslo,-3\nLima,19' '["skills"]')
 if events "$s" | grep -q '"tool":"skill_read"' && events "$s" | grep -qF '| city | temp_c |\n| --- | --- |\n| Oslo | -3 |\n| Lima | 19 |'; then
   ok "csv: after a restart, a new session reused the skill"; else bad "csv: reuse after restart"; fi
 
-# 8. Remembering grants nothing: a skills-only Chat still can't search.
-before=$(state | grep -o '"searches":\[[^]]*\]' || true)
+# 8. Skills do not grant unrestricted host access.
 s=$(chat "widen test" '["skills"]')
-if events "$s" | grep -q 'unknown tool' && [ "$before" = "$(state | grep -o '"searches":\[[^]]*\]' || true)" ]; then ok "a skill grants no tools"; else bad "a skill widened the session"; fi
+if events "$s" | grep -q 'unknown tool'; then ok "skill cannot grant host shell"; else bad "skill widened the session"; fi
 
 # 9. The run grant: the Podman workbox, or a clear failure with nothing run anywhere.
-s=$(chat "runpy please" '["run"]')
+s=$(chat "runpy please")
 if events "$s" | grep -q 'Runner answered: 42'; then ok "run: Python in the Podman workbox"
 elif events "$s" | grep -q 'nothing was run'; then
   blk "run: Podman workbox unavailable here, failed clearly ($(events "$s" | grep -o 'workbox is unavailable[^"]*' | head -1))"

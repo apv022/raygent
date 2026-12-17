@@ -47,12 +47,8 @@ const state = {
   q: '',
   renaming: null,
   showArchived: false, // the list shows archived chats instead of the others
-  // The mode a new session starts in. Chat (the default): no tools at all, enforced by the
-  // agent. Coder: the agent's shell and files on the device it runs on, only ever chosen on
-  // purpose (New coding task, Continue in Coder). An open session keeps its own mode.
+  // Chat uses available runner tools. Coder requires an explicit mode change.
   mode: 'chat',
-  // An open chat keeps its own grants, changed through raygent.grant.
-  grants: null, // a new chat: null = the host's defaults (available web, planner and workbox tools); [] = none on purpose
   grantInfo: null, // raygent.grants: each grant and whether it works on this node
   tabs: [], // open artifact tabs of the canvas: { id, rev, title, kind, source }
   canvas: null, // { id, rev, meta, content, source } for an artifact, { changes: true, path, diff } for changes
@@ -120,7 +116,6 @@ function renderSessions() {
 function startNew(mode = 'chat') {
   if (voice.on) endCall();
   state.mode = mode;
-  state.grants = null; // a new chat starts with the host's defaults (available web, planner and workbox tools), shown on the chip
   if (state.cur) open(null);
   else { closeCanvas(); renderAll(true); renderSessions(); }
   if (mode === 'coder') { if (!state.settings) loadSettings(false); loadWorkspace(null); }
@@ -216,8 +211,6 @@ function menuAct(act, ctx, arg) {
     case 'use-art': showArtsMenu($('plus'), { attach: true }); break;
     case 'attach-art': attachArtifact(arg); break;
     case 'new-coder': openCoderDialog({}); break;
-    case 'grant': toggleGrant(arg); break;
-    case 'grant-none': setGrants([]); break;
   }
 }
 
@@ -511,7 +504,6 @@ function schedule() {
 
 function renderAll(forceBottom) {
   renderHead();
-  renderTools();
   renderTimeline(forceBottom);
 }
 
@@ -679,70 +671,18 @@ function renderFiles() {
       <button type="button" data-unattach="${i}" aria-label="Remove ${f.name}">×</button></span>`)}
     ${state.files.length ? html`<span class="files-where why">${filesWhere()}</span>` : ''}`);
 }
-// ---------- tools: the separately scoped grants of a chat ----------
-// The chip always says what this chat may use ("No tools", or the grants), so the boundary is
-// never hidden. Choosing changes the open chat (between tasks) or the next new one.
-const GRANT_SHORT = { web_search: 'Web search', web_read: 'Read pages', tasks: 'Tasks', calendar: 'Calendar', skills: 'Skills', run: 'Shell + Python' };
-const GRANT_ORDER = Object.keys(GRANT_SHORT);
-const DEFAULT_GRANTS = ['web_search', 'web_read', 'run'];
-// The chip of a new chat names what the host will give it by default (what works here), so
-// nothing is hidden; once the owner picks, the list is theirs.
-function curGrants() {
-  const s = info();
-  if (state.cur) return s?.grants || [];
-  if (state.grants) return state.grants;
-  const ok = (state.grantInfo || []).filter((g) => g.available && (g.default || DEFAULT_GRANTS.includes(g.name))).map((g) => g.name);
-  return ok;
-}
-function renderTools() {
-  const g = curGrants();
-  const b = $('tools-chip');
-  b.classList.toggle('on', g.length > 0);
-  // Narrow screens name one grant, or count several; the title and the menu always list them.
-  const narrow = g.length > 3 || matchMedia('(max-width: 600px)').matches;
-  b.textContent = !g.length ? 'No tools' : g.length === 1 || !narrow ? g.map((x) => GRANT_SHORT[x] || x).join(' · ') : `${g.length} tools`;
-  const what = g.length ? `This chat may use: ${g.map((x) => GRANT_SHORT[x] || x).join(', ')}. ${g.includes('run') ? 'Commands use the workbox.' : 'No shell access.'}` : 'This chat has no tools.';
-  b.title = what;
-  b.setAttribute('aria-label', `Tools: ${what} Change`);
-}
+// Chat capabilities are reported by the execution device. They are not
+// per-conversation switches and never change Sol or platform approvals.
 async function loadGrants() {
   try { state.grantInfo = (await call('raygent.grants', {})).grants || []; } catch { state.grantInfo = []; }
 }
-function clip(s, n) { return s.length > n ? s.slice(0, n - 1) + '…' : s; }
-function showToolsMenu() {
-  const on = new Set(info()?.pending_grants || curGrants());
-  const list = state.grantInfo?.length ? state.grantInfo : GRANT_ORDER.map((n) => ({ name: n, label: GRANT_SHORT[n], available: false, reason: 'not available here' }));
-  const items = list.map((g) => ({ act: 'grant', arg: g.name, icon: on.has(g.name) ? 'check' : 'plus',
-    label: g.available || on.has(g.name) ? g.label : `${g.label}: ${clip(g.reason || 'unavailable', 48)}`, disabled: !g.available && !on.has(g.name) }));
-  items.push({ act: 'grant-none', icon: 'close', label: 'No tools', disabled: !on.size });
-  popMenu($('tools-chip'), items, null, { above: true });
-}
-$('tools-chip').addEventListener('click', async (e) => {
-  e.stopPropagation();
-  if (!$menu.hidden && menuAnchor === $('tools-chip')) { hideMenu(); return; }
-  await loadGrants();
-  showToolsMenu();
-});
-async function setGrants(list) {
-  if (!state.cur) { state.grants = list; renderTools(); showToolsMenu(); return; } // an explicit pick, even none
-  try {
-    const session = state.cur;
-    const out = await call('raygent.grant', { session, grants: list });
-    if (session !== state.cur) return;
-    const s = info();
-    if (s) {
-      s.grants = out.info?.grants || [];
-      s.pending_grants = out.info?.pending_grants;
-      if (s.pending_grants) toast('Removed permissions take effect now. Additions start next turn.');
-    }
-    renderTools();
-    showToolsMenu();
-  } catch (err) { fail(err); }
-}
-function toggleGrant(n) {
-  const g = new Set(info()?.pending_grants || curGrants());
-  if (g.has(n)) g.delete(n); else g.add(n);
-  setGrants(GRANT_ORDER.filter((x) => g.has(x)));
+function chatToolsPanel() {
+  const list = state.grantInfo || [];
+  return html`<section class="sec"><h2>Chat tools</h2>
+    <p class="why">Available tools work automatically on the selected runner. Sol permissions still apply.</p>
+    ${list.length ? list.map(g => html`<p class="why" data-capability="${g.name}"><strong>${g.label}</strong> · ${g.available ? g.detail || 'Available' : g.reason || 'Unavailable on this runner'}</p>`)
+      : html`<p class="why">Check the runner connection and model setup to see available tools.</p>`}
+  </section>`;
 }
 
 // The composer's +: the secondary actions, in one menu.
@@ -814,26 +754,28 @@ const VERB = { shell: ['Ran', 'command', 'commands'], read: ['Read', 'file', 'fi
   web_search: ['Searched', 'the web', 'the web'], web_read: ['Read', 'page', 'pages'],
   tasks: ['Used', 'Tasks action', 'Tasks actions'], calendar: ['Used', 'Calendar action', 'Calendar actions'],
   skill_search: ['Looked up', 'skill', 'skills'], skill_read: ['Read', 'skill', 'skills'], skill_save: ['Saved', 'skill', 'skills'],
-  run: ['Ran', 'script', 'scripts'] };
+  skill_attempt: ['Attempted to save', 'skill', 'skills'], run: ['Ran', 'script', 'scripts'] };
 
 function activityHTML(p) {
   const tools = p.items.filter((i) => i.kind === 'tool');
   const counts = new Map();
-  for (const t of tools) counts.set(t.call.tool, (counts.get(t.call.tool) || 0) + 1);
+  const action = t => t.call.tool === 'skill_save' && t.status !== 'ok' ? 'skill_attempt' : t.call.tool;
+  for (const t of tools) counts.set(action(t), (counts.get(action(t)) || 0) + 1);
   const running = tools.some((t) => t.status === 'running');
   const refused = tools.filter((t) => t.status === 'denied').length;
   const failed = tools.filter((t) => t.status === 'error').length;
   let summary;
   if (tools.length === 1) {
     const t = tools[0];
-    summary = html`<span class="act-verb">${(VERB[t.call.tool] || ['Used'])[0]}</span> <code>${callSummary(t.call, 90)}</code>`;
+    summary = html`<span class="act-verb">${(VERB[action(t)] || ['Used'])[0]}</span> <code>${callSummary(t.call, 90)}</code>`;
   } else {
     summary = html`${[...counts].map(([tool, n], i) => {
       const v = VERB[tool] || ['Used', tool, tool];
       return html`${i ? ', ' : ''}${i ? v[0].toLowerCase() : v[0]} ${n} ${n === 1 ? v[1] : v[2]}`;
     })}`;
   }
-  return html`<details class="activity ${running ? 'is-running' : ''}" data-key="${p.key}" ${isOpen(p.key)}>
+  const saveFailed = tools.some(t => t.call.tool === 'skill_save' && ['denied','error'].includes(t.status));
+  return html`${saveFailed ? html`<p class="notice t-warn">Skill save failed. See the tool result below.</p>` : ''}<details class="activity ${running ? 'is-running' : ''}" data-key="${p.key}" ${isOpen(p.key)}>
     <summary><span class="act-icon" aria-hidden="true"></span><span class="act-sum">${summary}</span>
       ${refused ? html`<span class="tag tag-no">${refused} refused</span>` : ''}${failed ? html`<span class="tag tag-err">${failed} failed</span>` : ''}
       ${running ? html`<span class="tag">running</span>` : ''}</summary>
@@ -1769,7 +1711,7 @@ async function said(text) {
   try {
     if (!state.cur || state.libChat) {
       const prompt = spokenPrompt(state.libChat ? libraryPrompt(state.libChat.messages, text) : text);
-      const out = await call('raygent.start', { prompt, mode: state.libChat ? 'chat' : state.mode, ...(state.grants ? { grants: state.grants } : {}) });
+      const out = await call('raygent.start', { prompt, mode: state.libChat ? 'chat' : state.mode });
       if (voice.audio !== audio) return true;
       Object.assign(voice, { session: out.session, afterSeq: 0, waiting: true });
       open(out.session);
@@ -2056,7 +1998,7 @@ $('compose').addEventListener('submit', async (e) => {
       // A library-only chat continues as a new chat on the selected runner (no replay: the
       // earlier messages go in as quoted context).
       const prompt = state.libChat ? libraryPrompt(state.libChat.messages, text) : text;
-      const out = await call('raygent.start', { prompt, mode: state.libChat ? 'chat' : state.mode, ...(state.grants ? { grants: state.grants } : {}) });
+      const out = await call('raygent.start', { prompt, mode: state.libChat ? 'chat' : state.mode });
       if (out.info && !state.sessions.some((x) => x.id === out.info.id)) state.sessions.unshift(out.info);
       $text.value = '';
       clearDraft();
@@ -2136,7 +2078,8 @@ function showAgentIcon() {
 }
 
 async function loadSettings(show = true) {
-  try { state.settings = await call('raygent.settings', {}); } catch (e) { state.settings = null; }
+  const [settings] = await Promise.all([call('raygent.settings', {}).catch(() => null), loadGrants()]);
+  state.settings = settings;
   showAgentIcon();
   if (state.settings?.client_only || state.settings?.host) state.gpt = null;
   else await loadGPT();
@@ -2426,6 +2369,7 @@ function renderSettings() {
   const rf = st.rules.find((r) => r.name === sel);
   render($('settings-body'), html`
     ${runnerPanel(st, s)}
+    ${chatToolsPanel()}
     ${appearancePanel()}
     ${globalThis.RaygentAndroid ? html`<section class="sec"><h2>Sol on this phone</h2>
       ${RaygentAndroid.solConnected() && RaygentAndroid.solNeedsReconnect && RaygentAndroid.solNeedsReconnect()
@@ -2464,7 +2408,7 @@ function renderSettings() {
       <p class="why">Remote notices need both devices online and notifications allowed in Sol on the receiving device. No offline queue. Tap a notice to open the chat.</p>
     </section>` : ''}
     ${st.client_only || st.host ? '' : html`<section class="sec"><h2>Shell and approvals</h2>
-      <p class="why">Chat uses the Podman workbox when available. Change Shell + Python in the chat’s tools menu.</p>
+
       <label class="switch"><input type="checkbox" data-setting="shell" ${st.shell ? raw('checked') : ''} ${st.shell_locked ? raw('disabled') : ''}>
         <span><strong>Coder shell</strong>
         <span class="why">Lets the agent run commands, as you.${st.shell_locked ? ' Turned on when Raygent was started.' : ''}</span></span></label>
@@ -2928,7 +2872,6 @@ globalThis.raygentChat = (id) => {
 
 listStream();
 loadLearned();
-loadGrants().then(renderTools); // what works here, so a new Chat's default tools are named truthfully
 loadStatus().then((s) => {
   renderHead();
   if (s) {

@@ -224,7 +224,7 @@ func TestChatDefaultsUseAvailableWorkboxAndPlannerTools(t *testing.T) {
 	if got := chatDefaults(st("web_search", "web_read", "tasks", "run")); strings.Join(got, ",") != "web_search,web_read,tasks,run" {
 		t.Fatalf("all working: %v", got)
 	}
-	if got := chatDefaults(st("web_read", "tasks", "calendar", "skills")); strings.Join(got, ",") != "web_read,tasks,calendar" {
+	if got := chatDefaults(st("web_read", "tasks", "calendar", "skills")); strings.Join(got, ",") != "web_read,tasks,calendar,skills" {
 		t.Fatalf("no search provider: %v", got)
 	}
 	if got := chatDefaults(st("web_search", "web_read")); strings.Join(got, ",") != "web_search,web_read" {

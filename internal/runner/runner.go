@@ -62,9 +62,6 @@ type Runner interface {
 // ErrUnavailable wraps every "can't run here" answer.
 var ErrUnavailable = errors.New("the Podman workbox is unavailable; nothing was run (not on this host, not elsewhere)")
 
-// DefaultImage is Debian stable with Python.
-const DefaultImage = "docker.io/library/python:3.13-slim"
-
 // Podman is the rootless Podman workbox of this host.
 type Podman struct {
 	// Bin is the podman command; empty: RAYGENT_PODMAN, else "podman" on PATH.
@@ -102,7 +99,13 @@ func (p *Podman) name() string {
 	if p.Name != "" {
 		return p.Name
 	}
-	return "raygent-workbox"
+	if p.Image != "" {
+		return "raygent-workbox"
+	}
+	if p.Network {
+		return "raygent-workbox-v1-net"
+	}
+	return "raygent-workbox-v1"
 }
 
 func (p *Podman) image() string {
@@ -115,7 +118,13 @@ func (p *Podman) image() string {
 func (p *Podman) podman(ctx context.Context, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, p.bin(), args...)
 	cmd.Env = append(os.Environ(), p.Env...)
-	return cmd.CombinedOutput()
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return append(stdout.Bytes(), stderr.Bytes()...), err
+	}
+	return stdout.Bytes(), nil
 }
 
 // Status checks that rootless Podman works here (`podman info`). A failure is kept, so a
@@ -157,12 +166,20 @@ func (p *Podman) CreateArgs() []string {
 	if p.Network {
 		net = "--network=pasta"
 	}
-	return []string{"create", "--name", p.name(), "--label", "app=raygent-workbox",
-		net, "--cap-drop=all", "--security-opt", "no-new-privileges",
-		"--pids-limit=1024", "--memory=2g", "--userns=keep-id",
+	args := []string{"create", "--name", p.name(), "--label", "app=raygent-workbox",
+		net, "--http-proxy=false", "--cap-drop=all", "--security-opt", "no-new-privileges",
+		"--pids-limit=1024", "--memory=2g"}
+	if p.Image == "" {
+		// Container root maps to the rootless owner. Only package-management
+		// capabilities inside the user namespace, never host sudo or SYS_ADMIN.
+		args = append(args, "--pull=never", "--userns=keep-id:uid=0,gid=0", "--user=0:0", "--cap-add=CHOWN,DAC_OVERRIDE,FOWNER,SETUID,SETGID")
+	} else {
+		args = append(args, "--userns=keep-id")
+	}
+	return append(args,
 		"--env", "HOME=/work/.home", "--workdir", "/work",
-		"-v", p.WorkDir + ":/work:rw,Z",
-		p.image(), "sleep", "infinity"}
+		"-v", p.WorkDir+":/work:rw,Z",
+		p.image(), "sleep", "infinity")
 }
 
 // ExecArgs run a job that lives in /work/<rel> (exported for tests).
@@ -185,7 +202,7 @@ func (p *Podman) ensureLocked(ctx context.Context) error {
 	if err := p.statusLocked(ctx); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(p.WorkDir, 0o755); err != nil {
+	if err := p.workspace(); err != nil {
 		return err
 	}
 	if out, err := p.podman(ctx, "container", "exists", p.name()); err != nil {
@@ -193,12 +210,29 @@ func (p *Podman) ensureLocked(ctx context.Context) error {
 		if !errors.As(err, &ee) || ee.ExitCode() != 1 {
 			return fmt.Errorf("%w: podman container exists: %s", ErrUnavailable, lastLine(out, err))
 		}
+		if err := p.checkLegacy(ctx); err != nil {
+			return err
+		}
+		if err := p.prepareImage(ctx); err != nil {
+			return err
+		}
 		if out, err := p.podman(ctx, p.CreateArgs()...); err != nil {
 			return fmt.Errorf("%w: creating the workbox: %s", ErrUnavailable, lastLine(out, err))
 		}
 	}
+	if err := p.checkBox(ctx); err != nil {
+		return err
+	}
 	if out, err := p.podman(ctx, "start", p.name()); err != nil {
 		return fmt.Errorf("%w: starting the workbox: %s", ErrUnavailable, lastLine(out, err))
+	}
+	// Single-ID rootless installations cannot switch to Debian's _apt
+	// account. Keep the normal downloader sandbox on multi-ID hosts.
+	if !p.ready && p.Image == "" {
+		const initAPT = `if [ "$(awk '{n+=$3} END {print n}' /proc/self/uid_map)" = 1 ]; then printf '%s\n' 'APT::Sandbox::User "root";' > /etc/apt/apt.conf.d/99raygent-single-id; fi`
+		if out, err := p.podman(ctx, "exec", p.name(), "sh", "-ec", initAPT); err != nil {
+			return fmt.Errorf("%w: preparing apt: %s", ErrUnavailable, lastLine(out, err))
+		}
 	}
 	p.ready = true
 	return nil
@@ -259,15 +293,19 @@ func (p *Podman) Run(ctx context.Context, j Job) (Result, error) {
 	b := make([]byte, 4)
 	_, _ = rand.Read(b)
 	rel := filepath.ToSlash(filepath.Join(".raygent-jobs", time.Now().UTC().Format("20060102-150405")+"-"+hex.EncodeToString(b)))
-	dir := filepath.Join(p.WorkDir, rel)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	root, err := os.OpenRoot(p.WorkDir)
+	if err != nil {
 		return Result{}, err
 	}
-	if err := os.WriteFile(filepath.Join(dir, main), []byte(j.Script), 0o644); err != nil {
+	defer root.Close()
+	if err := root.MkdirAll(rel, 0o755); err != nil {
+		return Result{}, err
+	}
+	if err := root.WriteFile(filepath.Join(rel, main), []byte(j.Script), 0o644); err != nil {
 		return Result{}, err
 	}
 	for name, body := range j.Files {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+		if err := root.WriteFile(filepath.Join(rel, name), []byte(body), 0o644); err != nil {
 			return Result{}, err
 		}
 	}
@@ -316,13 +354,18 @@ func cleanProject(p string) (string, error) {
 // makeProject creates the project folder inside the work directory, refusing any link on the
 // way (the folder syncs, so a peer could have planted one to point outside it).
 func (p *Podman) makeProject(rel string) error {
-	cur := p.WorkDir
+	root, err := os.OpenRoot(p.WorkDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	cur := ""
 	for _, c := range strings.Split(rel, "/") {
 		cur = filepath.Join(cur, c)
-		fi, err := os.Lstat(cur)
+		fi, err := root.Lstat(cur)
 		switch {
 		case os.IsNotExist(err):
-			if err := os.Mkdir(cur, 0o755); err != nil {
+			if err := root.Mkdir(cur, 0o755); err != nil {
 				return err
 			}
 		case err != nil:
@@ -341,4 +384,18 @@ func lastLine(out []byte, err error) string {
 	}
 	lines := strings.Split(s, "\n")
 	return strings.TrimSpace(lines[len(lines)-1])
+}
+
+func (p *Podman) workspace() error {
+	if err := os.MkdirAll(p.WorkDir, 0755); err != nil {
+		return err
+	}
+	fi, err := os.Lstat(p.WorkDir)
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("%w: workspace must be a plain directory", ErrUnavailable)
+	}
+	return nil
 }

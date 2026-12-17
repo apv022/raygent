@@ -457,3 +457,23 @@ func TestRequestSizeReport(t *testing.T) {
 		}
 	}
 }
+
+func TestResumeChatWithAutomaticTools(t *testing.T) {
+	sc := &script{steps: []func(llm.Request) llm.Response{say("hi"), say("ready")}}
+	a := newGrantAgent(t, sc, &grantEnv{})
+	info := startWait(t, a, NewSession{Prompt: "hello", Mode: ModeChat})
+	if err := a.UseChatTools(info.ID, []string{"tasks", "run"}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := a.Prompt(ctx, info.ID, "continue"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Wait(ctx, info.ID); err != nil {
+		t.Fatal(err)
+	}
+	r := sc.reqs[1]
+	if !strings.Contains(r.Messages[0].Content, "You have a shell via run") || !strings.Contains(strings.Join(toolNames(r), ","), "tasks") {
+		t.Fatal("old tool-free instructions persisted")
+	}
+}

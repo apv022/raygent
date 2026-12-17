@@ -281,6 +281,13 @@ func (a *Agent) runCall(ctx context.Context, s *session, t *task, c llm.ToolCall
 		if off {
 			return a.reject(s, info, fmt.Sprintf("tool %q is not available: the owner turned tools off for this conversation; not run", c.Name))
 		}
+		if c.Name == "run" {
+			for _, g := range a.GrantStatus(ctx) {
+				if g.Name == "run" && !g.Available {
+					return a.reject(s, info, "unknown tool run: nothing was run. Check the selected runner in Settings. "+a.red.String(g.Reason))
+				}
+			}
+		}
 		return a.reject(s, info, fmt.Sprintf("unknown tool %q", c.Name))
 	}
 	prep, err := tool.Prepare(s.tsess, c.Arguments)
@@ -352,6 +359,9 @@ func (a *Agent) countRepeatLocked(t *task, key string) int {
 func (a *Agent) reject(s *session, info ToolCallInfo, msg string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if info.Tool == "skill_save" {
+		msg = "skill_save FAILED. Nothing saved. " + msg
+	}
 	a.logEntry(s, entry{Type: entRejected, Call: &info, Text: msg})
 	s.emitLocked(Event{Type: EvToolResult, Call: &info, Result: &ToolResult{Output: a.red.String(msg), IsError: true}})
 	return msg
@@ -454,6 +464,12 @@ func (a *Agent) execute(ctx context.Context, s *session, t *task, info ToolCallI
 	res := run(ctx)
 	elapsed := time.Since(start)
 
+	if res.IsError && info.Tool == "skill_save" {
+		res.Output = "skill_save FAILED. Nothing saved. " + res.Output
+	}
+	if res.IsError && info.Tool == "run" {
+		res.Output = "run FAILED. " + res.Output
+	}
 	text, truncated, saved := a.capOutput(info.ID, res.Output)
 	if d.Taints || res.Taints {
 		why := res.TaintReason

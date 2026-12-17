@@ -6,9 +6,11 @@ import (
 	"embed"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 //go:embed all:template
@@ -205,4 +207,42 @@ func CopyBrain(from, to string) (bool, error) {
 	note := "Raygent's brain (AGENT.md, config.toml, memory, skills, rules) now lives in\n" + to + "\nso it syncs to your other devices. The copies here are no longer read.\nSessions and metrics stay here, on this device.\n"
 	_ = os.WriteFile(filepath.Join(from, "BRAIN-MOVED.txt"), []byte(note), 0o644)
 	return true, nil
+}
+
+// UpgradeInstructions appends only the new guidance. A local marker lets
+// the owner edit or remove it later without the next launch restoring it.
+func UpgradeInstructions(dir, state string) error {
+	marker := filepath.Join(state, ".workbox-instructions-v1")
+	if _, err := os.Stat(marker); err == nil {
+		return nil
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	b, err := root.ReadFile("AGENT.md")
+	if err != nil {
+		return err
+	}
+	starter, _ := templates.ReadFile("template/AGENT.md")
+	i := strings.Index(string(starter), "- Before installing")
+	if i < 0 {
+		return fmt.Errorf("missing installation guidance in template")
+	}
+	line, _, _ := strings.Cut(string(starter[i:]), "\n")
+	rule := line + "\n"
+	if !strings.Contains(string(b), strings.TrimSpace(rule)) {
+		f, err := root.OpenFile("AGENT.md", os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			return err
+		}
+		_, err = f.WriteString("\n" + rule)
+		if e := f.Close(); err != nil {
+			return err
+		} else if e != nil {
+			return e
+		}
+	}
+	return os.WriteFile(marker, nil, 0600)
 }

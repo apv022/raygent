@@ -421,38 +421,32 @@ test('360×740: no listing, a refused key and manual entry; the saved model is k
   assert.equal(st.cheap, null);
 });
 
-// Tools are separate, visible grants: the chip says "No tools" until the owner picks some, an
-// unavailable one is disabled with its reason, and the choice goes with the new chat.
-for (const [w, h] of [[360, 740], [1440, 900]]) {
-  test(`${w}×${h}: a chat's tools are explicit grants shown on the composer`, async () => {
-    const a = await app(w, h);
-    // A new Chat starts with web search and page reading, named on the chip: no toggle to find.
-    await until(() => /^(Web search · Read pages|2 tools)$/.test(a.$('#tools-chip').textContent.trim()), 'the default tools on the chip');
-    reachable(a, '#tools-chip');
-    const chipFits = () => { const c = a.$('#tools-chip'); return c.scrollWidth <= c.clientWidth + 1; };
-    assert.ok(chipFits(), `the tools chip is cut: ${a.$('#tools-chip').scrollWidth} in ${a.$('#tools-chip').clientWidth}`);
-    click(a, '#tools-chip');
-    await until(() => a.d.querySelector('#menu [data-arg="web_search"]'), 'the tools menu');
-    const run = a.d.querySelector('#menu [data-arg="run"]');
-    assert.ok(run.disabled && /Podman/.test(run.textContent), run.textContent);
-    a.d.querySelector('#menu [data-arg="web_search"]').click(); // turn the default search off
-    await until(() => a.$('#tools-chip').textContent.trim() === 'Read pages', 'the chip to show only Read pages');
-    a.d.querySelector('#menu [data-arg="tasks"]').click();
-    await until(() => /^(Read pages · Tasks|2 tools)$/.test(a.$('#tools-chip').textContent.trim()), 'two grants');
-    assert.ok(chipFits(), 'the tools chip with two grants is cut');
-    a.d.dispatchEvent(new a.w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    noSideScroll(a);
-    reachable(a, '#send');
-    type(a, 'hello with tools');
-    click(a, '#send');
-    await until(() => a.$('#app').dataset.state !== 'new', 'the chat to start');
-    const { call } = await import('/sol.js');
-    const list = (await call('raygent.sessions', {})).sessions;
-    const s = list.find((x) => x.title === 'hello with tools');
-    assert.ok(s && s.mode === 'chat' && (s.grants || []).join() === 'web_read,tasks', JSON.stringify(s));
-    await until(() => /^(Read pages · Tasks|2 tools)$/.test(a.$('#tools-chip').textContent.trim()), 'the open chat keeps its tools');
-  });
-}
+for (const w of [360,1440]) test(`${w}: ordinary tools are automatic and status is read only`, async () => {
+  const a = await app(w, 800);
+  assert.ok(!a.$('#tools-chip'));
+  const original = a.w.fetch.bind(a.w);
+  let start;
+  a.w.fetch = async (url, opts) => {
+    const req = typeof opts?.body === 'string' ? JSON.parse(opts.body) : {};
+    if (req.action === 'raygent.start') start = req.args;
+    if (req.action === 'raygent.grants') return new Response(JSON.stringify({grants:[
+      {name:'run',label:'Shell and Python',available:true,detail:'Debian v1 with Git'},
+      {name:'web_search',label:'Web search',available:false,reason:'No provider configured'},
+    ]}));
+    return original(url, opts);
+  };
+  click(a, '#status-btn');
+  await until(() => a.$('[data-capability=run]'), 'runner tools');
+  assert.ok(a.$('[data-capability=run]').textContent.includes('Git'));
+  assert.ok(a.$('[data-capability=web_search]').textContent.includes('No provider'));
+  assert.ok(!a.$('[data-capability] input'));
+  click(a, '#settings-back');
+  noSideScroll(a);
+  type(a, 'hello with tools');
+  click(a, '#send');
+  await until(() => start, 'chat started');
+  assert.ok(!('grants' in start));
+});
 
 // Sign in with ChatGPT, against the dev server's mock (its consent screen redirects straight
 // back to the loopback callback): status, use for the main model, a plan refusal shown as the
@@ -512,26 +506,6 @@ for (const [w, h] of [[360, 740], [1440, 900]]) {
     await call('raygent.setup', { role: 'main', base_url: prov.a, model: 'alpha-large' });
   });
 }
-
-test('available workbox stays selected when changing another default tool', async () => {
-  const a = await app(1440, 850);
-  await until(() => a.$("#tools-chip").textContent.includes("Web search"), "initial grants");
-  const original = a.w.fetch.bind(a.w);
-  a.w.fetch = async (url, opts) => {
-    const req = typeof opts?.body === 'string' ? JSON.parse(opts.body) : {};
-    if (req.action === 'raygent.grants') return new Response(JSON.stringify({grants: [
-      {name:'web_read', label:'Read pages', available:true},
-      {name:'run', label:'Shell and Python', available:true},
-    ]}));
-    return original(url, opts);
-  };
-  click(a, '#tools-chip');
-  await until(() => a.$('#menu [data-arg="run"]:not(:disabled)'), 'workbox available');
-  click(a, '#menu [data-arg="web_read"]');
-  assert.equal(a.$('#tools-chip').textContent, 'Shell + Python');
-  click(a, '#menu [data-arg="run"]');
-  assert.equal(a.$('#tools-chip').textContent, 'No tools');
-});
 
 // Call shell tests use deterministic audio and exercise the real chat/event path.
 function stubAudio(a, { ready = true, deny = false, busy = false, echoCancellation = false } = {}) {

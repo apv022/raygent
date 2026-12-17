@@ -101,9 +101,9 @@ func alfred(req request, last, steps int) (string, *call, string, bool) {
 		return "runpy", nil, "Runner answered: " + firstLine(prev), true
 	case strings.Contains(p, "widen"):
 		if steps == 0 {
-			return "widen", c("web_search", map[string]any{"query": "anything"}), "", true
+			return "widen", c("shell", map[string]any{"command": "pwd"}), "", true
 		}
-		return "widen", nil, "web_search answered: " + firstLine(prev), true
+		return "widen", nil, "shell answered: " + firstLine(prev), true
 	case strings.Contains(p, "bibtex"):
 		in := raw[strings.Index(raw, "@"):]
 		return skillLoop("bibtex", "bibtex", in, steps, prev, req, func(skill string) string {

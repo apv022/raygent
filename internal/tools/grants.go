@@ -172,6 +172,7 @@ func (s *Set) Lookup(name string) Tool {
 
 // GrantInfo is a grant as the UI lists it: whether it can work on this node right now.
 type GrantInfo struct {
+	Detail    string `json:"detail,omitempty"`
 	Default   bool   `json:"default,omitempty"`
 	Name      string `json:"name"`
 	Label     string `json:"label"`
@@ -182,7 +183,7 @@ type GrantInfo struct {
 // DefaultChatTool describes the defaults this host advertises to clients.
 func DefaultChatTool(name string) bool {
 	switch name {
-	case GrantTasks, GrantCalendar, GrantWebRead, GrantWebSearch, GrantRun:
+	case GrantTasks, GrantCalendar, GrantWebRead, GrantWebSearch, GrantRun, GrantSkills:
 		return true
 	}
 	return false
@@ -212,6 +213,9 @@ func (s *Set) GrantStatus(ctx context.Context) []GrantInfo {
 				gi.Available, gi.Reason = false, "learning is off until a model is set up"
 			}
 		case GrantRun:
+			if box, ok := s.cfg.Runner.(*runner.Podman); ok {
+				gi.Detail = box.Description()
+			}
 			if s.cfg.Runner == nil {
 				gi.Available, gi.Reason = false, "no runner configured"
 			} else if err := s.cfg.Runner.Status(ctx); err != nil {
@@ -732,9 +736,13 @@ func (t *skillSaveTool) Prepare(s *Session, args string) (*Prepared, error) {
 type runTool struct{ cfg Config }
 
 func (t *runTool) Def() llm.Tool {
+	desc := "Use this shell (language sh) or Python on the selected runner. Only Workspace is mounted at /work. Jobs start in their own folder unless project is supplied. Inspect /work and check git status before claiming access to a repository. No host home, keys, sockets or other repositories. Packages persist across calls."
+	if box, ok := t.cfg.Runner.(*runner.Podman); ok {
+		desc += " " + box.Description()
+	}
 	return llm.Tool{
 		Name:        "run",
-		Description: "A basic shell in this host's workbox container: run a sh script or a Python script. It is persistent (installed packages stay), has no network unless the owner turned it on, and sees only the Workspace folder (SolDrive/Raygent/Workspace) at /work; nothing else of the owner's. Optionally work in a project subfolder of it.",
+		Description: desc,
 		Parameters: schema(map[string]any{
 			"language": map[string]any{"type": "string", "enum": []string{"python", "sh"}, "description": "Default python"},
 			"script":   str("The program"),
@@ -768,6 +776,12 @@ func (t *runTool) Prepare(_ *Session, args string) (*Prepared, error) {
 			return errorf("%v", err)
 		}
 		out := r.Output
+		if r.ExitCode == 127 {
+			out += "\nCommand missing. Check command -v and PATH inside /work. The host's tools are separate."
+		}
+		if r.ExitCode != 0 && strings.Contains(out, "not a git repository") {
+			out += "\nInspect /work for a provided checkout. Ask the owner to put the repository in Workspace if absent."
+		}
 		if r.TimedOut {
 			out += "\n[timed out]"
 		}

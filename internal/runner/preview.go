@@ -44,6 +44,12 @@ func (p *Podman) LaunchPreview(ctx context.Context, s preview.Spec) (preview.Pro
 	}
 	p.mu.Lock()
 	err := p.statusLocked(ctx)
+	if err == nil {
+		err = p.workspace()
+	}
+	if err == nil {
+		err = p.prepareImage(ctx)
+	}
 	p.mu.Unlock()
 	if err != nil {
 		return nil, err

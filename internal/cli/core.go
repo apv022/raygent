@@ -110,6 +110,9 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 		if err := cmdInit(globals{paths: o.Paths}, Env{Stdout: io.Discard, Stderr: w}); err != nil {
 			return nil, err
 		}
+		if err := agentdir.UpgradeInstructions(p.AgentDir, p.StateDir); err != nil {
+			fmt.Fprintln(w, "raygent: could not update AGENT.md:", err)
+		}
 		if up, err := agentdir.UpgradeRules(p.AgentDir); err != nil {
 			return nil, err
 		} else if up {

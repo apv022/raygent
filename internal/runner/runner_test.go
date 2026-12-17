@@ -29,7 +29,7 @@ func TestWorkboxIsPersistentOfflineAndMountsOnlyItsFolder(t *testing.T) {
 		t.Errorf("more than one mount: %s", a)
 	}
 	e := strings.Join(p.ExecArgs(".raygent-jobs/j1", Job{}), " ")
-	if e != "exec -i --workdir /work/.raygent-jobs/j1 raygent-workbox python3 main.py" {
+	if e != "exec -i --workdir /work/.raygent-jobs/j1 raygent-workbox-v1 python3 main.py" {
 		t.Errorf("exec: %s", e)
 	}
 	p.Network = true
@@ -56,9 +56,9 @@ func TestMissingPodmanFailsAndRunsNothing(t *testing.T) {
 // the owner's home, vault, tokens or Raygent's brain.
 func TestExactWorkboxArgs(t *testing.T) {
 	p := &Podman{Bin: "podman", WorkDir: "/home/x/SolDrive/Raygent/Workspace"}
-	want := []string{"create", "--name", "raygent-workbox", "--label", "app=raygent-workbox",
-		"--network=none", "--cap-drop=all", "--security-opt", "no-new-privileges",
-		"--pids-limit=1024", "--memory=2g", "--userns=keep-id",
+	want := []string{"create", "--name", "raygent-workbox-v1", "--label", "app=raygent-workbox",
+		"--network=none", "--http-proxy=false", "--cap-drop=all", "--security-opt", "no-new-privileges",
+		"--pids-limit=1024", "--memory=2g", "--pull=never", "--userns=keep-id:uid=0,gid=0", "--user=0:0", "--cap-add=CHOWN,DAC_OVERRIDE,FOWNER,SETUID,SETGID",
 		"--env", "HOME=/work/.home", "--workdir", "/work",
 		"-v", "/home/x/SolDrive/Raygent/Workspace:/work:rw,Z",
 		DefaultImage, "sleep", "infinity"}
@@ -66,7 +66,7 @@ func TestExactWorkboxArgs(t *testing.T) {
 		t.Fatalf("create args:\n got %q\nwant %q", got, want)
 	}
 	if got := strings.Join(p.ExecArgs(".raygent-jobs/j1", Job{Language: "sh", Project: "wave-demo"}), " "); got !=
-		"exec -i --workdir /work/wave-demo raygent-workbox sh /work/.raygent-jobs/j1/main.sh" {
+		"exec -i --workdir /work/wave-demo raygent-workbox-v1 sh /work/.raygent-jobs/j1/main.sh" {
 		t.Fatalf("project exec: %s", got)
 	}
 }
@@ -115,7 +115,7 @@ func TestProjectRefusesLinksAndFailsClosedBeforeCreatingAnything(t *testing.T) {
 func TestPreviewContainerArgsAndFailClosed(t *testing.T) {
 	p := &Podman{Bin: "podman", WorkDir: "/home/x/SolDrive/Raygent/Workspace"}
 	got := p.PreviewArgs(preview.Spec{Port: 8123, Command: []string{"python3", "-m", "http.server", "8123", "--bind", "0.0.0.0"}}, "wave-demo")
-	want := []string{"run", "--rm", "--name", "raygent-workbox-preview-8123", "--label", "app=raygent-preview",
+	want := []string{"run", "--rm", "--name", "raygent-workbox-v1-preview-8123", "--label", "app=raygent-preview",
 		"--network=pasta", "-p", "127.0.0.1:8123:8123",
 		"--cap-drop=all", "--security-opt", "no-new-privileges",
 		"--pids-limit=512", "--memory=1g", "--userns=keep-id",
@@ -139,5 +139,49 @@ func TestPreviewContainerArgsAndFailClosed(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(q.WorkDir, "demo")); err == nil {
 		t.Fatal("project folder created")
+	}
+}
+
+func TestManagedWorkboxUpgradeAndReuse(t *testing.T) {
+	d := t.TempDir()
+	p := &Podman{WorkDir: filepath.Join(d, "work"), Bin: filepath.Join(d, "podman"), Env: []string{"FIXTURE=" + d}}
+	script := `#!/bin/sh
+set -eu
+cd "$FIXTURE"
+echo "$1" >>calls
+case "$1 $2" in
+ "info --format") echo true;;
+ "container exists") [ "$3" = raygent-workbox ] || [ -f created ];;
+ "container inspect")
+ if [ "$3" = --format ]; then echo "${OLD:-docker.io/library/python:3.13-slim}"; else
+ echo '[{"ImageName":"localhost/raygent-workbox:v1","Config":{"Labels":{"app":"raygent-workbox"}},"HostConfig":{"NetworkMode":"'${NET:-none}'"},"Mounts":[{"Source":"'$FIXTURE'/work","Destination":"/work"}]}]'
+ fi;;
+ "image exists") exit 1;;
+ "build --http-proxy=false") test -s "$5/Containerfile";;
+ "create --name") touch created;;
+ "start "*|"exec "*) exit 0;;
+ *) exit 99;;
+esac`
+	if err := os.WriteFile(p.Bin, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	p.Env = append(p.Env, "OLD=custom")
+	if !errors.Is(p.ensureLocked(ctx), ErrUnavailable) {
+		t.Fatal("silently replaced custom image")
+	}
+	p.Env = p.Env[:1]
+	for i := 0; i < 2; i++ {
+		if err := p.ensureLocked(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.Env = append(p.Env, "NET=host")
+	if !errors.Is(p.ensureLocked(ctx), ErrUnavailable) {
+		t.Fatal("accepted host networking")
+	}
+	calls, _ := os.ReadFile(filepath.Join(d, "calls"))
+	if strings.Count(string(calls), "build\n") != 1 || strings.Count(string(calls), "create\n") != 1 || strings.Count(string(calls), "start\n") != 2 {
+		t.Fatal(string(calls))
 	}
 }
