@@ -32,11 +32,22 @@ public final class VoiceService extends Service {
         wake = null;
     }
 
+    static boolean canShowStop(android.content.Context context) {
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        if (manager == null || !manager.areNotificationsEnabled()) return false;
+        NotificationChannel channel = manager.getNotificationChannel(CHANNEL);
+        return channel != null && channel.getImportance() != NotificationManager.IMPORTANCE_NONE;
+    }
+
     static void begin(MainActivity activity, Listener listener) {
+        if (owner != null) {
+            listener.stopped(false);
+            return;
+        }
         NotificationManager nm = activity.getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Voice calls",
                 NotificationManager.IMPORTANCE_LOW));
-        if (!nm.areNotificationsEnabled() || nm.getNotificationChannel(CHANNEL).getImportance() == 0) {
+        if (!canShowStop(activity)) {
             listener.stopped(false);
             return;
         }
@@ -59,15 +70,20 @@ public final class VoiceService extends Service {
     @Override public IBinder onBind(Intent intent) { return null; }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
-        if (owner == null) {
-            stopSelf(startId);
-            return START_NOT_STICKY;
-        }
-        if (intent == null || intent.getIntExtra("generation", -1) != generation)
-            return START_NOT_STICKY;
-        if (END.equals(intent.getAction())) {
-            stopCall(true);
-            return START_NOT_STICKY;
+        // Never promote a restarted/orphaned request or restart audio for a duplicate START.
+        int incoming = intent == null ? -1 : intent.getIntExtra("generation", -1);
+        boolean endCall = intent != null && END.equals(intent.getAction());
+        switch (VoiceStart.decide(owner != null, generation, incoming, endCall, active == owner)) {
+            case STOP_ORPHAN:
+                stopSelf(startId);
+                return START_NOT_STICKY;
+            case IGNORE:
+                return START_NOT_STICKY;
+            case END:
+                stopCall(true);
+                return START_NOT_STICKY;
+            case START:
+                break;
         }
         int options = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), options);
@@ -98,7 +114,6 @@ public final class VoiceService extends Service {
             pump = new CallPump(session, () -> {
                 if (session == active && session == owner) stopCall(true);
             });
-            owner.ready();
             pump.start();
         } catch (RuntimeException failed) {
             stopCall(true);

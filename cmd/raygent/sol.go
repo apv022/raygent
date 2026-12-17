@@ -31,6 +31,8 @@ func serveSol(ctx context.Context) int {
 	log.SetPrefix("raygent: ")
 	secret := os.Getenv("RAYGENT_UI_SECRET")
 	_ = os.Unsetenv("RAYGENT_UI_SECRET")
+	controlSecret := os.Getenv("RAYGENT_NATIVE_VOICE_SECRET")
+	_ = os.Unsetenv("RAYGENT_NATIVE_VOICE_SECRET")
 	api, err := sol.FromEnv()
 	if err != nil {
 		log.Print(err)
@@ -88,7 +90,7 @@ func serveSol(ctx context.Context) int {
 	}
 	addr := ln.Addr().String()
 	fmt.Println("RAYGENT_LISTEN " + addr)
-	return report(sol.ServeListener(ctx, ln, api, app.ExternalHandler(addr, secret)), ctx)
+	return report(sol.ServeListener(ctx, ln, api, app.AndroidExternalHandler(addr, secret, controlSecret)), ctx)
 }
 
 func report(err error, ctx context.Context) int {

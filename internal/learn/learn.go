@@ -320,6 +320,7 @@ type Skill struct {
 	Uses        int       `json:"uses,omitempty"`
 	LastUsed    time.Time `json:"last_used,omitzero"`
 	Body        string    `json:"body"`
+	Revision    string    `json:"revision,omitempty"`
 }
 
 // Memory is a memory file as the UI lists it.
@@ -346,7 +347,7 @@ func (l *Learner) List() ([]Skill, []Memory) {
 			}
 			st := u.Skills[n]
 			sk = append(sk, Skill{Name: n, State: sd.state, Description: frontValue(string(b), "description"),
-				Body: string(b), Pinned: st.Pinned, Uses: st.Uses, LastUsed: st.Last})
+				Body: string(b), Revision: revision(string(b)), Pinned: st.Pinned, Uses: st.Uses, LastUsed: st.Last})
 		}
 	}
 	var mem []Memory
@@ -361,13 +362,18 @@ func (l *Learner) List() ([]Skill, []Memory) {
 }
 
 // Act changes a skill: approve, reject, archive, restore, pin, unpin.
-func (l *Learner) Act(name, action string) error {
+func (l *Learner) Act(name, action string, expected ...string) error {
 	name = slug(name)
 	if name == "" {
 		return errors.New("no such skill")
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	unlock, err := lockDir(l.Dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	move := func(from, to string) error {
 		src := l.path(from, name+".md")
 		if !exists(src) {
@@ -379,7 +385,37 @@ func (l *Learner) Act(name, action string) error {
 		if exists(l.path(to, name+".md")) {
 			return fmt.Errorf("%s/%s.md already exists; not overwriting it", to, name)
 		}
-		return os.Rename(src, l.path(to, name+".md"))
+		info, err := os.Lstat(src)
+		if err != nil || !info.Mode().IsRegular() {
+			return errors.New("expected a regular skill file")
+		}
+		data, err := os.ReadFile(src)
+		if err != nil {
+			return err
+		}
+		doc := string(data)
+		recipe := frontValue(doc, "recipe_v1") != ""
+		if recipe || (len(expected) == 1 && expected[0] != "") {
+			if len(expected) != 1 || revision(doc) != expected[0] {
+				return errors.New("skill changed or was not reviewed; reopen it before approval")
+			}
+		}
+		if recipe {
+			if l.StateDir == "" {
+				return errors.New("recipe approval needs runner-local storage")
+			}
+			if _, err := recipeFrom(doc); err != nil {
+				return err
+			}
+			if err := writeFile(l.recipeApprovalPath(name), expected[0]); err != nil {
+				return err
+			}
+		}
+		err = os.Rename(src, l.path(to, name+".md"))
+		if err != nil && recipe {
+			_ = os.Remove(l.recipeApprovalPath(name))
+		}
+		return err
 	}
 	switch action {
 	case "approve":
@@ -516,6 +552,12 @@ func (l *Learner) archiveLocked(n string) error {
 	for i := 2; exists(dst); i++ {
 		dst = l.path("skills-archive", fmt.Sprintf("%s-%s-%d.md", n, l.now().UTC().Format("20060102"), i))
 	}
+	// A sync conflict that brings back identical text must not revive execution.
+	if l.StateDir != "" {
+		if err := os.Remove(l.recipeApprovalPath(n)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
 	return os.Rename(l.path("skills", n+".md"), dst)
 }
 
@@ -598,6 +640,7 @@ type Draft struct {
 	Name        string
 	Description string
 	Body        string
+	Steps       []string
 	// Tools the procedure uses (grant names); informational, never a grant.
 	Tools []string
 	// Example is the worked case the procedure was tested on.
@@ -628,10 +671,14 @@ func (l *Learner) SaveDraft(d Draft) (Saved, error) {
 	desc := strings.TrimSpace(d.Description)
 	body := strings.TrimSpace(d.Body)
 	switch {
+	case name == AuthoringName:
+		return Saved{}, errors.New("reserved built-in skill name")
 	case name == "":
 		return Saved{}, errors.New("a skill needs a name")
 	case body == "":
 		return Saved{}, errors.New("a skill needs a body: when to use it, then the steps")
+	case strings.ContainsAny(desc, "\r\n"):
+		return Saved{}, errors.New("the description must be one line")
 	case desc == "":
 		return Saved{}, errors.New("a skill needs a one-line description")
 	case len([]rune(desc)) > maxDescription:
@@ -644,6 +691,23 @@ func (l *Learner) SaveDraft(d Draft) (Saved, error) {
 	all := d.Name + "\n" + d.Session + "\n" + strings.Join(d.Tools, " ") + "\n" + desc + "\n" + body + "\n" + d.ExampleInput + "\n" + d.ExampleOutput
 	if l.sensitive(all) {
 		return Saved{}, ErrSecret
+	}
+	recipe := ""
+	if len(d.Steps) != 0 {
+		if len(d.Tools) != 0 {
+			return Saved{}, errors.New("text recipes cannot request tools")
+		}
+		actual, err := runRecipe(d.Steps, d.ExampleInput)
+		if err != nil {
+			return Saved{}, err
+		}
+		if actual != d.ExampleOutput {
+			return Saved{}, errors.New("recipe output does not match the supplied fixture")
+		}
+		encoded, _ := json.Marshal(d.Steps)
+		in, _ := json.Marshal(d.ExampleInput)
+		out, _ := json.Marshal(d.ExampleOutput)
+		recipe = "recipe_v1: " + string(encoded) + "\neffect: text-only; no files, network or tools\nfixture_input: " + string(in) + "\nfixture_output: " + string(out) + "\n"
 	}
 	var tools []string
 	risky := []string{}
@@ -672,11 +736,18 @@ func (l *Learner) SaveDraft(d Draft) (Saved, error) {
 	doc := fmt.Sprintf("---\ndescription: %s\nstatus: draft\ncreated: %s\ntools: %s\nlearned_in: %s\n---\n\n%s\n\n## Tested on\n\nInput:\n\n```\n%s\n```\n\nOutput:\n\n```\n%s\n```\n",
 		desc, l.now().UTC().Format(time.DateOnly), strings.Join(tools, ", "), slug(d.Session), body,
 		strings.TrimSpace(d.ExampleInput), strings.TrimSpace(d.ExampleOutput))
-	if len(risky) > 0 {
+	if recipe != "" {
+		doc = "---\n" + recipe + strings.TrimPrefix(doc, "---\n")
+	}
+	if len(risky) > 0 || recipe != "" {
 		if err := writeFile(l.path("skills-pending", name+".md"), doc); err != nil {
 			return Saved{}, err
 		}
-		return Saved{Name: name, State: "pending", Note: "it uses " + strings.Join(risky, ", ") + ", so it waits for the owner's review in Memory & skills before any session can use it"}, nil
+		note := "it uses " + strings.Join(risky, ", ") + ", so it waits for the owner's review in Memory & skills before any session can use it"
+		if recipe != "" {
+			note = "fixture passed; waiting for owner review in Memory & skills"
+		}
+		return Saved{Name: name, State: "pending", Note: note}, nil
 	}
 	if err := writeFile(l.path("skills", name+".md"), doc); err != nil {
 		return Saved{}, err

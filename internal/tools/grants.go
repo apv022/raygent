@@ -133,7 +133,7 @@ func newGrantTools(cfg Config) map[string][]Tool {
 		GrantWebRead:   {&webReadTool{cfg: cfg.Web, client: w}},
 		GrantTasks:     {&solScopedTool{app: "tasks", cfg: cfg}},
 		GrantCalendar:  {&solScopedTool{app: "calendar", cfg: cfg}},
-		GrantSkills:    {&skillSearchTool{cfg: cfg}, &skillReadTool{cfg: cfg}, &skillSaveTool{cfg: cfg}},
+		GrantSkills:    {&skillSearchTool{cfg: cfg}, &skillReadTool{cfg: cfg}, &skillSaveTool{cfg: cfg}, &skillRunTool{cfg: cfg}},
 		GrantRun:       {&runTool{cfg: cfg}, &previewStartTool{cfg: cfg}, &previewStopTool{cfg: cfg}},
 	}
 }
@@ -643,6 +643,14 @@ func (t *skillSearchTool) Prepare(_ *Session, args string) (*Prepared, error) {
 			return errorf("skills are unavailable until a model is set up")
 		}
 		hits := t.cfg.Skills.Find(a.Query, 20)
+		q := strings.TrimSpace(strings.ToLower(a.Query))
+		switch q {
+		case "", "skill-authoring", "authoring", "make a skill", "make a script":
+			if len(hits) == 20 {
+				hits = hits[:19]
+			}
+			hits = append(hits, learn.Hit{Name: learn.AuthoringName, Description: "Draft and test skills or scripts", Status: "built-in"})
+		}
 		if len(hits) == 0 {
 			return Result{Output: "No skill matches. Solve it, test the procedure on the example, then save it with skill_save."}
 		}
@@ -672,6 +680,9 @@ func (t *skillReadTool) Prepare(_ *Session, args string) (*Prepared, error) {
 		if t.cfg.Skills == nil {
 			return errorf("skills are unavailable until a model is set up")
 		}
+		if strings.TrimSpace(a.Name) == learn.AuthoringName {
+			return Result{Output: learn.AuthoringGuide}
+		}
 		body, err := t.cfg.Skills.Load(a.Name)
 		if err != nil {
 			return errorf("%v", err)
@@ -692,6 +703,7 @@ func (t *skillSaveTool) Def() llm.Tool {
 			"description":    str("What it is for, at most 60 characters"),
 			"body":           str("Markdown: when to use it, then numbered steps"),
 			"tools":          map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Grants the procedure needs (e.g. run); empty if none"},
+			"steps":          map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": []string{"trim", "lowercase", "uppercase", "collapse_space"}}, "description": "Optional deterministic string recipe; fixture must match and owner review is required"},
 			"example_input":  str("The input you tested it on"),
 			"example_output": str("The output the procedure produced"),
 		}, "name", "description", "body", "example_input", "example_output"),
@@ -704,6 +716,7 @@ func (t *skillSaveTool) Prepare(s *Session, args string) (*Prepared, error) {
 		Description   string   `json:"description"`
 		Body          string   `json:"body"`
 		Tools         []string `json:"tools"`
+		Steps         []string `json:"steps"`
 		ExampleInput  string   `json:"example_input"`
 		ExampleOutput string   `json:"example_output"`
 	}
@@ -722,7 +735,7 @@ func (t *skillSaveTool) Prepare(s *Session, args string) (*Prepared, error) {
 			id = s.ID
 		}
 		saved, err := t.cfg.Skills.SaveDraft(learn.Draft{Name: a.Name, Description: a.Description, Body: a.Body, Tools: a.Tools,
-			ExampleInput: a.ExampleInput, ExampleOutput: a.ExampleOutput, Session: id})
+			Steps: a.Steps, ExampleInput: a.ExampleInput, ExampleOutput: a.ExampleOutput, Session: id})
 		if err != nil {
 			return errorf("%v", err)
 		}
@@ -858,5 +871,36 @@ func (t *previewStopTool) Prepare(_ *Session, args string) (*Prepared, error) {
 			return errorf("%v", err)
 		}
 		return Result{Output: "stopped " + a.ID}
+	}}, nil
+}
+
+type skillRunTool struct{ cfg Config }
+
+func (t *skillRunTool) Def() llm.Tool {
+	return llm.Tool{Name: "skill_run", Description: "Run a previously reviewed deterministic text recipe. No files, network, shell or other tools.", Parameters: schema(map[string]any{"name": str("recipe name"), "input": str("UTF-8 text, at most 8192 bytes")}, "name", "input")}
+}
+func (t *skillRunTool) Prepare(_ *Session, args string) (*Prepared, error) {
+	var a struct {
+		Name  string
+		Input string
+	}
+	if err := decode(args, &a); err != nil {
+		return nil, err
+	}
+	return &Prepared{NoRule: skillRule, Run: func(context.Context) Result {
+		if t.cfg.Skills == nil {
+			return errorf("skills are unavailable")
+		}
+		recipes, ok := t.cfg.Skills.(interface {
+			RunSkill(string, string) (string, error)
+		})
+		if !ok {
+			return errorf("deterministic recipes are unavailable")
+		}
+		out, err := recipes.RunSkill(a.Name, a.Input)
+		if err != nil {
+			return errorf("%v", err)
+		}
+		return Result{Output: out}
 	}}, nil
 }

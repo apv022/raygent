@@ -34,7 +34,23 @@ const UICookie = "raygent_ui"
 // ExternalHandler serves the UI and the minimal bridge on addr ("127.0.0.1:port"), admitting
 // only requests that carry secret in the UI cookie. Call it after Start.
 func (a *App) ExternalHandler(addr, secret string) http.Handler {
+	return a.externalHandler(addr, secret, nil)
+}
+
+// AndroidExternalHandler adds the opt-in native voice control handshake on a
+// proven loopback listener. It does not start recording or a model request.
+func (a *App) AndroidExternalHandler(addr, secret, controlSecret string) http.Handler {
+	if !loopbackAddress(addr) {
+		panic("Android UI must listen on loopback")
+	}
+	return a.externalHandler(addr, secret, newAndroidVoiceControl(a, controlSecret))
+}
+
+func (a *App) externalHandler(addr, secret string, control *androidVoiceControl) http.Handler {
 	mux := http.NewServeMux()
+	if control != nil {
+		mux.Handle("/api/android/voice-control/", control)
+	}
 	mux.HandleFunc("POST /_sol/v1/actions/call", a.bridgeCall)
 	mux.HandleFunc("GET /_sol/v1/events", a.bridgeEvents)
 	mux.HandleFunc("/_sol/", func(w http.ResponseWriter, r *http.Request) {

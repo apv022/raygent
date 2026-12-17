@@ -105,11 +105,17 @@ func (a *App) actSkill(ctx context.Context, c sol.Call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	var in struct{ Name, Action string }
+	var in struct{ Name, Action, Revision string }
 	if err := c.Decode(&in); err != nil {
 		return nil, sol.Errorf("bad_request", "bad arguments")
 	}
-	if err := l.Act(in.Name, in.Action); err != nil {
+	if in.Revision != "" && (in.Action == "approve" || in.Action == "restore") && (!c.Caller.Self || c.Caller.IsAgent()) {
+		return nil, sol.ErrForbidden
+	}
+	if c.DryRun {
+		return map[string]string{"name": in.Name, "action": in.Action}, nil
+	}
+	if err := l.Act(in.Name, in.Action, in.Revision); err != nil {
 		return nil, sol.Errorf("bad_request", err.Error())
 	}
 	return a.actLearned(ctx, c)

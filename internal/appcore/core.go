@@ -733,9 +733,9 @@ func (h *hotCore) List() ([]learn.Skill, []learn.Memory) {
 	return nil, nil
 }
 
-func (h *hotCore) Act(name, action string) error {
+func (h *hotCore) Act(name, action string, revision ...string) error {
 	if b := h.learner(); b != nil {
-		return b.Learner.Act(name, action)
+		return b.Learner.Act(name, action, revision...)
 	}
 	return errNoModel
 }

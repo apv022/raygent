@@ -57,6 +57,8 @@ final class CallPump extends Thread {
             speaker = new AudioTrack(AudioManager.STREAM_MUSIC, RATE, output, PCM,
                     Math.max(3840, AudioTrack.getMinBufferSize(RATE, output, PCM)), AudioTrack.MODE_STREAM);
             if (speaker.getState() != AudioTrack.STATE_INITIALIZED) throw new IllegalStateException();
+            // A foreground notification alone does not prove that the audio devices opened.
+            main.post(() -> { if (!closed) page.ready(); });
             byte[] frame = new byte[1280]; // two 20 ms frames
             int capture = -1, playback = -1, written = 0;
             long advanced = 0;

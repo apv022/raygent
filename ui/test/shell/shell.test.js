@@ -278,6 +278,29 @@ for (const width of [360,1440]) test(`${width}: paired phone shows its Anchor wi
   noSideScroll(a);
 });
 
+test('360: selected offline Anchor is visible without replacing the draft or runner', async () => {
+  const a = await app(360, 740);
+  type(a, 'draft while offline');
+  const original = a.w.fetch.bind(a.w);
+  a.w.fetch = async (url, opts) => {
+    const req = typeof opts?.body === 'string' ? JSON.parse(opts.body) : {};
+    if (req.action === 'raygent.settings') return new Response(JSON.stringify({
+      sol: true, client_only: true, host: 'studio', host_name: 'Studio', rules: [],
+      devices: [{id: 'studio', name: 'Studio', anchor: true, state: 'offline'}],
+    }));
+    return original(url, opts);
+  };
+  click(a, '#status-btn');
+  await until(() => a.$('[data-host]'), 'runner chooser');
+  assert.equal(a.$('[data-host]').value, 'studio');
+  assert.ok(a.$('.runner-panel [role=status]').textContent.includes('offline'));
+  click(a, '#settings-back');
+  assert.equal(a.$('#runner-chip').textContent, 'Studio · Not ready');
+  assert.ok(a.$('#runner-chip').getAttribute('aria-label').includes('offline'));
+  assert.equal(a.$('#text').value, 'draft while offline');
+  noSideScroll(a);
+});
+
 // ---------- settings: the model pickers ----------
 
 async function settingsPage(w, h) {
@@ -596,6 +619,10 @@ function stubAudio(a, { ready = true, deny = false, busy = false, echoCancellati
       return Promise.resolve(new Response(JSON.stringify({text:'Build a wave simulator for the voice test'})));
     }
     if (path === '/api/voice/speak') return Promise.resolve(new Response(new Uint8Array(44)));
+    if (typeof opts?.body === 'string') {
+      const req = JSON.parse(opts.body);
+      if (['raygent.start','raygent.prompt'].includes(req.action)) (log.turns ||= []).push(req.args.request_id);
+    }
     return old(path, opts);
   };
   return log;
@@ -607,6 +634,7 @@ for (const width of [390, 1440]) test(`${width}: microphone to chat to speaker, 
   click(a, '#voice');
   await until(() => log.enabled, 'listening');
   assert.ok(a.$('#text') && !a.$('#call-type'), 'only the normal composer');
+  assert.ok(!a.w.raygentFocusPrompt(), 'assist cannot interrupt a call');
   const beforeMute = log.generation;
   click(a, '#call-mute');
   assert.ok(!log.enabled);
@@ -645,6 +673,8 @@ for (const width of [390, 1440]) test(`${width}: microphone to chat to speaker, 
   click(a, '#call-end');
   assert.ok(a.$('#call').hidden);
   assert.equal(log.stopped, 1);
+  assert.equal(log.turns.length, 1);
+  assert.ok(/^[a-f0-9]{32}$/.test(log.turns[0]));
 });
 
 test('call previews survive a pause, only the final is sent, and desktop playback survives hiding', async () => {
@@ -672,6 +702,7 @@ test('call previews survive a pause, only the final is sent, and desktop playbac
   frames(50, 0);
   await until(() => log.played, 'reply');
   assert.ok(lengths.at(-1) >= 1140, 'includes the end of the instruction');
+  await until(() => a.$('.msg-user'), 'final voice transcript rendered');
   assert.equal(a.d.querySelectorAll('.msg-user').length, 1);
   assert.ok(a.$('.msg-user').textContent.includes('Add Pray today at 4:44 PM'));
   Object.defineProperty(a.d, 'hidden', {value: true, configurable: true});
@@ -1146,4 +1177,70 @@ test('a lost first reply keeps the same admission ID without copying the prompt'
   await until(() => seen.length === 2 && !a.$('#text').value, 'retry');
   assert.equal(seen[1], seen[0]);
   assert.ok(!sessionStorage.getItem(key));
+});
+
+test('assistant opens separately and Back restores the ordinary draft', async () => {
+  const a = await app(360, 640);
+  type(a, 'keep this unsent');
+  a.$('#text').blur();
+  assert.ok(a.w.raygentFocusPrompt(), 'composer focused');
+  assert.ok(a.d.activeElement === a.$('#text'), 'focus is on the composer');
+  assert.equal(a.$('#text').value, '');
+  type(a, 'assistant only');
+  assert.ok(a.w.raygentBack());
+  assert.equal(a.$('#text').value, 'keep this unsent');
+  assert.ok(a.w.raygentFocusPrompt());
+  assert.equal(a.$('#text').value, 'assistant only');
+  assert.ok(a.$('#call').hidden);
+});
+
+for (const explicit of [true, false]) test(`phone voice control only offered for explicit runner (${explicit})`, async () => {
+  const a = await app(360, 640), original = a.w.fetch.bind(a.w), sent = [];
+  a.w.RaygentAndroid = { solConnected: () => true, checkVoiceControl: runner => sent.push(runner) };
+  a.w.fetch = async (url, opts) => {
+    const req = typeof opts?.body === 'string' ? JSON.parse(opts.body) : {};
+    if (req.action === 'raygent.settings') return new Response(JSON.stringify({
+      sol: true, client_only: true, host_auto: !explicit, host: 'anchor', rules: [],
+      devices: [{id: 'anchor', name: 'Anchor', state: 'ready'}],
+    }));
+    if (String(url).includes('/api/android/voice-control/')) throw new Error('browser must not call native endpoint');
+    return original(url, opts);
+  };
+  click(a, '#status-btn');
+  await until(() => a.$('[data-host]'), 'runner controls');
+  assert.equal(!!a.$('[data-check-voice-control]'), explicit);
+  assert.equal(sent.length, 0);
+  if (explicit) {
+    click(a, '[data-check-voice-control]');
+    assert.equal(sent.join(','), 'anchor');
+    assert.ok(a.$('#call').hidden);
+  }
+});
+
+test('owner reviews the exact recipe and can archive it', async () => {
+  const a = await app(360, 740), original = a.w.fetch.bind(a.w), actions = [];
+  const skill = { name:'normalize', state:'pending', revision:'b'.repeat(64),
+    description:'Normalize a tag', body:'recipe_v1: ["trim"]\nfixture_input: " A "\nfixture_output: "A"' };
+  a.w.fetch = async (url, opts) => {
+    const req = typeof opts?.body === 'string' ? JSON.parse(opts.body) : {};
+    if (req.action === 'raygent.skill') {
+      actions.push(req.args);
+      skill.state = req.args.action === 'approve' ? 'active' : 'archived';
+    }
+    if (['raygent.learned','raygent.skill'].includes(req.action))
+      return new Response(JSON.stringify({skills:[skill], memories:[]}));
+    return original(url, opts);
+  };
+  a.$('#learned-btn').click();
+  await until(() => a.$('[data-act="approve"]'), 'pending recipe');
+  a.$('#learned-body summary').click();
+  assert.ok(a.$('#learned-body pre').textContent.includes(skill.body));
+  assert.equal(actions.length, 0);
+  a.$('[data-act="approve"]').click();
+  await until(() => a.$('[data-act="archive"]'), 'active recipe');
+  assert.equal(actions[0].revision, skill.revision);
+  assert.equal(actions[0].name, skill.name);
+  a.$('[data-act="archive"]').click();
+  await until(() => a.$('[data-act="restore"]'), 'archived recipe');
+  assert.equal(actions[1].action, 'archive');
 });

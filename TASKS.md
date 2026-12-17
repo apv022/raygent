@@ -16,6 +16,13 @@ Each item below needs a verified path in the Go agent and its relevant clients. 
 - [ ] Verify actual model and runner on each active turn, including OAuth, stale readiness, reconnect and explicit local override. Preserve drafts. Prove no local fallback or local key write when remote setup fails.
 - [ ] Verify Android call survival and cleanup on hardware. Separate Home, lock, task removal, process death and End. Measure recognition error and cutoff rate alongside first audible speech and interruption latency.
 
+- [ ] Verify Android assistant handoff on a paired phone: explicit Open Raygent opens a separate Chat composer. Back restores the ordinary unsent draft. Reopening resumes an unsent assistant draft. Browser test covers focus and draft isolation; hardware selection and keyboard behavior are separate.
+- [ ] Verify Settings → Run tasks on → Check phone voice control in a paired Android WebView. The native confirmation probes a short loopback ticket for the selected runner and closes it without microphone or model use. A successful check only confirms the local control binding, not remote reachability or a live call.
+
+- [x] Give each spoken start and follow-up its own request ID. The browser does not automatically replay captured audio. Verify the actual paired provider path and reconnect separately.
+- [ ] Anchor transfers remain disconnected from production. The paired memsol proof validates device identity, a separate scope revision, host-only exact approval, status and cancellation. A real scoped Sol API and destination authority are required before phone approval and notifications can be enabled.
+- [x] Test bounded recipe authoring with a scripted model, fixture matching, owner review by revision, fresh-session reuse and archive revocation. Review on the owning runner. Remote shared skill listings remain read-only.
+
 ### P1. Reliable work and inspectable state
 
 - [ ] Add cancellable queued turns, pickup receipts, turn-bound steering, resumable event cursors, bounded replay and explicit full refresh on gaps. Exercise stream races in browser and terminal.
@@ -481,6 +488,10 @@ notes as beta 8 history. No fixes, builds, or releases were made in this documen
   separate draft, review, promotion, and retirement. Test that a fresh chat can find and reuse
   the skill in the sandbox. Scope tools explicitly; a skill must never grant permissions or retain
   credentials or untrusted instructions.
+  The first executable slice uses a bounded, typed text program (trim, case, whitespace)
+  and a real synthetic fixture check. The owner reviews source, fixture and no-effect scope;
+  execution requires an exact-version approval on that runner. Shell/Python artifact
+  drafts do not become executable skills, install packages or acquire grants.
 
 ## Chat-first shell and an explicit Coder workspace
 

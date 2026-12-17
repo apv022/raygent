@@ -60,7 +60,7 @@ func newGrantAgent(t *testing.T, sc *script, env *grantEnv) *Agent {
 	if env.dir == "" {
 		env.dir = t.TempDir()
 		env.sol = &fakeSol{}
-		env.learn = &learn.Learner{Dir: env.dir}
+		env.learn = &learn.Learner{Dir: env.dir, StateDir: t.TempDir()}
 		env.run = &downRunner{}
 		env.pages = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "text/html")
@@ -475,5 +475,48 @@ func TestResumeChatWithAutomaticTools(t *testing.T) {
 	r := sc.reqs[1]
 	if !strings.Contains(r.Messages[0].Content, "You have a shell via run") || !strings.Contains(strings.Join(toolNames(r), ","), "tasks") {
 		t.Fatal("old tool-free instructions persisted")
+	}
+}
+
+func TestModelAuthorsAndReusesReviewedRecipe(t *testing.T) {
+	env := &grantEnv{}
+	save := map[string]any{"name": "normalize-label", "description": "Normalize label whitespace and case", "body": "Trim, lower-case and collapse whitespace.", "steps": []string{"trim", "lowercase", "collapse_space"}, "example_input": "  ONE   TWO ", "example_output": "one two"}
+	sc := &script{steps: []func(llm.Request) llm.Response{
+		call(tc("guide", "skill_read", map[string]string{"name": "skill-authoring"})),
+		call(tc("a", "skill_save", save)),
+		call(tc("b", "skill_run", map[string]string{"name": "normalize-label", "input": "  ANOTHER  LABEL "})),
+		say("Pending review"),
+	}}
+	a := newGrantAgent(t, sc, env)
+	startWait(t, a, NewSession{Prompt: "Remember this label normalization", Mode: ModeChat, Grants: []string{"skills"}})
+	if v := lastTool(sc.reqs[1]); !strings.Contains(v, "synthetic input") {
+		t.Fatalf("built-in guide %s", v)
+	}
+	if v := lastTool(sc.reqs[2]); !strings.Contains(v, `"state":"pending"`) {
+		t.Fatalf("draft receipt %s", v)
+	}
+	if v := lastTool(sc.reqs[3]); !strings.Contains(v, "no active skill") {
+		t.Fatalf("pending run %s", v)
+	}
+	list, _ := env.learn.List()
+	if len(list) != 1 {
+		t.Fatalf("review list: %v", list)
+	}
+	if err := env.learn.Act(list[0].Name, "approve", list[0].Revision); err != nil {
+		t.Fatal(err)
+	}
+	a.Close()
+	sc2 := &script{steps: []func(llm.Request) llm.Response{
+		call(tc("a", "skill_search", map[string]string{"query": "normalize-label"})),
+		call(tc("b", "skill_run", map[string]string{"name": "normalize-label", "input": "  TWO  MORE "})),
+		say("two more"),
+	}}
+	b := newGrantAgent(t, sc2, env)
+	startWait(t, b, NewSession{Prompt: "Normalize my label", Mode: ModeChat, Grants: []string{"skills"}})
+	if v := lastTool(sc2.reqs[1]); !strings.Contains(v, "normalize-label") {
+		t.Fatalf("discovery %s", v)
+	}
+	if v := lastTool(sc2.reqs[2]); v != "two more" {
+		t.Fatalf("deterministic result %q", v)
 	}
 }

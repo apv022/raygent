@@ -29,7 +29,7 @@ import java.util.Map;
 final class Backend {
     interface Listener {
         /** The UI is served at url; the WebView must send the secret as the raygent_ui cookie. */
-        void ready(String url, String secret);
+        void ready(String url, String secret, String controlSecret);
         /** The process could not start or stopped; code is its exit status (-1: did not run). */
         void stopped(int code);
     }
@@ -40,12 +40,14 @@ final class Backend {
 
     private final Process proc;
     private final String secret;
+    private final String controlSecret;
     private volatile String url;
     private volatile int exit = Integer.MIN_VALUE;
 
-    private Backend(Process proc, String secret) {
+    private Backend(Process proc, String secret, String controlSecret) {
         this.proc = proc;
         this.secret = secret;
+        this.controlSecret = controlSecret;
     }
 
     static synchronized boolean alive() { return running != null && running.exit == Integer.MIN_VALUE; }
@@ -80,7 +82,7 @@ final class Backend {
     static synchronized void start(Context c) {
         if (alive()) return;
         Context app = c.getApplicationContext();
-        String secret = randomHex(32);
+        String secret = randomHex(32), controlSecret = randomHex(32);
         File bin = new File(app.getApplicationInfo().nativeLibraryDir, "libraygent.so");
         File agent = new File(app.getFilesDir(), "agent");
         File config = new File(app.getFilesDir(), "config");
@@ -97,6 +99,7 @@ final class Backend {
         String api = prefs(app).getString("api", null), token = prefs(app).getString("token", null);
         if (api != null && token != null) {
             env.put("SOL_API", api);
+            env.put("RAYGENT_NATIVE_VOICE_SECRET", controlSecret);
             env.put("SOL_APP_TOKEN", token);
         }
         env.put("ANDROID_ROOT", "/system");
@@ -104,7 +107,7 @@ final class Backend {
         env.put("TMPDIR", app.getCacheDir().getPath());
         pb.directory(app.getFilesDir());
         try {
-            running = new Backend(pb.start(), secret);
+            running = new Backend(pb.start(), secret, api != null && token != null ? controlSecret : null);
         } catch (IOException e) {
             Log.e("raygent", "cannot start the backend: " + e.getMessage());
             running = null;
@@ -147,7 +150,7 @@ final class Backend {
         if (!listeners.contains(l)) listeners.add(l);
         final Backend b = running;
         if (b != null && b.url != null) {
-            main.post(new Runnable() { public void run() { if (has(l) && running == b) l.ready(b.url, b.secret); } });
+            main.post(new Runnable() { public void run() { if (has(l) && running == b) l.ready(b.url, b.secret, b.controlSecret); } });
         }
     }
 
@@ -171,7 +174,7 @@ final class Backend {
             main.post(new Runnable() {
                 public void run() {
                     if (!current(Backend.this)) return;
-                    for (Listener l : snapshot()) l.ready(url, secret);
+                    for (Listener l : snapshot()) l.ready(url, secret, controlSecret);
                 }
             });
         }

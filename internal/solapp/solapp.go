@@ -103,7 +103,7 @@ type ChatGPTState struct {
 // Learning is what the UI does with memory and skills.
 type Learning interface {
 	List() ([]learn.Skill, []learn.Memory)
-	Act(name, action string) error
+	Act(name, action string, revision ...string) error
 	Forget(name string) error
 	// Draft makes a skill from a session now; it returns the skill's name.
 	Draft(ctx context.Context, session core.SessionID) (string, error)

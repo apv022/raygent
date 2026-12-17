@@ -114,6 +114,11 @@ function renderSessions() {
 
 // startNew opens an empty session in mode: Chat for New chat, Coder only from the handoff.
 function startNew(mode = 'chat') {
+  if (assistantPrompt) {
+    keepDraft();
+    assistantPrompt = false;
+    restoreDraft(null);
+  }
   if (voice.on) endCall();
   state.mode = mode;
   state.coderProject = null;
@@ -395,9 +400,11 @@ function renderLibNote() {
 // Drafts stay with their chat: switching chats, opening the canvas or a reload keeps what you
 // typed (text in sessionStorage, attached files for as long as the page is open).
 const drafts = new Map();
+let assistantPrompt = false;
+const composerKey = () => state.cur || (assistantPrompt ? ':assistant' : '');
 const draftKey = (id) => 'raygent.draft.' + (id || '');
 function keepDraft() {
-  const k = state.cur || '';
+  const k = composerKey();
   drafts.set(k, { files: state.files });
   try { if ($text.value) sessionStorage.setItem(draftKey(k), $text.value); else sessionStorage.removeItem(draftKey(k)); } catch {}
 }
@@ -412,15 +419,15 @@ function restoreDraft(id) {
 function clearDraft() {
   state.files = [];
   renderFiles();
-  drafts.delete(state.cur || '');
-  try { sessionStorage.removeItem(draftKey(state.cur)); } catch {}
+  drafts.delete(composerKey());
+  try { sessionStorage.removeItem(draftKey(composerKey())); } catch {}
 }
 
 function open(id) {
   if (!$('settings').hidden) { $('settings').hidden = true; $('chat').hidden = false; }
   if (id !== state.cur) {
     if (voice.on && id !== voice.session) endCall();
-    closeCanvas(); keepDraft(); restoreDraft(id);
+    closeCanvas(); keepDraft(); assistantPrompt = false; restoreDraft(id);
   }
   state.cur = id;
   history.replaceState(null, '', id ? '#' + enc(id) : location.pathname);
@@ -442,7 +449,7 @@ globalThis.raygentBack = () => {
   if (closeDrawer()) return true;
   if (state.canvas) { closeCanvas(); return true; }
   if (!$('settings').hidden) { closeSettings(); return true; }
-  if (state.cur || state.mode !== 'chat') { startNew('chat'); return true; }
+  if (assistantPrompt || state.cur || state.mode !== 'chat') { startNew('chat'); return true; }
   return false;
 };
 
@@ -577,7 +584,13 @@ function renderHead() {
   const st = state.settings;
   runner.hidden = (!st && !s) || curMode() === 'coder';
   runner.textContent = st?.host_name || (s?.remote && s.node !== 'none' ? s.node : '') || (st?.client_only || s?.remote ? 'Select runner' : 'Local');
-  runner.title = 'Run tasks on ' + runner.textContent + (st?.host_auto ? ' (automatic)' : '');
+  const picked = st?.devices?.find(device => device.id === st?.host);
+  const readiness = picked?.state === 'ready' ? 'Ready'
+    : st?.host ? (picked ? runnerLabel(picked) : 'Unavailable')
+    : st?.client_only ? 'Choose a paired runner' : '';
+  if (st?.host && (!picked || picked.state !== 'ready')) runner.textContent += ' · Not ready';
+  runner.title = 'Run tasks on ' + runner.textContent + (st?.host_auto ? ' (automatic)' : '') +
+    (readiness ? '. ' + readiness : '');
   runner.setAttribute('aria-label', runner.title);
   const chip = $('model-chip');
   chip.textContent = label;
@@ -1745,13 +1758,13 @@ async function said(text) {
   try {
     if (!state.cur || state.libChat) {
       const prompt = spokenPrompt(state.libChat ? libraryPrompt(state.libChat.messages, text) : text);
-      const out = await call('raygent.start', newTask(prompt));
+      const out = await call('raygent.start', { ...newTask(prompt), request_id: requestID() });
       if (voice.audio !== audio) return true;
       Object.assign(voice, { session: out.session, afterSeq: 0, waiting: true });
       open(out.session);
     } else {
       Object.assign(voice, { session: state.cur, afterSeq: state.tl.lastSeq, waiting: true });
-      await call('raygent.prompt', { session: state.cur, text: spokenPrompt(text) });
+      await call('raygent.prompt', { session: state.cur, text: spokenPrompt(text), request_id: requestID() });
     }
     if (voice.waiting && voice.phase === 'thinking') allowInterruption();
     workingCue();
@@ -2139,6 +2152,7 @@ $('compose').addEventListener('submit', async (e) => {
 // Preserve one admission ID across ambiguous network errors and reloads.
 // No extra copy of the prompt or attachment is written to browser storage.
 const pendingSend = new Map();
+const requestID = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
 function startTypedTask(task) {
   return admitSend('start', JSON.stringify(task), id => call('raygent.start', {...task, request_id:id}));
 }
@@ -2155,7 +2169,7 @@ async function admitSend(session, text, send) {
     try { saved ||= JSON.parse(sessionStorage.getItem(key)); } catch {}
   }
   const id = saved && (digest ? saved.digest === digest : saved.text === text)
-    ? saved.id : Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
+    ? saved.id : requestID();
   pendingSend.set(session, { id, digest, text: digest ? '' : text });
   if (digest) try { sessionStorage.setItem(key, JSON.stringify({ id, digest })); } catch {}
   try {
@@ -2517,6 +2531,7 @@ function runnerPanel(st, status) {
       ${devices.map(d => html`<option value="${d.id}" data-name="${d.name}" ${d.id === st.host && !st.host_auto ? raw('selected') : ''}>${d.anchor ? 'Anchor · ' : ''}${runnerLabel(d)}</option>`)}
     </select>` : ''}
     ${st.sol ? runnerSetup(host) : ''}
+    ${host && !st.host_auto && globalThis.RaygentAndroid?.checkVoiceControl ? html`<button class="mini" type="button" data-check-voice-control>Check phone voice control</button>` : ''}
     ${st.client_only && st.sol && (!st.host || st.host_auto) ? html`<button class="mini" type="button" data-discover>Find runners again</button>` : ''}
   </section>`;
 }
@@ -2714,6 +2729,10 @@ $('settings-body').addEventListener('change', async (e) => {
 globalThis.raygentSolResult = (msg) => toast(msg, { kind: 'error' });
 
 $('settings-body').addEventListener('click', async (e) => {
+  if (e.target.closest('[data-check-voice-control]')) {
+    if (state.settings?.host && !state.settings.host_auto) globalThis.RaygentAndroid?.checkVoiceControl?.(state.settings.host);
+    return;
+  }
   if (e.target.closest('[data-discover]')) {
     const select = $('settings-body').querySelector('[data-host]');
     select.value = '';
@@ -2910,7 +2929,7 @@ function renderLearned() {
       candidate: [['approve', 'Make it a skill'], ['reject', 'Dismiss']],
       active: [[s.pinned ? 'unpin' : 'pin', s.pinned ? 'Unpin' : 'Pin'], ['archive', 'Archive']],
       archived: [['restore', 'Restore']],
-    }[s.state].map(([a, label]) => html`<button type="button" class="mini ${a === 'approve' ? 'mini-go' : ''}" data-skill="${s.name}" data-act="${a}">${label}</button>`)}</div>
+    }[s.state].map(([a, label]) => html`<button type="button" class="mini ${a === 'approve' ? 'mini-go' : ''}" data-skill="${s.name}" data-revision="${s.revision || ''}" data-act="${a}">${label}</button>`)}</div>
   </details>`;
   render($('learned-body'), html`
     <p class="why">Raygent learns after each task, on its own, with your cheap model. Nothing is learned from a task that read untrusted content.</p>
@@ -2939,7 +2958,7 @@ $('learned-body').addEventListener('click', async (e) => {
   try {
     state.learned = b.dataset.forget
       ? await call('raygent.forget', { name: b.dataset.forget })
-      : await call('raygent.skill', { name: b.dataset.skill, action: b.dataset.act });
+      : await call('raygent.skill', { name: b.dataset.skill, action: b.dataset.act, revision: b.dataset.revision });
     renderLearned();
     loadLearned();
   } catch (err) { fail(err); }
@@ -3103,6 +3122,21 @@ resizer('canvas-resizer', { cssVar: '--canvas-w', key: 'raygent.canvasw', min: 3
   other: () => ($app.dataset.side === 'closed' ? 0 : parseFloat(getComputedStyle($app).getPropertyValue('--side-w')) || 272) });
 
 // Notification intents navigate only. They never answer an approval.
+globalThis.raygentFocusPrompt = () => {
+  // Never interrupt a live call, an approval dialog or an in-flight submission.
+  if (voice.on || state.sending || document.querySelector('dialog[open]')) return false;
+  closeSettings();
+  if (!assistantPrompt) {
+    startNew('chat');
+    keepDraft();
+    assistantPrompt = true;
+    restoreDraft(composerKey());
+    renderHead();
+  }
+  if ($text.disabled || !$text.getClientRects().length) return false;
+  $text.focus({ preventScroll: true });
+  return document.activeElement === $text;
+};
 globalThis.raygentChat = (id) => {
   if (/^[A-Za-z0-9_.-]{1,128}$/.test(id) && id !== '.' && id !== '..') open(id);
 };

@@ -43,6 +43,13 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".AssistActivity" android:exported="true"
+            android:excludeFromRecents="true" android:noHistory="true">
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
         <service android:name=".VoiceService" android:exported="false"
             android:foregroundServiceType="microphone|mediaPlayback" android:stopWithTask="true" />
         <provider android:name=".PreviewProvider" android:authorities="app.raygent.preview"

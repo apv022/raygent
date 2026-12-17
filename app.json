@@ -55,7 +55,7 @@
     {"name": "raygent.learned", "description": "The agent's memory files and its skills: active, pending review, candidates and archived, with use counts.",
      "input": {"type": "object"}, "effect": "read"},
     {"name": "raygent.skill", "description": "Change a skill: approve or reject a pending one, archive or restore, pin or unpin.",
-     "input": {"type": "object", "required": ["name", "action"], "properties": {"name": {"type": "string"}, "action": {"type": "string", "enum": ["approve", "reject", "archive", "restore", "pin", "unpin"]}}}, "effect": "write", "approval": "agents"},
+     "input": {"type": "object", "required": ["name", "action"], "properties": {"name": {"type": "string"}, "action": {"type": "string", "enum": ["approve", "reject", "archive", "restore", "pin", "unpin"]}, "revision": {"type":"string","description":"Exact revision shown in owner review; required for executable text recipes"}}}, "effect": "write", "approval": "agents"},
     {"name": "raygent.forget", "description": "Delete one memory file.",
      "input": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}}}, "effect": "write", "approval": "agents"},
     {"name": "raygent.draft_skill", "description": "Draft a skill from a session now, for review (approved at once in auto mode).",

@@ -45,6 +45,30 @@ public class MainActivity extends Activity implements Backend.Listener {
 
     private WebView web;
     private String pendingChat;
+    static final String ACTION_FOCUS_PROMPT = "app.raygent.action.FOCUS_PROMPT";
+    private long promptFocusRequest;
+
+    private void readLaunch(Intent intent) {
+        if (intent != null && ACTION_FOCUS_PROMPT.equals(intent.getAction())) {
+            pendingChat = null;
+            promptFocusRequest++;
+            return;
+        }
+        if (intent != null) readChat(intent);
+    }
+
+    // Open a separate composer on the authenticated app page only.
+    private long focusedPromptRequest;
+    private void focusPrompt() {
+        WebView view = web;
+        if (view == null || origin == null || promptFocusRequest == focusedPromptRequest) return;
+        if (!trustedVoicePage(view)) return;
+        long request = promptFocusRequest;
+        view.evaluateJavascript("typeof raygentFocusPrompt === 'function' && raygentFocusPrompt()", result -> {
+            if ("true".equals(result) && view == web && request == promptFocusRequest)
+                focusedPromptRequest = request;
+        });
+    }
 
     private void readChat(Intent intent) {
         String id = intent.getStringExtra("chat");
@@ -53,8 +77,9 @@ public class MainActivity extends Activity implements Backend.Listener {
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        readChat(intent);
+        readLaunch(intent);
         showChat();
+        focusPrompt();
     }
 
     private void showChat() {
@@ -66,6 +91,8 @@ public class MainActivity extends Activity implements Backend.Listener {
         });
     }
     private String origin;
+    private NativeVoiceControl voiceControl;
+    private boolean checkingVoiceControl;
     private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
     private long backoff = 3000;
     private final Runnable retry = new Runnable() { public void run() { Backend.start(MainActivity.this); } };
@@ -73,7 +100,7 @@ public class MainActivity extends Activity implements Backend.Listener {
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
-        readChat(getIntent());
+        readLaunch(getIntent());
         Backend.addListener(this);
         starting("Starting Raygent…");
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
@@ -108,10 +135,11 @@ public class MainActivity extends Activity implements Backend.Listener {
     private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
 
     @Override
-    public void ready(String url, String secret) {
+    public void ready(String url, String secret, String controlSecret) {
         backoff = 3000;
         if (isFinishing() || isDestroyed()) return;
         origin = url;
+        voiceControl = controlSecret == null ? null : new NativeVoiceControl(url, secret, controlSecret);
         CookieManager cm = CookieManager.getInstance();
         cm.setCookie(url, "raygent_ui=" + secret + "; Path=/; HttpOnly; SameSite=Strict");
         cm.flush();
@@ -167,7 +195,7 @@ public class MainActivity extends Activity implements Backend.Listener {
             @Override
             public void onPageStarted(WebView v, String url, android.graphics.Bitmap icon) { stopBackgroundCall(); }
             @Override
-            public void onPageFinished(WebView v, String url) { showChat(); }
+            public void onPageFinished(WebView v, String url) { showChat(); focusPrompt(); }
 
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
@@ -188,7 +216,7 @@ public class MainActivity extends Activity implements Backend.Listener {
 
     // Same-document chat navigation changes the fragment only.
     private boolean trustedVoicePage(WebView current) {
-        if (current != web || isDestroyed() || isFinishing() || origin == null
+        if (current == null || current != web || isDestroyed() || isFinishing() || origin == null
                 || current.getUrl() == null
                 || !(origin + "/").equals(current.getUrl().split("#", 2)[0])) return false;
         String cookies = CookieManager.getInstance().getCookie(origin);
@@ -199,6 +227,31 @@ public class MainActivity extends Activity implements Backend.Listener {
     }
 
     final class AndroidBridge {
+        @JavascriptInterface public void checkVoiceControl(String runner) {
+            if (runner == null || runner.isEmpty() || runner.length() > 256) return;
+            runOnUiThread(() -> {
+                WebView current = web;
+                NativeVoiceControl control = voiceControl;
+                if (control == null || !trustedVoicePage(current) || !current.hasWindowFocus() || checkingVoiceControl) return;
+                checkingVoiceControl = true;
+                new android.app.AlertDialog.Builder(MainActivity.this)
+                    .setTitle("Check phone voice control?")
+                    .setMessage("This checks the selected runner binding. It does not verify runner reachability, turn on the microphone, or start a call.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Check", (dialog, which) -> {
+                        if (!trustedVoicePage(current) || voiceControl != control || !current.isShown()) return;
+                        new Thread(() -> {
+                            boolean ok = control.check(runner);
+                            runOnUiThread(() -> {
+                                if (current == web && voiceControl == control && current.isShown() && !isFinishing() && !isDestroyed())
+                                    android.widget.Toast.makeText(MainActivity.this, ok ? "Phone voice control ready"
+                                            : "Could not verify phone voice control. Check your selected runner.", android.widget.Toast.LENGTH_LONG).show();
+                            });
+                        }, "RaygentVoiceCheck").start();
+                    }).setOnDismissListener(dialog -> checkingVoiceControl = false).show();
+            });
+        }
+
         @JavascriptInterface public boolean nativeAudio() { return true; }
         @JavascriptInterface public void backgroundVoice(boolean enable) {
             runOnUiThread(() -> {
@@ -222,7 +275,7 @@ public class MainActivity extends Activity implements Backend.Listener {
                         public void tick(String args, android.webkit.ValueCallback<String> callback) {
                             if (voiceOwner != this || current != web || isDestroyed() || isFinishing()
                                     || checkSelfPermission(RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
-                                    || !getSystemService(android.app.NotificationManager.class).areNotificationsEnabled()) {
+                                    || !VoiceService.canShowStop(MainActivity.this)) {
                                 callback.onReceiveValue(null);
                                 return;
                             }
@@ -379,6 +432,7 @@ public class MainActivity extends Activity implements Backend.Listener {
     }
 
     private void dropWebView() {
+        voiceControl = null;
         stopBackgroundCall();
         if (micRequest != null) { micRequest.deny(); micRequest = null; }
         if (web == null) return;
