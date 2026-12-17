@@ -8,6 +8,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <!-- Granted only to microphone capture from the authenticated loopback app. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Chromium's WebView needs this to start getUserMedia audio capture. Without it a call fails
@@ -39,6 +41,8 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <service android:name=".VoiceService" android:exported="false"
+            android:foregroundServiceType="microphone" android:stopWithTask="true" />
         <provider android:name=".PreviewProvider" android:authorities="app.raygent.preview"
             android:exported="false" android:grantUriPermissions="true" />
     </application>

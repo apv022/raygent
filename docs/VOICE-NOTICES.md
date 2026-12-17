@@ -5,8 +5,8 @@ components to transcribe and synthesize English speech. These do not use a
 browser-vendor service. The execution device needs no model/runtime downloads.
 
 - [whisper.cpp v1.8.2](https://github.com/ggml-org/whisper.cpp/tree/v1.8.2), MIT.
-  Its license is next to the CLI built from that tag. The [quantized Tiny
-  English model](https://huggingface.co/ggerganov/whisper.cpp) is derived from
+  Its license is next to the CLI built from that tag. The [quantized Tiny and Base
+  English models](https://huggingface.co/ggerganov/whisper.cpp) are derived from
   [OpenAI Whisper](https://github.com/openai/whisper), MIT.
 - [Piper 2023.11.14-2](https://github.com/rhasspy/piper/releases/tag/2023.11.14-2),
   its [phonemizer snapshot](https://github.com/rhasspy/piper-phonemize/tree/fccd4f335aa68ac0b72600822f34d84363daa2bf)

@@ -1477,6 +1477,11 @@ function renderCall() {
   $('call-mute').disabled = voice.phase === 'starting';
   $('call-mute').setAttribute('aria-pressed', String(voice.muted));
   $('call-quiet').hidden = voice.phase !== 'speaking';
+  const bg = $('call-background');
+  bg.hidden = !globalThis.RaygentAndroid?.backgroundVoice || voice.phase === 'starting';
+  bg.disabled = !!voice.backgroundPending;
+  bg.setAttribute('aria-pressed', String(!!voice.background));
+  bg.textContent = voice.background ? 'Background on' : voice.backgroundPending ? 'Connecting…' : 'Keep call in background';
   $app.dataset.callView = voice.focus ? 'focus' : 'bar';
   $('call-view').setAttribute('aria-pressed', String(voice.focus));
   $('call-view').textContent = voice.focus ? 'Show chat' : 'Focus';
@@ -1543,7 +1548,38 @@ function micError(err) {
   return err;
 }
 
+function stopBackgroundVoice() {
+  clearTimeout(voice.backgroundTimeout);
+  if (voice.background || voice.backgroundPending) globalThis.RaygentAndroid?.backgroundVoice?.(false);
+  voice.background = voice.backgroundPending = false;
+}
+
+$('call-background').addEventListener('click', () => {
+  if (!voice.on || voice.backgroundPending) return;
+  if (voice.background) { stopBackgroundVoice(); voice.note = ''; }
+  else {
+    voice.backgroundPending = true;
+    voice.backgroundTimeout = setTimeout(() => globalThis.raygentBackgroundReady(false), 5000);
+    globalThis.RaygentAndroid.backgroundVoice(true);
+  }
+  renderCall();
+});
+globalThis.raygentWantsBackground = () => voice.on && voice.backgroundPending && !document.hidden;
+globalThis.raygentBackgroundReady = ok => {
+  if (!voice.on || !voice.backgroundPending) return;
+  clearTimeout(voice.backgroundTimeout);
+  if (ok) {
+    voice.backgroundPending = false;
+    voice.background = true;
+    voice.note = 'Background call active. Use the notification to return or hang up.';
+  } else {
+    stopBackgroundVoice();
+    voice.note = 'Background calling unavailable. Check microphone and notification permissions.';
+  }
+  renderCall();
+};
 function endCall() {
+  stopBackgroundVoice();
   stopWorkingCue();
   abortVoiceRequest();
   voice.audio?.close();
@@ -1553,7 +1589,7 @@ function endCall() {
 globalThis.addEventListener('pagehide', () => { if (voice.on) endCall(); });
 document.addEventListener('visibilitychange', () => {
   if (!voice.on) return;
-  if (document.hidden && globalThis.RaygentAndroid) endCall();
+  if (document.hidden && globalThis.RaygentAndroid && !voice.background) endCall();
   else if (!document.hidden && voice.audio.ctx.state === 'suspended') voice.audio.ctx.resume().catch(() => {});
 });
 // The native app calls this when it goes to the background.

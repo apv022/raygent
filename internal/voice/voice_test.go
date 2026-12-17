@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -38,5 +39,30 @@ func TestPackagedVoiceRoundTrip(t *testing.T) {
 		if err := os.WriteFile(out, spoken.WAV, 0600); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestSpeechModel(t *testing.T) {
+	dir := t.TempDir()
+	q := Request{Op: "transcribe", WAV: make([]byte, 44+8*32000)}
+	tiny := filepath.Join(dir, "ggml-tiny.en-q5_1.bin")
+	base := filepath.Join(dir, "ggml-base.en-q5_1.bin")
+	if speechModel(dir, true, q) != tiny {
+		t.Fatal("older package must use Tiny")
+	}
+	if err := os.WriteFile(base, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if speechModel(dir, false, q) != tiny || speechModel(dir, true, q) != base {
+		t.Fatal("short command")
+	}
+	q.Preview = true
+	if speechModel(dir, true, q) != tiny {
+		t.Fatal("preview")
+	}
+	q.Preview = false
+	q.WAV = append(q.WAV, 0, 0)
+	if speechModel(dir, true, q) != tiny {
+		t.Fatal("long utterance")
 	}
 }

@@ -695,6 +695,35 @@ test('a streamed sentence plays once and echo-cancelled interruption keeps the f
   assert.equal(log.played, 1, 'cancelled playback does not restart');
 });
 
+test('Android keeps a hidden call only after foreground notification confirmation', async () => {
+  const a = await app(390, 850);
+  const log = stubAudio(a);
+  const changes = [];
+  a.w.RaygentAndroid = {backgroundVoice: enabled => changes.push(enabled)};
+  function hide(hidden) {
+    Object.defineProperty(a.d, 'hidden', {value: hidden, configurable: true});
+    a.d.dispatchEvent(new a.w.Event('visibilitychange'));
+  }
+  click(a, '#voice');
+  await until(() => log.enabled, 'microphone');
+  click(a, '#call-background');
+  assert.ok(a.w.raygentWantsBackground());
+  a.w.raygentBackgroundReady(false);
+  hide(true);
+  assert.ok(a.$('#call').hidden && !log.enabled, 'denied notification ends capture when hidden');
+  hide(false);
+  click(a, '#voice');
+  await until(() => log.enabled, 'second call');
+  click(a, '#call-background');
+  a.w.raygentBackgroundReady(true);
+  hide(true);
+  assert.ok(log.enabled && !a.$('#call').hidden, 'background capture');
+  a.w.raygentEndVoice();
+  assert.ok(!log.enabled && a.$('#call').hidden);
+  assert.deepEqual(changes, [true,false,true,false]);
+  assert.equal(log.stopped, 2);
+});
+
 test('mic denial closes the panel without hiding the composer', async () => {
   const a = await app(390, 850);
   const log = stubAudio(a, { deny: true });

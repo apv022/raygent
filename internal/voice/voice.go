@@ -52,6 +52,18 @@ func ValidWAV(b []byte) bool {
 		int(u.Uint32(b[40:44])) == len(b)-44
 }
 
+// The bundled Base model is more accurate on short task commands. Longer
+// clips and live previews favor Tiny to keep the single host slot responsive.
+func speechModel(dir string, accelerated bool, q Request) string {
+	if accelerated && !q.Preview && len(q.WAV) <= 44+8*32000 && q.Op == "transcribe" {
+		base := filepath.Join(dir, "ggml-base.en-q5_1.bin")
+		if st, err := os.Stat(base); err == nil && st.Mode().IsRegular() {
+			return base
+		}
+	}
+	return filepath.Join(dir, "ggml-tiny.en-q5_1.bin")
+}
+
 func Local(ctx context.Context, q Request) (Result, error) {
 	exe, err := os.Executable()
 	if err != nil {
@@ -59,13 +71,15 @@ func Local(ctx context.Context, q Request) (Result, error) {
 	}
 	dir := filepath.Join(filepath.Dir(exe), "voice")
 	whisper := filepath.Join(dir, "whisper", "whisper-cli")
+	accelerated := false
 	if cpu.X86.HasAVX && cpu.X86.HasAVX2 && cpu.X86.HasSSE42 && cpu.X86.HasFMA && cpu.X86.HasF16C {
 		fast := filepath.Join(dir, "whisper", "whisper-avx2")
 		if st, err := os.Stat(fast); err == nil && st.Mode().IsRegular() && st.Mode()&0111 != 0 {
 			whisper = fast
+			accelerated = true
 		}
 	}
-	model := filepath.Join(dir, "ggml-tiny.en-q5_1.bin")
+	model := speechModel(dir, accelerated, q)
 	piper := filepath.Join(dir, "piper", "piper")
 	voiceModel := filepath.Join(dir, "voice.onnx")
 	for _, name := range []string{whisper, model, piper, voiceModel, voiceModel + ".json"} {
@@ -104,11 +118,12 @@ func Local(ctx context.Context, q Request) (Result, error) {
 			return Result{}, e
 		}
 		args := []string{"-m", model, "-f", input, "-t", strconv.Itoa(min(4, runtime.GOMAXPROCS(0))), "-nt", "-otxt", "-of", out}
+		// Match audio context to the WAV plus padding (50 steps/s) instead
+		// of encoding 30 seconds for every short command. Keep full final search.
+		steps := min(1500, max(256, (len(q.WAV)-44+639)/640+128))
+		args = append(args, "-ac", strconv.Itoa(steps))
 		if q.Preview {
-			// Whisper encodes 30 s even for a short clip. Use a smaller context
-			// (50 steps/s plus padding) and greedy search for display only.
-			steps := min(1500, max(256, (len(q.WAV)-44)/640+100))
-			args = append(args, "-ac", strconv.Itoa(steps), "-bs", "1", "-bo", "1", "-nf")
+			args = append(args, "-bs", "1", "-bo", "1", "-nf")
 		}
 		cmd := exec.CommandContext(ctx, whisper, args...)
 		if e = cmd.Run(); e != nil {

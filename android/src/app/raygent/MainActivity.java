@@ -33,6 +33,13 @@ public class MainActivity extends Activity implements Backend.Listener {
     private static final int MIC = 2;
     private static final String RECORD_AUDIO = "android.permission.RECORD_AUDIO";
     private PermissionRequest micRequest;
+    private VoiceService.Listener voiceOwner;
+    private boolean backgroundCall;
+    private void stopBackgroundCall() {
+        VoiceService.finish(this, voiceOwner);
+        voiceOwner = null;
+        backgroundCall = false;
+    }
     /** Sol's package: only Sol may answer CONNECT. */
     static final String SOL_PACKAGE = "app.sol";
 
@@ -72,7 +79,7 @@ public class MainActivity extends Activity implements Backend.Listener {
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
         }
-        Backend.start(this); // the UI server for this app; no agent runs on the phone, so nothing needs a background service
+        Backend.start(this);
     }
 
     /** The native screen shown until the UI is served: the beam mark and one line. */
@@ -158,6 +165,8 @@ public class MainActivity extends Activity implements Backend.Listener {
         w.addJavascriptInterface(new AndroidBridge(), "RaygentAndroid");
         w.setWebViewClient(new WebViewClient() {
             @Override
+            public void onPageStarted(WebView v, String url, android.graphics.Bitmap icon) { stopBackgroundCall(); }
+            @Override
             public void onPageFinished(WebView v, String url) { showChat(); }
 
             @Override
@@ -179,6 +188,39 @@ public class MainActivity extends Activity implements Backend.Listener {
 
     /** What the page may ask of Android: connecting to Sol, and whether it is. */
     final class AndroidBridge {
+        @JavascriptInterface public void backgroundVoice(boolean enable) {
+            runOnUiThread(() -> {
+                if (!enable) { stopBackgroundCall(); return; }
+                WebView current = web;
+                if (current == null || !current.isShown()) return;
+                // JavascriptInterface is visible to frames too. Confirm the
+                // request with the trusted top document before starting.
+                current.evaluateJavascript("globalThis.raygentWantsBackground?.() === true", result -> {
+                    if (web != current || !"true".equals(result) || voiceOwner != null) return;
+                    if (!current.hasWindowFocus() || checkSelfPermission(RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                        current.evaluateJavascript("globalThis.raygentBackgroundReady?.(false)", null);
+                        return;
+                    }
+                    voiceOwner = new VoiceService.Listener() {
+                        public void ready() {
+                            if (voiceOwner != this || web != current) return;
+                            backgroundCall = true;
+                            current.evaluateJavascript("globalThis.raygentBackgroundReady?.(true)", null);
+                        }
+                        public void stopped(boolean hangUp) {
+                            if (voiceOwner != this) return;
+                            voiceOwner = null;
+                            backgroundCall = false;
+                            if (web == current) current.evaluateJavascript(hangUp
+                                    ? "globalThis.raygentEndVoice?.()"
+                                    : "globalThis.raygentBackgroundReady?.(false)", null);
+                        }
+                    };
+                    VoiceService.begin(MainActivity.this, voiceOwner);
+                });
+            });
+        }
+
         @JavascriptInterface public void openInBrowser(String html) {
             runOnUiThread(() -> new android.app.AlertDialog.Builder(MainActivity.this)
                     .setTitle("Open outside Raygent?")
@@ -260,7 +302,7 @@ public class MainActivity extends Activity implements Backend.Listener {
     }
 
     @Override protected void onStop() {
-        if (web != null) web.evaluateJavascript("globalThis.raygentEndVoice?.()", null);
+        if (!backgroundCall && web != null) web.evaluateJavascript("globalThis.raygentEndVoice?.()", null);
         super.onStop();
     }
 
@@ -315,6 +357,7 @@ public class MainActivity extends Activity implements Backend.Listener {
     }
 
     private void dropWebView() {
+        stopBackgroundCall();
         if (micRequest != null) { micRequest.deny(); micRequest = null; }
         if (web == null) return;
         ViewGroup parent = (ViewGroup) web.getParent();

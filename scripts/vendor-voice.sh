@@ -28,6 +28,7 @@ cp "$tmp/build/bin/whisper-cli" "$tmp/cpp/LICENSE" "$tmp/out/whisper/"
 if [ "$(uname -m)" = x86_64 ]; then
   cmake -S "$tmp/cpp" -B "$tmp/fast" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=OFF -DGGML_AVX=ON -DGGML_SSE42=ON -DWHISPER_BUILD_TESTS=OFF
   cmake --build "$tmp/fast" --target whisper-cli --parallel "${VOICE_BUILD_JOBS:-4}"
+  dl 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en-q5_1.bin?download=true' "$tmp/out/ggml-base.en-q5_1.bin" 4baf70dd0d7c4247ba2b81fafd9c01005ac77c2f9ef064e00dcf195d0e2fdd2f
   cp "$tmp/fast/bin/whisper-cli" "$tmp/out/whisper/whisper-avx2"
 fi
 dl "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/$p.tar.gz" "$tmp/piper.tar.gz" "$hash"
