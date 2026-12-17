@@ -68,6 +68,14 @@ func (a *Agent) loadSession(id SessionID) (*session, error) {
 	}
 	r.flushOutstanding()
 	s := r.s
+	s.info.StreamEpoch = randomHex(16)
+	for _, f := range r.admitted {
+		if prev := s.receipts[f.id]; prev.state == EvQueued {
+			prev.state = EvWaiting
+			s.receipts[f.id] = prev
+			s.emitLocked(Event{Type: EvWaiting, RequestID: f.id, Text: f.text})
+		}
+	}
 	last := files[len(files)-1]
 	s.info.Owner, s.term = last.node, last.term
 	s.info.State = StateIdle
@@ -122,6 +130,7 @@ func (a *Agent) toolsNamed(names []string) []tools.Tool {
 
 // replay rebuilds a session's history and events from log entries.
 type replay struct {
+	admitted  []followUp
 	a         *Agent
 	s         *session
 	toolNames []string
@@ -162,6 +171,27 @@ func (r *replay) entry(e entry) {
 		}
 		s.system, r.toolNames = e.System, e.Tools
 		return
+	case entAdmission:
+		if s.receipts == nil {
+			s.receipts = make(map[string]receipt)
+		}
+		s.receipts[e.RequestID] = receipt{e.Digest, EvQueued}
+		r.admitted = append(r.admitted, followUp{id: e.RequestID, text: e.Text, queued: e.Queued})
+		if !e.Queued {
+			return
+		}
+		ev.Type, ev.RequestID, ev.Text = EvQueued, e.RequestID, e.Text
+	case entReceipt:
+		prev := s.receipts[e.RequestID]
+		if prev.digest == "" {
+			return
+		}
+		prev.state = e.ResultState
+		s.receipts[e.RequestID] = prev
+		if !e.Queued && e.ResultState != EvWaiting {
+			return
+		}
+		ev.Type, ev.RequestID, ev.Text = e.ResultState, e.RequestID, e.Text
 	case entTitle:
 		s.info.Title = e.Text
 		ev.Type, ev.Text = EvSessionTitle, e.Text

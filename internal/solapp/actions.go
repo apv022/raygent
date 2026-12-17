@@ -261,8 +261,9 @@ func (a *App) actStart(ctx context.Context, c sol.Call) (any, error) {
 
 func (a *App) actPrompt(ctx context.Context, c sol.Call) (any, error) {
 	var in struct {
-		Session string `json:"session"`
-		Text    string `json:"text"`
+		RequestID string `json:"request_id"`
+		Session   string `json:"session"`
+		Text      string `json:"text"`
 	}
 	if err := c.Decode(&in); err != nil {
 		return nil, sol.Errorf("bad_request", "bad arguments")
@@ -277,6 +278,9 @@ func (a *App) actPrompt(ctx context.Context, c sol.Call) (any, error) {
 	}
 	if c.DryRun {
 		return map[string]any{"dry_run": true, "would": "send a prompt to " + in.Session}, nil
+	}
+	if in.RequestID != "" {
+		ctx = core.WithRequestID(ctx, in.RequestID)
 	}
 	if err := a.cfg.Core.Prompt(ctx, id, p); err != nil {
 		return nil, apiError(err)

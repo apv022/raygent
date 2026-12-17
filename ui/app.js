@@ -470,11 +470,23 @@ function follow(id) {
   const gen = state.gen;
   loadArts(id);
   if (curMode() === 'coder') { loadWorkspace(id); if (!state.settings) loadSettings(false); }
-  let wait = 500;
+  let wait = 500, epoch = '';
   const connect = () => {
     if (gen !== state.gen) return;
-    const es = new EventSource(`/api/sessions/${enc(id)}/events?after=${state.tl.lastSeq}`);
+    const es = new EventSource(`/api/sessions/${enc(id)}/events?after=${state.tl.lastSeq}&epochs=1&epoch=${enc(epoch)}`);
     state.es = es;
+    es.addEventListener?.('epoch', (m) => {
+      if (gen !== state.gen || es !== state.es) return;
+      if (epoch && epoch !== m.data) {
+        // Reconstructed event sequences use a new numbering space. Historical
+        // speech must never be replayed into a call after the runner restarts.
+        if (voice.on && voice.session === id) endCall();
+        state.tl = new Timeline();
+        state.open = new Set();
+        renderAll(true);
+      }
+      epoch = m.data;
+    });
     es.onopen = () => { wait = 500; if (!state.online) { state.online = true; renderHead(); } };
     es.onmessage = (m) => {
       if (gen !== state.gen) return;
@@ -2102,7 +2114,7 @@ $('compose').addEventListener('submit', async (e) => {
       clearDraft();
       open(out.session);
     } else {
-      await call('raygent.prompt', { session: state.cur, text });
+      await sendFollowUp(state.cur, text);
       if (submitted !== state.cur || draft !== $text.value) return;
       $text.value = '';
       clearDraft();
@@ -2111,6 +2123,36 @@ $('compose').addEventListener('submit', async (e) => {
     renderHead();
   } catch (err) { fail(new Error('Send not confirmed. Check the chat before retrying. ' + err.message)); } finally { feedback.remove(); state.sending = false; }
 });
+
+// Preserve one admission ID across ambiguous network errors and reloads.
+// No extra copy of the prompt or attachment is written to browser storage.
+const pendingSend = new Map();
+async function sendFollowUp(session, text) {
+  const key = 'raygent.send.' + session;
+  let saved = pendingSend.get(session);
+  let digest = '';
+  if (crypto.subtle) {
+    const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+    digest = Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, '0')).join('');
+    try { saved ||= JSON.parse(sessionStorage.getItem(key)); } catch {}
+  }
+  const id = saved && (digest ? saved.digest === digest : saved.text === text)
+    ? saved.id : Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
+  pendingSend.set(session, { id, digest, text: digest ? '' : text });
+  if (digest) try { sessionStorage.setItem(key, JSON.stringify({ id, digest })); } catch {}
+  try {
+    await call('raygent.prompt', { session, text, request_id: id });
+  } catch (err) {
+    if (!err?.message?.includes('delivery unconfirmed after interruption')) throw err;
+    clearPendingSend(session);
+    throw err;
+  }
+  clearPendingSend(session);
+}
+function clearPendingSend(session) {
+  pendingSend.delete(session);
+  try { sessionStorage.removeItem('raygent.send.' + session); } catch {}
+}
 
 // ---------- status ----------
 

@@ -144,3 +144,29 @@ func TestRemoteCodingReconnect(t *testing.T) {
 		}
 	}
 }
+
+type promptProbe struct {
+	*fakecore.Core
+	received chan string
+}
+
+func (p promptProbe) Prompt(ctx context.Context, id core.SessionID, text string) error {
+	p.received <- core.RequestID(ctx)
+	return nil
+}
+
+func TestFollowUpIDAcrossPairedTransport(t *testing.T) {
+	ctx := t.Context()
+	me := memsol.New().AddPerson("owner")
+	phone := me.AddDevice("phone", false)
+	host := promptProbe{fakecore.New("host", fakecore.Options{}), make(chan string, 1)}
+	me.OnDial("raygent", func(conn net.Conn, caller sol.Caller, _ string) { ServeConn(ctx, host, conn, caller) })
+	c := NewClient(Dialer(phone.Client("raygent"), me.ID, me.Devices[0].ID), "host")
+	key := "abcdef0123456789abcdef0123456789"
+	if err := c.Prompt(core.WithRequestID(ctx, key), "session", "next"); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-host.received; got != key {
+		t.Fatalf("missing receipt ID: %q", got)
+	}
+}

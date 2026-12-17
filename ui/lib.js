@@ -186,15 +186,17 @@ export class Timeline {
     const last = this.items[this.items.length - 1];
     switch (e.type) {
       case 'queued':
-        this._push({kind:'notice', pending:e.text, text:'Queued for next step · ' + e.text});
+        this._push({kind:'notice', request:e.request_id, pending:e.text, text:'Queued for next step · ' + e.text});
         break;
       case 'pickup':
       case 'waiting': {
-        const item = this.items.find((it) => it.pending && it.pending === e.text);
+        const item = this.items.find((it) => it.pending && (e.request_id ? it.request === e.request_id : it.pending === e.text));
         if (item) {
           item.text = e.type === 'pickup' ? 'Picked up' : 'Not confirmed · ' + e.text;
           if (e.type === 'waiting') item.retry = e.text;
           delete item.pending;
+        } else if (e.type === 'waiting') {
+          this._push({kind:'notice', text:'Not confirmed · ' + e.text, retry:e.text});
         }
         break;
       }

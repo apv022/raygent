@@ -64,11 +64,12 @@ const (
 
 // SessionInfo is a session as listed.
 type SessionInfo struct {
-	Project string    `json:"project,omitempty"`
-	ID      SessionID `json:"id"`
-	Title   string    `json:"title"`
-	Owner   string    `json:"owner"` // node name
-	Origin  Origin    `json:"origin"`
+	StreamEpoch string    `json:"stream_epoch,omitempty"`
+	Project     string    `json:"project,omitempty"`
+	ID          SessionID `json:"id"`
+	Title       string    `json:"title"`
+	Owner       string    `json:"owner"` // node name
+	Origin      Origin    `json:"origin"`
 	// Mode is chat or coder. Sessions from before modes load as coder and keep the tools
 	// their log recorded, never more.
 	Mode Mode `json:"mode,omitempty"`
@@ -120,10 +121,11 @@ const (
 // Event is one thing that happened in a session. Seq increases by one per
 // session, so a client that reconnects asks for events after the last Seq it saw.
 type Event struct {
-	Session SessionID `json:"session"`
-	Seq     int64     `json:"seq"`
-	Time    time.Time `json:"time"`
-	Type    EventType `json:"type"`
+	RequestID string    `json:"request_id,omitempty"`
+	Session   SessionID `json:"session"`
+	Seq       int64     `json:"seq"`
+	Time      time.Time `json:"time"`
+	Type      EventType `json:"type"`
 
 	Text     string        `json:"text,omitempty"`
 	Call     *ToolCallInfo `json:"call,omitempty"`

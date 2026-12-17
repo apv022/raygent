@@ -40,18 +40,19 @@ var errNoArchive = errors.New("the agent on that device can't archive chats yet 
 const Path = "/_raygent/remote"
 
 type request struct {
-	Device   string           `json:"device,omitempty"`
-	Voice    *voice.Request   `json:"voice,omitempty"`
-	Coding   *coding.Request  `json:"coding,omitempty"`
-	M        string           `json:"m"`
-	ID       core.SessionID   `json:"id,omitempty"`
-	Text     string           `json:"text,omitempty"`
-	After    int64            `json:"after,omitempty"`
-	New      *core.NewSession `json:"new,omitempty"`
-	ConfirmA core.Answer      `json:"answer,omitempty"`
-	ConfirmI string           `json:"confirm,omitempty"`
-	Art      *artReq          `json:"art,omitempty"`
-	Grants   []string         `json:"grants,omitempty"`
+	RequestID string           `json:"request_id,omitempty"`
+	Device    string           `json:"device,omitempty"`
+	Voice     *voice.Request   `json:"voice,omitempty"`
+	Coding    *coding.Request  `json:"coding,omitempty"`
+	M         string           `json:"m"`
+	ID        core.SessionID   `json:"id,omitempty"`
+	Text      string           `json:"text,omitempty"`
+	After     int64            `json:"after,omitempty"`
+	New       *core.NewSession `json:"new,omitempty"`
+	ConfirmA  core.Answer      `json:"answer,omitempty"`
+	ConfirmI  string           `json:"confirm,omitempty"`
+	Art       *artReq          `json:"art,omitempty"`
+	Grants    []string         `json:"grants,omitempty"`
 }
 
 type answer struct {
@@ -211,6 +212,11 @@ func serve(ctx context.Context, c core.Core, q request) (any, error) {
 			}
 		}
 		return c.Start(ctx, *q.New)
+	case "prompt-receipt":
+		if q.RequestID == "" {
+			return nil, errors.New("missing request ID")
+		}
+		return nil, c.Prompt(core.WithRequestID(ctx, q.RequestID), q.ID, q.Text)
 	case "prompt":
 		return nil, c.Prompt(ctx, q.ID, q.Text)
 	case "cancel":
@@ -375,6 +381,9 @@ func (c *Client) Ping(ctx context.Context) error {
 }
 
 func (c *Client) Prompt(ctx context.Context, id core.SessionID, text string) error {
+	if key := core.RequestID(ctx); key != "" {
+		return c.call(ctx, request{M: "prompt-receipt", ID: id, Text: text, RequestID: key}, nil)
+	}
 	return c.call(ctx, request{M: "prompt", ID: id, Text: text}, nil)
 }
 

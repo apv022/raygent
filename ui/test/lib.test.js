@@ -313,3 +313,14 @@ test('follow-up pickup requires host confirmation and failure retains retry text
   tl.apply(ev(5,'waiting',{text:'again'}));
   assert.equal(tl.items.at(-1).retry,'again');
 });
+
+test('identical queued messages match by request ID after reconnect', () => {
+  const tl = new Timeline();
+  tl.apply(ev(1,'queued',{text:'same',request_id:'a'}));
+  tl.apply(ev(2,'queued',{text:'same',request_id:'b'}));
+  tl.apply(ev(3,'pickup',{text:'same',request_id:'b'}));
+  assert.ok(tl.items[0].pending);
+  assert.equal(tl.items[1].text,'Picked up');
+  tl.apply(ev(4,'waiting',{text:'review',request_id:'c'}));
+  assert.equal(tl.items.at(-1).retry,'review');
+});

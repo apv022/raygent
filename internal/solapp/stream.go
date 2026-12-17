@@ -60,9 +60,14 @@ func (a *App) streamEvents(w http.ResponseWriter, r *http.Request) {
 			after = n
 		}
 	}
-	if _, err := a.cfg.Core.Session(r.Context(), id); err != nil {
+	info, err := a.cfg.Core.Session(r.Context(), id)
+	if err != nil {
 		sol.WriteError(w, apiError(err))
 		return
+	}
+	epoch := r.URL.Query().Get("epoch")
+	if epoch != "" && epoch != info.StreamEpoch {
+		after = 0
 	}
 	ch, err := a.cfg.Core.Events(r.Context(), id, after)
 	if err != nil {
@@ -72,6 +77,12 @@ func (a *App) streamEvents(w http.ResponseWriter, r *http.Request) {
 	fl, ok := startSSE(w)
 	if !ok {
 		return
+	}
+	if info.StreamEpoch != "" && r.URL.Query().Get("epochs") == "1" {
+		if _, err := fmt.Fprintf(w, "event: epoch\ndata: %s\n\n", info.StreamEpoch); err != nil {
+			return
+		}
+		fl.Flush()
 	}
 	tick := time.NewTicker(heartbeat)
 	defer tick.Stop()

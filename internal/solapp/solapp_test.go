@@ -486,3 +486,18 @@ func TestLibraryDeleteIsExplicitlyOwnerOnly(t *testing.T) {
 	check(map[string]string{"Sol-Self": "1", "Sol-Dry-Run": "1"}, 200, "")
 	check(self, 200, "known")
 }
+
+func TestRebuiltStreamDropsStaleCursor(t *testing.T) {
+	e := newEnv(t)
+	info, err := e.core.Start(t.Context(), core.NewSession{Prompt: "go", Origin: core.OriginClient})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	resp := sseGet(t, ctx, e.srv.URL+"/api/sessions/"+string(info.ID)+"/events?epochs=1&epoch=old&after=99999", self)
+	ids, _ := readSSE(t, resp, 1)
+	if len(ids) != 1 || ids[0] != "1" {
+		t.Fatalf("missing replay: %v", ids)
+	}
+}

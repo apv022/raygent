@@ -347,7 +347,7 @@ func (a *Agent) Start(ctx context.Context, ns NewSession) (SessionInfo, error) {
 	a.sessions[s.info.ID] = s
 	a.mu.Unlock()
 	s.mu.Lock()
-	a.startTaskLocked(s, ns.Prompt)
+	a.startTaskLocked(s, []followUp{{text: ns.Prompt}})
 	info := s.info
 	s.mu.Unlock()
 	return info, nil
@@ -373,15 +373,30 @@ func (a *Agent) Prompt(ctx context.Context, id SessionID, text string) error {
 			return errors.New("reopen the project on its original Coder runner")
 		}
 	}
-	if s.task != nil {
-		s.queue = append(s.queue, text)
-		s.emitLocked(Event{Type: EvQueued, Text: a.red.String(text)})
-		return nil
-	}
 	if a.ctx.Err() != nil {
 		return errClosed
 	}
-	a.startTaskLocked(s, text)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	f := followUp{id: RequestID(ctx), text: text, queued: s.task != nil}
+	if f.queued && f.id == "" {
+		f.id = randomHex(16)
+	}
+	if f.id != "" {
+		admitted, err := a.admitLocked(s, f)
+		if err != nil || !admitted {
+			return err
+		}
+	}
+	if f.queued {
+		s.queue = append(s.queue, f)
+		return nil
+	}
+	if f.id != "" {
+		s.awaiting = append(s.awaiting, f)
+	}
+	a.startTaskLocked(s, []followUp{f})
 	return nil
 }
 

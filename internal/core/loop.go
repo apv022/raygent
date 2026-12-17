@@ -20,7 +20,7 @@ const repeatLimit = 3
 
 // startTaskLocked starts a task for prompt in the background. s.mu must be held
 // and s.task must be nil.
-func (a *Agent) startTaskLocked(s *session, prompt string) {
+func (a *Agent) startTaskLocked(s *session, prompts []followUp) {
 	ctx, cancel := context.WithCancelCause(a.ctx)
 	ctx, stopTimer := context.WithTimeoutCause(ctx, a.limits.MaxTaskTime, errTimeLimit)
 	t := &task{
@@ -40,15 +40,17 @@ func (a *Agent) startTaskLocked(s *session, prompt string) {
 	go func() {
 		defer a.wg.Done()
 		defer stopTimer()
-		answer, err := a.runTask(ctx, s, t, prompt)
+		answer, err := a.runTask(ctx, s, t, prompts)
 		a.finishTask(s, t, answer, err)
 	}()
 }
 
 // runTask is the loop of spec section 4: call the model, run the tools it asks
 // for, repeat until it answers without tools or a limit is hit.
-func (a *Agent) runTask(ctx context.Context, s *session, t *task, prompt string) (string, error) {
-	a.addUser(s, prompt)
+func (a *Agent) runTask(ctx context.Context, s *session, t *task, prompts []followUp) (string, error) {
+	for _, p := range prompts {
+		a.addUser(s, p.text)
+	}
 	for {
 		if err := context.Cause(ctx); err != nil {
 			return "", err
@@ -104,7 +106,7 @@ func (a *Agent) drainQueue(s *session) {
 	s.queue = nil
 	s.mu.Unlock()
 	for _, p := range q {
-		a.addUser(s, p)
+		a.addUser(s, p.text)
 	}
 }
 
@@ -156,15 +158,15 @@ func (a *Agent) callModel(ctx context.Context, s *session, t *task, m Model) (ll
 	// A prompt can be trimmed or compacted. Acknowledge only messages
 	// actually present in this request after the provider answered.
 	s.mu.Lock()
-	for _, text := range s.awaiting {
+	for _, f := range s.awaiting {
 		typ := EvWaiting
 		for _, msg := range msgs {
-			if msg.Role == llm.RoleUser && msg.Content == text {
+			if msg.Role == llm.RoleUser && msg.Content == f.text {
 				typ = EvPickup
 				break
 			}
 		}
-		s.emitLocked(Event{Type: typ, Text: a.red.String(text)})
+		a.receiptLocked(s, f, typ)
 	}
 	s.awaiting = nil
 	s.mu.Unlock()
@@ -555,15 +557,15 @@ func (a *Agent) finishTask(s *session, t *task, answer string, err error) {
 	// A prompt that arrived after the task's end was decided, but before s.task
 	// was cleared here, waits in the queue: run it now.
 	if err != nil || a.ctx.Err() != nil {
-		for _, text := range append(s.awaiting, s.queue...) {
-			s.emitLocked(Event{Type: EvWaiting, Text: a.red.String(text)})
+		for _, f := range append(s.awaiting, s.queue...) {
+			a.receiptLocked(s, f, EvWaiting)
 		}
 		s.queue = nil
 		s.awaiting = nil
 	}
 	if len(s.queue) > 0 && a.ctx.Err() == nil {
-		next := strings.Join(s.queue, "\n\n")
-		s.awaiting = append(s.awaiting, next)
+		next := s.queue
+		s.awaiting = append(s.awaiting, next...)
 		s.queue = nil
 		a.startTaskLocked(s, next)
 	}

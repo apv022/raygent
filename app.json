@@ -19,7 +19,7 @@
     {"name": "raygent.grant", "description": "Set optional Coder tools. Chat ignores legacy per-conversation switches.",
      "input": {"type": "object", "required": ["session", "grants"], "properties": {"session": {"type": "string"}, "grants": {"type": "array", "items": {"type": "string", "enum": ["web_search", "web_read", "tasks", "calendar", "skills", "run"]}}}}, "effect": "write", "approval": "agents"},
     {"name": "raygent.prompt", "description": "Send a follow-up prompt to a session. If a task is running, the prompt reaches the model at its next step.",
-     "input": {"type": "object", "required": ["session", "text"], "properties": {"session": {"type": "string"}, "text": {"type": "string"}}}, "effect": "write", "approval": "agents"},
+     "input": {"type": "object", "required": ["session", "text"], "properties": {"request_id":{"type":"string","description":"Stable 32-character lowercase hex ID for retrying one follow-up"}, "session": {"type": "string"}, "text": {"type": "string"}}}, "effect": "write", "approval": "agents"},
     {"name": "raygent.sessions", "description": "Every session, newest first, with its state, owner node and whether it is tainted (it has read untrusted content).",
      "input": {"type": "object"}, "effect": "read", "columns": ["id", "title", "state", "owner", "tainted", "updated"]},
     {"name": "raygent.library", "description": "The shared chat library (SolDrive/Raygent/Chats) as this device sees it, independent of the selected runner: every chat's id, title, mode and last update. stale means the Drive could not be read now and this is the last copy. Read only: it never runs or resumes anything.",

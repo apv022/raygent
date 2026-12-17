@@ -43,9 +43,13 @@ const (
 
 // entry is one log line. Only the fields of its Type are set.
 type entry struct {
-	Type string    `json:"type"`
-	Term int       `json:"term"`
-	Time time.Time `json:"time"`
+	RequestID   string    `json:"request_id,omitempty"`
+	Digest      string    `json:"digest,omitempty"`
+	Queued      bool      `json:"queued,omitempty"`
+	ResultState EventType `json:"result_state,omitempty"`
+	Type        string    `json:"type"`
+	Term        int       `json:"term"`
+	Time        time.Time `json:"time"`
 
 	Session   *SessionInfo   `json:"session,omitempty"`
 	System    string         `json:"system,omitempty"`
@@ -153,7 +157,7 @@ func (l *sessionLog) append(e entry) error {
 	if _, err := l.f.Write(b); err != nil {
 		return err
 	}
-	if e.Type == entStarted {
+	if e.Type == entStarted || e.Type == entAdmission || e.Type == entReceipt {
 		return l.f.Sync()
 	}
 	return nil

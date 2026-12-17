@@ -46,9 +46,10 @@ type session struct {
 
 	lastUser int64 // Seq of the latest prompt: the turn a new artifact belongs to
 
-	awaiting []string // follow-ups drained into history but not yet confirmed
-	queue    []string // follow-up prompts for the running task
-	task     *task    // nil when idle
+	receipts map[string]receipt
+	awaiting []followUp // follow-ups drained into history but not yet confirmed
+	queue    []followUp // follow-up prompts for the running task
+	task     *task      // nil when idle
 
 	lastAnswer string
 	lastErr    error
@@ -225,13 +226,14 @@ func (a *Agent) newSession(ctx context.Context, ns NewSession) (*session, error)
 		a:    a,
 		term: 1,
 		info: SessionInfo{
-			ID:     newID(a.node),
-			Title:  a.red.String(title(ns.Prompt)),
-			Owner:  a.node,
-			Origin: ns.Origin,
-			Mode:   mode,
-			Grants: grants,
-			State:  StateIdle,
+			StreamEpoch: randomHex(16),
+			ID:          newID(a.node),
+			Title:       a.red.String(title(ns.Prompt)),
+			Owner:       a.node,
+			Origin:      ns.Origin,
+			Mode:        mode,
+			Grants:      grants,
+			State:       StateIdle,
 			// Replies are parsed for artifacts only in sessions that were offered the format.
 			Artifacts: a.arts != nil,
 			Tainted:   ns.Tainted,
