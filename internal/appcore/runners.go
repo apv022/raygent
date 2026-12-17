@@ -23,14 +23,21 @@ func clientOnly() bool {
 
 // runner is one of the person's other devices, as a place to run tasks.
 type runner struct {
-	ID, Name string
-	Online   bool
-	State    string // remote.State*
-	Info     remote.Info
+	ID, Name       string
+	Anchor, Online bool
+	State          string // remote.State*
+	Info           remote.Info
 }
 
 // Hello describes this agent to a client that is choosing where to run (remote.Helloer).
 func (h *hotCore) Hello(ctx context.Context) remote.Info {
+	// Never advertise a client as a runner or recursively probe its own host.
+	h.mu.RLock()
+	proxy := h.remoteOn != ""
+	h.mu.RUnlock()
+	if proxy {
+		return remote.Info{Version: version.Version, Caps: []string{"client"}}
+	}
 	st := h.Status(ctx)
 	caps := []string{"chat", "coder", "events", "workspaces", "artifacts"}
 	if h.sol != nil {
@@ -67,7 +74,7 @@ func (h *hotCore) runners(ctx context.Context) []runner {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			r := runner{ID: d.ID, Name: d.Name, Online: d.Online, State: remote.StateOffline}
+			r := runner{ID: d.ID, Name: d.Name, Anchor: d.Anchor, Online: d.Online, State: remote.StateOffline}
 			if d.Online {
 				c := remote.NewClient(remote.Dialer(h.sol.API(), me.Person.ID, d.ID), d.Name)
 				var herr error
@@ -85,10 +92,10 @@ func (h *hotCore) runners(ctx context.Context) []runner {
 }
 
 // pickRunner chooses where a client with no choice yet should run: the one reachable runner,
-// else the one that has a model set up (the configured anchor). Several equally good ones are
+// preferring a configured Sol Anchor among configured hosts. Several equally good ones are
 // the person's call, so it returns nil and says why.
 func pickRunner(rs []runner) (*runner, string) {
-	var ready, configured []*runner
+	var ready, configured, anchors []*runner
 	for i := range rs {
 		if rs[i].State != remote.StateReady {
 			continue
@@ -96,9 +103,14 @@ func pickRunner(rs []runner) (*runner, string) {
 		ready = append(ready, &rs[i])
 		if rs[i].Info.ModelConfigured {
 			configured = append(configured, &rs[i])
+			if rs[i].Anchor {
+				anchors = append(anchors, &rs[i])
+			}
 		}
 	}
 	switch {
+	case len(anchors) == 1:
+		return anchors[0], ""
 	case len(ready) == 1:
 		return ready[0], ""
 	case len(configured) == 1:

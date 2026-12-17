@@ -349,9 +349,25 @@ sol-toast, sol-toast .toast { pointer-events: none; }
 #settings { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 #settings[hidden], #chat[hidden] { display: none; }
 #settings-back { margin-left: -12px; }
-.settings { max-width: 72ch; margin: 0 auto; padding-bottom: 40px; }
-.sec + .sec { margin-top: 36px; padding-top: 28px; border-top: 1px solid var(--rule); }
-.sec h2 { margin: 0 0 6px; font-size: var(--t-title); font-weight: 600; letter-spacing: -.015em; font-stretch: 90%; }
+.settings { max-width: 760px; margin: 0 auto; padding: 6px 0 40px; display: grid; gap: 14px; }
+.settings > .sec { min-width: 0; padding: clamp(16px, 3vw, 24px); border: 1px solid var(--rule); border-radius: 18px; background: var(--card); }
+.settings .why { line-height: 1.45; overflow-wrap: anywhere; }
+.settings .select { max-width: 100%; text-overflow: ellipsis; }
+.settings .row-actions { flex-wrap: wrap; }
+.settings .runner-panel h2 { color: var(--ink-2); font-size: var(--t-small); letter-spacing: .02em; }
+.runner-current { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.runner-current strong { font-size: var(--t-title); letter-spacing: -.025em; overflow-wrap: anywhere; margin-right: 4px; }
+.runner-current span { padding: 4px 9px; border-radius: 20px; background: var(--panel-hover); font-size: var(--t-small); }
+.runner-panel .select { width: 100%; margin-top: 8px; }
+.runner-panel .mini { margin-top: 12px; }
+@media (min-width: 1080px) {
+  .settings .runner-panel { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 42%); column-gap: 24px; align-items: center; }
+  .runner-panel > :is(h2, div, p) { grid-column: 1; }
+  .runner-panel .select { grid-column: 2; grid-row: 1 / 4; margin-top: 0; }
+  .runner-panel .mini { grid-column: 2; justify-self: end; }
+}
+
+.sec h2 { margin: 0 0 10px; font-size: var(--t-task); font-weight: 600; letter-spacing: -.015em; font-stretch: 90%; }
 .sec h3 { margin: 24px 0 4px; font-size: var(--t-body); }
 .sec .setup { margin-top: 12px; padding-top: 0; border-top: 0; }
 .row-actions { display: flex; align-items: center; gap: 10px; }

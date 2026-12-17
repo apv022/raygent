@@ -169,6 +169,16 @@ func serve(ctx context.Context, c core.Core, q request) (any, error) {
 		if q.New == nil {
 			return nil, errors.New("start needs a session")
 		}
+		// A newly paired client must not lose its draft to the local demo.
+		if _, ok := c.(Helloer); ok {
+			info := helloOf(ctx, c)
+			if State(info, nil) != StateReady {
+				return nil, errors.New("choose a compatible Raygent runner in Settings")
+			}
+			if !info.ModelConfigured {
+				return nil, errors.New("set up a model on the selected runner before sending")
+			}
+		}
 		return c.Start(ctx, *q.New)
 	case "prompt":
 		return nil, c.Prompt(ctx, q.ID, q.Text)

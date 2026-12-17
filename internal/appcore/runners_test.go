@@ -446,3 +446,67 @@ func TestClientReadsTheLibraryThroughFilesAndKeepsItOffline(t *testing.T) {
 	}
 
 }
+
+type configuredRunner struct{ *fakecore.Core }
+
+func (configuredRunner) Hello(context.Context) remote.Info {
+	return remote.Info{ModelConfigured: true, Model: "fixture"}
+}
+
+func TestFreshPhonePrefersSolAnchor(t *testing.T) {
+	t.Setenv("RAYGENT_CLIENT_ONLY", "1")
+	ctx := context.Background()
+	paths := phonePaths(t)
+	me := memsol.New().AddPerson("me")
+	laptop := me.Devices[0]
+	laptop.Anchor = false
+	anchor := me.AddDevice("Studio", true)
+	phone := me.AddDevice("phone", false)
+	host := configuredRunner{fakecore.New("configured", fakecore.Options{Delay: time.Millisecond})}
+	me.OnDial("raygent", func(conn net.Conn, caller sol.Caller, _ string) { remote.ServeConn(ctx, host, conn, caller) })
+	h, status, err := New(ctx, paths, sollink.FromAPI(phone.Client("raygent"), "raygent"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	if st := cli.LoadSettings(paths); st.Host != anchor.ID || !st.HostAuto {
+		t.Fatalf("expected Studio, got %q: %s", st.HostName, status(ctx).Note)
+	}
+	if _, err := h.Start(ctx, core.NewSession{Mode: core.ModeChat, Prompt: "hello", Origin: core.OriginClient}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.SaveSettings(ctx, settingsHost(laptop.ID, laptop.Name)); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Rebuild(); err != nil {
+		t.Fatal(err)
+	}
+	if st := cli.LoadSettings(paths); st.Host != laptop.ID || st.HostAuto {
+		t.Fatal("overrode explicit runner")
+	}
+}
+
+// A reachable app without a provider must not consume a real prompt in its demo.
+func TestPhoneWithUnconfiguredAnchor(t *testing.T) {
+	ctx := context.Background()
+	me := memsol.New().AddPerson("me")
+	me.Devices[0].Anchor = true
+	phone := me.AddDevice("phone", false)
+	host := &hotCore{c: fakecore.New("Studio", fakecore.Options{})}
+	me.OnDial("raygent", func(conn net.Conn, caller sol.Caller, _ string) { remote.ServeConn(ctx, host, conn, caller) })
+	t.Setenv("RAYGENT_CLIENT_ONLY", "1")
+	h, status, err := New(ctx, phonePaths(t), sollink.FromAPI(phone.Client("raygent"), "raygent"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	if s := status(ctx); !s.Remote || s.ModelConfigured || !strings.Contains(s.Note, "model setup") {
+		t.Fatalf("status: %+v", s)
+	}
+	if _, err := h.Start(ctx, core.NewSession{Mode: core.ModeChat, Prompt: "keep my draft", Origin: core.OriginClient}); err == nil || !strings.Contains(err.Error(), "set up a model") {
+		t.Fatalf("unconfigured host: %v", err)
+	}
+	if sessions, err := host.Sessions(ctx); err != nil || len(sessions) != 0 {
+		t.Fatal("prompt sent to demo")
+	}
+}

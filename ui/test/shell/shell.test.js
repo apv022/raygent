@@ -243,6 +243,32 @@ test('360×740: an unreachable paired desktop fails in the dialog; nothing runs,
   assert.ok(!a.$('#coder-dialog dialog[open]'));
 });
 
+for (const width of [360,1440]) test(`${width}: paired phone shows its Anchor without local sign-in and keeps drafts`, async () => {
+  const a = await app(width, 800);
+  type(a, 'keep my draft');
+  const original = a.w.fetch.bind(a.w);
+  let auth = 0;
+  a.w.fetch = async (url, opts) => {
+    const req = typeof opts?.body === 'string' ? JSON.parse(opts.body) : {};
+    if (req.action === 'raygent.chatgpt') auth++;
+    if (req.action === 'raygent.settings') return new Response(JSON.stringify({
+      sol:true, client_only:true, host_auto:true, host:'studio', host_name:'Studio', rules:[],
+      devices:[{id:'studio', name:'Studio', anchor:true, state:'ready', model_configured:true},
+        {id:'office', name:'Office', state:'offline'}, {id:'old', name:'Spare', state:'old'}],
+    }));
+    return original(url, opts);
+  };
+  click(a, '#status-btn');
+  await until(() => a.$('[data-host]'), 'runner chooser');
+  const panel = a.$('.runner-panel');
+  assert.ok(panel.textContent.includes('Studio') && panel.textContent.includes('Sol Anchor'));
+  assert.ok(panel.textContent.includes('offline') && panel.textContent.includes('update Raygent'));
+  assert.ok(!a.$('form.setup') && auth === 0);
+  assert.ok(panel.scrollWidth <= panel.clientWidth + 1);
+  click(a, '#settings-back');
+  assert.equal(a.$('#text').value, 'keep my draft');
+});
+
 // ---------- settings: the model pickers ----------
 
 async function settingsPage(w, h) {
@@ -577,7 +603,7 @@ for (const width of [390, 1440]) test(`${width}: microphone to chat to speaker, 
   assert.equal(log.uploads, 1);
   assert.ok(!log.enabled, 'no microphone input during playback');
   assert.equal(a.$('#call-phase').textContent, 'Raygent is speaking'); // the default agent name
-  const said = a.$('.msg-user');
+  const said = await until(() => a.$('.msg-user'), 'spoken prompt rendered');
   assert.ok(said.querySelector('.spoken-tag'), 'the prompt shows as spoken');
   assert.ok(!said.textContent.includes('Spoken on a voice call'), 'the call mark stays off screen');
   assert.ok(!a.$('[data-retry]') || !a.$('[data-retry]').dataset.retry.includes('voice call'));

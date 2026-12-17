@@ -565,7 +565,7 @@ function renderHead() {
   const s = state.status;
   const owner = state.cur && (info()?.owner || state.settings?.host_name);
   const label = owner ? turnLabel(state.tl.items, owner, state.online, running)
-    : s?.model_configured ? s.model : 'Set up a model';
+    : s?.remote || s?.model_configured ? s.model : 'Set up a model';
   const chip = $('model-chip');
   chip.textContent = label;
   const used = owner && state.online ? turnModel(state.tl.items) : null;
@@ -1824,6 +1824,7 @@ const models = { list: null, current: '', error: '', sel: 0 };
 let mmFor = null; // null: the chat chip; { role, form, anchor }: a settings picker
 
 async function openModelMenu() {
+  if (state.status?.remote && !state.status.model_configured) { openSettings(); return; }
   mmFor = null;
   placeModelMenu($('model-chip'), true);
   $('model-filter').value = '';
@@ -2002,7 +2003,7 @@ async function loadStatus() {
   try { state.status = await call('raygent.status', {}); } catch (e) { fail(e); return null; }
   const s = state.status;
   const notes = [];
-  if (s.note) notes.push(html`<p class="note">${s.note}${s.model_configured ? '' : html` <button type="button" class="linkish" data-open-setup>Set up a model</button>`}</p>`);
+  if (s.note) notes.push(html`<p class="note">${s.note}${s.model_configured ? '' : html` <button type="button" class="linkish" data-open-setup>${s.remote ? 'Check runner' : 'Set up a model'}</button>`}</p>`);
   if (!s.model_configured && !s.note) notes.push(html`<p class="note">No model is set up, so tasks can't run. Add <code>[models.main]</code> to the agent's config.toml and its key to secrets.toml.</p>`);
   render($notes, html`${notes}`);
   return s;
@@ -2017,7 +2018,8 @@ async function openSettings() {
   closeCanvas();
   $('chat').hidden = true;
   $('settings').hidden = false;
-  await Promise.all([loadStatus(), loadSettings()]);
+  await Promise.all([loadStatus(), loadSettings(false)]);
+  renderSettings();
 }
 
 function closeSettings() {
@@ -2059,7 +2061,8 @@ function showAgentIcon() {
 async function loadSettings(show = true) {
   try { state.settings = await call('raygent.settings', {}); } catch (e) { state.settings = null; }
   showAgentIcon();
-  await loadGPT();
+  if (state.settings?.client_only || state.settings?.host) state.gpt = null;
+  else await loadGPT();
   renderHead();
   if (!show) return;
   renderSettings();
@@ -2275,7 +2278,36 @@ function appearancePanel() {
     <label>This device <select class="select" data-appearance-choice>
       ${Object.entries(appearances).map(([key, name]) => html`<option value="${key}" ${document.documentElement.dataset.appearance === key ? raw('selected') : ''}>${name}</option>`)}
     </select></label>
-    <p class="why">Follow Sol uses the palette and accent from Sol Home. Monochrome uses only this device’s selection.</p>
+    <p class="why">Follow Sol matches the theme in Sol Home.</p>
+  </section>`;
+}
+
+function runnerPanel(st, status) {
+  const remote = st.host || st.client_only;
+  const devices = st.devices || [];
+  const host = devices.find(d => d.id === st.host);
+  const name = host?.name || st.host_name || (st.client_only ? 'No runner selected' : 'This device');
+  let detail = status.model_configured ? status.model : 'Set up a model below.';
+  if (remote) {
+    if (!st.sol) detail = 'Connect to Sol to find a computer.';
+    else if (!host) detail = st.host ? 'Runner unavailable. Check pairing in Sol.' : status.note || 'Choose a paired computer below.';
+    else if (host.state === 'ready') detail = host.model_configured
+      ? 'Model configured. Provider credentials stay on the runner.'
+      : 'Set up a model on ' + name + ' to start a chat.';
+    else detail = runnerLabel(host);
+  }
+  return html`<section class="sec runner-panel">
+    <h2>Run tasks on</h2>
+    <div class="runner-current"><strong>${name}</strong>
+      ${host?.anchor ? html`<span>Sol Anchor</span>` : ''}
+      ${st.host_auto ? html`<span>Automatic</span>` : ''}</div>
+    <p class="why" role="status">${detail}</p>
+    ${st.sol ? html`<select class="select" data-host aria-label="Run tasks on">
+      <option value="" ${!st.host || st.host_auto ? raw('selected') : ''}>${st.client_only ? 'Choose automatically' : 'This device'}</option>
+      ${st.host && !st.host_auto && !host ? html`<option selected disabled value="${st.host}">${name} (unavailable)</option>` : ''}
+      ${devices.map(d => html`<option value="${d.id}" data-name="${d.name}" ${d.id === st.host && !st.host_auto ? raw('selected') : ''}>${d.anchor ? 'Anchor · ' : ''}${runnerLabel(d)}</option>`)}
+    </select>` : ''}
+    ${st.client_only && st.sol && (!st.host || st.host_auto) ? html`<button class="mini" type="button" data-discover>Find runners again</button>` : ''}
   </section>`;
 }
 
@@ -2283,32 +2315,33 @@ function renderSettings() {
   const s = state.status || {}, st = state.settings;
   const sb = s.sandbox || {};
   if (!st) {
-    render($('settings-body'), html`${appearancePanel()}<h2>Model</h2>${modelForm('main', null)}`);
+    render($('settings-body'), html`${appearancePanel()}<p class="why">Settings unavailable. Reopen Settings to try again.</p>`);
     afterSettingsRender();
     return;
   }
   const sel = state.ruleSel && st.rules.find((r) => r.name === state.ruleSel) ? state.ruleSel : (st.rules[0]?.name || '');
   const rf = st.rules.find((r) => r.name === sel);
   render($('settings-body'), html`
+    ${runnerPanel(st, s)}
     ${appearancePanel()}
     ${globalThis.RaygentAndroid ? html`<section class="sec"><h2>Sol on this phone</h2>
       ${RaygentAndroid.solConnected() && RaygentAndroid.solNeedsReconnect && RaygentAndroid.solNeedsReconnect()
         ? html`<p class="why">Connected, but Sol has not allowed Raygent to reach your other devices yet, so chats and tasks on your computers can't be opened from this phone. Reconnect and allow it.</p>
           <div class="row-actions"><button type="button" class="save" data-sol="on">Reconnect to Sol</button><button type="button" class="mini" data-sol="off">Disconnect</button></div>`
         : RaygentAndroid.solConnected()
-        ? html`<p class="why">Connected. Raygent uses your Sol apps, reads its memory, skills and settings from SolDrive, and gets its key from SolCrypt.</p>
+        ? html`<p class="why">Connected. Raygent can find your paired computers.</p>
           <div class="row-actions"><button type="button" class="mini" data-sol="off">Disconnect</button></div>`
-        : html`<p class="why">Connect to Sol to share your computers' memory, skills and key, use your Sol apps as tools, and get notices in Sol.</p>
+        : html`<p class="why">Connect to Sol to find your computers and use their configured models.</p>
           <div class="row-actions"><button type="button" class="save" data-sol="on">Connect to Sol</button></div>`}
     </section>` : ''}
     <section class="sec"><h2>Agent</h2>
-      <p class="why">The name and picture shown on a new chat, during calls and in the browser tab. Empty means Raygent.</p>
+      <p class="why">Shown in chats, calls and the browser tab.</p>
       <div class="agent-face-row"><img class="agent-face" src="${agentIcon(st)}" alt="The agent's picture">
         <label class="mini">Choose picture<input id="agent-icon-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden></label>
         ${st.agent_icon ? html`<button id="agent-icon-clear" class="mini" type="button">Use Raygent's mark</button>` : ''}</div>
       <form id="agent-name" class="explain"><input name="name" maxlength="40" placeholder="Raygent" value="${st.agent_name || ''}" aria-label="Agent name"><button type="submit" class="mini mini-go">Save</button></form>
     </section>
-    <section class="sec"><h2>Model</h2>
+    ${st.client_only || st.host ? '' : html`<section class="sec"><h2>Model</h2>
       <p class="why">Any OpenAI-compatible endpoint: OpenAI is <code>https://api.openai.com/v1</code>, OpenRouter <code>https://openrouter.ai/api/v1</code>. Keys stay on this device.</p>
       ${modelForm('main', st.main)}
       <h3>Cheap model</h3>
@@ -2316,15 +2349,7 @@ function renderSettings() {
       ${modelForm('cheap', st.cheap)}
     </section>
 
-    ${gptSection()}
-
-    ${st.sol ? html`<section class="sec"><h2>Run tasks on</h2>
-      <p class="why">Use the agent of another of your devices from here: it works with that device's shell, files and keys, and this screen follows along. Needs Raygent installed as a Sol app there.${st.client_only ? ` This phone never runs the agent itself.${st.host_auto ? ` Picked automatically: ${st.host_name}.` : ''}` : ''}</p>
-      <select class="select" data-host>
-        <option value="" ${!st.host || st.host_auto ? raw('selected') : ''}>${st.client_only ? 'Choose automatically' : 'This device'}</option>
-        ${(st.devices || []).map((d) => html`<option value="${d.id}" data-name="${d.name}" ${d.id === st.host && !st.host_auto ? raw('selected') : ''}>${runnerLabel(d)}</option>`)}
-      </select>
-    </section>` : ''}
+    ${gptSection()}`}
 
     ${st.sol && !st.client_only ? html`<section class="sec"><h2>Task notifications</h2>
       <label>Send notices from this host
@@ -2335,9 +2360,10 @@ function renderSettings() {
       </select></label>
       <p class="why">Remote notices need both devices online and notifications allowed in Sol on the receiving device. No offline queue. Tap a notice to open the chat.</p>
     </section>` : ''}
-    <section class="sec"><h2>Shell and approvals</h2>
+    ${st.client_only || st.host ? '' : html`<section class="sec"><h2>Shell and approvals</h2>
+      <p class="why">Chat uses the Podman workbox when available. Change Shell + Python in the chat’s tools menu.</p>
       <label class="switch"><input type="checkbox" data-setting="shell" ${st.shell ? raw('checked') : ''} ${st.shell_locked ? raw('disabled') : ''}>
-        <span><strong>Shell</strong>
+        <span><strong>Coder shell</strong>
         <span class="why">Lets the agent run commands, as you.${st.shell_locked ? ' Turned on when Raygent was started.' : ''}</span></span></label>
       <label class="switch"><input type="checkbox" data-setting="auto" ${st.auto ? raw('checked') : ''} ${st.auto_locked ? raw('disabled') : ''}>
         <span><strong>Auto mode</strong>
@@ -2363,14 +2389,14 @@ function renderSettings() {
       <h3>Why is a call allowed?</h3>
       <form id="explain" class="explain"><input name="call" placeholder="e.g. write ~/.ssh/config, shell, fetch example.com" value="${state.explainCall || ''}"><button type="submit" class="mini mini-go">Explain</button></form>
       ${state.explainOut ? html`<pre class="item-body">${state.explainOut}</pre>` : ''}
-    </section>
+    </section>`}
 
     <section class="sec"><h2>About</h2>
       <dl class="facts">
         <dt>Node</dt><dd>${s.node || ''}</dd>
         <dt>Version</dt><dd>${s.version || ''}</dd>
         <dt>Model</dt><dd>${s.model_configured ? (s.model || 'set up') : 'not set up'}</dd>
-        <dt>Shell</dt><dd>${sb.available ? (sb.reason || 'on') : 'off'}</dd>
+        ${st.host || st.client_only ? '' : html`<dt>Shell</dt><dd>${sb.available ? (sb.reason || 'on') : 'off'}</dd>`}
       </dl>
     </section>`);
   afterSettingsRender();
@@ -2413,9 +2439,15 @@ $('settings-body').addEventListener('change', async (e) => {
   if (t.dataset.host !== undefined) {
     const opt = t.selectedOptions[0];
     try {
+      if (state.files.length) {
+        renderSettings();
+        toast('Send or remove attached files before changing runners.');
+        return;
+      }
+      keepDraft();
       if (voice.on) endCall();
       state.settings = await call('raygent.save_settings', { host: { id: t.value, name: opt?.dataset.name || '' } });
-      toast(t.value ? `Using the agent on ${opt.dataset.name}.` : 'Using this device\'s agent.');
+      toast(state.settings.host ? `Runner selected · ${state.settings.host_name}` : state.settings.client_only ? 'Checking paired computers…' : 'Using this device.');
       setTimeout(() => location.reload(), 500);
     } catch (err) { fail(err); }
     return;
@@ -2448,6 +2480,12 @@ $('settings-body').addEventListener('change', async (e) => {
 globalThis.raygentSolResult = (msg) => toast(msg, { kind: 'error' });
 
 $('settings-body').addEventListener('click', async (e) => {
+  if (e.target.closest('[data-discover]')) {
+    const select = $('settings-body').querySelector('[data-host]');
+    select.value = '';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    return;
+  }
   if (e.target.closest('#agent-icon-clear')) {
     try {
       state.settings = await call('raygent.save_settings', { agent_icon: '' });
@@ -2762,8 +2800,8 @@ loadStatus().then((s) => {
   renderHead();
   if (s) {
     $('foot-node').textContent = s.node || 'Raygent';
-    $('foot-model').textContent = s.model_configured ? s.model : 'Set up a model';
-    if (!s.model_configured) showStatus();
+    $('foot-model').textContent = s.remote || s.model_configured ? s.model : 'Set up a model';
+    if (!s.model_configured && !s.remote) showStatus();
   }
 });
 {

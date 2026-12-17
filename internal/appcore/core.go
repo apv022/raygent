@@ -340,20 +340,27 @@ func (h *hotCore) Status(ctx context.Context) solapp.Status {
 	b, c, on := h.built, h.c, h.remoteOn
 	h.mu.RUnlock()
 	if on != "" {
-		st := solapp.Status{ModelConfigured: true, Model: "agent on " + on}
+		st := solapp.Status{Remote: true, Model: "agent on " + on}
 		switch c := c.(type) {
 		case remote.Unavailable:
 			if c.Say != "" {
 				st.Model, st.Note = "no computer to run on", c.Say
 				break
 			}
-			st.Note = "Tasks run on " + on + ", which can't be reached from here (" + c.Cause.Error() + "). Nothing runs on this device; choose This device under Run tasks on to work here."
+			st.Note = "Tasks run on " + on + ", which can't be reached from here (" + c.Cause.Error() + "). Nothing runs on this device. Check Run tasks on in Settings."
 		case *remote.Client:
 			pctx, cancel := context.WithTimeout(ctx, 4*time.Second)
-			err := c.Ping(pctx)
+			info, err := c.Hello(pctx)
 			cancel()
-			if err != nil {
-				st.Note = "Tasks run on " + on + ", which is not reachable now. Nothing runs on this device; choose This device under Run tasks on to work here."
+			switch {
+			case err != nil:
+				st.Note = "Cannot reach " + on + ". Nothing runs on this device. Check Run tasks on in Settings."
+			case remote.State(info, nil) != remote.StateReady:
+				st.Note = on + " cannot run this version of Raygent. Choose a compatible runner in Settings."
+			case !info.ModelConfigured:
+				st.Note = "Check model setup on " + on + " or choose another runner in Settings."
+			default:
+				st.ModelConfigured = true
 			}
 		}
 		return st
@@ -659,7 +666,7 @@ func (h *hotCore) devices() []map[string]any {
 	}
 	var out []map[string]any
 	for _, r := range h.runners(context.Background()) {
-		out = append(out, map[string]any{"id": r.ID, "name": r.Name, "online": r.Online, "state": r.State,
+		out = append(out, map[string]any{"id": r.ID, "name": r.Name, "online": r.Online, "anchor": r.Anchor, "state": r.State,
 			"model_configured": r.Info.ModelConfigured, "sandbox": r.Info.Sandbox, "version": r.Info.Version})
 	}
 	return out
