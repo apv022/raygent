@@ -186,8 +186,20 @@ public class MainActivity extends Activity implements Backend.Listener {
         return w;
     }
 
-    /** What the page may ask of Android: connecting to Sol, and whether it is. */
+    // Same-document chat navigation changes the fragment only.
+    private boolean trustedVoicePage(WebView current) {
+        if (current != web || isDestroyed() || isFinishing() || origin == null
+                || current.getUrl() == null
+                || !(origin + "/").equals(current.getUrl().split("#", 2)[0])) return false;
+        String cookies = CookieManager.getInstance().getCookie(origin);
+        if (cookies == null) return false;
+        for (String c : cookies.split(";"))
+            if (c.trim().startsWith("raygent_ui=")) return true;
+        return false;
+    }
+
     final class AndroidBridge {
+        @JavascriptInterface public boolean nativeAudio() { return true; }
         @JavascriptInterface public void backgroundVoice(boolean enable) {
             runOnUiThread(() -> {
                 if (!enable) { stopBackgroundCall(); return; }
@@ -197,7 +209,7 @@ public class MainActivity extends Activity implements Backend.Listener {
                 // request with the trusted top document before starting.
                 current.evaluateJavascript("globalThis.raygentWantsBackground?.() === true", result -> {
                     if (web != current || !"true".equals(result) || voiceOwner != null) return;
-                    if (!current.hasWindowFocus() || checkSelfPermission(RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    if (!trustedVoicePage(current) || !current.hasWindowFocus() || checkSelfPermission(RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                         current.evaluateJavascript("globalThis.raygentBackgroundReady?.(false)", null);
                         return;
                     }
@@ -206,6 +218,16 @@ public class MainActivity extends Activity implements Backend.Listener {
                             if (voiceOwner != this || web != current) return;
                             backgroundCall = true;
                             current.evaluateJavascript("globalThis.raygentBackgroundReady?.(true)", null);
+                        }
+                        public void tick(String args, android.webkit.ValueCallback<String> callback) {
+                            if (voiceOwner != this || current != web || isDestroyed() || isFinishing()
+                                    || checkSelfPermission(RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
+                                    || !getSystemService(android.app.NotificationManager.class).areNotificationsEnabled()) {
+                                callback.onReceiveValue(null);
+                                return;
+                            }
+                            current.evaluateJavascript("location.origin===" + org.json.JSONObject.quote(origin)
+                                    + " && location.pathname==='/' && globalThis.raygentNativeTick?.(" + args + ")", callback);
                         }
                         public void stopped(boolean hangUp) {
                             if (voiceOwner != this) return;

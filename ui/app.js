@@ -1478,7 +1478,7 @@ function renderCall() {
   $('call-mute').setAttribute('aria-pressed', String(voice.muted));
   $('call-quiet').hidden = voice.phase !== 'speaking';
   const bg = $('call-background');
-  bg.hidden = !globalThis.RaygentAndroid?.backgroundVoice || voice.phase === 'starting';
+  bg.hidden = !!voice.nativeCall || !globalThis.RaygentAndroid?.backgroundVoice || voice.phase === 'starting';
   bg.disabled = !!voice.backgroundPending;
   bg.setAttribute('aria-pressed', String(!!voice.background));
   bg.textContent = voice.background ? 'Background on' : voice.backgroundPending ? 'Connecting…' : 'Keep call in background';
@@ -1532,7 +1532,10 @@ async function startCall() {
       endCall();
       fail(new Error('Microphone disconnected. Check your input and start a new call.'));
     };
-    listen();
+    if (globalThis.RaygentAndroid?.nativeAudio?.()) {
+      voice.nativeCall = true;
+      requestBackground();
+    } else listen();
   } catch (err) {
     if (voice.audio !== audio) return;
     endCall();
@@ -1558,12 +1561,16 @@ $('call-background').addEventListener('click', () => {
   if (!voice.on || voice.backgroundPending) return;
   if (voice.background) { stopBackgroundVoice(); voice.note = ''; }
   else {
-    voice.backgroundPending = true;
-    voice.backgroundTimeout = setTimeout(() => globalThis.raygentBackgroundReady(false), 5000);
-    globalThis.RaygentAndroid.backgroundVoice(true);
+    requestBackground();
   }
   renderCall();
 });
+function requestBackground() {
+  voice.backgroundPending = true;
+  voice.backgroundTimeout = setTimeout(() => globalThis.raygentBackgroundReady(false), 5000);
+  globalThis.RaygentAndroid.backgroundVoice(true);
+}
+globalThis.raygentNativeTick = (...args) => voice.background ? voice.audio?.nativeTick(...args) : null;
 globalThis.raygentWantsBackground = () => voice.on && voice.backgroundPending && !document.hidden;
 globalThis.raygentBackgroundReady = ok => {
   if (!voice.on || !voice.backgroundPending) return;
@@ -1576,6 +1583,10 @@ globalThis.raygentBackgroundReady = ok => {
     stopBackgroundVoice();
     voice.note = 'Background calling unavailable. Check microphone and notification permissions.';
   }
+  if (voice.nativeCall) {
+    if (ok) voice.audio.useNative();
+    listen();
+  }
   renderCall();
 };
 function endCall() {
@@ -1583,7 +1594,7 @@ function endCall() {
   stopWorkingCue();
   abortVoiceRequest();
   voice.audio?.close();
-  Object.assign(voice, { audio: null, on: false, phase: '', waiting: false, partial: '', heard: '', note: '' });
+  Object.assign(voice, { audio: null, nativeCall: false, on: false, phase: '', waiting: false, partial: '', heard: '', note: '' });
   renderCall();
 }
 globalThis.addEventListener('pagehide', () => { if (voice.on) endCall(); });
@@ -1593,7 +1604,7 @@ document.addEventListener('visibilitychange', () => {
   else if (!document.hidden && voice.audio.ctx.state === 'suspended') voice.audio.ctx.resume().catch(() => {});
 });
 // The native app calls this when it goes to the background.
-globalThis.raygentEndVoice = () => { if (voice.on && voice.phase !== 'starting') endCall(); };
+globalThis.raygentEndVoice = () => { if (voice.on && (voice.nativeCall || voice.phase !== 'starting')) endCall(); };
 
 function listen(echo = '') {
   if (!voice.on) return;
@@ -1656,6 +1667,7 @@ function listen(echo = '') {
       if (!current()) return;
       voice.request = null;
       voice.audio.pause();
+      if (voice.audio.native) { endCall(); fail(err); return; }
       voice.note = err.message;
       voice.muted = true;
       listen();

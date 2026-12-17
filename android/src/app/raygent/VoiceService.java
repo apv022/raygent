@@ -9,19 +9,28 @@ import android.content.Intent;
 import android.os.Build;
 import android.os.IBinder;
 
-// The WebView still owns capture. Only a visible, already connected call
-// can request this service. All callbacks and lifecycle events run on main.
+// Only an explicitly started, visible call can transfer audio here.
 public final class VoiceService extends Service {
     private static final String CHANNEL = "voice_calls";
     private static final int ID = 638;
     private static final String END = "app.raygent.END_CALL";
     interface Listener {
         void ready();
+        void tick(String args, android.webkit.ValueCallback<String> callback);
         void stopped(boolean hangUp);
     }
     private static Listener owner;
     private static int generation;
     private Listener active;
+    private CallPump pump;
+    private android.os.PowerManager.WakeLock wake;
+
+    private void releaseAudio() {
+        if (pump != null) pump.close();
+        pump = null;
+        if (wake != null && wake.isHeld()) wake.release();
+        wake = null;
+    }
 
     static void begin(MainActivity activity, Listener listener) {
         NotificationManager nm = activity.getSystemService(NotificationManager.class);
@@ -79,12 +88,26 @@ public final class VoiceService extends Service {
             stopCall(false);
             return START_NOT_STICKY;
         }
+        releaseAudio();
         active = owner;
-        owner.ready();
+        try {
+            wake = getSystemService(android.os.PowerManager.class).newWakeLock(
+                    android.os.PowerManager.PARTIAL_WAKE_LOCK, "raygent:call");
+            wake.acquire();
+            Listener session = active;
+            pump = new CallPump(session, () -> {
+                if (session == active && session == owner) stopCall(true);
+            });
+            owner.ready();
+            pump.start();
+        } catch (RuntimeException failed) {
+            stopCall(true);
+        }
         return START_NOT_STICKY;
     }
 
     private void stopCall(boolean hangUp) {
+        releaseAudio();
         Listener listener = owner;
         owner = null;
         active = null;
@@ -94,6 +117,7 @@ public final class VoiceService extends Service {
     }
 
     @Override public void onDestroy() {
+        releaseAudio();
         if (active != null && active == owner) {
             owner = null;
             active.stopped(true);

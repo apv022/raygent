@@ -556,7 +556,7 @@ function stubAudio(a, { ready = true, deny = false, busy = false, echoCancellati
     async resume() {}
     async close() {}
     createMediaStreamSource() { return node; }
-    async decodeAudioData() { return {}; }
+    async decodeAudioData() { return {sampleRate: 16000, getChannelData: () => new Float32Array(3200).fill(0.1)}; }
     createBufferSource() {
       return { ...node, start() { log.played++; log.finish = () => this.onended(); }, stop() { this.onended(); } };
     }
@@ -701,6 +701,39 @@ test('a streamed sentence plays once and echo-cancelled interruption keeps the f
   click(a, '#call-end');
   await sleep(50);
   assert.equal(log.played, 1, 'cancelled playback does not restart');
+});
+
+test('Android native call hands off once, listens hidden, mutes and cuts playback on End', async () => {
+  const a = await app(390, 850);
+  const log = stubAudio(a), changes = [];
+  a.w.RaygentAndroid = {nativeAudio: () => true, backgroundVoice: v => changes.push(v)};
+  click(a, '#voice');
+  await until(() => a.w.raygentWantsBackground(), 'automatic notification');
+  a.w.raygentBackgroundReady(true);
+  assert.equal(log.stopped, 1);
+  Object.defineProperty(a.d, 'hidden', {value: true, configurable: true});
+  a.d.dispatchEvent(new a.w.Event('visibilitychange'));
+  const tick = a.w.raygentNativeTick;
+  let state = tick(-1, '', true, -1, 0);
+  const before = state.capture;
+  assert.ok(before > 0);
+  click(a, '#call-mute');
+  assert.equal(tick(before, '', true, 0, 0).capture, -1);
+  click(a, '#call-mute');
+  const speech = btoa('\0\x10'.repeat(640)), quiet = btoa('\0'.repeat(1280));
+  for (let i = 0; i < 40; i++) state = tick(before, speech, true, 0, 0);
+  assert.equal(log.uploads, 0);
+  for (let i = 0; i < 35; i++) state = tick(state.capture, i < 12 ? speech : quiet, true, 0, 0);
+  await until(() => {
+    state = tick(state.capture, quiet, true, state.play, 0);
+    return state.audio;
+  }, 'paired reply returned to native output');
+  assert.equal(atob(state.audio).length, 3840);
+  assert.equal(log.played, 0);
+  a.w.raygentEndVoice();
+  assert.equal(tick(state.capture, speech, true, state.play, 0), null);
+  assert.deepEqual(changes, [true,false]);
+  assert.ok(a.$('#call').hidden);
 });
 
 test('Android keeps a hidden call only after foreground notification confirmation', async () => {

@@ -30,6 +30,42 @@ export class CallAudio {
     for (const track of stream.getTracks()) track.addEventListener('ended', () => this.onlost?.());
     this.pause();
   }
+  // Hand off only after the visible call has microphone permission and
+  // Android confirms the foreground notification. No second open input.
+  useNative() {
+    this.native = true;
+    this.track(false);
+    this.stream.getTracks().forEach(t => t.stop());
+    this.stream = null;
+    this.source.disconnect();
+    this.tap.port.close();
+    this.tap.disconnect();
+    this.tap = this.source = null;
+  }
+  nativeTick(generation, pcm, echo, play, queued) {
+    if (!this.native || this.closed) return null;
+    this.echo = echo;
+    if (generation === this.captureGeneration && this.enabled && pcm) {
+      const bytes = Uint8Array.from(atob(pcm), c => c.charCodeAt(0));
+      if (bytes.length !== 1280) return null;
+      const samples = new Int16Array(bytes.buffer);
+      for (let i = 0; i < samples.length && generation === this.captureGeneration; i += 320)
+        this.frame(Float32Array.from(samples.subarray(i, i+320), x => x / 32768));
+    }
+    const next = {capture: this.enabled ? this.captureGeneration : -1, play: this.playGeneration || 0};
+    const chunk = this.chunk;
+    if (chunk && (play !== next.play || queued < 2560)) {
+      if (chunk.offset < chunk.data.length) {
+        const part = chunk.data.subarray(chunk.offset, chunk.offset + 3840);
+        chunk.offset += part.length;
+        next.audio = btoa(String.fromCharCode(...part));
+      } else if (queued === 0) {
+        this.chunk = null;
+        chunk.done();
+      }
+    }
+    return next;
+  }
   capture(onSpeech, onPreview, onResume) {
     this.pause();
     this.cb = onSpeech;
@@ -38,7 +74,7 @@ export class CallAudio {
     this.track(true);
   }
   monitor(onInterrupt, playing) {
-    if (!this.stream?.getAudioTracks()[0]?.getSettings?.().echoCancellation) return;
+    if (!(this.native ? this.echo : this.stream?.getAudioTracks()[0]?.getSettings?.().echoCancellation)) return;
     this.pause();
     this.interrupt = onInterrupt;
     this.trigger = playing ? 0.035 : 0.015;
@@ -47,7 +83,9 @@ export class CallAudio {
   }
   track(enabled) {
     // Queued worklet messages from before a mute cannot enter the next turn.
-    this.tap?.port.postMessage({enabled, generation: ++this.captureGeneration});
+    this.enabled = enabled;
+    this.captureGeneration++;
+    this.tap?.port.postMessage({enabled, generation: this.captureGeneration});
     for (const t of this.stream?.getAudioTracks() || []) t.enabled = enabled;
   }
   pause() {
@@ -104,7 +142,7 @@ export class CallAudio {
     if (this.quiet < (n - this.quiet >= 75 ? 48 : 32) && n < (this.maxFrames || 775)) {
       const tail = this.quiet === 16 && n - this.quiet >= 13;
       if (this.preview && (tail || (voiced && n % (n < 500 ? 100 : 250) === 75))) {
-        this.candidate = this.preview(wav(this.frames, this.ctx.sampleRate), tail) && tail;
+        this.candidate = this.preview(wav(this.frames, this.native ? 16000 : this.ctx.sampleRate), tail) && tail;
       }
       return;
     }
@@ -115,7 +153,7 @@ export class CallAudio {
       this.pre = [];
       this.loud = 0;
     } else this.pause();
-    cb(wav(frames, this.ctx.sampleRate), reuse);
+    cb(wav(frames, this.native ? 16000 : this.ctx.sampleRate), reuse);
   }
   // cue plays a quiet tone: 'working' is a soft tick, 'done' two rising notes. Generated, no files.
   cue(kind) {
@@ -137,6 +175,10 @@ export class CallAudio {
     const generation = this.playGeneration;
     const buffer = await this.ctx.decodeAudioData(bytes);
     if (this.closed || generation !== this.playGeneration) return;
+    if (this.native) {
+      const data = new Uint8Array(wav([buffer.getChannelData(0)], buffer.sampleRate), 44);
+      return new Promise(done => { this.chunk = {data, offset: 0, done}; });
+    }
     const src = this.ctx.createBufferSource();
     this.player = src;
     src.buffer = buffer;
@@ -148,6 +190,8 @@ export class CallAudio {
   }
   stopPlaying() {
     this.playGeneration = (this.playGeneration || 0) + 1;
+    this.chunk?.done();
+    this.chunk = null;
     if (this.player) { try { this.player.stop(); } catch {} this.player = null; }
   }
   close() {

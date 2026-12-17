@@ -3,7 +3,8 @@
 ## Chat and voice follow-up
 
 - [ ] Confirm new chat Tasks and Calendar defaults against a paired Anchor and real rootless Podman. Verify explicit opt-out persists, and invitations and deletion still ask in Sol.
-- [ ] Verify Android background audio through Home and lock with a notification End control on a physical phone.
+- [ ] On a physical phone, start a call with mic and notification access. After the ongoing notification appears, press Home and lock. Check two turns, return, mute, notification End and permission revocation. Repeat with notifications disabled (foreground only). Verify swipe-away stops the service. Force-stop and process death must never restart recording.
+  Android now owns PCM capture and playback while the authenticated page coordinates turns. A stalled renderer ends the call. Check OEM background limits and Bluetooth separately.
 - [ ] Reconsider Kokoro only with faster end-to-end audio and verified offline upgrades across targets. Linux x64 sherpa-onnx 1.12.23 with kokoro-en-v0_19 took about 2.9 s for a short phrase versus 0.7 s with Piper (warm filesystem, fresh processes, two CPU quota). Keep Piper.
 
 ## Beta release integration
