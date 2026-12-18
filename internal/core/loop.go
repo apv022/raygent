@@ -48,6 +48,9 @@ func (a *Agent) startTaskLocked(s *session, prompts []followUp) {
 // runTask is the loop of spec section 4: call the model, run the tools it asks
 // for, repeat until it answers without tools or a limit is hit.
 func (a *Agent) runTask(ctx context.Context, s *session, t *task, prompts []followUp) (string, error) {
+	s.mu.Lock()
+	selected := s.info.ModelOverride
+	s.mu.Unlock()
 	for _, p := range prompts {
 		a.addUser(s, p.text)
 	}
@@ -62,7 +65,10 @@ func (a *Agent) runTask(ctx context.Context, s *session, t *task, prompts []foll
 		if err != nil {
 			return "", err
 		}
-		if err := a.maybeCompact(ctx, s, t, m); err != nil {
+		if selected != "" {
+			m.Name = selected
+		}
+		if err := a.maybeCompact(s, m); err != nil {
 			return "", err
 		}
 		msg, err := a.callModel(ctx, s, t, m)

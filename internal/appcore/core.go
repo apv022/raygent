@@ -753,15 +753,16 @@ func (h *hotCore) Forget(name string) error {
 }
 
 func (h *hotCore) Draft(ctx context.Context, id core.SessionID) (string, error) {
-	b := h.learner()
+	h.mu.RLock()
+	b, local := h.built, h.remoteOn == ""
+	h.mu.RUnlock()
+	if !local {
+		return "", errors.New("open this chat on its execution runner to test and review the recipe")
+	}
 	if b == nil {
 		return "", errNoModel
 	}
-	t, err := b.Agent.Transcript(ctx, id)
-	if err != nil {
-		return "", err
-	}
-	return b.Learner.Draft(ctx, t)
+	return b.Agent.DraftWorkflow(ctx, id)
 }
 
 var errNoModel = errors.New("set up a model first")
@@ -846,4 +847,12 @@ func (h *hotCore) PhoneRunner(ctx context.Context, host string) (core.Core, func
 		defer h.mu.RUnlock()
 		return h.c == client && h.phoneHost == host
 	}
+}
+
+func (h *hotCore) ChatControl(ctx context.Context, id core.SessionID, op, name string) (core.ChatResult, error) {
+	c, ok := h.cur().(core.ChatController)
+	if !ok {
+		return core.ChatResult{}, errors.New("chat controls unavailable on the selected runner")
+	}
+	return c.ChatControl(ctx, id, op, name)
 }

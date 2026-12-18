@@ -206,15 +206,16 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 		l.log.Debug("auto mode: confirmations are allowed without asking")
 	}
 	opts := core.Options{
-		Node:      l.paths.Node,
-		AgentDir:  l.paths.AgentDir,
-		StateDir:  l.paths.StateDir,
-		Config:    l.cfg,
-		Models:    models,
-		Decider:   dec,
-		Redactor:  l.red,
-		Logger:    l.log,
-		Artifacts: o.Artifacts,
+		Node:       l.paths.Node,
+		AgentDir:   l.paths.AgentDir,
+		StateDir:   l.paths.StateDir,
+		Config:     l.cfg,
+		Models:     models,
+		ListModels: b.Models,
+		Decider:    dec,
+		Redactor:   l.red,
+		Logger:     l.log,
+		Artifacts:  o.Artifacts,
 		AfterTask: func(ctx context.Context, d core.TaskDone) {
 			b.Learner.AfterTask(ctx, d.Transcript, d.Tainted, d.Failed)
 		},

@@ -46,6 +46,9 @@ func (a *Agent) transcriptLocked(s *session, limit int) string {
 			}
 			fmt.Fprintf(&b, "[result]\n%s\n", out)
 		case m.Role == llm.RoleAssistant:
+			if strings.HasPrefix(m.Content, summaryPrefix) {
+				continue
+			}
 			if strings.TrimSpace(m.Content) != "" {
 				fmt.Fprintf(&b, "\n## Agent\n%s\n", m.Content)
 			}

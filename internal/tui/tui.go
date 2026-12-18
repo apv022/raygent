@@ -36,10 +36,6 @@ type Options struct {
 	Prompt string
 	// WorkDir is shown in the status line.
 	WorkDir string
-	// Models lists the endpoint's models (/models); nil hides the command.
-	Models func(ctx context.Context) ([]string, error)
-	// SwitchModel makes a model the main one, at once.
-	SwitchModel func(name string) error
 }
 
 // Run takes over the terminal until the person quits.
@@ -61,7 +57,7 @@ func Run(ctx context.Context, c core.Core, o Options) error {
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	t := &ui{c: c, o: o, out: out, keys: make(chan key, 64), evs: make(chan core.Event, 256), msgs: make(chan string, 8), models: make(chan []string, 1), ctx: ctx}
+	t := &ui{c: c, o: o, out: out, keys: make(chan key, 64), evs: make(chan core.Event, 256), msgs: make(chan string, 8), defaultModel: o.Model, models: make(chan controlReply, 1), ctx: ctx}
 	t.resize()
 	go t.readKeys(in)
 	winch := make(chan os.Signal, 1)
@@ -92,7 +88,30 @@ func Run(ctx context.Context, c core.Core, o Options) error {
 			t.blocks = append(t.blocks, &block{kind: bNotice, text: m})
 			t.picker = t.picker && !t.pickModels
 		case l := <-t.models:
-			t.modelList, t.flash = l, ""
+			if l.id != t.cur {
+				continue
+			}
+			if l.err != nil {
+				t.say(l.err.Error())
+				if l.picker && t.pickModels {
+					t.picker = false
+				}
+				continue
+			}
+			if l.out.Current != "" {
+				t.o.Model = l.out.Current
+			}
+			if l.picker && t.pickModels {
+				t.modelList = l.out.Models
+				if len(l.out.Models) == 0 {
+					t.picker = false
+				}
+			}
+			if l.out.Notice != "" {
+				t.say(l.out.Notice)
+			} else if !l.picker {
+				t.say("This chat uses " + l.out.Current)
+			}
 		case <-tick.C:
 			if !t.running() && t.flash == "" {
 				continue
@@ -143,14 +162,15 @@ type block struct {
 }
 
 type ui struct {
-	c      core.Core
-	o      Options
-	out    io.Writer
-	ctx    context.Context
-	keys   chan key
-	evs    chan core.Event
-	msgs   chan string   // results of background commands
-	models chan []string // the model list, when it arrives
+	c            core.Core
+	o            Options
+	out          io.Writer
+	ctx          context.Context
+	keys         chan key
+	evs          chan core.Event
+	msgs         chan string // results of background commands
+	defaultModel string
+	models       chan controlReply
 
 	w, h int
 
@@ -202,6 +222,14 @@ func (t *ui) reset(id core.SessionID) {
 		t.follow()
 	}
 	t.cur, t.blocks, t.tools = id, nil, map[string]*block{}
+	if t.defaultModel != "" {
+		t.o.Model = t.defaultModel
+	}
+	if id != "" {
+		if info, err := t.c.Session(t.ctx, id); err == nil && info.ModelOverride != "" {
+			t.o.Model = info.ModelOverride
+		}
+	}
 	t.state, t.tainted, t.scroll, t.title = core.StateIdle, false, 0, ""
 	t.ctxTok, t.inTok, t.outTok, t.cost, t.costKnow = 0, 0, 0, 0, true
 	if id == "" {
@@ -340,7 +368,7 @@ func (t *ui) send(text string) {
 	}
 }
 
-const help = "/new  /resume  /status  /sessions  /models  /model <name>  /skill  /memory  /help  /exit   ·   enter send · alt+enter newline · esc stop · ctrl+n new · ctrl+p sessions · pgup/pgdn scroll · ctrl+c interrupt · twice to quit"
+const help = "/new  /resume  /status  /sessions  /models  /model <name>  /compress  /skill  /memory  /help  /exit   ·   enter send · alt+enter newline · esc stop · ctrl+n new · ctrl+p sessions · pgup/pgdn scroll · ctrl+c interrupt · twice to quit"
 
 func (t *ui) command(cmd string) bool {
 	switch strings.Fields(cmd)[0] {
@@ -368,6 +396,8 @@ func (t *ui) command(cmd string) bool {
 			}
 			t.msgs <- msg
 		}(t.cur)
+	case "/compress":
+		t.control("compress", "", false)
 	case "/models":
 		t.openModels()
 	case "/model":
@@ -387,34 +417,33 @@ func (t *ui) command(cmd string) bool {
 	return true
 }
 
-func (t *ui) openModels() {
-	if t.o.Models == nil {
-		t.say("model switching is not available here")
-		return
-	}
-	t.picker, t.pickModels, t.modelList, t.filter, t.pickSel = true, true, nil, nil, 0
-	t.say("Fetching models…")
-	go func() {
-		list, err := t.o.Models(t.ctx)
-		if err != nil {
-			t.msgs <- "Could not list models: " + err.Error() + ". Use /model <name> instead."
-			return
-		}
-		t.models <- list
-	}()
+type controlReply struct {
+	id     core.SessionID
+	picker bool
+	out    core.ChatResult
+	err    error
 }
 
-func (t *ui) switchModel(name string) {
-	if t.o.SwitchModel == nil {
+func (t *ui) control(op, name string, picker bool) {
+	ctrl, ok := t.c.(core.ChatController)
+	if !ok || t.cur == "" {
+		t.say("Open a conversation on a supported runner first.")
 		return
 	}
-	if err := t.o.SwitchModel(name); err != nil {
-		t.say(err.Error())
-		return
+	if picker {
+		t.picker, t.pickModels, t.modelList, t.filter, t.pickSel = true, true, nil, nil, 0
+		t.say("Fetching models…")
 	}
-	t.o.Model = name
-	t.say("Now using " + name)
+	go func(id core.SessionID) {
+		out, err := ctrl.ChatControl(t.ctx, id, op, name)
+		select {
+		case t.models <- controlReply{id, picker, out, err}:
+		case <-t.ctx.Done():
+		}
+	}(t.cur)
 }
+func (t *ui) openModels()             { t.control("model", "", true) }
+func (t *ui) switchModel(name string) { t.control("model", name, false) }
 
 // visibleModels is the model list narrowed by what has been typed.
 func (t *ui) visibleModels() []string {

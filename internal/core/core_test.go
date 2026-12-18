@@ -490,6 +490,13 @@ func TestCompactionSummarises(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(summ.reqs) != 0 {
+		t.Fatal("compaction made a provider call")
+	}
+	last := sc.reqs[len(sc.reqs)-1].Messages[1]
+	if last.Role != llm.RoleAssistant || !strings.HasPrefix(last.Content, summaryPrefix) || !strings.Contains(last.Content, "write completed") {
+		t.Fatal("missing local handoff")
+	}
 	if !hasEvent(events(t, a, info.ID), EvCompacted) {
 		t.Fatal("no compaction")
 	}

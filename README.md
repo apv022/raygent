@@ -42,7 +42,7 @@ execution host. Raygent supports OpenAI-compatible endpoints, including local mo
 | **Watch it work** | Commands, edits and fetches fold into one line per run of tool calls; click it for each call's arguments and output. Code blocks have a copy button; every reply has copy, retry and details. |
 | **See the inference** | Click a model call for its prompt and reply tokens, cache hits, speed, time to first token and cost. Reasoning models' thinking opens the same way. |
 | **Memory** | After each task a background pass with your cheap model saves durable facts to `memory/`, one subject per file. The next session starts with a digest of them. |
-| **Skills** | A procedure seen twice becomes a draft skill; approve it and it's in the next session's index. **Make a skill** turns any finished task into one now. Skills unused for 30 days are archived unless pinned. |
+| **Skills** | A procedure seen twice becomes a draft skill; approve it and it's in the next session's index. **Make a skill** matches a completed Workbox text conversion and tests a draft on synthetic data for review. Skills unused for 30 days are archived unless pinned. |
 | **Terminal UI** | `raygent` opens a full-screen UI: the conversation, a bordered input, and a status line with model, context and cost. Esc stops, Ctrl+P switches sessions, `/skill`, `/memory`, `/help`. |
 | **Settings** | Model, optional background model, and tool permissions in the web UI. Project selection is for scoped work, not a first-run step. |
 | **Rules** | Open by default. Add deny or ask rules by tool, command, path or host if you want them; the agent can never read its own key or rewrite its own rules. |
@@ -52,6 +52,16 @@ execution host. Raygent supports OpenAI-compatible endpoints, including local mo
 <img src="docs/img/session-dark.png" alt="Dark mode" width="49%">
 <img src="docs/img/tui.png" alt="The terminal UI" width="49%">
 </p>
+
+### Continue a chat or reuse a conversion
+
+In an open runner conversation, enter `/model` to see the current model and available choices. Choose one or type `/model <name>`. The choice applies to that chat on its next turn. Use Settings for host defaults. The terminal accepts the same commands.
+
+Enter `/compress` to shorten the working context when there is enough older material to save space. Automatic compaction uses the same local procedure. It keeps recent messages and extracts a bounded set of historical notes from original events. The notes can miss details. Check the original transcript for exact wording and evidence. Neither command answers pending approvals. Finish the turn first.
+
+On the owning runner, ask Chat to use the offline Workbox to trim or normalize spacing and case, for example `In the Workbox, collapse spaces and lowercase "  HELLO   World  ". Print only the result.` When the turn finishes, open the chat menu and choose **Make a skill**. Confirm the synthetic test and review the inferred steps, observed result and permissions. The test requires existing Skills and Workbox grants and a rule allowing execution. Unsupported conversions, ambiguous inputs and untrusted sessions cannot produce a draft this way.
+
+**Approve** enables only that revision on this runner. Ask Chat to use the skill by name on fresh text. **Archive** disables it. **Restore** requires review again. The recipe only transforms text, with no script, files, network or additional permissions.
 
 ## Terminal
 
@@ -95,7 +105,7 @@ base_url = "https://openrouter.ai/api/v1"
 model = "qwen/qwen3-coder"
 key = "main"            # [keys] main = "sk-or-..." in secrets.toml
 
-[models.cheap]          # used for memory, skills and summaries; falls back to main
+[models.cheap]          # used for memory and skills; falls back to main
 base_url = "https://openrouter.ai/api/v1"
 model = "qwen/qwen3-coder:free"
 key = "main"

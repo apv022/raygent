@@ -442,3 +442,38 @@ func (p *Podman) workspace() error {
 	}
 	return nil
 }
+
+// CheckRecipe runs a fixed synthetic cross-check in the existing offline
+// Workbox. No workspace imports, host fallback, generated code or chat data.
+func (p *Podman) CheckRecipe(ctx context.Context, steps []string) (string, error) {
+	if p.Network || len(steps) == 0 || len(steps) > 8 {
+		return "", errors.New("recipe tests require a bounded recipe and an offline Workbox")
+	}
+	for _, step := range steps {
+		switch step {
+		case "trim", "collapse_space", "uppercase", "lowercase":
+		default:
+			return "", errors.New("unsupported recipe step")
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if err := p.statusLocked(ctx); err != nil {
+		return "", err
+	}
+	if err := p.checkBox(ctx); err != nil {
+		return "", err
+	}
+	const check = `import sys
+s="  RiVer   BeTA  "
+for step in sys.argv[1:]:
+    s={"trim":s.strip,"collapse_space":lambda:" ".join(s.split()),"lowercase":s.lower,"uppercase":s.upper}[step]()
+sys.stdout.write(s)`
+	out, err := p.podman(ctx, append([]string{"exec", "--workdir", "/", p.name(), "python3", "-I", "-S", "-c", check}, steps...)...)
+	if err != nil {
+		return "", errors.New("synthetic check failed. Check that the offline Workbox is running with Python")
+	}
+	return string(out), nil
+}

@@ -90,3 +90,19 @@ func (l *Learner) RunSkill(name, input string) (string, error) {
 	}
 	return runRecipe(steps, input)
 }
+
+// MatchRecipe returns only the simplest supported transformation reproducing
+// the observed pair. Neither real example is retained in the proposed draft.
+func MatchRecipe(input, output string) (Draft, error) {
+	if input == output || strings.TrimSpace(output) == "" {
+		return Draft{}, errors.New("need a changed, nonempty result")
+	}
+	const fixture = "  RiVer   BeTA  "
+	for _, steps := range [][]string{{"trim"}, {"collapse_space"}, {"lowercase"}, {"uppercase"}, {"trim", "lowercase"}, {"trim", "uppercase"}, {"collapse_space", "lowercase"}, {"collapse_space", "uppercase"}} {
+		if got, err := runRecipe(steps, input); err == nil && got == output {
+			want, _ := runRecipe(steps, fixture)
+			return Draft{Name: "text-" + strings.Join(steps, "-"), Description: "Normalize text with " + strings.Join(steps, ", "), Steps: steps, ExampleInput: fixture, ExampleOutput: want}, nil
+		}
+	}
+	return Draft{}, errors.New("the Workbox result did not match a supported trim, spacing or case conversion")
+}

@@ -106,7 +106,8 @@ type Options struct {
 	// reach. May be nil.
 	Config *config.Config
 	// Models returns the client for each role. Required.
-	Models ModelFunc
+	Models     ModelFunc
+	ListModels func(context.Context) ([]string, error)
 	// Decider is the rules engine. Required.
 	Decider rules.Decider
 	// Sandbox runs shell; nil means no shell tool (a phone node).
@@ -145,31 +146,32 @@ type Options struct {
 type Agent struct {
 	sharedContext func(context.Context) (string, error)
 
-	node     string
-	dir      string // the brain
-	state    string // node-local: sessions, metrics, workspace
-	cfg      *config.Config
-	models   ModelFunc
-	decider  rules.Decider
-	red      *redact.Redactor
-	log      *slog.Logger
-	now      func() time.Time
-	save     func(Approval) error
-	after    func(context.Context, TaskDone)
-	solIndex func(context.Context) string
-	notify   func(kind, chat, event string, duration time.Duration)
-	onRead   func(string)
-	limits   Limits
-	tools    *tools.Set
-	toolCfg  tools.Config
-	metrics  *metrics
-	arts     *artifact.Store // where replies' artifacts are saved; nil: the format isn't offered
-	ctx      context.Context // ends at Close; parent of every task
-	stop     context.CancelFunc
-	wg       sync.WaitGroup // running tasks
-	mu       sync.Mutex
-	sessions map[SessionID]*session
-	starting map[string]chan struct{}
+	node       string
+	dir        string // the brain
+	state      string // node-local: sessions, metrics, workspace
+	cfg        *config.Config
+	models     ModelFunc
+	listModels func(context.Context) ([]string, error)
+	decider    rules.Decider
+	red        *redact.Redactor
+	log        *slog.Logger
+	now        func() time.Time
+	save       func(Approval) error
+	after      func(context.Context, TaskDone)
+	solIndex   func(context.Context) string
+	notify     func(kind, chat, event string, duration time.Duration)
+	onRead     func(string)
+	limits     Limits
+	tools      *tools.Set
+	toolCfg    tools.Config
+	metrics    *metrics
+	arts       *artifact.Store // where replies' artifacts are saved; nil: the format isn't offered
+	ctx        context.Context // ends at Close; parent of every task
+	stop       context.CancelFunc
+	wg         sync.WaitGroup // running tasks
+	mu         sync.Mutex
+	sessions   map[SessionID]*session
+	starting   map[string]chan struct{}
 }
 
 var _ Core = (*Agent)(nil)
@@ -205,23 +207,24 @@ func New(o Options) (*Agent, error) {
 	a := &Agent{
 		sharedContext: o.SharedContext,
 
-		node:     o.Node,
-		dir:      dir,
-		state:    state,
-		cfg:      o.Config,
-		models:   o.Models,
-		decider:  o.Decider,
-		red:      o.Redactor,
-		log:      o.Logger,
-		now:      o.Now,
-		save:     o.SaveApproval,
-		after:    o.AfterTask,
-		solIndex: o.SolIndex,
-		notify:   o.Notify,
-		onRead:   o.OnRead,
-		arts:     o.Artifacts,
-		limits:   resolveLimits(o.Limits, o.Config),
-		sessions: map[SessionID]*session{},
+		node:       o.Node,
+		dir:        dir,
+		state:      state,
+		cfg:        o.Config,
+		models:     o.Models,
+		listModels: o.ListModels,
+		decider:    o.Decider,
+		red:        o.Redactor,
+		log:        o.Logger,
+		now:        o.Now,
+		save:       o.SaveApproval,
+		after:      o.AfterTask,
+		solIndex:   o.SolIndex,
+		notify:     o.Notify,
+		onRead:     o.OnRead,
+		arts:       o.Artifacts,
+		limits:     resolveLimits(o.Limits, o.Config),
+		sessions:   map[SessionID]*session{},
 	}
 	if a.red == nil {
 		a.red = redact.New()

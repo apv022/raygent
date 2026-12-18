@@ -1300,3 +1300,42 @@ test('phone call survives a fresh renderer and stops by exact generation without
   await until(() => a.$('#phone-call').hidden, 'call ended');
   assert.equal(forbidden.length,0);
 });
+
+test('chat commands and recipe review stay on the open conversation', async () => {
+  const a = await app(390, 760), original = a.w.fetch.bind(a.w), requests = [];
+  await waveChat(a);
+  await until(() => a.$('#app').dataset.state === 'idle', 'idle chat');
+  const skill = { name: 'text-trim', state: 'pending', revision: 'a'.repeat(64),
+    description: 'Trim', body: 'Offline Workbox test passed. Permissions for reuse: Skills only.' };
+  a.w.fetch = async (url, opts) => {
+    const req = typeof opts?.body === 'string' ? JSON.parse(opts.body) : {};
+    if (req.action) requests.push(req);
+    if (req.action === 'raygent.chat_control') {
+      if (req.args.op === 'compress') return new Response(JSON.stringify({ notice: 'Context compressed.' }));
+      return new Response(JSON.stringify({ current: req.args.model || 'main', models: ['main','small'] }));
+    }
+    if (req.action === 'raygent.draft_skill') return new Response(JSON.stringify({skill: skill.name}));
+    if (req.action === 'raygent.learned') return new Response(JSON.stringify({skills:[skill], memories:[]}));
+    return original(url, opts);
+  };
+  const send = (v) => { type(a, v); a.$('#compose').requestSubmit(); };
+  send('/model');
+  await until(() => a.$('[data-model="small"]'), 'session models');
+  assert.ok(a.$('#model-list').textContent.includes('Current model: main'));
+  click(a, '[data-model="small"]');
+  await until(() => a.$('#model-chip').textContent.includes('small'), 'session model');
+  send('/compress');
+  await until(() => requests.some(r => r.args?.op === 'compress'), 'compress');
+  assert.ok(a.$('[data-art-open]'), 'chat retained');
+  a.w.confirm = () => false;
+  const draft = () => { click(a, '[data-menu-cur]'); click(a, '[data-act="skill"]'); };
+  draft();
+  assert.ok(!requests.some(r => r.action === 'raygent.draft_skill'));
+  a.w.confirm = () => true;
+  draft();
+  await until(() => a.$('#learned-body details[open] pre')?.textContent.includes('Skills only'), 'test and permissions');
+  assert.ok(!requests.some(r => ['raygent.set_model','raygent.start','raygent.prompt','raygent.skill'].includes(r.action)));
+  const scoped = requests.filter(r => ['raygent.chat_control','raygent.draft_skill'].includes(r.action));
+  assert.equal(scoped.length, 4);
+  assert.ok(scoped[0].args.session && scoped.every(r => r.args.session === scoped[0].args.session));
+});

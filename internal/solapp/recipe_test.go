@@ -35,3 +35,12 @@ func TestRecipeOwnerActions(t *testing.T) {
 		t.Fatal("archived recipe still runnable")
 	}
 }
+
+func TestAgentCannotDraftOrChangeChat(t *testing.T) {
+	e := newEnv(t)
+	for _, action := range []string{"raygent.draft_skill", "raygent.chat_control"} {
+		if code, _ := e.do(t, "POST", "/_sol/actions/"+action, `{"session":"example","op":"compress"}`, map[string]string{"Sol-Self": "1", "Sol-Agent": "k1"}); code != 403 {
+			t.Fatalf("%s: %d", action, code)
+		}
+	}
+}

@@ -566,7 +566,7 @@ func ms(n int64) string {
 
 func slashHints(prefix string) string {
 	var found []string
-	for _, cmd := range strings.Fields("/new /resume /status /memory /models /skill /help /quit") {
+	for _, cmd := range strings.Fields("/new /resume /status /memory /model /models /compress /skill /help /quit") {
 		if strings.HasPrefix(cmd, prefix) {
 			found = append(found, cmd)
 		}

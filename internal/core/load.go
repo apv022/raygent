@@ -200,6 +200,9 @@ func (r *replay) entry(e entry) {
 			return
 		}
 		ev.Type, ev.RequestID, ev.Text = e.ResultState, e.RequestID, e.Text
+	case entModel:
+		s.info.ModelOverride = e.Text
+		return
 	case entTitle:
 		s.info.Title = e.Text
 		ev.Type, ev.Text = EvSessionTitle, e.Text

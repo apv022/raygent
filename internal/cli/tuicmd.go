@@ -9,7 +9,6 @@ import (
 
 	xterm "golang.org/x/term"
 
-	"github.com/apv022/raygent/internal/core"
 	"github.com/apv022/raygent/internal/tui"
 )
 
@@ -53,15 +52,8 @@ func cmdTUI(ctx context.Context, g globals, args []string, env Env) error {
 	}
 	return tui.Run(ctx, b.Agent, tui.Options{
 		Model: b.Model, Node: b.Agent.Node(), Auto: b.Auto, Shell: b.Shell, WorkDir: where,
-		Models: b.Models, SwitchModel: b.SwitchModel,
 		Prompt: strings.TrimSpace(strings.Join(rest, " ")),
-		Draft: func(ctx context.Context, id core.SessionID) (string, error) {
-			t, err := b.Agent.Transcript(ctx, id)
-			if err != nil {
-				return "", err
-			}
-			return b.Learner.Draft(ctx, t)
-		},
+		Draft:  b.Agent.DraftWorkflow,
 		Learned: func() string {
 			sk, mem := b.Learner.List()
 			var s strings.Builder

@@ -196,7 +196,7 @@ function showMenu(anchor, id) {
   if (here && state.arts.length) items.push({ act: 'artifacts', icon: 'grid', label: state.arts.length === 1 ? '1 artifact…' : `${state.arts.length} artifacts…` });
   if (here && coder) items.push({ act: 'changes', icon: 'tag', label: 'Review changes' });
   if (here && !coder) items.push({ act: 'continue-coder', icon: 'device', label: 'Continue in Coder…' });
-  if (here && !running && state.tl.lastSeq > 0) items.push({ act: 'skill', icon: 'bolt', label: 'Make a skill' });
+  if (here && !coder && !archived && !running && state.tl.lastSeq > 0) items.push({ act: 'skill', icon: 'bolt', label: 'Make a skill' });
   items.push({ act: archived ? 'unarchive' : 'archive', icon: 'folder', label: archived ? 'Move back to recent' : 'Archive' });
   items.push({ act: 'delete', icon: 'trash', label: 'Delete', danger: true });
   popMenu(anchor, items, { session: id });
@@ -578,8 +578,9 @@ function renderHead() {
   renderCoderBar(c, mode);
   const s = state.status;
   const owner = state.cur && (info()?.owner || state.settings?.host_name);
-  const label = owner ? turnLabel(state.tl.items, owner, state.online, running)
-    : s?.remote || s?.model_configured ? s.model : 'Set up a model';
+  const nextModel = state.online && !running && info()?.model_override;
+  const label = nextModel ? [nextModel, owner].filter(Boolean).join(' · ') : (owner ? turnLabel(state.tl.items, owner, state.online, running)
+    : s?.remote || s?.model_configured ? s.model : 'Set up a model');
   const runner = $('runner-chip');
   const st = state.settings;
   runner.hidden = (!st && !s) || curMode() === 'coder';
@@ -595,7 +596,7 @@ function renderHead() {
   const chip = $('model-chip');
   chip.textContent = label;
   const used = owner && state.online ? turnModel(state.tl.items) : null;
-  const provenance = used?.previous ? 'Last known model: ' : used?.requested ? 'Requested model: ' : 'Model: ';
+  const provenance = nextModel ? 'Next model: ' : used?.previous ? 'Last known model: ' : used?.requested ? 'Requested model: ' : 'Model: ';
   chip.title = provenance + label;
   chip.setAttribute('aria-label', provenance + label);
 }
@@ -1960,18 +1961,23 @@ const models = { list: null, current: '', error: '', sel: 0 };
 let mmFor = null; // null: the chat chip; { role, form, anchor }: a settings picker
 
 async function openModelMenu() {
-  if (state.status?.remote && !state.status.model_configured) { openSettings(); return; }
+  const session = state.cur;
+  if (!session || state.libChat) { openSettings(); return; }
   mmFor = null;
+  Object.assign(models, { session, sel: 0, list: null, error: '', current: '' });
   placeModelMenu($('model-chip'), true);
   $('model-filter').value = '';
   $('model-filter').focus();
-  models.sel = 0;
   renderModels();
   try {
-    const out = await call('raygent.models', {});
-    Object.assign(models, { list: out.models, current: out.current, error: out.error || '' });
-  } catch (e) { models.error = e.message; models.list = []; }
-  if (mmFor) return;
+    const out = await call('raygent.chat_control', { session, op: 'model' });
+    if (models.session !== session) return;
+    Object.assign(models, { list: out.models || [], current: out.current, error: out.notice || '' });
+  } catch (e) {
+    if (models.session !== session) return;
+    models.error = e.message; models.list = [];
+  }
+  if (mmFor || $mm.hidden || state.cur !== session) return;
   renderModels();
   placeModelMenu($('model-chip'), true);
 }
@@ -1991,7 +1997,7 @@ function menuOptions() {
   if (!mmFor) {
     const l = models.list || [], ql = q.trim().toLowerCase();
     const vis = (ql ? l.filter((m) => m.toLowerCase().includes(ql)) : l).map((m) => ({ id: m, listed: true }));
-    if (q.trim() && !vis.some((o) => o.id === q.trim())) vis.push({ id: q.trim(), typed: true });
+
     return vis;
   }
   const c = cats.state[mmFor.role];
@@ -2008,9 +2014,10 @@ function renderModels() {
   if (!mmFor) {
     render($('model-list'), models.list === null
       ? html`<p class="why model-note">Asking your endpoint for its models…</p>`
-      : html`${models.error ? html`<p class="why model-note">${models.error}</p>` : ''}
+      : html`<p class="why model-note">This chat · Current model: ${models.current || 'unavailable'}</p>
+        ${models.error ? html`<p class="why model-note">${models.error}</p>` : ''}
         ${opts.slice(0, 200).map(opt)}
-        ${!opts.length && !models.error ? html`<p class="why model-note">Your endpoint listed no models.</p>` : ''}
+        ${!opts.length && !models.error ? html`<p class="why model-note">No matching models available.</p>` : ''}
         <button type="button" class="model-foot" data-model-settings>Endpoint and keys…</button>`);
     return;
   }
@@ -2033,14 +2040,25 @@ function catalogMessage(c) {
 async function pickModel(name) {
   $mm.hidden = true;
   if (mmFor) { setFormModel(mmFor.form, name); mmFor.anchor.focus(); mmFor = null; return; }
-  if (!name || name === models.current) return;
+  if (models.session === state.cur && name) await chatCommand('model', name);
+}
+
+async function chatCommand(op, model = '') {
+  const session = state.cur;
+  if (!session || state.libChat) { toast('Open a runner chat first.'); return; }
+  if (op === 'model' && !model) { await openModelMenu(); return; }
+  if (state.sending) return;
+  state.sending = true;
   try {
-    state.status = await call('raygent.set_model', { model: name });
-    models.current = name;
-    toast(`Now using ${name}`);
-    $('foot-model').textContent = name;
-    renderHead();
-  } catch (e) { fail(e); }
+    const out = await call('raygent.chat_control', { session, op, model });
+    if (state.cur !== session) return;
+    if (op === 'model') {
+      const row = info();
+      if (row) row.model_override = out.current;
+      renderHead();
+    }
+    toast(out.notice || `This chat uses ${out.current}`);
+  } catch (e) { fail(e); } finally { state.sending = false; }
 }
 function closeModelMenu() { if ($mm.hidden) return; $mm.hidden = true; if (mmFor?.anchor?.isConnected) mmFor.anchor.focus(); else $text.focus(); mmFor = null; }
 
@@ -2185,6 +2203,16 @@ $('compose').addEventListener('submit', async (e) => {
   e.preventDefault();
   if (!$text.value.trim() && !state.files.length) return;
   if (state.sending) return;
+  const command = /^\/(model|compress)(?:\s+([\s\S]*))?$/.exec($text.value.trim());
+  if (command) {
+    const [, op, name = ''] = command;
+    if (state.files.length || (op === 'compress' && name) || /\s/.test(name)) {
+      toast('Use /model [name] or /compress on its own, without attachments.'); return;
+    }
+    $text.value = ''; clearDraft(); autosize();
+    await chatCommand(op, name);
+    return;
+  }
   if (!state.files.length && curMode() === 'chat' && drivePrompt($text.value.trim())) { $text.value = ''; clearDraft(); autosize(); return; }
   const text = withFiles($text.value.trim() || 'Have a look at the attached file.');
   state.sending = true;
@@ -3037,11 +3065,16 @@ $('learned-body').addEventListener('click', async (e) => {
 });
 async function makeSkill() {
   if (!state.cur) return;
-  toast('Drafting a skill from this chat…');
+  const session = state.cur;
+  if (!confirm('Match the last successful Workbox conversion to one double-quoted input (trim, spacing or case), then test the steps on synthetic text in the offline Workbox? Requires Workbox and Skills. The draft stays pending for review.')) return;
+  toast('Checking the recipe in the Workbox…');
   try {
-    const out = await call('raygent.draft_skill', { session: state.cur });
-    toast(`Drafted the skill “${out.skill}”. Review it in Memory & skills.`);
-    loadLearned();
+    const out = await call('raygent.draft_skill', { session });
+    if (session !== state.cur) return;
+    state.open.add('sk-' + out.skill);
+    await loadLearned();
+    $('learned').show();
+    $('learned-body').querySelector('[data-key="sk-' + CSS.escape(out.skill) + '"]')?.scrollIntoView({ block: 'nearest' });
   } catch (err) { fail(err); }
 }
 

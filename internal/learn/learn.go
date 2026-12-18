@@ -728,7 +728,7 @@ func (l *Learner) SaveDraft(d Draft) (Saved, error) {
 		return Saved{}, e
 	}
 	defer unlock()
-	for _, dir := range []string{"skills", "skills-pending"} {
+	for _, dir := range []string{"skills", "skills-pending", "skills-candidates", "skills-archive"} {
 		if exists(l.path(dir, name+".md")) {
 			return Saved{}, fmt.Errorf("a skill named %q already exists (%s/); read it, or save under another name", name, dir)
 		}

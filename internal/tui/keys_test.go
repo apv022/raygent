@@ -37,3 +37,23 @@ func TestKeys(t *testing.T) {
 		t.Fatal("status")
 	}
 }
+
+type chatRecorder struct{ core.Core }
+
+func (chatRecorder) ChatControl(_ context.Context, id core.SessionID, op, name string) (core.ChatResult, error) {
+	return core.ChatResult{Current: name, Notice: string(id) + "/" + op}, nil
+}
+
+func TestSlashControls(t *testing.T) {
+	u := ui{c: chatRecorder{}, ctx: t.Context(), cur: "original", models: make(chan controlReply, 1)}
+	for _, c := range []struct {
+		cmd, notice, name string
+		picker            bool
+	}{{"/model", "original/model", "", true}, {"/model small", "original/model", "small", false}, {"/compress", "original/compress", "", false}} {
+		u.send(c.cmd)
+		r := <-u.models
+		if r.err != nil || r.id != "original" || r.picker != c.picker || r.out.Notice != c.notice || r.out.Current != c.name {
+			t.Fatal(r)
+		}
+	}
+}

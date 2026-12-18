@@ -170,3 +170,29 @@ func TestFollowUpIDAcrossPairedTransport(t *testing.T) {
 		t.Fatalf("missing receipt ID: %q", got)
 	}
 }
+
+type chatHost struct{ core.Core }
+
+func (chatHost) ChatControl(_ context.Context, id core.SessionID, op, name string) (core.ChatResult, error) {
+	return core.ChatResult{Current: name, Notice: string(id) + "/" + op}, nil
+}
+
+func TestChatControlsTransport(t *testing.T) {
+	for _, caller := range []sol.Caller{{Self: true}, {Self: false}} {
+		c := NewClient(func(ctx context.Context) (net.Conn, error) {
+			front, back := net.Pipe()
+			go ServeConn(ctx, chatHost{}, back, caller)
+			return front, nil
+		}, "desk")
+		for _, op := range []string{"model", "compress"} {
+			out, err := c.ChatControl(t.Context(), "desk-chat", op, "small")
+			if caller.Self {
+				if err != nil || out.Current != "small" || out.Notice != "desk-chat/"+op {
+					t.Fatal(out, err)
+				}
+			} else if err == nil {
+				t.Fatal("peer admitted")
+			}
+		}
+	}
+}

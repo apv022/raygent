@@ -28,6 +28,7 @@ const (
 func (a *App) registerActions(act *sol.Actions) {
 	act.Handle("raygent.coding", a.actCoding)
 	act.Handle("raygent.ask", a.actAsk)
+	act.Handle("raygent.chat_control", a.actChatControl)
 	act.Handle("raygent.start", a.actStart)
 	act.Handle("raygent.prompt", a.actPrompt)
 	act.Handle("raygent.sessions", a.actSessions)
@@ -109,7 +110,7 @@ func (a *App) actSkill(ctx context.Context, c sol.Call) (any, error) {
 	if err := c.Decode(&in); err != nil {
 		return nil, sol.Errorf("bad_request", "bad arguments")
 	}
-	if in.Revision != "" && (in.Action == "approve" || in.Action == "restore") && (!c.Caller.Self || c.Caller.IsAgent()) {
+	if (in.Action == "approve" || in.Action == "restore") && (!c.Caller.Self || c.Caller.IsAgent()) {
 		return nil, sol.ErrForbidden
 	}
 	if c.DryRun {
@@ -137,6 +138,12 @@ func (a *App) actForget(ctx context.Context, c sol.Call) (any, error) {
 }
 
 func (a *App) actDraftSkill(ctx context.Context, c sol.Call) (any, error) {
+	if !c.Caller.Self || c.Caller.IsAgent() {
+		return nil, sol.ErrForbidden
+	}
+	if c.DryRun {
+		return map[string]bool{"review_required": true}, nil
+	}
 	l, err := a.learning()
 	if err != nil {
 		return nil, err
@@ -774,4 +781,30 @@ func (a *App) actCoding(ctx context.Context, c sol.Call) (any, error) {
 		return nil, sol.Errorf("unavailable", err.Error())
 	}
 	return v, nil
+}
+
+func (a *App) actChatControl(ctx context.Context, c sol.Call) (any, error) {
+	if !c.Caller.Self || c.Caller.IsAgent() {
+		return nil, sol.ErrForbidden
+	}
+	var in struct{ Session, Op, Model string }
+	if c.Decode(&in) != nil || (in.Op != "model" && in.Op != "compress") {
+		return nil, sol.Errorf("bad_request", "invalid chat command")
+	}
+	id, err := sessionArg(in.Session)
+	if err != nil {
+		return nil, err
+	}
+	ctrl, ok := a.cfg.Core.(core.ChatController)
+	if !ok {
+		return nil, sol.Errorf("unavailable", "Chat controls unavailable. Check the selected runner.")
+	}
+	if c.DryRun {
+		return core.ChatResult{}, nil
+	}
+	out, err := ctrl.ChatControl(ctx, id, in.Op, in.Model)
+	if err != nil {
+		return nil, sol.Errorf("bad_request", err.Error())
+	}
+	return out, nil
 }
