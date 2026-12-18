@@ -27,6 +27,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -80,6 +81,7 @@ type Podman struct {
 	// Env is extra environment for podman itself (CONTAINERS_CONF and the like), never for jobs.
 	Env []string
 
+	compat          atomic.Bool // A never-started legacy Chat container still occupies the old name.
 	requireExisting bool
 	project         string // Expected identity of an existing Coder project, never created implicitly.
 	mu              sync.Mutex
@@ -104,10 +106,14 @@ func (p *Podman) name() string {
 	if p.Image != "" {
 		return "raygent-workbox"
 	}
+	name := "raygent-workbox-v1"
 	if p.Network {
-		return "raygent-workbox-v1-net"
+		name += "-net"
 	}
-	return "raygent-workbox-v1"
+	if p.compat.Load() {
+		name += "-rootless"
+	}
+	return name
 }
 
 func (p *Podman) image() string {
@@ -175,9 +181,10 @@ func (p *Podman) CreateArgs() []string {
 		net, "--http-proxy=false", "--cap-drop=all", "--security-opt", "no-new-privileges",
 		"--pids-limit=1024", "--memory=2g"}
 	if p.Image == "" {
-		// Container root maps to the rootless owner. Only package-management
-		// capabilities inside the user namespace, never host sudo or SYS_ADMIN.
-		args = append(args, "--pull=never", "--userns=keep-id:uid=0,gid=0", "--user=0:0", "--cap-add=CHOWN,DAC_OVERRIDE,FOWNER,SETUID,SETGID")
+		// Rootless Podman's default map already gives container 0:0 the
+		// caller's UID/GID on /work. Remapping keep-id to zero can produce
+		// an invalid uid_map under runc with subordinate IDs.
+		args = append(args, "--pull=never", "--user=0:0", "--cap-add=CHOWN,DAC_OVERRIDE,FOWNER,SETUID,SETGID")
 	} else {
 		args = append(args, "--userns=keep-id")
 	}
@@ -234,8 +241,16 @@ func (p *Podman) ensureLocked(ctx context.Context) error {
 			return fmt.Errorf("%w: creating the workbox: %s", ErrUnavailable, lastLine(out, err))
 		}
 	}
-	if err := p.checkBox(ctx); err != nil {
+	legacy, err := p.inspectBox(ctx)
+	if err != nil {
 		return err
+	}
+	// Podman create persists the old map even when the first start fails.
+	// Leave that object untouched and use a stable sibling with the same
+	// workspace. Never split a used Workbox or a bound Coder task.
+	if legacy && p.Image == "" && p.Name == "" && p.project == "" && !p.requireExisting && !p.compat.Load() {
+		p.compat.Store(true)
+		return p.ensureLocked(ctx)
 	}
 	if out, err := p.podman(ctx, "start", p.name()); err != nil {
 		return fmt.Errorf("%w: starting the workbox: %s", ErrUnavailable, lastLine(out, err))

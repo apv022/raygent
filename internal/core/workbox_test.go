@@ -39,14 +39,14 @@ func TestChatWorkboxRestart(t *testing.T) {
 	for _, n := range []string{name, name + "-net"} {
 		t.Cleanup(func() { pod("rm", "-f", "--ignore", n) })
 	}
-	chat := func(net bool, cmd string) SessionID {
+	chat := func(net bool, language, cmd string) SessionID {
 		n := name
 		if net {
 			n += "-net"
 		}
 		p := &runner.Podman{Name: n, WorkDir: w, Network: net}
 		sc := &script{steps: []func(llm.Request) llm.Response{
-			call(tc("a", "run", map[string]string{"language": "sh", "script": "set -e\n" + cmd + "\necho passed-fixture"})), say("done")}}
+			call(tc("a", "run", map[string]string{"language": language, "script": cmd})), say("done")}}
 		a, err := New(Options{Node: "desk", AgentDir: t.TempDir(), Decider: decider(allowAll), Models: func(string) (Model, error) { return Model{Client: sc, Name: "m"}, nil }, Tools: tools.Config{Runner: p}})
 		if err != nil {
 			t.Fatal(err)
@@ -58,18 +58,46 @@ func TestChatWorkboxRestart(t *testing.T) {
 		}
 		return s.ID
 	}
-	first := chat(false, `mkdir -p pkg/DEBIAN pkg/usr/share
+	first := chat(false, "sh", `set -e
+test "$(id -u):$(id -g)" = 0:0
+date -u
+mkdir -p pkg/DEBIAN pkg/usr/share
 printf 'Package: fixture-raygent\nVersion: 1\nArchitecture: all\nMaintainer: Test <fixture@example.invalid>\nDescription: fixture\n' >pkg/DEBIAN/control
 echo ok >pkg/usr/share/fixture-raygent
 dpkg-deb --build pkg fixture.deb
 dpkg -i fixture.deb
-echo shared >/work/example`)
+echo shared >/work/example
+echo passed-fixture`)
 	inspect := func(n string) string { return pod("inspect", "--format", "{{.Id}} {{.HostConfig.NetworkMode}}", n) }
 	id := inspect(name)
 	pod("stop", "-t", "1", name)
-	second := chat(false, `dpkg-query -W fixture-raygent
+	chat(false, "python", `from datetime import datetime, timezone
+from pathlib import Path
+import os
+assert os.getuid() == os.getgid() == 0
+assert not Path("/work/../sibling").exists()
+assert Path("/work/example").read_text() == "shared\n"
+Path("/work/from-python").write_text(datetime.now(timezone.utc).isoformat())
+print("passed-fixture")`)
+	for _, name := range []string{"example", "from-python"} {
+		path := w + "/" + name
+		got, err := exec.Command("stat", "-c", "%u:%g", path).Output()
+		if err != nil || strings.TrimSpace(string(got)) != fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()) {
+			t.Fatalf("workbox file %s ownership: %q, %v", name, got, err)
+		}
+	}
+	stamp, err := os.ReadFile(w + "/from-python")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := time.Parse(time.RFC3339Nano, string(stamp)); err != nil {
+		t.Fatal(err)
+	}
+	second := chat(false, "sh", `set -e
+dpkg-query -W fixture-raygent
 grep ok /usr/share/fixture-raygent
-grep shared /work/example`)
+grep shared /work/example
+echo passed-fixture`)
 	if first == second || id != inspect(name) || !strings.HasSuffix(id, " none") {
 		t.Fatal("expected separate chats in the same offline box")
 	}
@@ -85,8 +113,10 @@ grep shared /work/example`})
 	if err != nil || result.ExitCode != 0 || string(result.Output) != "/work\nok\nshared\n" {
 		t.Fatalf("Coder: %+v %v", result, err)
 	}
-	chat(true, `test ! -e /usr/share/fixture-raygent
-grep shared /work/example`)
+	chat(true, "sh", `set -e
+test ! -e /usr/share/fixture-raygent
+grep shared /work/example
+echo passed-fixture`)
 	if other := inspect(name + "-net"); !strings.HasSuffix(other, " pasta") || strings.Fields(other)[0] == strings.Fields(id)[0] {
 		t.Fatalf("unexpected network box %s", other)
 	}

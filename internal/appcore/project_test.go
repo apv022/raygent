@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -63,7 +64,7 @@ func TestProjectStartAction(t *testing.T) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		last := q.Messages[len(q.Messages)-1]
 		if last.Role == "user" && (last.Content == "first" || last.Content == "follow") {
-			cmd := "set -e; test ! -e ../sibling; test ! -e /var/run/docker.sock; test -z \"$SSH_AUTH_SOCK\"; pwd; "
+			cmd := "set -e; test \"$(id -u):$(id -g)\" = 0:0; test ! -e ../sibling; test ! -e /var/run/docker.sock; test -z \"$SSH_AUTH_SOCK\"; pwd; "
 			if last.Content == "first" {
 				cmd += "echo task > /usr/local/marker; echo first > output"
 			} else {
@@ -166,6 +167,14 @@ func TestProjectStartAction(t *testing.T) {
 	call("prompt", map[string]string{"session": string(out.Session), "text": "follow"}, true)
 	if _, err := runner.Wait(ctx, out.Session); err != nil {
 		t.Fatal(err)
+	}
+	fi, err := os.Stat(project + "/output")
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := fi.Sys().(*syscall.Stat_t)
+	if int(owner.Uid) != os.Getuid() || int(owner.Gid) != os.Getgid() {
+		t.Fatalf("Coder output owned by %d:%d", owner.Uid, owner.Gid)
 	}
 	if b, e := os.ReadFile(project + "/output"); e != nil || string(b) != "first\nfollow\n" {
 		t.Fatalf("missing project output %q, %v", b, e)

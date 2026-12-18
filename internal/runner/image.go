@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -78,10 +79,24 @@ func (p *Podman) prepareImage(ctx context.Context) error {
 
 // Don't execute in another container that happens to share our name.
 func (p *Podman) checkBox(ctx context.Context) error {
+	_, err := p.inspectBox(ctx)
+	return err
+}
+
+// inspectBox also identifies the stock mapping on a container that never
+// started. Unknown state or missing metadata must not divert an existing box.
+func (p *Podman) inspectBox(ctx context.Context) (bool, error) {
 	data, err := p.podman(ctx, "container", "inspect", p.name())
 	var boxes []struct {
-		ImageName  string
-		Config     struct{ Labels map[string]string }
+		ImageName string
+		Config    struct {
+			Labels        map[string]string
+			CreateCommand []string
+		}
+		State struct {
+			Status    string
+			StartedAt *time.Time
+		}
 		HostConfig struct {
 			NetworkMode string
 			Privileged  bool
@@ -89,15 +104,15 @@ func (p *Podman) checkBox(ctx context.Context) error {
 		Mounts []struct{ Source, Destination string }
 	}
 	if err != nil || json.Unmarshal(data, &boxes) != nil || len(boxes) != 1 {
-		return fmt.Errorf("%w: cannot verify container %s", ErrUnavailable, p.name())
+		return false, fmt.Errorf("%w: cannot verify container %s", ErrUnavailable, p.name())
 	}
 	b := boxes[0]
 	if b.Config.Labels["app"] != "raygent-workbox" || b.HostConfig.Privileged || len(b.Mounts) != 1 || b.Mounts[0].Destination != "/work" || filepath.Clean(b.Mounts[0].Source) != filepath.Clean(p.WorkDir) ||
 		(!p.Network && b.HostConfig.NetworkMode != "none") || (p.Network && b.HostConfig.NetworkMode != "pasta") ||
 		(p.Image == "" && b.ImageName != p.image()) {
-		return fmt.Errorf("%w: %s has different isolation, workspace or image settings. Inspect it with podman container inspect and rename it to preserve it before retrying", ErrUnavailable, p.name())
+		return false, fmt.Errorf("%w: %s has different isolation, workspace or image settings. Inspect it with podman container inspect and rename it to preserve it before retrying", ErrUnavailable, p.name())
 	}
-	return nil
+	return (b.State.Status == "created" || b.State.Status == "configured") && b.State.StartedAt != nil && b.State.StartedAt.IsZero() && slices.Contains(b.Config.CreateCommand, "--userns=keep-id:uid=0,gid=0"), nil
 }
 
 func (p *Podman) checkLegacy(ctx context.Context) error {

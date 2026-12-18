@@ -52,13 +52,13 @@ func TestMissingPodmanFailsAndRunsNothing(t *testing.T) {
 	}
 }
 
-// The exact podman arguments: one mount (the Workspace), no network, no capabilities, nothing of
+// The exact podman arguments: one mount (the Workspace), no network, limited capabilities, nothing of
 // the owner's home, vault, tokens or Raygent's brain.
 func TestExactWorkboxArgs(t *testing.T) {
 	p := &Podman{Bin: "podman", WorkDir: "/home/x/SolDrive/Raygent/Workspace"}
 	want := []string{"create", "--name", "raygent-workbox-v1", "--label", "app=raygent-workbox",
 		"--network=none", "--http-proxy=false", "--cap-drop=all", "--security-opt", "no-new-privileges",
-		"--pids-limit=1024", "--memory=2g", "--pull=never", "--userns=keep-id:uid=0,gid=0", "--user=0:0", "--cap-add=CHOWN,DAC_OVERRIDE,FOWNER,SETUID,SETGID",
+		"--pids-limit=1024", "--memory=2g", "--pull=never", "--user=0:0", "--cap-add=CHOWN,DAC_OVERRIDE,FOWNER,SETUID,SETGID",
 		"--env", "HOME=/work/.home", "--workdir", "/work",
 		"-v", "/home/x/SolDrive/Raygent/Workspace:/work:rw,Z",
 		DefaultImage, "sleep", "infinity"}
@@ -183,5 +183,76 @@ esac`
 	calls, _ := os.ReadFile(filepath.Join(d, "calls"))
 	if strings.Count(string(calls), "build\n") != 1 || strings.Count(string(calls), "create\n") != 1 || strings.Count(string(calls), "start\n") != 2 {
 		t.Fatal(string(calls))
+	}
+}
+
+// A multi-ID rootless runc installation can accept create but reject the
+// extra keep-id mapping on start. Simulate that failure without relying on
+// the developer machine's subordinate UID allocation or Podman settings.
+func TestManagedMappingUpgrade(t *testing.T) {
+	const fixture = `#!/bin/sh
+set -eu
+cd "$FIXTURE"
+echo "$*" >>calls
+case "$1 $2" in
+ "info --format") echo true;;
+ "container exists")
+   case "$3" in
+     raygent-workbox) exit 1;;
+     raygent-workbox-v1) exit 0;;
+     raygent-workbox-v1-rootless) test -f created;;
+     *) exit 98;;
+   esac;;
+ "container inspect")
+   flags='["--userns=keep-id:uid=0,gid=0","--user=0:0"]'
+   if [ "$3" = raygent-workbox-v1-rootless ]; then flags='["--user=0:0"]'; fi
+   printf '[{"ImageName":"localhost/raygent-workbox:v1","Config":{"Labels":{"app":"raygent-workbox"},"CreateCommand":%s},"State":{"Status":"%s","StartedAt":"%s"},"HostConfig":{"NetworkMode":"none"},"Mounts":[{"Source":"%s/work","Destination":"/work"}]}]' "$flags" "$STATUS" "$STARTED" "$FIXTURE";;
+ "image exists") exit 0;;
+ "create --name")
+   test "$3" = raygent-workbox-v1-rootless
+   case "$*" in *--userns*) exit 99;; esac
+   touch created;;
+ "start raygent-workbox-v1")
+   if [ "$STATUS" = created ]; then echo 'runc: uid_map: Invalid argument' >&2; exit 126; fi;;
+ "start raygent-workbox-v1-rootless"|"exec "*) exit 0;;
+ *) exit 99;;
+esac`
+	for _, tc := range []struct {
+		status, started, expected string
+		fail                      bool
+	}{
+		{"created", "0001-01-01T00:00:00Z", "raygent-workbox-v1-rootless", false},
+		{"exited", "2026-01-01T00:00:00Z", "raygent-workbox-v1", false},
+		{"created", "2026-01-01T00:00:00Z", "raygent-workbox-v1", true},
+	} {
+		t.Run(tc.status+"-"+tc.started, func(t *testing.T) {
+			d := t.TempDir()
+			bin := filepath.Join(d, "podman")
+			if err := os.WriteFile(bin, []byte(fixture), 0700); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				p := Podman{WorkDir: filepath.Join(d, "work"), Bin: bin, Env: []string{"FIXTURE=" + d, "STATUS=" + tc.status, "STARTED=" + tc.started}}
+				_, err := p.Run(t.Context(), Job{Language: "sh", Script: "exit 0"})
+				if (err != nil) != tc.fail || p.name() != tc.expected {
+					t.Fatalf("box=%s err=%v", p.name(), err)
+				}
+				if tc.fail && !strings.Contains(err.Error(), "uid_map") {
+					t.Fatal(err)
+				}
+			}
+			b, err := os.ReadFile(filepath.Join(d, "calls"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := string(b)
+			wantCreates := 0
+			if tc.expected == "raygent-workbox-v1-rootless" {
+				wantCreates = 1
+			}
+			if strings.Count(calls, "create --name") != wantCreates || strings.Count(calls, "start "+tc.expected+"\n") != 2 || strings.Contains(calls, "rm ") || strings.Contains(calls, "rename ") || tc.fail && strings.Contains(calls, "exec ") {
+				t.Fatal(calls)
+			}
+		})
 	}
 }

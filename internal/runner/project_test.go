@@ -119,3 +119,16 @@ test ! -e /usr/local/task-marker`)
 		t.Fatal("followed replacement link")
 	}
 }
+
+func TestProjectMapping(t *testing.T) {
+	p := (&Projects{}).box("task", binding{Dir: "/tmp/project", Identity: "1:2"})
+	args := strings.Join(p.CreateArgs(), " ")
+	for _, want := range []string{"--user=0:0", "--pull=never", "--cap-drop=all", "--network=none", "--security-opt no-new-privileges", "--memory=2g", "--pids-limit=1024", "-v /tmp/project:/work:rw " + coderImage} {
+		if !strings.Contains(args, want) {
+			t.Errorf("missing %s: %s", want, args)
+		}
+	}
+	if strings.Contains(args, "--userns") || strings.Count(args, " -v ") != 1 {
+		t.Fatal(args)
+	}
+}
