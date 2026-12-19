@@ -67,6 +67,65 @@ async function waveChat(a) {
   await until(() => a.$('[data-art-open]'), 'the artifact card');
 }
 
+// The card streams separately from the menu's artifact list.
+async function openArtifactPicker(a) {
+  await until(() => {
+    click(a, '#plus');
+    if (a.$('[data-act="use-art"]:not(:disabled)')) return true;
+    click(a, '#plus');
+    return false;
+  }, 'artifact attachment enabled');
+}
+
+test('an older failure cannot clear a newer Canvas listing', async () => {
+  const a = await app(390, 820);
+  const original = a.w.fetch.bind(a.w);
+  let rejectFirst, refreshed = false;
+  a.w.fetch = async (url, opts) => {
+    const req = typeof opts?.body === 'string' ? JSON.parse(opts.body) : {};
+    if (req.action !== 'raygent.artifacts') return original(url, opts);
+    if (!rejectFirst) return new Promise((_, reject) => { rejectFirst = reject; });
+    const response = await original(url, opts);
+    refreshed = true;
+    return response;
+  };
+  await waveChat(a);
+  await until(() => refreshed, 'newer artifact list');
+  await openArtifactPicker(a);
+  click(a, '#plus');
+  rejectFirst(new Error('earlier list failed'));
+  await sleep(50);
+  click(a, '#plus');
+  assert.ok(a.$('[data-act="use-art"]:not(:disabled)'), 'fresh artifact remains available');
+});
+
+test('a delayed Canvas attachment never lands in another chat', async () => {
+  const a = await app(390, 820);
+  await waveChat(a);
+  const original = a.w.fetch.bind(a.w);
+  let release, delivered = false;
+  a.w.fetch = async (url, opts) => {
+    const req = typeof opts?.body === 'string' ? JSON.parse(opts.body) : {};
+    const response = await original(url, opts);
+    if (req.action === 'raygent.artifact') {
+      await new Promise(resolve => { release = resolve; });
+      delivered = true;
+    }
+    return response;
+  };
+  await openArtifactPicker(a);
+  click(a, '[data-act="use-art"]');
+  click(a, '[data-act="attach-art"]');
+  await until(() => release, 'chosen artifact');
+  click(a, '#new');
+  type(a, 'separate draft');
+  release();
+  await until(() => delivered, 'artifact delivered');
+  await sleep(100);
+  assert.ok(!a.$('.file-pill'), 'no attachment from another session');
+  assert.equal(a.$('#text').value, 'separate draft');
+});
+
 for (const [w, h] of [[360, 400], [320, 360]]) {
   test(`${w}×${h}: an open artifact and a two-line draft keep Send and Close reachable`, async () => {
     const a = await app(w, h);

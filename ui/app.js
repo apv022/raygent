@@ -958,12 +958,16 @@ if (globalThis.visualViewport) {
   fit();
 }
 
+let artsRequest = 0;
 async function loadArts(id) {
+  const request = ++artsRequest;
+  let artifacts;
   try {
     const out = await call('raygent.artifacts', { session: id });
-    if (state.cur !== id) return;
-    state.arts = out.artifacts || [];
-  } catch { state.arts = []; }
+    artifacts = out.artifacts || [];
+  } catch { artifacts = []; }
+  if (request !== artsRequest || state.cur !== id) return;
+  state.arts = artifacts;
   renderHead();
 }
 
@@ -1411,10 +1415,13 @@ function showArtsMenu(anchor, { attach = false } = {}) {
   if (items.length) popMenu(anchor, items, null, { above: attach });
 }
 async function attachArtifact(id) {
+  const gen = state.gen;
   try {
     const out = await call('raygent.artifact', { id, rev: 0 });
+    // The picker belongs to the conversation in which it was opened.
+    if (gen !== state.gen) return;
     useInChat({ id, rev: out.rev, meta: out.artifact, content: out.content });
-  } catch (err) { fail(err); }
+  } catch (err) { if (gen === state.gen) fail(err); }
 }
 
 document.addEventListener('click', (e) => {

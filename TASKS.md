@@ -138,6 +138,8 @@ Concurrent writers on separate devices still require coordination.
 
 ## Host notices and Canvas
 
+- [x] Cancel a pending artifact attachment on conversation change. Ignore stale list replies including failures after a newer list refresh. Browser tests use delayed synthetic responses.
+
 On the host choose Settings → Task notifications → paired device. Confirm Sol notification
 permission on that device. Each approval prompt, failure or completion sends generic copy
 with chat ID and a unique event. No queue. A tap only navigates. Reopen an offline chat
