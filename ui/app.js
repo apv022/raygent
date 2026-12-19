@@ -3445,6 +3445,18 @@ globalThis.raygentFocusPrompt = (draft, note) => {
   $text.focus({ preventScroll: true });
   return document.activeElement === $text;
 };
+// The desktop assistant window (assist.html) leaves one unsent draft in this tab's sessionStorage.
+// Take it once; it is placed in the assistant composer and never sent by itself.
+function takeAssistDraft() {
+  const raw = sessionStorage.getItem('raygent.assist.draft');
+  if (!raw) return;
+  sessionStorage.removeItem('raygent.assist.draft');
+  try {
+    const { draft, note } = JSON.parse(raw);
+    globalThis.raygentFocusPrompt(draft, note);
+  } catch { /* malformed: dropped */ }
+}
+setTimeout(takeAssistDraft, 0);
 globalThis.raygentChat = (id) => {
   if (/^[A-Za-z0-9_.-]{1,128}$/.test(id) && id !== '.' && id !== '..') open(id);
 };

@@ -1343,3 +1343,6 @@ Post-release mock check on 9f5fdb8. The original mock lacked raygent-terminal sc
 - [x] android/test/compile-check.sh: aapt2 + javac -Werror against framework jars, dx, zipalign, apksigner (structural only; dx doesn't desugar like d8).
 - [ ] Run android/test/assist-session-emulator.sh on a disposable API 30+ emulator.
 - [ ] Pixel/GrapheneOS: the six checks at the end of android/ASSISTANT.md, especially whether audio policy lets the shown panel capture (the panel reports a silenced mic) and FLAG_SECURE apps.
+- [x] Desktop assistant window (ui/assist.html, internal/desktop, /api/desktop/{status,share}): an interactive xdg-desktop-portal screenshot with the desktop's own picker, in memory for one request, temp file deleted, text read locally with Tesseract, shown with where it was captured and read, handed to Chat as a quoted unsent draft. Unit, HTTP and browser tests. See docs/DESKTOP-ASSISTANT.md.
+- [ ] Real desktop: in a disposable headless KDE 5.27 session the request reached the KDE portal, which opened its dialog that nobody could answer (no input device), so no end-to-end capture ran. Run the laptop check in docs/DESKTOP-ASSISTANT.md on Plasma 6.
+- [ ] Clicking/typing stays designed, not built (internal/desktop/control.go gate + exact RemoteDesktop/ScreenCast calls). Needs a PipeWire frame reader for target-change detection first.
