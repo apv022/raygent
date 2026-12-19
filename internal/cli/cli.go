@@ -22,6 +22,7 @@ import (
 	"github.com/apv022/raygent/internal/secrets"
 	"github.com/apv022/raygent/internal/version"
 	"github.com/apv022/raygent/internal/voice"
+	"github.com/apv022/sol/sdk/go/cliupdate"
 )
 
 // Env is what a command runs against, so tests can supply their own.
@@ -85,6 +86,7 @@ commands:
                          --session-node NAME       node running the session (default this node)
                          --device NAME             device that sent the prompt
                          --method METHOD           fetch method (default GET)
+  update [--check]     verify or update only this standalone CLI
   version              print the version
 
 global flags:
@@ -131,6 +133,8 @@ func Run(ctx context.Context, args []string, env Env) int {
 	}
 	cmd, cmdArgs := rest[0], rest[1:]
 	switch cmd {
+	case "update":
+		return report(env, cliupdate.Run(ctx, "raygent", version.Version, cmdArgs, env.Stdout))
 	case "version":
 		fmt.Fprintln(env.Stdout, "raygent", version.Version)
 		return exitOK

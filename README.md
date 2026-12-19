@@ -14,6 +14,12 @@ Claude Code.
 
 <p align="center"><img src="docs/img/session-light.png" alt="A task in Raygent: each step on a beam, a refused write, and a confirmation" width="100%"></p>
 
+## Update the standalone CLI
+
+On versions with this command, run `raygent update --check` to check the latest stable build without replacing anything, then `raygent update` to replace only the personal executable in `~/.local/bin`. The CLI verifies the publisher signature on the checksum list before trusting the raw CLI. Keep RAYGENT_BIN_DIR set if you used a custom installer directory. For an installed Raygent Sol bundle use `sol update --app raygent` on a Sol version that supports it.
+
+The previous executable stays beside it as `raygent.previous`. Restart running CLI sessions deliberately. This leaves Sol app data, other devices and running services alone. Source and package installs should use their original build or package manager. Older versions need the verified distribution path for the first upgrade.
+
 ## Get started
 
 **Linux and macOS:** Start Sol, make sure `sol` is on your PATH, then run:

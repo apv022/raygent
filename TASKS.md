@@ -1,5 +1,11 @@
 # TASKS.md
 
+## Local CLI update
+
+- [x] Add `raygent update [--check]` for the personal installer binary using the shared Sol CLI updater. Reject peer targeting. The signed fixture and real 0.3.14 binary passed on Linux. Keep Sol-managed voice bundles on their own signed channel.
+- [ ] Confirm the first released version containing the new command before directing users of older builds to it.
+
+
 ## Implementation order from [the pinned source audit](research-results.md)
 
 Each item below needs a verified path in the Go agent and its relevant clients. Existing device-specific acceptance notes further down still apply.

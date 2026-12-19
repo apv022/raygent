@@ -100,3 +100,10 @@ func appendFile(t *testing.T, path, s string) {
 		t.Fatal(err)
 	}
 }
+
+func TestUpdateIsExplicitAndLocal(t *testing.T) {
+	code, _, msg := run(t, "", "update", "--peer", "other")
+	if code == 0 || !strings.Contains(msg, "usage: raygent update") {
+		t.Fatal(code, msg)
+	}
+}

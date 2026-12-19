@@ -4,6 +4,8 @@ github.com/apv022/sol v0.2.0-beta.8.0.20261214061935-afadee09b219 h1:R+BeMRdVPRW
 github.com/apv022/sol v0.2.0-beta.8.0.20261214061935-afadee09b219/go.mod h1:vYXBjUOkemaY6O/CTiuNyjhViQbDouVp5HOzSlixi8A=
 github.com/apv022/sol v0.2.0-beta.8.0.20261214062614-a2e4901d75b1 h1:eH0IOtolgcdltBfsE2ZhKkg/bet4UMzrGVJs8+Kawxc=
 github.com/apv022/sol v0.2.0-beta.8.0.20261214062614-a2e4901d75b1/go.mod h1:bhRexsqe6rv55HdwH6pJslxQVH3qgg5KBnZWmoWxXPQ=
+github.com/apv022/sol v0.3.14-0.20261219023659-c5692bc6e2e8 h1:P2lBfT/PMJI7ktikCc6lQWBXaHzrGdUn0d5f3BI1Kqs=
+github.com/apv022/sol v0.3.14-0.20261219023659-c5692bc6e2e8/go.mod h1:iPJXNBQZc0uRrio0HkeBWiTcjApjiXPSUgkyJaE0hhI=
 golang.org/x/sys v0.50.0 h1:dkKZEFTEKaLr1sjhs0WiKqoi8Jj5nHbS3Njmx1UoMJs=
 golang.org/x/sys v0.50.0/go.mod h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=
 golang.org/x/term v0.48.0 h1:G6UU1eiSB8nl3DzeUGt7Mg+2SctI8tPS6Z5/mBt6cOk=
