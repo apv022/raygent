@@ -65,6 +65,9 @@ type Prepared struct {
 	// NoRule, when set, says why this call needs no rules decision: it reads or writes only
 	// Raygent's own memory of procedures (the skills grant), which grants nothing.
 	NoRule string
+	// Effect is what the call can do, for the Chat access levels. Zero is EffectChange: a tool
+	// that does not say is never treated as a read.
+	Effect Effect
 }
 
 // Tool is one tool offered to the model.

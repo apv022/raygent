@@ -31,8 +31,23 @@ func (p *Podman) PreviewArgs(s preview.Spec, project string) []string {
 		"--network=pasta", "-p", fmt.Sprintf("127.0.0.1:%d:%d", s.Port, s.Port),
 		"--cap-drop=all", "--security-opt", "no-new-privileges",
 		"--pids-limit=512", "--memory=1g", "--userns=keep-id",
-		"--env", "HOME=/tmp", "--workdir", wd,
-		"-v", p.WorkDir + ":/work:ro,Z", p.image()}
+		"--env", "HOME=/tmp", "--workdir", wd}
+	if p.Layout == nil {
+		a = append(a, "-v", p.WorkDir+":/work:ro,Z")
+	} else {
+		// The SolDrive root, read-only, with the same hidden paths as the Workbox.
+		a = append(a, "--security-opt", "label=disable")
+		ms, err := p.layoutMounts(true)
+		if err != nil {
+			return nil
+		}
+		for _, m := range ms {
+			if m.Destination != "/scratch" {
+				a = append(a, "-v", m.Source+":"+m.Destination+":ro")
+			}
+		}
+	}
+	a = append(a, p.image())
 	return append(a, s.Command...)
 }
 
@@ -55,6 +70,9 @@ func (p *Podman) LaunchPreview(ctx context.Context, s preview.Spec) (preview.Pro
 		return nil, err
 	}
 	project, err := cleanProject(s.Dir)
+	if err == nil {
+		err = p.allowedProject(project)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -63,8 +81,12 @@ func (p *Podman) LaunchPreview(ctx context.Context, s preview.Spec) (preview.Pro
 			return nil, err
 		}
 	}
+	args := p.PreviewArgs(s, project)
+	if args == nil {
+		return nil, fmt.Errorf("%w: a protected SolDrive folder is a link", ErrUnavailable)
+	}
 	// The process outlives the tool call: it is tied to the preview, not to ctx.
-	cmd := exec.Command(p.bin(), p.PreviewArgs(s, project)...)
+	cmd := exec.Command(p.bin(), args...)
 	out := &tailBuf{}
 	cmd.Stdout, cmd.Stderr = out, out
 	if err := cmd.Start(); err != nil {

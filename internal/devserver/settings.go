@@ -95,6 +95,7 @@ type settings struct {
 	agentMD   string
 	agentName string
 	agentIcon string
+	access    core.AccessMode // the synthetic runner's Chat access level; empty: default
 }
 
 var devices = []map[string]any{{"id": "dev-desktop", "name": "Desk (synthetic, offline)", "online": false}}
@@ -243,4 +244,36 @@ func (c devCore) Prompt(ctx context.Context, id core.SessionID, text string) err
 		return err
 	}
 	return c.Core.Prompt(ctx, id, text)
+}
+
+// ChatAccess is the synthetic runner's Chat access panel (fixture: no Workbox runs here).
+func (c devCore) ChatAccess(context.Context) (core.AccessState, error) {
+	if err := c.unavailable(); err != nil {
+		return core.AccessState{}, err
+	}
+	c.set.mu.Lock()
+	m := c.set.access
+	c.set.mu.Unlock()
+	st := core.AccessState{Node: "laptop", Mode: m, Root: "/home/runner/SolDrive", RootKind: "soldrive",
+		ReadOnly: []string{"Raygent", "Shared", ".solignore"}, Hidden: []string{".sol", "Raypass"},
+		Container: "raygent-workbox-v2", Available: true}
+	if m == "" {
+		st.Mode, st.Default = core.DefaultAccess, true
+	}
+	st.Label = core.AccessLabels[st.Mode]
+	return st, nil
+}
+
+func (c devCore) SetChatAccess(ctx context.Context, mode string) (core.AccessState, error) {
+	if err := c.unavailable(); err != nil {
+		return core.AccessState{}, err
+	}
+	m, err := core.ParseAccess(mode)
+	if err != nil {
+		return core.AccessState{}, err
+	}
+	c.set.mu.Lock()
+	c.set.access = m
+	c.set.mu.Unlock()
+	return c.ChatAccess(ctx)
 }

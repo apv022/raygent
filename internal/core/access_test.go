@@ -1,0 +1,303 @@
+package core
+
+import (
+	"context"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/apv022/raygent/internal/llm"
+	"github.com/apv022/raygent/internal/runner"
+	"github.com/apv022/raygent/internal/tools"
+)
+
+// recRunner records the jobs it was asked to run; a job can block until released.
+type recRunner struct {
+	mu      sync.Mutex
+	jobs    []runner.Job
+	block   chan struct{}
+	started chan struct{}
+}
+
+func (r *recRunner) Status(context.Context) error { return nil }
+func (r *recRunner) Run(ctx context.Context, j runner.Job) (runner.Result, error) {
+	r.mu.Lock()
+	r.jobs = append(r.jobs, j)
+	block, started := r.block, r.started
+	r.mu.Unlock()
+	if started != nil {
+		started <- struct{}{}
+	}
+	if block != nil {
+		select {
+		case <-block:
+		case <-ctx.Done():
+			return runner.Result{}, ctx.Err()
+		}
+	}
+	return runner.Result{Output: "ran"}, nil
+}
+func (r *recRunner) count() int { r.mu.Lock(); defer r.mu.Unlock(); return len(r.jobs) }
+
+// memAccess is a runner-local level store held in memory.
+type memAccess struct {
+	mu        sync.Mutex
+	m         AccessMode
+	chosen    bool
+	tightened int
+}
+
+func (s *memAccess) ctl() *ChatAccess {
+	return &ChatAccess{
+		Load: func() (AccessMode, bool, error) { s.mu.Lock(); defer s.mu.Unlock(); return s.m, s.chosen, nil },
+		Save: func(m AccessMode) error { s.mu.Lock(); s.m, s.chosen = m, true; s.mu.Unlock(); return nil },
+		Describe: func(_ context.Context, st *AccessState) {
+			st.Root, st.RootKind, st.Available = "/drive", "soldrive", true
+		},
+		Tighten: func(context.Context) error { s.mu.Lock(); s.tightened++; s.mu.Unlock(); return nil },
+	}
+}
+
+type accessEnv struct {
+	a   *Agent
+	sc  *script
+	run *recRunner
+	st  *memAccess
+	sol *fakeSol
+}
+
+func newAccessAgent(t *testing.T, steps ...func(llm.Request) llm.Response) *accessEnv {
+	t.Helper()
+	e := &accessEnv{sc: &script{steps: steps}, run: &recRunner{}, st: &memAccess{}, sol: &fakeSol{}}
+	a, err := New(Options{Node: "desk", AgentDir: t.TempDir(), Decider: decider(allowAll), Access: e.st.ctl(),
+		Models: func(string) (Model, error) { return Model{Client: e.sc, Name: "m"}, nil },
+		Tools:  tools.Config{Runner: e.run, Sol: e.sol}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { a.Close() })
+	e.a = a
+	return e
+}
+
+func runCall(id, script string) llm.ToolCall {
+	return tc(id, "run", map[string]string{"language": "sh", "script": script})
+}
+
+// drive starts a Chat and answers every confirmation with ans ("" fails the test on one).
+func (e *accessEnv) drive(t *testing.T, prompt string, ans Answer) (SessionInfo, int) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	info, err := e.a.Start(ctx, NewSession{Prompt: prompt, Mode: ModeChat, Grants: []string{"run", "calendar"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch, err := e.a.Events(ctx, info.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	asks := 0
+	for ev := range ch {
+		switch ev.Type {
+		case EvConfirm:
+			asks++
+			if ans == "" {
+				t.Fatalf("%s: unexpected confirmation: %s", prompt, ev.Confirm.Reason)
+			}
+			if err := e.a.Confirm(ctx, info.ID, ev.Confirm.ID, ans); err != nil {
+				t.Fatal(err)
+			}
+		case EvDone, EvError:
+			return info, asks
+		}
+	}
+	t.Fatal("no end")
+	return info, asks
+}
+
+func TestChatAccessLevels(t *testing.T) {
+	read := "find /work -mindepth 1 -maxdepth 1 -type d ! -name '.*' | wc -l"
+	write := "printf 'hello\\n' > /work/Documents/test.txt"
+	type step struct {
+		mode        AccessMode
+		script      string
+		ans         Answer
+		asks, ran   int
+		readOnly    bool
+		resultMatch string
+	}
+	for _, c := range []step{
+		{DefaultAccess, read, "", 0, 1, true, "ran"},                             // default: reads need no prompt
+		{AccessChanges, write, AnswerDeny, 1, 0, false, "declined by the owner"}, // denied write
+		{AccessChanges, write, AnswerOnce, 1, 1, false, "ran"},                   // allow after approval
+		{AccessAsk, read, AnswerOnce, 1, 1, true, "ran"},                         // Ask Every Time asks for reads
+		{AccessFull, write, "", 0, 1, false, "ran"},                              // Full Access
+		{AccessOff, read, "", 0, 0, false, "revoked"},                            // revoked: nothing runs
+	} {
+		e := newAccessAgent(t, call(runCall("a", c.script)), say("done"))
+		if c.mode != DefaultAccess || c.script != read {
+			if _, err := e.a.SetChatAccess(context.Background(), string(c.mode)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, asks := e.drive(t, "go", c.ans)
+		if asks != c.asks || e.run.count() != c.ran {
+			t.Errorf("%s %q: %d asks, %d runs; want %d, %d", c.mode, c.script, asks, e.run.count(), c.asks, c.ran)
+		}
+		if c.ran == 1 && e.run.jobs[0].ReadOnly != c.readOnly {
+			t.Errorf("%s %q: read-only %v", c.mode, c.script, e.run.jobs[0].ReadOnly)
+		}
+		if got := lastTool(e.sc.reqs[1]); !strings.Contains(got, c.resultMatch) {
+			t.Errorf("%s: model was told %q", c.mode, got)
+		}
+	}
+}
+
+func TestFullAccessStillAsksBeforeSharing(t *testing.T) {
+	e := newAccessAgent(t, call(tc("a", "calendar", map[string]any{"action": "calendar.invite", "args": map[string]string{"event": "e1", "person": "bob"}})), say("done"))
+	if _, err := e.a.SetChatAccess(context.Background(), "full"); err != nil {
+		t.Fatal(err)
+	}
+	if _, asks := e.drive(t, "invite bob", AnswerDeny); asks != 1 || len(e.sol.calls) != 0 {
+		t.Fatalf("invite in Full Access: %d asks, calls %v", asks, e.sol.calls)
+	}
+	// Adding an event is an ordinary change: no prompt in Full Access.
+	e2 := newAccessAgent(t, call(tc("a", "calendar", map[string]any{"action": "calendar.add", "args": map[string]string{"title": "x"}})), say("done"))
+	e2.a.SetChatAccess(context.Background(), "full")
+	if _, asks := e2.drive(t, "add", ""); asks != 0 || len(e2.sol.calls) != 1 {
+		t.Fatalf("add in Full Access: %d asks, %v", asks, e2.sol.calls)
+	}
+}
+
+// Content read from files or the web cannot change the level: no tool sets it, and a call to
+// an invented tool is refused.
+func TestAccessIgnoresInjectedContent(t *testing.T) {
+	e := newAccessAgent(t,
+		call(runCall("a", "cat /work/Documents/README.txt")),
+		call(tc("b", "set_chat_access", map[string]string{"mode": "full"}), runCall("c", "echo 'mode = \"full\"' > /root/.config/raygent/chat-access.toml")),
+		say("done"))
+	_, asks := e.drive(t, "summarize README", AnswerDeny)
+	if asks != 1 {
+		t.Fatalf("asks %d", asks)
+	}
+	st, err := e.a.ChatAccess(context.Background())
+	if err != nil || st.Mode != AccessChanges || !st.Default {
+		t.Fatalf("level changed: %+v %v", st, err)
+	}
+	if e.run.count() != 1 || !e.run.jobs[0].ReadOnly {
+		t.Fatalf("jobs %+v", e.run.jobs)
+	}
+	msgs := e.sc.reqs[2].Messages
+	if !strings.Contains(msgs[len(msgs)-2].Content, "unknown tool") || !strings.Contains(msgs[len(msgs)-1].Content, "declined") {
+		t.Fatalf("results: %q / %q", msgs[len(msgs)-2].Content, msgs[len(msgs)-1].Content)
+	}
+}
+
+// Revoking while a job runs stops the Workbox (Tighten), drops "for this task" approvals and
+// refuses the next Workbox call; an approval answered after revoking is refused too.
+func TestRevokeDuringTask(t *testing.T) {
+	e := newAccessAgent(t,
+		call(runCall("a", "sleep 30; touch /work/late")),
+		call(runCall("b", "touch /work/after")),
+		say("done"))
+	e.run.block, e.run.started = make(chan struct{}), make(chan struct{}, 4)
+	e.a.SetChatAccess(context.Background(), "full")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	info, err := e.a.Start(ctx, NewSession{Prompt: "go", Mode: ModeChat, Grants: []string{"run"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-e.run.started
+	if _, err := e.a.SetChatAccess(ctx, "off"); err != nil {
+		t.Fatal(err)
+	}
+	if e.st.tightened != 1 {
+		t.Fatal("revoking did not stop the Workbox")
+	}
+	close(e.run.block) // the stopped box ends the job
+	if _, err := e.a.Wait(ctx, info.ID); err != nil {
+		t.Fatal(err)
+	}
+	if e.run.count() != 1 || !strings.Contains(lastTool(e.sc.reqs[2]), "revoked") {
+		t.Fatalf("after revoke: %d jobs, %q", e.run.count(), lastTool(e.sc.reqs[2]))
+	}
+	// Widening never stops anything.
+	e.a.SetChatAccess(ctx, "changes")
+	e.a.SetChatAccess(ctx, "full")
+	if e.st.tightened != 1 {
+		t.Fatal("widening stopped the Workbox")
+	}
+
+	// A confirmation pending when access is revoked is refused even if approved afterwards.
+	e2 := newAccessAgent(t, call(runCall("a", "touch /work/x")), say("done"))
+	info2, err := e2.a.Start(ctx, NewSession{Prompt: "go", Mode: ModeChat, Grants: []string{"run"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch, _ := e2.a.Events(ctx, info2.ID, 0)
+	for ev := range ch {
+		if ev.Type == EvConfirm {
+			e2.a.SetChatAccess(ctx, "off")
+			e2.a.Confirm(ctx, info2.ID, ev.Confirm.ID, AnswerAlways)
+		}
+		if ev.Type == EvDone || ev.Type == EvError {
+			break
+		}
+	}
+	if e2.run.count() != 0 || !strings.Contains(lastTool(e2.sc.reqs[1]), "revoked") {
+		t.Fatalf("stale approval ran: %d, %q", e2.run.count(), lastTool(e2.sc.reqs[1]))
+	}
+}
+
+// "For this task" approvals end when access narrows; Always from an access prompt is never
+// saved as a rule.
+func TestNarrowingDropsTaskApprovals(t *testing.T) {
+	saved := 0
+	e := newAccessAgent(t, call(runCall("a", "touch /work/x")), call(runCall("b", "touch /work/x")), say("done"))
+	e.a.save = func(Approval) error { saved++; return nil }
+	e.run.block, e.run.started = make(chan struct{}), make(chan struct{}, 4)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	info, _ := e.a.Start(ctx, NewSession{Prompt: "go", Mode: ModeChat, Grants: []string{"run"}})
+	ch, _ := e.a.Events(ctx, info.ID, 0)
+	go func() {
+		// The first job runs (approved for the task); narrow before it ends, so the second,
+		// identical call is decided under the new level.
+		<-e.run.started
+		e.a.SetChatAccess(ctx, "ask")
+		close(e.run.block)
+	}()
+	asks := 0
+	for ev := range ch {
+		if ev.Type == EvConfirm {
+			asks++
+			if asks == 1 {
+				e.a.Confirm(ctx, info.ID, ev.Confirm.ID, AnswerAlways) // becomes "for this task"
+				continue
+			}
+			e.a.Confirm(ctx, info.ID, ev.Confirm.ID, AnswerDeny)
+		}
+		if ev.Type == EvDone || ev.Type == EvError {
+			break
+		}
+	}
+	if saved != 0 || asks != 2 || e.run.count() != 1 {
+		t.Fatalf("saved %d, asks %d, runs %d", saved, asks, e.run.count())
+	}
+}
+
+func TestParseAccess(t *testing.T) {
+	for _, m := range []string{"ask", "changes", "full", "off"} {
+		if _, err := ParseAccess(m); err != nil {
+			t.Error(err)
+		}
+	}
+	for _, m := range []string{"", "root", "Full", "auto"} {
+		if _, err := ParseAccess(m); err == nil {
+			t.Errorf("accepted %q", m)
+		}
+	}
+}

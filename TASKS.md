@@ -86,6 +86,18 @@ Each item below needs a verified path in the Go agent and its relevant clients. 
 - [ ] Verify a cold Podman build and public apt mirrors on Homelab, including arm64 where applicable. Cloud Podman used a prebuilt image from the same recipe and a local package fixture. Check the experience with a live model and a physical phone.
 
 
+## Chat access: SolDrive Workbox v2 and three access levels (2026-12-19)
+
+See [docs/CHAT-ACCESS.md](docs/CHAT-ACCESS.md).
+
+- [x] Diagnosed the typed "How many folders are in my SolDrive?" failure on 4c19672: Chat's Workbox mounted only Raygent/Workspace at /work (a synthetic 6-folder SolDrive counted 0), the run tool said so, and nothing steered private file questions away from web lookup. Separate from the speech error.
+- [x] Chat Workbox v2 (`raygent-workbox-v2`, `-net`): the runner's SolDrive root at /work, Raygent's brain read-only except Raygent/Workspace, Shared and .solignore read-only, .sol, vault and key folders hidden, node-local Raygent folders hidden if inside SolDrive; HOME, caches and job scripts runner-local. Read-only view `raygent-workbox-v2-read` for provable reads. v1 box untouched; a newly appeared protected folder recreates v2 before the next job.
+- [x] Ask Every Time, Ask Before Changes (default), Full Access (explicit opt-in; sharing/sending still asks) and Revoke, stored per runner outside SolDrive, set only by the owner's UI or paired device, enforced in core.runCall after the rules. Narrowing or revoking stops the Workbox (running jobs end) and drops task approvals.
+- [x] Real rootless Podman (disposable `runner` account, fixture images because snapshot.debian.org is blocked): TestChatAccessPodman, TestCoderPackageSeesOnlyItsProject, TestProjectContainers, TestProjectStartAction. TestChatWorkboxRestart's offline part passes; its pasta part fails here as on the base commit (no tap device).
+- [ ] On Homelab with the real image: count SolDrive folders by typing and by voice, create and edit a file in Ask Before Changes, try Full Access and revoke while `sleep 20` runs, confirm `/work/Raygent/rules` refuses writes, and check the old `raygent-workbox-v1` still exists. Then the same from the paired Pixel's Chat chip.
+- [ ] Verify the networked `-net` box (pasta) and outbound classification on a host where pasta works; verify SELinux hosts (label=disable) and arm64.
+- [ ] Phone Android shell: check the access chip and panel layout in both Android WebViews (browser fixtures cover 360/390/1440 px only).
+
 ## Paired runner model setup
 
 - [ ] Verify Settings → Run tasks on → Configure model on a physical paired laptop and phone. Check switching to the Anchor, replacing a key, an offline save, and optional reuse of an existing unlocked SolCrypt reference. Remote setup uses a runner-local main model override and the runner’s private secrets file. Both devices need a compatible Raygent. OAuth stays local.

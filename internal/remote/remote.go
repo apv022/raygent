@@ -34,6 +34,9 @@ import (
 // older host's "unknown request" to it.
 var errNoWorkspaces = errors.New("the agent on that device can't show its working folder yet (update Raygent there)")
 
+// errNoAccess is what a host without Chat access levels answers.
+var errNoAccess = errors.New("the runner can't show or set Chat access yet (update Raygent there)")
+
 // errNoArchive is what a host without archiving answers.
 var errNoArchive = errors.New("the agent on that device can't archive chats yet (update Raygent there)")
 
@@ -57,6 +60,7 @@ type request struct {
 	ConfirmI   string            `json:"confirm,omitempty"`
 	Art        *artReq           `json:"art,omitempty"`
 	Grants     []string          `json:"grants,omitempty"`
+	Access     string            `json:"access,omitempty"`
 }
 
 type answer struct {
@@ -234,6 +238,17 @@ func serve(ctx context.Context, c core.Core, q request) (any, error) {
 			return nil, errors.New("the agent on that device can't change a conversation's tools yet (update Raygent there)")
 		}
 		return g.SetGrants(ctx, q.ID, q.Grants)
+	case "chat-access", "chat-access-set":
+		// Only the owner's own devices reach here (ServeConn checks Sol-Self and refuses
+		// agents); the level is stored on this runner and nothing a model reads can call this.
+		ac, ok := c.(core.AccessController)
+		if !ok {
+			return nil, errNoAccess
+		}
+		if q.M == "chat-access" {
+			return ac.ChatAccess(ctx)
+		}
+		return ac.SetChatAccess(ctx, q.Access)
 	case "hello":
 		return helloOf(ctx, c), nil
 	case "sessions":
@@ -561,6 +576,15 @@ func (e *unavailableErr) Error() string {
 func (e *unavailableErr) Unwrap() error { return e.HostError }
 
 func (u Unavailable) Node() string { return u.Name }
+
+// ChatAccess says the chosen runner can't be reached; it never describes this device instead.
+func (u Unavailable) ChatAccess(context.Context) (core.AccessState, error) {
+	return core.AccessState{}, u.err()
+}
+func (u Unavailable) SetChatAccess(context.Context, string) (core.AccessState, error) {
+	return core.AccessState{}, u.err()
+}
+
 func (u Unavailable) Start(context.Context, core.NewSession) (core.SessionInfo, error) {
 	return core.SessionInfo{}, u.err()
 }
@@ -598,6 +622,24 @@ func (c *Client) Coding(ctx context.Context, q coding.Request) (coding.View, err
 
 // GrantStatus reports only the selected host's tools. A disconnected host
 // cannot advertise a grant based on what happens to be installed on the phone.
+// ChatAccess reads the runner's Chat access level and Workbox mount.
+func (c *Client) ChatAccess(ctx context.Context) (out core.AccessState, err error) {
+	err = c.call(ctx, request{M: "chat-access"}, &out)
+	if err != nil && strings.HasPrefix(err.Error(), "unknown request") {
+		err = errNoAccess
+	}
+	return out, err
+}
+
+// SetChatAccess sets the runner's Chat access level.
+func (c *Client) SetChatAccess(ctx context.Context, mode string) (out core.AccessState, err error) {
+	err = c.call(ctx, request{M: "chat-access-set", Access: mode}, &out)
+	if err != nil && strings.HasPrefix(err.Error(), "unknown request") {
+		err = errNoAccess
+	}
+	return out, err
+}
+
 func (c *Client) GrantStatus(ctx context.Context) []tools.GrantInfo {
 	var out []tools.GrantInfo
 	if err := c.call(ctx, request{M: "grant_status"}, &out); err != nil {

@@ -306,46 +306,80 @@ func (a *Agent) runCall(ctx context.Context, s *session, t *task, c llm.ToolCall
 		return "not run: " + err.Error()
 	}
 
-	var d rules.Decision
-	if prep.NoRule != "" {
-		// Remembering procedures (the skills grant): no permission is involved or granted.
-		d = rules.Decision{Action: rules.Allow, Reason: prep.NoRule}
-	} else {
-		d = a.decider.Decide(prep.Rule, s.rulesSession())
-	}
-	di := &DecisionInfo{Action: string(d.Action), Rules: d.Rules, Reason: a.red.String(d.Reason)}
-	key := c.Name + "\x00" + c.Arguments
-
 	s.mu.Lock()
-	repeated := a.countRepeatLocked(t, key)
-	taskApproved := t.approvals[key]
+	chat := s.info.Mode == ModeChat
 	s.mu.Unlock()
+	approved := false // the owner approved this very call in this flow
+	for attempt := 0; ; attempt++ {
+		var d rules.Decision
+		if prep.NoRule != "" {
+			// Remembering procedures (the skills grant): no permission is involved or granted.
+			d = rules.Decision{Action: rules.Allow, Reason: prep.NoRule}
+		} else {
+			d = a.decider.Decide(prep.Rule, s.rulesSession())
+		}
+		// The Chat access level, enforced here at the tool boundary, never in a client.
+		fromAccess := false
+		var gen int64
+		var mode AccessMode
+		if chat && a.access != nil {
+			mode, gen = a.accessMode()
+			d, fromAccess = stricter(d, accessDecision(mode, c.Name, prep.Effect))
+		}
+		di := &DecisionInfo{Action: string(d.Action), Rules: d.Rules, Reason: a.red.String(d.Reason)}
+		key := c.Name + "\x00" + c.Arguments
 
-	needConfirm := d.Action == rules.Confirm && !taskApproved
-	reason := d.Reason
-	if d.Action != rules.Deny && repeated >= repeatLimit && !taskApproved {
-		needConfirm = true
-		reason = fmt.Sprintf("The same call was made %d times in a row; the agent may be stuck.", repeated)
-	}
-	if d.Action == rules.Deny {
-		return a.deny(s, t, info, di, d)
-	}
-	if needConfirm {
-		ans, err := a.confirm(ctx, s, t, info, prep.Rule, d, reason)
-		if err != nil {
-			return "not run: " + err.Error()
+		s.mu.Lock()
+		repeated := 0
+		if attempt == 0 {
+			repeated = a.countRepeatLocked(t, key)
 		}
-		switch ans {
-		case AnswerDeny:
-			di.Action, di.Reason = string(rules.Deny), "declined by the owner"
-			return a.deny(s, t, info, di, rules.Decision{Action: rules.Deny, Rules: d.Rules, Reason: "declined by the owner"})
-		case AnswerTask:
-			s.mu.Lock()
-			t.approvals[key] = true
-			s.mu.Unlock()
+		taskApproved := t.approvals[key]
+		s.mu.Unlock()
+
+		needConfirm := d.Action == rules.Confirm && !taskApproved && !approved
+		reason := d.Reason
+		if d.Action != rules.Deny && repeated >= repeatLimit && !taskApproved {
+			needConfirm = true
+			reason = fmt.Sprintf("The same call was made %d times in a row; the agent may be stuck.", repeated)
 		}
-		di.Action = string(rules.Allow)
+		if d.Action == rules.Deny {
+			return a.deny(s, t, info, di, d)
+		}
+		if needConfirm {
+			ans, err := a.confirm(ctx, s, t, info, prep.Rule, d, reason, fromAccess)
+			if err != nil {
+				return "not run: " + err.Error()
+			}
+			switch ans {
+			case AnswerDeny:
+				di.Action, di.Reason = string(rules.Deny), "declined by the owner"
+				return a.deny(s, t, info, di, rules.Decision{Action: rules.Deny, Rules: d.Rules, Reason: "declined by the owner"})
+			case AnswerTask:
+				s.mu.Lock()
+				t.approvals[key] = true
+				s.mu.Unlock()
+			}
+			approved = true
+			di.Action = string(rules.Allow)
+		}
+		// The level may have changed while the call waited: decide again under the new one. An
+		// explicit approval stands, except that revoked file access refuses even an approved
+		// Workbox call.
+		if chat && a.access != nil && attempt < 3 {
+			if now, g := a.accessMode(); g != gen {
+				if approved && !(now == AccessOff && workboxTool(c.Name)) {
+					return a.finishCall(ctx, s, t, info, di, d, prep)
+				}
+				continue
+			}
+		}
+		return a.finishCall(ctx, s, t, info, di, d, prep)
 	}
+}
+
+// finishCall runs a decided call.
+func (a *Agent) finishCall(ctx context.Context, s *session, t *task, info ToolCallInfo, di *DecisionInfo, d rules.Decision, prep *tools.Prepared) string {
 	if a.onRead != nil && prep.Rule.Tool == "read" && prep.Rule.Path != "" {
 		a.onRead(prep.Rule.Path)
 	}
@@ -398,7 +432,7 @@ func (a *Agent) deny(s *session, t *task, info ToolCallInfo, di *DecisionInfo, d
 
 // confirm pauses the call until the owner answers or the task ends. It never
 // times out into yes.
-func (a *Agent) confirm(ctx context.Context, s *session, t *task, info ToolCallInfo, rc rules.Call, d rules.Decision, reason string) (Answer, error) {
+func (a *Agent) confirm(ctx context.Context, s *session, t *task, info ToolCallInfo, rc rules.Call, d rules.Decision, reason string, fromAccess bool) (Answer, error) {
 	ci := &ConfirmInfo{
 		ID:     randomHex(4),
 		Call:   info,
@@ -432,6 +466,10 @@ func (a *Agent) confirm(ctx context.Context, s *session, t *task, info ToolCallI
 		}
 		s.mu.Unlock()
 		return "", context.Cause(ctx)
+	}
+	if ans == AnswerAlways && fromAccess {
+		// "Always" is a rules approval; the access level asked here, so it stays for this task.
+		ans = AnswerTask
 	}
 	if ans == AnswerAlways {
 		if a.save == nil {

@@ -28,7 +28,9 @@ const DefaultImage = "localhost/raygent-workbox:v1"
 
 func (p *Podman) Description() string {
 	image := "Custom image. Check installed commands with command -v."
-	if p.Image == "" {
+	if p.Image == "" && p.Layout != nil {
+		image = "Debian v1 image with Git, curl, jq, Python 3 and venv; you are root inside the rootless container (no host sudo exists or is needed)."
+	} else if p.Image == "" {
 		image = "Debian v1 with Git, curl, jq, Python 3 and venv. First use builds the image on this runner and needs access to Docker Hub and Debian snapshots."
 	}
 	network := "Jobs are offline. Use local .deb files or have the owner enable runner networking for apt downloads."
@@ -79,6 +81,13 @@ func (p *Podman) prepareImage(ctx context.Context) error {
 
 // Don't execute in another container that happens to share our name.
 func (p *Podman) checkBox(ctx context.Context) error {
+	if p.Layout != nil {
+		ms, err := p.layoutMounts(false)
+		if err != nil {
+			return err
+		}
+		return p.inspectLayout(ctx, p.name(), false, ms)
+	}
 	_, err := p.inspectBox(ctx)
 	return err
 }

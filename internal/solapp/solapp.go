@@ -210,6 +210,8 @@ func (a *App) buildHandler() http.Handler {
 	mux.HandleFunc("POST /api/runner-kokoro", a.runnerKokoro)
 	mux.HandleFunc("POST /api/memory-correction", a.correctMemory)
 	mux.HandleFunc("POST /api/drive-selection", a.browseSelection)
+	mux.HandleFunc("GET /api/chat-access", a.chatAccess)
+	mux.HandleFunc("POST /api/chat-access", a.chatAccess)
 	mux.HandleFunc("GET /api/voice/status", a.handleVoice)
 	mux.HandleFunc("POST /api/voice/transcribe", a.handleVoice)
 	mux.HandleFunc("POST /api/voice/speak", a.handleVoice)
