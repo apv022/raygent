@@ -883,12 +883,22 @@ async function copy(text, btn) {
 // timeline, and keep ordinary browser navigation on desktop.
 $timeline.addEventListener('click', (e) => {
   const bridge = globalThis.RaygentAndroid;
+  const openWithRaygent = typeof bridge?.openLink === 'function';
+  const solWebView = !!globalThis.SolAndroid;
   const link = e.target.closest('.reply .md a[href]');
-  if (!link || typeof bridge?.openLink !== 'function' || e.defaultPrevented) return;
-  e.preventDefault();
+  if (!link || (!openWithRaygent && !solWebView) || e.defaultPrevented) return;
   const url = chatBrowserURL(link.getAttribute('href'));
-  if (url) bridge.openLink(url);
-  else toast('Only HTTPS links can open from Raygent on Android.', { kind: 'error' });
+  if (!url) {
+    e.preventDefault();
+    toast('Only HTTPS links can open from Raygent on Android.', { kind: 'error' });
+  } else if (openWithRaygent) {
+    e.preventDefault();
+    bridge.openLink(url);
+  } else {
+    // SolWeb handles user-initiated top-level links in its existing WebView
+    // delegate. Keep the original tap instead of creating a popup or synthetic hop.
+    link.target = '_self';
+  }
 });
 
 document.addEventListener('click', async (e) => {

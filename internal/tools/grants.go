@@ -652,7 +652,7 @@ func (t *skillSearchTool) Prepare(_ *Session, args string) (*Prepared, error) {
 			hits = append(hits, learn.Hit{Name: learn.AuthoringName, Description: "Draft and test skills or scripts", Status: "built-in"})
 		}
 		if len(hits) == 0 {
-			return Result{Output: "No skill matches. Solve it, test the procedure on the example, then save it with skill_save."}
+			return Result{Output: "No skill matches. Answer one-off requests directly. Only draft a skill if asked or for a tested, reusable procedure in a clean session."}
 		}
 		b, _ := json.MarshalIndent(hits, "", " ")
 		return Result{Output: string(b) + "\nRead one with skill_read before using it."}

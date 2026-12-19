@@ -206,7 +206,11 @@ func TestSkillLoopSavesAndReusesWithoutGranting(t *testing.T) {
 	}}
 	a := newGrantAgent(t, sc, env)
 	startWait(t, a, NewSession{Prompt: "csv to table: a,b\n1,2", Mode: ModeChat, Grants: []string{"skills"}})
-	if out := lastTool(sc.reqs[1]); !strings.Contains(out, "No skill matches") {
+	if !strings.Contains(sc.reqs[0].Messages[0].Content, "one-off web, image, or link lookups directly") {
+		t.Fatal("model was not told to keep ordinary lookups out of skill authoring")
+	}
+	if out := lastTool(sc.reqs[1]); !strings.Contains(out, "No skill matches") ||
+		!strings.Contains(out, "Answer one-off requests directly") {
 		t.Fatalf("search before saving: %q", out)
 	}
 	if out := lastTool(sc.reqs[2]); !strings.Contains(out, `"state":"draft"`) {

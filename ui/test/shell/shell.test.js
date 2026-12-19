@@ -88,6 +88,25 @@ test('Android hands an HTTPS citation to the browser after a streamed reply and 
   assert.equal(a.w.location.hash, hash, 'chat remains in its WebView');
 });
 
+test('Sol Android uses its native top-level link path; browsers keep a new tab', async () => {
+  const a = await app(360, 720);
+  const citation = '#timeline .reply a[href="https://example.test/citation"]';
+  type(a, 'Browser fixture: source link');
+  a.$('#compose').requestSubmit();
+  await until(() => a.$(citation), 'citation');
+  const observed = [];
+  a.w.document.addEventListener('click', e => {
+    if (e.target.matches(citation)) {
+      observed.push([e.target.target, e.defaultPrevented]);
+      e.preventDefault();
+    }
+  });
+  click(a, citation);
+  a.w.SolAndroid = {};
+  click(a, citation);
+  assert.deepEqual(observed, [['_blank', false], ['_self', false]]);
+});
+
 for (const [w, h] of [[360, 400], [320, 360]]) {
   test(`${w}×${h}: an open artifact and a two-line draft keep Send and Close reachable`, async () => {
     const a = await app(w, h);
