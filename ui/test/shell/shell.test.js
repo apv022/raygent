@@ -972,6 +972,7 @@ for (const [w, h] of [[360, 740], [1440, 900]]) {
     await until(() => /Revelstoke/.test(a.$('#timeline').textContent), 'the library transcript');
     assert.ok(!a.$('#lib-note').hidden && /in your library/.test(a.$('#lib-note').textContent));
     assert.equal(a.d.querySelectorAll('#timeline .msg-user').length, 1, 'each message once');
+    assert.ok(!a.$('[data-retry]'), 'no direct retry against a Library-only session');
     type(a, 'and in April?');
     click(a, '#send');
     const { call } = await import('/sol.js');
@@ -1393,4 +1394,66 @@ for (const width of [360,1440]) test(`${width}: select and restore a signed-in r
   a.$('[data-host]').value = 'local';
   click(a,'[data-plan-op=status]');
   assert.equal(requests.length,3);
+});
+
+test('Retry shares a receipt after lost delivery and ignores double taps', async () => {
+  const a = await app(390, 820), seen = [];
+  await waveChat(a);
+  await until(() => a.$('[data-retry]'), 'retry action');
+  const original = a.w.fetch.bind(a.w);
+  let reject;
+  a.w.fetch = async (url, opts) => {
+    const req = typeof opts?.body === 'string' ? JSON.parse(opts.body) : {};
+    if (req.action !== 'raygent.prompt') return original(url, opts);
+    seen.push(req.args.request_id);
+    if (seen.length === 1) return new Promise((_, fail) => { reject = fail; });
+    return original(url, opts);
+  };
+  type(a, 'keep this draft');
+  click(a, '[data-retry]');
+  click(a, '[data-retry]');
+  await until(() => reject, 'retry sent');
+  reject(new Error('lost retry'));
+  await until(() => a.$('sol-toast')?.textContent.includes('lost retry'), 'failure notice');
+  assert.equal(seen.length, 1);
+  assert.ok(/^[a-f0-9]{32}$/.test(seen[0]));
+  click(a, '[data-retry]');
+  await until(() => seen.length === 2, 'second retry');
+  assert.equal(seen[1], seen[0]);
+  assert.equal(a.$('#text').value, 'keep this draft');
+});
+
+test('late start confirmation does not erase edits made while waiting', async () => {
+  const a = await app(390, 820);
+  const original = a.w.fetch.bind(a.w);
+  let release;
+  a.w.fetch = async (url, opts) => {
+    const req = typeof opts?.body === 'string' ? JSON.parse(opts.body) : {};
+    if (req.action === 'raygent.start') await new Promise(resolve => { release = resolve; });
+    return original(url, opts);
+  };
+  type(a, 'first message');
+  click(a, '#send');
+  await until(() => release, 'start pending');
+  type(a, 'my next draft');
+  release();
+  await until(() => a.w.location.hash, 'chat opened');
+  click(a, '#new');
+  assert.equal(a.$('#text').value, 'my next draft');
+});
+
+test('a slow attachment stays with its original conversation', async () => {
+  const a = await app(390, 820);
+  await waveChat(a);
+  const id = a.w.location.hash.slice(1), input = a.$('#file-in');
+  let finish;
+  const file = {name:'original.txt', size:4, text:() => new Promise(resolve => { finish = resolve; })};
+  Object.defineProperty(input, 'files', {value:[file]});
+  input.dispatchEvent(new a.w.Event('change'));
+  click(a, '#new');
+  finish('note');
+  await sleep(0);
+  assert.ok(!a.$('.file-pill'));
+  click(a, '.sess-open[data-id="' + id + '"]');
+  assert.ok(a.$('.file-pill')?.textContent.includes('original.txt'));
 });

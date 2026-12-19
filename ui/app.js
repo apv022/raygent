@@ -666,7 +666,7 @@ function renderTimeline(forceBottom) {
         ${!(last && live) && (text || t.calls.length) ? html`<div class="msg-actions">
           ${text ? html`<button type="button" class="act" data-copy-text="${text}" aria-label="Copy"><sol-icon name="copy"></sol-icon></button>
             <button type="button" class="act" data-read="${i}" aria-label="${reader.key === readKey(i) ? 'Stop reading' : 'Read aloud'}" aria-pressed="${String(reader.key === readKey(i))}"><sol-icon name="${reader.key === readKey(i) ? 'pause' : 'play'}"></sol-icon></button>` : ''}
-          ${t.user ? html`<button type="button" class="act" data-retry="${unspoken(t.user.text).text}" aria-label="Retry"><sol-icon name="refresh"></sol-icon></button>
+          ${t.user ? html`${!state.libChat ? html`<button type="button" class="act" data-retry="${unspoken(t.user.text).text}" aria-label="Retry"><sol-icon name="refresh"></sol-icon></button>` : ''}
             <button type="button" class="act" data-edit="${unspoken(t.user.text).text}" aria-label="Edit and send again"><sol-icon name="edit"></sol-icon></button>` : ''}
           ${t.calls.length ? html`<details class="details" data-key="det-${i}" ${isOpen('det-' + i)}><summary>Details</summary>${detailsHTML(t)}</details>` : ''}
         </div>` : ''}
@@ -732,11 +732,12 @@ $('plus').addEventListener('click', (e) => {
   ], null, { above: true });
 });
 $('file-in').addEventListener('change', async (e) => {
+  const destination = state.files;
   for (const f of e.target.files) {
     if (f.size > 512 * 1024) { toast(`${f.name} is over 512 KB; put it in the working folder instead`, { kind: 'error' }); continue; }
     const text = await f.text();
     if (text.includes('\u0000')) { toast(`${f.name} looks binary; only text files can be attached`, { kind: 'error' }); continue; }
-    state.files.push({ name: f.name, text });
+    destination.push({ name: f.name, text });
   }
   e.target.value = '';
   renderFiles();
@@ -903,7 +904,11 @@ document.addEventListener('click', async (e) => {
   }
   const rt = e.target.closest('[data-retry]');
   if (rt && state.cur) {
-    try { await call('raygent.prompt', { session: state.cur, text: rt.dataset.retry }); } catch (err) { fail(err); }
+    if (state.sending || state.libChat) return;
+    state.sending = true;
+    try { await sendFollowUp(state.cur, rt.dataset.retry); }
+    catch (err) { fail(new Error('Send not confirmed. Check the chat before retrying. ' + err.message)); }
+    finally { state.sending = false; }
     return;
   }
   const b = e.target.closest('[data-confirm]');
@@ -2217,6 +2222,10 @@ $('compose').addEventListener('submit', async (e) => {
   const text = withFiles($text.value.trim() || 'Have a look at the attached file.');
   state.sending = true;
   const submitted = state.cur, draft = $text.value;
+  const key = composerKey(), generation = state.gen, files = state.files.slice();
+  const sameComposer = () => generation === state.gen && key === composerKey();
+  const unchanged = () => draft === $text.value && files.length === state.files.length &&
+    files.every((file, i) => file === state.files[i]);
   const feedback = document.createElement('div');
   feedback.className = 'quiet-line';
   feedback.setAttribute('role','status');
@@ -2235,12 +2244,13 @@ $('compose').addEventListener('submit', async (e) => {
       const prompt = state.libChat ? libraryPrompt(state.libChat.messages, text) : text;
       const out = await startTypedTask(newTask(prompt));
       if (out.info && !state.sessions.some((x) => x.id === out.info.id)) state.sessions.unshift(out.info);
-      $text.value = '';
-      clearDraft();
+      // A slow start can finish after edits or after switching conversations.
+      if (!sameComposer()) { renderSessions(); return; }
+      if (unchanged()) { $text.value = ''; clearDraft(); }
       open(out.session);
     } else {
       await sendFollowUp(state.cur, text);
-      if (submitted !== state.cur || draft !== $text.value) return;
+      if (!sameComposer() || !unchanged()) return;
       $text.value = '';
       clearDraft();
     }

@@ -107,6 +107,10 @@ keep this list current in the same commit as the work, and delete a task when it
 Report on finishing: final SHA, checks run with counts, remaining risks, manual phone steps,
 and any Sol integration changes needed.
 
+## Chat delivery and drafts
+
+- [x] Retry uses the same receipt path as typed follow-ups and ignores double taps. Library-only messages keep Edit and continue through a new chat. A late start preserves edits in the original draft and does not navigate away from a different conversation. Keep pending file reads with the original composer. Checked with synthetic browser fixtures.
+
 ## Library deletion and model label
 
 - [ ] Verify on a real paired phone and desktop: deleting a runner chat on either device
