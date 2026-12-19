@@ -41,6 +41,7 @@ var errNoArchive = errors.New("the agent on that device can't archive chats yet 
 const Path = "/_raygent/remote"
 
 type request struct {
+	Plan       *PlanRequest      `json:"plan,omitempty"`
 	Correction *learn.Correction `json:"correction,omitempty"`
 	RequestID  string            `json:"request_id,omitempty"`
 	Device     string            `json:"device,omitempty"`
@@ -148,6 +149,22 @@ func ServeConn(ctx context.Context, c core.Core, conn net.Conn, caller sol.Calle
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go func() { _, _ = io.Copy(io.Discard, br); cancel() }() // the caller hung up
+	if req.M == PlanCapability {
+		host, ok := c.(PlanHost)
+		if !ok || req.Plan == nil {
+			return
+		}
+		ctx, stop := context.WithTimeout(ctx, 22*time.Second)
+		defer stop()
+		out, ok := host.ManagePlan(ctx, caller, *req.Plan)
+		if !ok {
+			writeLine(conn, answer{E: "runner authorization or plan check failed"})
+			return
+		}
+		data, _ := json.Marshal(out)
+		writeLine(conn, answer{R: data})
+		return
+	}
 	if req.M == "events" {
 		ch, err := c.Events(ctx, req.ID, req.After)
 		if err != nil {
@@ -326,7 +343,7 @@ func (c *Client) call(ctx context.Context, q request, out any) error {
 		return err
 	}
 	var reader io.Reader = conn
-	if q.M == "shared-index" {
+	if q.M == "shared-index" || q.M == PlanCapability {
 		reader = io.LimitReader(conn, 512<<10)
 	}
 	if q.M == "voice" || q.M == "kokoro" {

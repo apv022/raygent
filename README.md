@@ -35,6 +35,30 @@ needs one.
 connect it to Sol, and use a paired laptop or anchor running Raygent. Configure your model on the
 execution host. Raygent supports OpenAI-compatible endpoints, including local models.
 
+### Using an existing ChatGPT plan on a runner
+
+On a Sol manager, open **Settings → Run tasks on**, select your runner and
+open **Configure model**. Check the runner name, sign-in store and account.
+Choose a listed model and select **Use ChatGPT for Main**. Only Main changes.
+**Restore previous Main** returns to the earlier runner override or shared
+configuration when available. A failed plan request never switches to API billing.
+
+Both devices need the updated app. The runner checks Sol administrator status.
+For a new sign-in, use `raygent chatgpt login` as the runner's OS user, with
+the browser callback on that computer. The official flow uses a loopback
+callback tied to that sign-in. Settings neither forwards the callback nor
+copies credentials. An existing Sol app sign-in takes priority. When absent,
+the app can reuse a private CLI sign-in under the same user's default XDG
+config directory. Explicit config paths remain separate.
+
+### Optional English speech
+
+Piper is the default. On a Linux x64 runner with the voice-enabled release,
+run `raygent kokoro install` to review the requirements. Run
+`raygent kokoro install --yes` there to approve installation. Reopen
+**Settings → Speaking voice** to select Kokoro or switch back to Piper.
+See [speech notices and storage](docs/VOICE-NOTICES.md).
+
 ## What it does
 
 | | |

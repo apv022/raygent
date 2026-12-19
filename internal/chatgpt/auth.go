@@ -177,9 +177,8 @@ func (a *Auth) Load() (*Creds, error) {
 }
 
 func (a *Auth) loadLocked() (*Creds, error) {
-	if a.creds != nil {
-		return a.creds, nil
-	}
+	// Another local Raygent process may have logged out, changed
+	// accounts or rotated the refresh token since our last request.
 	b, err := os.ReadFile(a.Path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, ErrNotSignedIn

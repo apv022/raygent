@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strconv"
 	"time"
@@ -15,8 +16,81 @@ import (
 	"github.com/apv022/raygent/internal/llm/openai"
 )
 
+// RunnerPlanAPI is fixed in production. Integration tests use a local issuer.
+var RunnerPlanAPI = chatgpt.DefaultAPI
+
 // chatgptFile is the sign-in's tokens: node-local (ConfigDir), never synced, mode 0600.
-func chatgptFile(p config.Paths) string { return filepath.Join(p.ConfigDir, "chatgpt.json") }
+func chatgptFile(p config.Paths) string {
+	primary := filepath.Join(p.ConfigDir, "chatgpt.json")
+	// A Sol service and CLI under the same OS account can share that
+	// account's existing private sign-in in place. Explicit config paths
+	// and an existing service file (even unreadable) always take precedence.
+	data := os.Getenv("SOL_APP_DATA")
+	if data == "" || os.Getenv("RAYGENT_CONFIG_DIR") != "" || p.ConfigDir != filepath.Join(data, "config") {
+		return primary
+	}
+	if _, err := os.Lstat(primary); !errors.Is(err, os.ErrNotExist) {
+		return primary
+	}
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return primary
+	}
+	path := filepath.Join(dir, "raygent", "chatgpt.json")
+	fi, err := os.Lstat(path)
+	if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0077 != 0 || inside(config.SolDrive(), path) || inside(p.AgentDir, path) {
+		return primary
+	}
+	if real, err := filepath.EvalSymlinks(path); err != nil || real != path {
+		return primary
+	}
+	// Never attach an existing CLI login to a custom provider.
+	if c, e := loadConfig(p); e == nil {
+		for _, m := range c.Models {
+			if m.Provider == config.ProviderChatGPT && ((m.Issuer != "" && m.Issuer != chatgpt.DefaultIssuer) || (m.BaseURL != "" && m.BaseURL != RunnerPlanAPI)) {
+				return primary
+			}
+		}
+	}
+	return path
+}
+
+// RunnerPlanAuth refuses shared paths, links and non-private service credentials.
+func RunnerPlanAuth(p config.Paths) (*chatgpt.Auth, error) {
+	p, err := config.ResolvePaths(p)
+	if err != nil {
+		return nil, err
+	}
+	a, err := ChatGPTAuth(p, "")
+	if err != nil {
+		return nil, err
+	}
+	if inside(config.SolDrive(), a.Path) || inside(p.AgentDir, a.Path) {
+		return nil, errors.New("shared credentials directory")
+	}
+	if fi, e := os.Lstat(a.Path); !errors.Is(e, os.ErrNotExist) {
+		real, re := filepath.EvalSymlinks(a.Path)
+		if e != nil || re != nil || real != a.Path || !fi.Mode().IsRegular() || fi.Mode().Perm()&0077 != 0 {
+			return nil, errors.New("unsafe credentials file")
+		}
+	}
+	return a, nil
+}
+
+// PlanStore identifies the active store without returning a filesystem path.
+func PlanStore(p config.Paths) string {
+	p, err := config.ResolvePaths(p)
+	if err != nil {
+		return "unknown"
+	}
+	if filepath.Dir(chatgptFile(p)) != p.ConfigDir {
+		return "cli"
+	}
+	if d := os.Getenv("SOL_APP_DATA"); d != "" && p.ConfigDir == filepath.Join(d, "config") {
+		return "sol"
+	}
+	return "runner"
+}
 
 // chatgptAuth is the one sign-in of this process, so refreshes are serialized.
 func (l *loaded) chatgptAuth(issuer string) *chatgpt.Auth {

@@ -21,6 +21,7 @@ import (
 	"github.com/apv022/raygent/internal/redact"
 	"github.com/apv022/raygent/internal/secrets"
 	"github.com/apv022/raygent/internal/version"
+	"github.com/apv022/raygent/internal/voice"
 )
 
 // Env is what a command runs against, so tests can supply their own.
@@ -56,6 +57,7 @@ commands:
   ask <prompt>         send one prompt to the main model and stream the answer
   tui [--dir DIR] [prompt]
                        the terminal UI (what plain raygent opens)
+  kokoro install [--yes]  show optional Linux x64 pack requirements or approve download here
   chatgpt login|status|logout
                        opt-in: sign in with ChatGPT so your plan pays (no fallback)
   run [--dev-unsandboxed] [--auto] [prompt]
@@ -147,6 +149,11 @@ func Run(ctx context.Context, args []string, env Env) int {
 		return report(env, cmdRun(ctx, g, cmdArgs, env))
 	case "tui":
 		return report(env, cmdTUI(ctx, g, cmdArgs, env))
+	case "kokoro":
+		if len(cmdArgs) < 1 || cmdArgs[0] != "install" || len(cmdArgs) > 2 || len(cmdArgs) == 2 && cmdArgs[1] != "--yes" {
+			return report(env, usageError{"usage: raygent kokoro install [--yes]"})
+		}
+		return report(env, voice.InstallKokoro(ctx, env.Stdout, len(cmdArgs) == 2))
 	case "chatgpt":
 		return report(env, cmdChatGPT(ctx, g, cmdArgs, env))
 	default:

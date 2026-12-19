@@ -34,16 +34,17 @@ the adjacent Raygent release source's `scripts/vendor-voice*.sh`.
 
 Piper remains the default. To try Kokoro on a Linux x86-64 runner, use
 the account that runs Raygent. Install the ordinary voice-enabled release.
-From the matching Raygent source checkout, run the following command with
-a C compiler, curl, GNU tar, bzip2 and sha256sum available.
+Review and then explicitly approve the download on that computer.
 
 ```sh
-bash scripts/voice/install-kokoro.sh
+raygent kokoro install
+raygent kokoro install --yes
 ```
 
-The installer downloads two pinned archives over HTTPS. For offline setup,
-pass the local model archive and runtime archive as the first and second
-arguments. The installer verifies both SHA-256 hashes before extraction.
+The CLI shows progress for about 333 MiB from the upstream GitHub releases.
+It verifies each pinned SHA-256 before extracting files into private staging,
+then synthesizes a short test phrase locally before publishing the directory.
+No compiler, source checkout or administrator access is needed on the runner.
 Allow about 800 MiB free during installation and 382 MiB afterward. Keep
 the install outside SolDrive and the Workbox. Reopen Settings on the
 client, check the selected runner and choose **Speaking voice → Kokoro**.
@@ -59,9 +60,13 @@ Piper, stop Raygent, and remove only the installed
 `raygent/kokoro-v1` directory under the runner's XDG config directory
 (default `~/.config`). The installer refuses to overwrite an existing pack.
 
-The optional archives are downloaded directly from upstream. No model,
-voices, libraries or compiled worker are included in the APK or desktop
-release. Check the upstream notices before redistributing any pack.
+The Linux x64 release builder runs `sh scripts/voice/build-helper.sh`
+before compiling Raygent. It builds this repository's `kokoro-worker.c`
+against the digest-pinned sherpa-onnx headers and shared libraries. The
+binary embeds the worker and the upstream Apache 2.0 license. The libraries,
+model and voices are downloaded directly by the runner only after approval.
+Local source builds without that build step report the installer unavailable.
+The legacy source installer remains available for offline archive use.
 
 - [sherpa-onnx 1.12.23](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v1.12.23)
   uses Apache 2.0. Its shared runtime includes [ONNX Runtime](https://github.com/microsoft/onnxruntime),

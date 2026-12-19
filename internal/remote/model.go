@@ -8,6 +8,7 @@ import (
 	"net"
 	"time"
 
+	"github.com/apv022/raygent/internal/chatgpt"
 	"github.com/apv022/sol/sdk/go/sol"
 )
 
@@ -24,7 +25,7 @@ type ModelSetup struct {
 const ModelCapability = "runner-model-v1"
 
 type ModelHost interface {
-	AllowModel(context.Context, sol.Caller, string) bool
+	AllowModelSetup(context.Context, sol.Caller, string) bool
 	StoreModel(context.Context, sol.Caller, ModelSetup) bool
 }
 
@@ -59,7 +60,7 @@ func receiveModel(ctx context.Context, conn net.Conn, br *bufio.Reader, host Mod
 	defer cancel()
 	deadline, _ := ctx.Deadline()
 	conn.SetDeadline(deadline)
-	if id == "" || caller.Device == "" || caller.Person == "" || caller.Device == id || !host.AllowModel(ctx, caller, id) {
+	if id == "" || caller.Device == "" || caller.Person == "" || caller.Device == id || !host.AllowModelSetup(ctx, caller, id) {
 		return
 	}
 	if writeLine(conn, receipt{Device: id}) != nil {
@@ -72,4 +73,35 @@ func receiveModel(ctx context.Context, conn net.Conn, br *bufio.Reader, host Mod
 		return
 	}
 	writeLine(conn, receipt{Device: id, Saved: host.StoreModel(ctx, caller, in)})
+}
+
+// RunnerPlan never receives an endpoint, issuer, key, token or role.
+const PlanCapability = "runner-chatgpt-v1"
+
+type PlanRequest struct {
+	Device  string `json:"device"`
+	Op      string `json:"op"`
+	Model   string `json:"model,omitempty"`
+	Account string `json:"account,omitempty"`
+}
+type PlanState struct {
+	Device   string           `json:"device"`
+	Provider string           `json:"provider"`
+	Main     string           `json:"main"`
+	Source   string           `json:"source"`
+	Restore  bool             `json:"restore"`
+	Store    string           `json:"store"`
+	Account  string           `json:"account,omitempty"`
+	Email    string           `json:"email,omitempty"`
+	Status   string           `json:"status"`
+	Models   []chatgpt.Choice `json:"models,omitempty"`
+}
+type PlanHost interface {
+	ManagePlan(context.Context, sol.Caller, PlanRequest) (PlanState, bool)
+}
+
+func (c *Client) RunnerPlan(ctx context.Context, q PlanRequest) (PlanState, bool) {
+	var out PlanState
+	err := c.call(ctx, request{M: PlanCapability, Plan: &q}, &out)
+	return out, err == nil && q.Device != "" && q.Device == out.Device
 }

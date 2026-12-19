@@ -29,12 +29,13 @@ type Request struct {
 	Text    string `json:"text,omitempty"`
 }
 type Result struct {
-	Kokoro     bool   `json:"kokoro,omitempty"`
-	MaxSeconds int    `json:"max_seconds,omitempty"`
-	Ready      bool   `json:"ready"`
-	Error      string `json:"error,omitempty"`
-	WAV        []byte `json:"wav,omitempty"`
-	Text       string `json:"text,omitempty"`
+	Kokoro        bool   `json:"kokoro,omitempty"`
+	KokoroInstall bool   `json:"kokoro_install,omitempty"`
+	MaxSeconds    int    `json:"max_seconds,omitempty"`
+	Ready         bool   `json:"ready"`
+	Error         string `json:"error,omitempty"`
+	WAV           []byte `json:"wav,omitempty"`
+	Text          string `json:"text,omitempty"`
 }
 type Service interface {
 	Voice(context.Context, Request) (Result, error)
@@ -112,7 +113,7 @@ func Local(ctx context.Context, q Request) (Result, error) {
 		}
 	}
 	if q.Op == "status" {
-		return Result{Ready: true, Kokoro: pack() != "", MaxSeconds: (MaxWAV - 44) / 32000}, nil
+		return Result{Ready: true, Kokoro: pack() != "", KokoroInstall: canInstall(), MaxSeconds: (MaxWAV - 44) / 32000}, nil
 	}
 	if q.Engine != "" {
 		if q.Engine == "kokoro" && q.Op == "speak" {

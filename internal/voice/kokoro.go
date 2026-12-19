@@ -32,6 +32,10 @@ func pack() string {
 		return ""
 	}
 	dir := filepath.Join(base, "raygent", "kokoro-v1")
+	return checkPack(dir)
+}
+
+func checkPack(dir string) string {
 	for _, f := range []string{"worker", "model.onnx", "tokens.txt", "voices.bin", "lib/libsherpa-onnx-c-api.so", "lib/libonnxruntime.so", "espeak-ng-data/phontab"} {
 		st, e := os.Lstat(filepath.Join(dir, f))
 		if e != nil || !st.Mode().IsRegular() || st.Size() == 0 || f == "worker" && st.Mode()&0100 == 0 {
@@ -45,32 +49,39 @@ func stopWorker() {
 	if warm == nil {
 		return
 	}
-	_ = warm.cmd.Process.Kill()
-	warm.input.Close()
-	warm.cmd.Wait()
+	warm.stop()
 	warm = nil
 }
 
+func (w *worker) stop() {
+	_ = w.cmd.Process.Kill()
+	w.input.Close()
+	w.cmd.Wait()
+}
 func startWorker(dir string) error {
+	var err error
+	warm, err = openWorker(dir)
+	return err
+}
+func openWorker(dir string) (*worker, error) {
 	cmd := exec.Command(filepath.Join(dir, "worker"))
 	cmd.Dir = dir
 	cmd.Env = []string{"LANG=C.UTF-8", "LD_LIBRARY_PATH=" + filepath.Join(dir, "lib")}
 	in, e := cmd.StdinPipe()
 	if e != nil {
-		return e
+		return nil, e
 	}
 	out, e := cmd.StdoutPipe()
 	if e != nil {
 		in.Close()
-		return e
+		return nil, e
 	}
 	if e = cmd.Start(); e != nil {
 		in.Close()
 		out.Close()
-		return e
+		return nil, e
 	}
-	warm = &worker{cmd: cmd, input: in, output: out}
-	return nil
+	return &worker{cmd: cmd, input: in, output: out}, nil
 }
 
 func (w *worker) generate(text string) []byte {

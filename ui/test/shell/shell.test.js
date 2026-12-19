@@ -1065,7 +1065,7 @@ for (const width of [360,1440]) test(`${width}: Configure model sends a write-on
     }
     if (String(opts?.body).includes('synthetic-test-key')) exposed.push(url);
     if (req.action === 'raygent.settings') return new Response(JSON.stringify({
-      sol:true, client_only:width===360, host:'home', host_name:'Homelab', rules:[],
+      sol:true, client_only:width===360, host:'home', host_name:'Homelab', rules:null,
       devices:[{id:'home', name:'Homelab', anchor:true, state:'ready', configure_model:true}],
     }));
     return original(url, opts);
@@ -1125,13 +1125,13 @@ for (const width of [360,1440]) test(`${width}: opt in to Kokoro only on a ready
   const fallback = a.w.fetch.bind(a.w);
   let installed = false, engine = '';
   a.w.fetch = (path, opts) => {
-    if (path === '/api/voice/status') return Promise.resolve(new Response(JSON.stringify({ready:true,kokoro:installed})));
+    if (path === '/api/voice/status') return Promise.resolve(new Response(JSON.stringify({ready:true,kokoro:installed,kokoro_install:true})));
     if (path === '/api/voice/speak') engine = JSON.parse(opts.body).engine;
     return fallback(path, opts);
   };
   try {
     click(a, '#status-btn');
-    await until(() => a.$('[data-speech-note]')?.textContent.includes('Linux'), 'missing pack');
+    await until(() => a.$('[data-speech-note]')?.textContent.includes('raygent kokoro install --yes'), 'missing pack');
     const first = a.$('[data-speech]');
     assert.equal(first.value, 'piper');
     assert.ok(first.options[1].disabled);
@@ -1338,4 +1338,39 @@ test('chat commands and recipe review stay on the open conversation', async () =
   const scoped = requests.filter(r => ['raygent.chat_control','raygent.draft_skill'].includes(r.action));
   assert.equal(scoped.length, 4);
   assert.ok(scoped[0].args.session && scoped.every(r => r.args.session === scoped[0].args.session));
+});
+
+for (const width of [360,1440]) test(`${width}: select and restore a signed-in runner plan without credentials`, async () => {
+  const a = await app(width, 820), original = a.w.fetch.bind(a.w), requests = [];
+  a.w.fetch = async (url, opts) => {
+    const req = typeof opts?.body === 'string' ? JSON.parse(opts.body) : {};
+    if (req.action === 'raygent.settings') return new Response(JSON.stringify({
+      sol:true, host:'home', host_name:'Homelab', rules:null,
+      devices:[{id:'home', name:'Homelab', state:'ready', configure_model:true, configure_plan:true}],
+    }));
+    if (url === '/api/runner-plan') {
+      requests.push(req);
+      const active = req.op === 'use';
+      return new Response(JSON.stringify({device:'home', main:active?'gpt-test':'old-runner', restore:active,
+        provider:active?'chatgpt':'api',source:'runner',store:'cli',account:'opaque',email:'demo@example.test',
+        status:req.op==='restore'?'restored':'ready',models:[{slug:'gpt-test',display_name:'Plan Test'}]}));
+    }
+    return original(url,opts);
+  };
+  click(a,'#status-btn');
+  await until(() => a.$('.runner-setup summary'), 'runner settings');
+  click(a,'.runner-setup summary');
+  await until(() => a.$('[data-plan-choice]'), 'runner catalog');
+  assert.equal(a.$('[data-plan-choice]').value,'gpt-test');
+  assert.ok(a.$('[data-runner-plan]').textContent.includes('old-runner'));
+  noSideScroll(a);
+  click(a,'[data-plan-op=use]');
+  await until(() => a.$('[data-plan-op=restore]') && !a.$('[data-host]').disabled,'plan selected');
+  assert.deepEqual(requests,[{device:'home',op:'status'},{device:'home',op:'use',model:'gpt-test',account:'opaque'}]);
+  click(a,'[data-plan-op=restore]');
+  await until(() => a.$('[data-runner-plan]').textContent.includes('restored'),'restored');
+  assert.deepEqual(requests[2],{device:'home',op:'restore'});
+  a.$('[data-host]').value = 'local';
+  click(a,'[data-plan-op=status]');
+  assert.equal(requests.length,3);
 });

@@ -64,3 +64,24 @@ func TestSetModelNameKeepsTheRest(t *testing.T) {
 		t.Fatalf("%+v %+v", m, c)
 	}
 }
+
+func TestRunnerPlanRebuildFailure(t *testing.T) {
+	d := t.TempDir()
+	p := config.Paths{AgentDir: filepath.Join(d, "brain"), ConfigDir: filepath.Join(d, "local"), StateDir: filepath.Join(d, "state"), Node: "test"}
+	if err := SetupModel(p, "https://example.invalid/v1", "old", "synthetic"); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	if ChangeRunnerPlan(t.Context(), p, "gpt-test", func() error {
+		calls++
+		if calls == 1 {
+			return os.ErrPermission
+		}
+		return nil
+	}) {
+		t.Fatal("unexpected success")
+	}
+	if m, source, _ := RunnerMain(p); calls != 2 || m.Model != "old" || source != "shared" {
+		t.Fatal("did not roll back Main")
+	}
+}

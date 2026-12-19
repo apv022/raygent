@@ -41,7 +41,7 @@ func (h *hotCore) Hello(ctx context.Context) remote.Info {
 	st := h.Status(ctx)
 	caps := []string{"chat", "coder", "events", "workspaces", "artifacts"}
 	if h.sol != nil {
-		caps = append(caps, "sol", remote.ModelCapability)
+		caps = append(caps, "sol", remote.ModelCapability, remote.PlanCapability)
 	}
 	return remote.Info{Version: version.Version, ModelConfigured: st.ModelConfigured, Model: st.Model,
 		Sandbox: st.Sandbox.Available, Caps: caps, CoderShell: st.CoderShell}

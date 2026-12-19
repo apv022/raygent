@@ -40,12 +40,8 @@ func (h *hotCore) gptAuth() (*chatgpt.Auth, error) {
 	defer h.gpt.mu.Unlock()
 	if h.gpt.auth == nil {
 		issuer := ""
-		if p, err := config.ResolvePaths(h.paths); err == nil {
-			if c, err := config.Load(p.ConfigFile()); err == nil {
-				if m, err := c.Model(config.RoleMain); err == nil && m.Provider == config.ProviderChatGPT {
-					issuer = m.Issuer
-				}
-			}
+		if m, ok := cli.ModelOf(h.paths, config.RoleMain); ok && m.Provider == config.ProviderChatGPT {
+			issuer = m.Issuer
 		}
 		a, err := cli.ChatGPTAuth(h.paths, issuer)
 		if err != nil {
@@ -59,16 +55,8 @@ func (h *hotCore) gptAuth() (*chatgpt.Auth, error) {
 // gptRoles are the model roles that use the ChatGPT sign-in.
 func (h *hotCore) gptRoles() []string {
 	roles := []string{}
-	p, err := config.ResolvePaths(h.paths)
-	if err != nil {
-		return roles
-	}
-	c, err := config.Load(p.ConfigFile())
-	if err != nil {
-		return roles
-	}
 	for _, r := range []string{config.RoleMain, config.RoleCheap} {
-		if m, err := c.Model(r); err == nil && m.Provider == config.ProviderChatGPT {
+		if m, ok := cli.ModelOf(h.paths, r); ok && m.Provider == config.ProviderChatGPT {
 			roles = append(roles, r)
 		}
 	}

@@ -80,6 +80,11 @@ func (c *Client) Stream(ctx context.Context, req llm.Request, onEvent func(llm.E
 
 func (c *Client) stream(ctx context.Context, req llm.Request, onEvent func(llm.Event)) (*llm.Response, error) {
 	w := encode(req)
+	if c.Auth != nil {
+		// The subscription endpoint can reject max_output_tokens. Keep the
+		// API-key Responses path and local task limits independent.
+		w.MaxTokens = 0
+	}
 	if c.ReasoningEffort != "" {
 		w.Reasoning = &reasoning{Effort: c.ReasoningEffort}
 	}
@@ -129,6 +134,24 @@ func (c *Client) post(ctx context.Context, tok string, body []byte) (*http.Respo
 
 // Models lists the models the plan offers (visibility "list").
 func (c *Client) Models(ctx context.Context) ([]string, error) {
+	catalog, err := c.Catalog(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, m := range catalog {
+		ids = append(ids, m.Slug)
+	}
+	return ids, nil
+}
+
+type Choice struct {
+	Slug        string `json:"slug"`
+	DisplayName string `json:"display_name"`
+}
+
+// Catalog preserves the account's display order. Older endpoints used data/id.
+func (c *Client) Catalog(ctx context.Context) ([]Choice, error) {
 	tok, err := c.token(ctx)
 	if err != nil {
 		return nil, err
@@ -143,20 +166,37 @@ func (c *Client) Models(ctx context.Context) ([]string, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, apiError(resp, "")
 	}
+	type item struct {
+		Choice
+		ID         string `json:"id"`
+		Visibility string `json:"visibility"`
+	}
 	var list struct {
-		Data []struct {
-			ID         string `json:"id"`
-			Visibility string `json:"visibility"`
-		} `json:"data"`
+		Models []item `json:"models"`
+		Data   []item `json:"data"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&list); err != nil {
 		return nil, fmt.Errorf("the models list: %w", err)
 	}
-	var out []string
-	for _, m := range list.Data {
-		if m.Visibility == "list" {
-			out = append(out, m.ID)
+	entries := list.Models
+	if entries == nil {
+		entries = list.Data
+	}
+	var out []Choice
+	for _, m := range entries {
+		if m.Visibility != "list" {
+			continue
 		}
+		if m.Slug == "" {
+			m.Slug = m.ID
+		}
+		if m.Slug == "" {
+			continue
+		}
+		if m.DisplayName == "" {
+			m.DisplayName = m.Slug
+		}
+		out = append(out, m.Choice)
 	}
 	return out, nil
 }

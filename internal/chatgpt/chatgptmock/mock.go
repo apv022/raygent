@@ -37,7 +37,8 @@ type Server struct {
 	// Unavailable makes /responses answer 503 subscription_sharing_usage_unavailable.
 	Unavailable bool
 	// Models are the models the plan offers (visibility "list").
-	Models []string
+	Models        []string
+	ModernCatalog bool
 
 	key      *rsa.PrivateKey
 	clientID string
@@ -276,6 +277,15 @@ func (s *Server) models(w http.ResponseWriter, r *http.Request) {
 	data := []map[string]string{{"id": "hidden-internal", "visibility": "hide"}}
 	for _, m := range s.Models {
 		data = append(data, map[string]string{"id": m, "visibility": "list"})
+	}
+	if s.ModernCatalog {
+		for _, m := range data {
+			m["slug"] = m["id"]
+			m["display_name"] = "Plan " + m["id"]
+			delete(m, "id")
+		}
+		writeJSON(w, 200, map[string]any{"models": data})
+		return
 	}
 	writeJSON(w, 200, map[string]any{"data": data})
 }

@@ -1,0 +1,3 @@
+The Linux x64 release builder adds Raygent's worker and sherpa-onnx
+license here before compiling. Developer builds without those files
+can still use existing packs, but cannot download a new one.

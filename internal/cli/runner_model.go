@@ -18,8 +18,13 @@ import (
 // The brain's config.toml can sync. A runner configured from another device
 // gets a node-local main table, including when switching models afterwards.
 func runnerFile(p config.Paths) string { return filepath.Join(p.ConfigDir, "runner-model.toml") }
+func planFile(p config.Paths) string   { return filepath.Join(p.ConfigDir, "runner-plan.toml") }
+
 func modelFile(p config.Paths, role string) string {
 	if role == config.RoleMain {
+		if _, err := os.Stat(planFile(p)); !errors.Is(err, os.ErrNotExist) {
+			return planFile(p)
+		}
 		if _, err := os.Stat(runnerFile(p)); !errors.Is(err, os.ErrNotExist) {
 			return runnerFile(p)
 		}
@@ -32,7 +37,7 @@ func loadConfig(p config.Paths) (*config.Config, error) {
 	if err != nil || modelFile(p, config.RoleMain) == p.ConfigFile() {
 		return c, err
 	}
-	local, err := config.Load(runnerFile(p))
+	local, err := config.Load(modelFile(p, config.RoleMain))
 	if err != nil {
 		return nil, err
 	}
@@ -119,5 +124,93 @@ func SetupRunnerModel(ctx context.Context, p config.Paths, base, model, key stri
 	if key != "" && secrets.SetKey(p.Secrets, ref, key) != nil {
 		return false
 	}
-	return os.Rename(tmp.Name(), runnerFile(p)) == nil
+	if os.Rename(tmp.Name(), runnerFile(p)) != nil {
+		return false
+	}
+	// Only an explicit API save may supersede the plan without Restore.
+	err = os.Remove(planFile(p))
+	return err == nil || errors.Is(err, os.ErrNotExist)
+}
+
+// RunnerMain reports the effective Main and whether an earlier configuration
+// can be restored. The shared brain and any existing API references stay put.
+func RunnerMain(p config.Paths) (m config.ModelConfig, source string, restore bool) {
+	p, err := config.ResolvePaths(p)
+	if err != nil {
+		return
+	}
+	m, _ = ModelOf(p, config.RoleMain)
+	switch modelFile(p, config.RoleMain) {
+	case planFile(p):
+		source = "plan"
+		previous := runnerFile(p)
+		if _, err := os.Stat(previous); errors.Is(err, os.ErrNotExist) {
+			previous = p.ConfigFile()
+		}
+		if cfg, err := config.Load(previous); err == nil {
+			_, restore = cfg.Models[config.RoleMain]
+		}
+	case runnerFile(p):
+		source = "runner"
+	default:
+		source = "shared"
+	}
+	return
+}
+
+// ChangeRunnerPlan writes only a node-local Main override. Restore is an
+// explicit operator choice. A failed rebuild puts back the previous file.
+func ChangeRunnerPlan(ctx context.Context, p config.Paths, model string, rebuild func() error) bool {
+	p, err := config.ResolvePaths(p)
+	if err != nil || ctx.Err() != nil || os.MkdirAll(p.ConfigDir, 0700) != nil {
+		return false
+	}
+	path := planFile(p)
+	if inside(config.SolDrive(), path) || inside(p.AgentDir, path) {
+		return false
+	}
+	if fi, err := os.Lstat(path); err == nil && !fi.Mode().IsRegular() {
+		return false
+	}
+	old, err := os.ReadFile(path)
+	absent := errors.Is(err, os.ErrNotExist)
+	if err != nil && !absent {
+		return false
+	}
+	write := func(body []byte) bool {
+		f, e := os.CreateTemp(p.ConfigDir, ".plan-*")
+		if e != nil {
+			return false
+		}
+		defer os.Remove(f.Name())
+		_, e = f.Write(body)
+		if f.Close() != nil || e != nil {
+			return false
+		}
+		if _, e = config.Load(f.Name()); e != nil {
+			return false
+		}
+		return os.Rename(f.Name(), path) == nil
+	}
+	if model == "" {
+		_, _, restore := RunnerMain(p)
+		if !restore || os.Remove(path) != nil {
+			return false
+		}
+	} else {
+		body := fmt.Sprintf("[models.main]\nprovider = %q\nmodel = %q\nbase_url = %q\n", config.ProviderChatGPT, model, RunnerPlanAPI)
+		if !write([]byte(body)) {
+			return false
+		}
+	}
+	if ctx.Err() == nil && rebuild() == nil {
+		return true
+	}
+	if absent {
+		_ = os.Remove(path)
+	} else {
+		write(old)
+	}
+	_ = rebuild()
+	return false
 }

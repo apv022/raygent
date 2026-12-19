@@ -783,7 +783,7 @@ func (h *hotCore) devices() []map[string]any {
 	var out []map[string]any
 	for _, r := range h.runners(context.Background()) {
 		out = append(out, map[string]any{"id": r.ID, "name": r.Name, "online": r.Online, "anchor": r.Anchor, "state": r.State,
-			"configure_model": slices.Contains(r.Info.Caps, remote.ModelCapability), "model_configured": r.Info.ModelConfigured, "sandbox": r.Info.Sandbox, "version": r.Info.Version})
+			"configure_plan": slices.Contains(r.Info.Caps, remote.PlanCapability), "configure_model": slices.Contains(r.Info.Caps, remote.ModelCapability), "model_configured": r.Info.ModelConfigured, "sandbox": r.Info.Sandbox, "version": r.Info.Version})
 	}
 	return out
 }

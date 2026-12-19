@@ -12,7 +12,7 @@ for base in "$before" "$prior"; do
   if git diff --quiet "$base" "$head" -- \
     '*.go' go.mod go.sum app.json ui internal/agentdir/template \
     android/AndroidManifest.xml android/build.sh android/res android/src \
-    scripts/vendor-voice.sh \
+    scripts/vendor-voice.sh scripts/voice/build-helper.sh scripts/voice/kokoro-worker.c \
     ':!**/*_test.go' ':!ui/test' ':!cmd/raygent-mock*' ':!cmd/browsertest' \
     ':!cmd/raygent-dev' ':!internal/fakecore'; then
     echo changed=false

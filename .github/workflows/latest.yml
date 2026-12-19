@@ -91,6 +91,9 @@ jobs:
           java-version: '17'
       - name: Prepare Android SDK
         run: '"${ANDROID_HOME:?}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"'
+      - name: Prepare optional Linux x64 speech helper for embedding
+        working-directory: raygent
+        run: sh scripts/voice/build-helper.sh
       - name: Check, package, sign, verify draft and publish
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}

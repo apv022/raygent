@@ -12,8 +12,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/apv022/raygent/internal/chatgpt"
+	"github.com/apv022/raygent/internal/chatgpt/chatgptmock"
 	"github.com/apv022/raygent/internal/cli"
 	"github.com/apv022/raygent/internal/config"
+	"github.com/apv022/raygent/internal/core"
 	"github.com/apv022/raygent/internal/remote"
 	"github.com/apv022/raygent/internal/secrets"
 	"github.com/apv022/raygent/internal/solapp"
@@ -31,13 +34,13 @@ func TestRunnerModelFromPairedSettings(t *testing.T) {
 	other := me.AddDevice("Other", false)
 	hp, lp := phonePaths(t), phonePaths(t)
 	hp.Node = "homelab"
-	runner, _, err := New(ctx, hp, sollink.FromAPI(host.Client("raygent"), "raygent"))
+	runner, _, err := New(ctx, hp, sollink.FromAPI(managerAPI{host.Client("raygent"), laptop.ID}, "raygent"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer runner.Close()
 	me.OnDial("raygent", func(conn net.Conn, c sol.Caller, _ string) { remote.ServeConn(ctx, runner, conn, c) })
-	api := laptop.Client("raygent")
+	api := managerAPI{laptop.Client("raygent"), laptop.ID}
 	if err := cli.SaveSettings(lp, cli.Settings{Host: host.ID, HostName: "Homelab"}); err != nil {
 		t.Fatal(err)
 	}
@@ -155,4 +158,161 @@ func TestRunnerModelFromPairedSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	post("", 409)
+}
+
+// memsol supplies authenticated pipes but does not implement the daemon registry.
+type managerAPI struct {
+	sol.API
+	admin string
+}
+
+func (m managerAPI) CallAction(ctx context.Context, c sol.ActionCall) (sol.ActionResult, error) {
+	if c.Action == "sol.devices.list" {
+		b, _ := json.Marshal([]map[string]any{{"id": m.admin, "admin": true}})
+		return sol.ActionResult{Output: b}, nil
+	}
+	return m.API.CallAction(ctx, c)
+}
+func TestRunnerPlanSettings(t *testing.T) {
+	t.Setenv("RAYGENT_SOLDRIVE", "off")
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("SOL_APP_DATA", t.TempDir())
+	ctx := t.Context()
+	me := memsol.New().AddPerson("owner")
+	host, laptop, other := me.AddDevice("Homelab", true), me.Devices[0], me.AddDevice("Other", false)
+	hp, lp := phonePaths(t), phonePaths(t)
+	hp.ConfigDir = filepath.Join(os.Getenv("SOL_APP_DATA"), "config")
+	hp.AgentDir = hp.StateDir
+	hp.Node = "homelab"
+	m := chatgptmock.New()
+	defer m.Close()
+	m.ModernCatalog = true
+	before := cli.RunnerPlanAPI
+	cli.RunnerPlanAPI = m.URL + "/v1"
+	defer func() { cli.RunnerPlanAPI = before }()
+	srv, _ := provider(t)
+	for role, model := range map[string]string{config.RoleMain: "shared", config.RoleCheap: "cheap"} {
+		if err := cli.SetupRole(hp, role, srv.URL+"/v1", model, "synthetic-key"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !cli.SetupRunnerModel(ctx, hp, srv.URL+"/v1", "old-runner", "synthetic-key", false) {
+		t.Fatal("runner API")
+	}
+	runner, _, err := New(ctx, hp, sollink.FromAPI(managerAPI{host.Client("raygent"), laptop.ID}, "raygent"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runner.Close()
+	me.OnDial("raygent", func(conn net.Conn, c sol.Caller, _ string) { remote.ServeConn(ctx, runner, conn, c) })
+	api := managerAPI{laptop.Client("raygent"), laptop.ID}
+	if err := cli.SaveSettings(lp, cli.Settings{Host: host.ID, HostName: "Homelab"}); err != nil {
+		t.Fatal(err)
+	}
+	client, status, err := New(ctx, lp, sollink.FromAPI(api, "raygent"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	app := solapp.New(api, solapp.Config{Core: client, Settings: client, Status: status})
+	if err := app.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	q := remote.PlanRequest{Device: host.ID, Op: "status"}
+	forbidden := []string{"synthetic-key", "access_token", "refresh_token", srv.URL}
+	post := func(agent string, want int) remote.PlanState {
+		t.Helper()
+		b, _ := json.Marshal(q)
+		req := httptest.NewRequest("POST", "/api/runner-plan", bytes.NewReader(b))
+		for k, v := range map[string]string{"Sol-Self": "1", "Sol-Agent": agent, "Sol-Person": me.ID, "Sol-Device": laptop.ID, "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin", "X-Raygent-Settings": "model"} {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		app.Handler().ServeHTTP(rec, req)
+		if rec.Code != want || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("plan status %d want %d", rec.Code, want)
+		}
+		for _, f := range forbidden {
+			if f != "" && strings.Contains(rec.Body.String(), f) {
+				t.Fatal("credential leak")
+			}
+		}
+		var out remote.PlanState
+		if want == 200 && json.Unmarshal(rec.Body.Bytes(), &out) != nil {
+			t.Fatal("invalid response")
+		}
+		return out
+	}
+	post("agent", 403)
+	if st := post("", 200); st.Status != "signed-out" || st.Main != "old-runner" {
+		t.Fatalf("%+v", st)
+	}
+	q.Device = other.ID
+	post("", 409)
+	if _, ok := remote.NewClient(remote.Dialer(api, me.ID, other.ID), "other").RunnerPlan(ctx, q); ok {
+		t.Fatal("wrong runner")
+	}
+	q.Device = host.ID
+	if _, ok := remote.NewClient(remote.Dialer(other.Client("raygent"), me.ID, host.ID), "host").RunnerPlan(ctx, q); ok {
+		t.Fatal("paired non-manager")
+	}
+	a := &chatgpt.Auth{Issuer: m.URL, Path: filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "raygent", "chatgpt.json")}
+	flow, err := a.Begin(ctx, -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.Get(flow.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	cr, err := flow.Wait(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forbidden = append(forbidden, cr.AccessToken, cr.RefreshToken, cr.IDToken)
+	st := post("", 200)
+	if st.Store != "cli" || st.Status != "ready" || len(st.Models) != 1 || st.Models[0].DisplayName != "Plan gpt-test" {
+		t.Fatalf("%+v", st)
+	}
+	q.Op, q.Model, q.Account = "use", "hidden-internal", st.Account
+	post("", 409)
+	q.Model, q.Account = "gpt-test", "stale"
+	post("", 409)
+	q.Account = st.Account
+	me.SetOnline(false)
+	post("", 409)
+	me.SetOnline(true)
+	if current, _, _ := cli.RunnerMain(hp); current.Model != "old-runner" {
+		t.Fatal("offline write")
+	}
+	if st = post("", 200); st.Main != "gpt-test" || !st.Restore || st.Provider != "chatgpt" {
+		t.Fatalf("%+v", st)
+	}
+	if err := runner.Rebuild(); err != nil {
+		t.Fatal(err)
+	}
+	info, err := client.Start(ctx, core.NewSession{Mode: core.ModeChat, Origin: core.OriginClient, Prompt: "hi", NoDefaultGrants: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if answer, err := client.Wait(ctx, info.ID); err != nil || !strings.Contains(answer, "Hello from the plan.") {
+		t.Fatalf("answer %q %v", answer, err)
+	}
+	seen := m.Snapshot().Responses
+	if len(seen) == 0 || seen[0]["model"] != "gpt-test" || seen[0]["store"] != false || seen[0]["stream"] != true || seen[0]["max_output_tokens"] != nil {
+		t.Fatal("wrong plan fields")
+	}
+	q = remote.PlanRequest{Device: host.ID, Op: "restore"}
+	if st = post("", 200); st.Main != "old-runner" || st.Source != "runner" {
+		t.Fatalf("%+v", st)
+	}
+	if cheap, _ := cli.ModelOf(hp, config.RoleCheap); cheap.Model != "cheap" {
+		t.Fatal("changed Cheap")
+	}
+	for _, path := range []string{filepath.Join(hp.ConfigDir, "chatgpt.json"), filepath.Join(lp.ConfigDir, "chatgpt.json"), filepath.Join(lp.ConfigDir, "runner-plan.toml")} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatal("unexpected copy")
+		}
+	}
 }
