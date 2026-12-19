@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/apv022/raygent/internal/artifact"
+	"github.com/apv022/raygent/internal/tools"
 )
 
 // Artifacts the model writes in its reply (TASKS.md, "typed artifact creation"). The model
@@ -158,4 +159,34 @@ func findArtifact(list []artifact.Meta, title string, k artifact.Kind) (artifact
 		}
 	}
 	return artifact.Meta{}, false
+}
+
+func (a *Agent) saveInlineImage(s *session, t *task, img tools.FetchedImage) error {
+	if a.arts == nil {
+		return fmt.Errorf("media storage unavailable")
+	}
+	s.mu.Lock()
+	if t.images >= 2 {
+		s.mu.Unlock()
+		return fmt.Errorf("each turn can attach at most two previews")
+	}
+	t.images++
+	id, turn := string(s.info.ID), s.lastUser
+	s.mu.Unlock()
+	title := a.red.String(img.Alt)
+	if strings.TrimSpace(title) == "" {
+		title = "Web image"
+	}
+	m, err := a.arts.CreateImage(id, turn, a.node, title, img.Raster)
+	if err != nil {
+		return err
+	}
+	ref := &ArtifactRef{ID: m.ID, Rev: 1, Title: m.Title, Kind: string(artifact.Image), Source: a.red.String(img.Source)}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := a.writeEntry(s, entry{Type: entArtifact, Artifact: ref}); err != nil {
+		return err
+	}
+	s.emitLocked(Event{Type: EvArtifact, Artifact: ref})
+	return nil
 }

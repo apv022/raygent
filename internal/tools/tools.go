@@ -35,6 +35,8 @@ import (
 
 // Result is the outcome of running a tool, before the core caps and redacts it.
 type Result struct {
+	Image *FetchedImage // private tool side channel; never serialized to the model
+
 	Output  string
 	IsError bool
 	// Taints is set when the result taints the session whatever the rules say,
@@ -42,6 +44,11 @@ type Result struct {
 	Taints bool
 	// TaintReason says why, for the session's taint event.
 	TaintReason string
+}
+
+type FetchedImage struct {
+	Raster      []byte
+	Alt, Source string
 }
 
 // errorf builds an error Result for the model.

@@ -31,6 +31,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/apv022/raygent/internal/artifact"
 	"github.com/apv022/raygent/internal/learn"
 	"github.com/apv022/raygent/internal/llm"
 	"github.com/apv022/raygent/internal/preview"
@@ -314,18 +315,19 @@ func (t *webSearchTool) Untrusted() bool { return true }
 func (t *webSearchTool) Def() llm.Tool {
 	return llm.Tool{
 		Name:        "web_search",
-		Description: "Search the public web. Returns titles, URLs and snippets (untrusted).",
+		Description: "Find public pages or images (untrusted).",
 		Parameters: schema(map[string]any{
 			"query": str("What to search for"),
-			"limit": integer("At most this many results (default 8, max 20)"),
+			"limit": integer("Result limit"), "images": map[string]any{"type": "boolean"},
 		}, "query"),
 	}
 }
 
 func (t *webSearchTool) Prepare(_ *Session, args string) (*Prepared, error) {
 	var a struct {
-		Query string `json:"query"`
-		Limit int    `json:"limit"`
+		Query  string `json:"query"`
+		Limit  int    `json:"limit"`
+		Images bool   `json:"images"`
 	}
 	if err := decode(args, &a); err != nil {
 		return nil, err
@@ -346,7 +348,15 @@ func (t *webSearchTool) Prepare(_ *Session, args string) (*Prepared, error) {
 		return nil, fmt.Errorf("search provider: %w", err)
 	}
 	return &Prepared{Rule: call, Run: func(ctx context.Context) Result {
-		res, err := p.Search(ctx, a.Query, a.Limit)
+		search := p.Search
+		if a.Images {
+			ip, ok := p.(websearch.ImageProvider)
+			if !ok {
+				return errorf("This search provider cannot return images.")
+			}
+			search = ip.SearchImages
+		}
+		res, err := search(ctx, a.Query, a.Limit)
 		if err != nil {
 			return Result{Output: "web search (" + p.Name() + "): " + reachError(p.Endpoint(), err), IsError: true}
 		}
@@ -366,14 +376,16 @@ func (t *webReadTool) Untrusted() bool { return true }
 func (t *webReadTool) Def() llm.Tool {
 	return llm.Tool{
 		Name:        "web_read",
-		Description: "Read one public web page as plain text (GET; redirects are reported, not followed). Untrusted.",
-		Parameters:  schema(map[string]any{"url": str("https URL")}, "url"),
+		Description: "Read a public URL as text, or attach a small raster with image=true.",
+		Parameters:  schema(map[string]any{"url": str("HTTPS URL"), "image": map[string]any{"type": "boolean"}, "alt": map[string]any{"type": "string"}}, "url"),
 	}
 }
 
 func (t *webReadTool) Prepare(_ *Session, args string) (*Prepared, error) {
 	var a struct {
-		URL string `json:"url"`
+		URL   string `json:"url"`
+		Image bool   `json:"image"`
+		Alt   string `json:"alt"`
 	}
 	if err := decode(args, &a); err != nil {
 		return nil, err
@@ -382,7 +394,33 @@ func (t *webReadTool) Prepare(_ *Session, args string) (*Prepared, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Prepared{Rule: call, Run: func(ctx context.Context) Result { return t.read(ctx, u) }}, nil
+	return &Prepared{Rule: call, Run: func(ctx context.Context) Result {
+		if a.Image {
+			return t.readImage(ctx, u, a.Alt)
+		}
+		return t.read(ctx, u)
+	}}, nil
+}
+
+func (t *webReadTool) readImage(ctx context.Context, u *url.URL, alt string) Result {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return errorf("image request: %v", err)
+	}
+	req.Header.Set("Accept", "image/png, image/jpeg, image/gif")
+	resp, err := t.client.Do(req)
+	if err != nil {
+		return errorf("%s", reachError(u, err))
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return errorf("image fetch returned HTTP %d", resp.StatusCode)
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, artifact.MaxImageInput+1))
+	if err != nil || len(b) == 0 || len(b) > artifact.MaxImageInput {
+		return errorf("image unavailable or too large")
+	}
+	return Result{Image: &FetchedImage{Raster: b, Alt: alt, Source: u.String()}, Taints: true, TaintReason: "web_read returned a raster image"}
 }
 
 func (t *webReadTool) read(ctx context.Context, u *url.URL) Result {

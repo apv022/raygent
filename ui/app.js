@@ -768,7 +768,7 @@ function partHTML(p) {
     case 'confirm': return confirmHTML(p);
     case 'notice': return html`<p class="notice t-${p.tone || 'plain'}">${p.text}
       ${p.retry ? html`<button data-edit="${p.retry}">Review and resend</button>` : ''}</p>`;
-    case 'artifact': return artifactCard(p.ref);
+    case 'artifact': return p.ref.kind === 'image' ? inlineImage(p.ref) : artifactCard(p.ref);
     default: return html``;
   }
 }
@@ -966,9 +966,22 @@ async function loadArts(id) {
   try {
     const out = await call('raygent.artifacts', { session: id });
     if (state.cur !== id) return;
-    state.arts = out.artifacts || [];
+    state.arts = (out.artifacts || []).filter((a) => a.kind !== 'image');
   } catch { state.arts = []; }
   renderHead();
+}
+
+function inlineImage(ref) {
+  const source = chatBrowserURL(ref.source || '');
+  const alt = ref.title || 'Web image';
+  const src = state.cur && !state.libChat && /^a-[0-9a-f]{16}$/.test(ref.id)
+    ? '/api/sessions/' + enc(state.cur) + '/images/' + enc(ref.id) : '';
+  return html`<figure class="reply-image">
+    ${src ? html`<img src="${src}" alt="${alt}" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : ''}
+    <figcaption class="md">${src ? '' : 'Preview unavailable here. '}
+      ${source ? html`<a href="${source}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Open image source</a>` : alt}
+    </figcaption>
+  </figure>`;
 }
 
 function artifactCard(ref) {

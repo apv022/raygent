@@ -716,3 +716,8 @@ sol-toast, sol-toast .toast { pointer-events: none; }
 #runner-chip { max-width: 28%; background: var(--paper); color: var(--ink); }
 #runner-chip[hidden] { display: none; }
 #runner-chip::after { content: none; }
+
+/* Private media returned by the active runner, not outbound browser hotlinks. */
+.reply-image { margin: .6rem 0; max-inline-size: 30rem; }
+.reply-image img { display: block; max-inline-size: 100%; max-block-size: 25rem; object-fit: contain; border-radius: .5rem; }
+.reply-image figcaption { margin-top: .25rem; }

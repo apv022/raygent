@@ -77,7 +77,7 @@ func (l *Lib) Export(info core.SessionInfo, events []core.Event) error {
 			}
 			ref := *e.Artifact
 			if _, err := l.Append(Message{ID: ID(owner, string(info.ID), e.Seq), Chat: chat, Kind: KindArtifact, Time: e.Time,
-				Device: owner, Seq: e.Seq, Artifact: &ArtifactRef{ID: ref.ID, Rev: ref.Rev, Title: ref.Title, Kind: ref.Kind}}); err != nil {
+				Device: owner, Seq: e.Seq, Artifact: &ArtifactRef{ID: ref.ID, Rev: ref.Rev, Title: ref.Title, Kind: ref.Kind, Source: ref.Source}}); err != nil {
 				return err
 			}
 		}

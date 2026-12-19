@@ -1,8 +1,10 @@
 package remote
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"image/png"
 	"strings"
 	"testing"
 
@@ -95,4 +97,50 @@ func TestArchiveOnTheDesktop(t *testing.T) {
 	if err := old.Archive(ctx, info.ID, false); !errors.Is(err, errNoArchive) {
 		t.Fatalf("old host: %v", err)
 	}
+}
+
+func TestRemoteImageArtifactStreamAndRead(t *testing.T) {
+	st, err := artifact.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fc := fakecore.New("desktop", fakecore.Options{Artifacts: st})
+	c := hostClient(t, artHost{fc, artifact.Local{Store: st}})
+	ctx := context.Background()
+	info, err := c.Start(ctx, core.NewSession{Prompt: "Browser fixture: inline raster", Mode: core.ModeChat})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Wait(ctx, info.ID); err != nil {
+		t.Fatal(err)
+	}
+	ch, err := c.Events(ctx, info.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for ev := range ch {
+		if ev.Type == core.EvDone {
+			break
+		}
+		if ev.Type != core.EvArtifact {
+			continue
+		}
+		if ev.Artifact.Source != "https://example.test/inline-source" {
+			t.Fatalf("source: %v", ev.Artifact)
+		}
+		m, content, err := c.ArtifactContent(ctx, ev.Artifact.ID, 1)
+		if err != nil || m.Session != string(info.ID) || m.Kind != artifact.Image {
+			t.Fatalf("remote attachment: %v %v", m, err)
+		}
+		raw, err := artifact.ImageBytes(content)
+		if err != nil {
+			t.Fatal(err)
+		}
+		img, err := png.Decode(bytes.NewReader(raw))
+		if err != nil || img.Bounds().Dx() != 3 {
+			t.Fatalf("remote raster: %v", err)
+		}
+		return
+	}
+	t.Fatal("no remote image event")
 }

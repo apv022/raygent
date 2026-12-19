@@ -79,6 +79,9 @@ func (a *App) actArtifact(ctx context.Context, c sol.Call) (any, error) {
 	if err != nil {
 		return nil, artifactError(err)
 	}
+	if m.Kind == artifact.Image {
+		return nil, artifactError(artifact.ErrNotFound)
+	}
 	rev := in.Rev
 	if rev == 0 {
 		rev = m.Rev
@@ -188,6 +191,10 @@ func (a *App) viewArtifact(w http.ResponseWriter, r *http.Request) {
 		sol.WriteError(w, artifactError(err))
 		return
 	}
+	if m.Kind == artifact.Image {
+		http.NotFound(w, r)
+		return
+	}
 	h := w.Header()
 	h.Set("Content-Security-Policy", artifactCSP)
 	h.Set("Cache-Control", "no-store")
@@ -209,3 +216,33 @@ func (a *App) viewArtifact(w http.ResponseWriter, r *http.Request) {
 }
 
 const liveProbe = "\n<script>try{parent.postMessage({raygentPreview:'live'},'*')}catch(e){}</script>\n"
+
+// inlineImage serves only a normalized PNG from a live, authenticated session's
+// own artifact set. It never fetches URLs and never serves text as an image.
+func (a *App) inlineImage(w http.ResponseWriter, r *http.Request) {
+	session := r.PathValue("session")
+	if _, err := a.cfg.Core.Session(r.Context(), core.SessionID(session)); err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	st, err := a.store()
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	m, content, err := st.ArtifactContent(r.Context(), r.PathValue("id"), 1)
+	if err != nil || m.Kind != artifact.Image || m.Session != session || m.Turn <= 0 {
+		http.NotFound(w, r)
+		return
+	}
+	b, err := artifact.ImageBytes(content)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "image/png")
+	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	h.Set("Cross-Origin-Resource-Policy", "same-origin")
+	_, _ = w.Write(b)
+}

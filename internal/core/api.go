@@ -143,10 +143,11 @@ type Event struct {
 // event attaches it to the turn it was made in; clients fetch the saved revision, never re-run
 // a model to show it.
 type ArtifactRef struct {
-	ID    string `json:"id"`
-	Rev   int    `json:"rev"`
-	Title string `json:"title"`
-	Kind  string `json:"kind"` // html | markdown
+	ID     string `json:"id"`
+	Rev    int    `json:"rev"`
+	Title  string `json:"title"`
+	Kind   string `json:"kind"` // html | markdown | image
+	Source string `json:"source,omitempty"`
 }
 
 // ToolCallInfo is a tool call as shown to clients.

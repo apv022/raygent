@@ -20,9 +20,10 @@ import (
 
 // Result is one hit.
 type Result struct {
-	Title   string `json:"title"`
-	URL     string `json:"url"`
-	Snippet string `json:"snippet,omitempty"`
+	Title     string `json:"title"`
+	URL       string `json:"url"`
+	Snippet   string `json:"snippet,omitempty"`
+	Thumbnail string `json:"thumbnail,omitempty"`
 }
 
 // Provider searches the public web.
@@ -33,6 +34,10 @@ type Provider interface {
 	Endpoint() *url.URL
 	// Search returns at most n results for q.
 	Search(ctx context.Context, q string, n int) ([]Result, error)
+}
+
+type ImageProvider interface {
+	SearchImages(context.Context, string, int) ([]Result, error)
 }
 
 // ErrNoProvider is returned when no search provider is configured.
@@ -61,6 +66,14 @@ func (s *SearXNG) Name() string       { return "searxng " + s.Base.Host }
 func (s *SearXNG) Endpoint() *url.URL { return s.Base }
 
 func (s *SearXNG) Search(ctx context.Context, q string, n int) ([]Result, error) {
+	return s.search(ctx, q, n, false)
+}
+
+func (s *SearXNG) SearchImages(ctx context.Context, q string, n int) ([]Result, error) {
+	return s.search(ctx, q, n, true)
+}
+
+func (s *SearXNG) search(ctx context.Context, q string, n int, images bool) ([]Result, error) {
 	q = strings.TrimSpace(q)
 	if q == "" {
 		return nil, errors.New("empty query")
@@ -69,6 +82,9 @@ func (s *SearXNG) Search(ctx context.Context, q string, n int) ([]Result, error)
 	v := u.Query()
 	v.Set("q", q)
 	v.Set("format", "json")
+	if images {
+		v.Set("categories", "images")
+	}
 	u.RawQuery = v.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
@@ -90,9 +106,11 @@ func (s *SearXNG) Search(ctx context.Context, q string, n int) ([]Result, error)
 	}
 	var out struct {
 		Results []struct {
-			Title   string `json:"title"`
-			URL     string `json:"url"`
-			Content string `json:"content"`
+			Title     string `json:"title"`
+			URL       string `json:"url"`
+			Content   string `json:"content"`
+			Thumbnail string `json:"thumbnail_src"`
+			ImageURL  string `json:"img_src"`
 		} `json:"results"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&out); err != nil {
@@ -103,12 +121,30 @@ func (s *SearXNG) Search(ctx context.Context, q string, n int) ([]Result, error)
 		if r.URL == "" {
 			continue
 		}
-		res = append(res, Result{Title: clip(r.Title, 200), URL: r.URL, Snippet: clip(r.Content, 400)})
+		item := Result{Title: clip(r.Title, 200), URL: r.URL, Snippet: clip(r.Content, 400)}
+		if images {
+			item.Thumbnail = imageURL(r.Thumbnail)
+			if item.Thumbnail == "" {
+				item.Thumbnail = imageURL(r.ImageURL)
+			}
+			if item.Thumbnail == "" {
+				continue
+			}
+		}
+		res = append(res, item)
 		if len(res) == n {
 			break
 		}
 	}
 	return res, nil
+}
+
+func imageURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || len(raw) > 2048 {
+		return ""
+	}
+	return u.String()
 }
 
 func clip(s string, n int) string {

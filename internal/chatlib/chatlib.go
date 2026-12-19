@@ -64,10 +64,11 @@ type Message struct {
 
 // ArtifactRef points at an artifact revision.
 type ArtifactRef struct {
-	ID    string `json:"id"`
-	Rev   int    `json:"rev"`
-	Title string `json:"title"`
-	Kind  string `json:"kind"`
+	ID     string `json:"id"`
+	Rev    int    `json:"rev"`
+	Title  string `json:"title"`
+	Kind   string `json:"kind"`
+	Source string `json:"source,omitempty"`
 }
 
 // Meta is what a device knows about a chat besides its messages.

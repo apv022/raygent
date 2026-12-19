@@ -478,6 +478,13 @@ func (a *Agent) execute(ctx context.Context, s *session, t *task, info ToolCallI
 	if res.IsError && info.Tool == "run" {
 		res.Output = "run FAILED. " + res.Output
 	}
+	if res.Image != nil {
+		if err := a.saveInlineImage(s, t, *res.Image); err != nil {
+			res.Output, res.IsError = "Inline image unavailable: "+err.Error()+". Offer the public source link instead.", true
+		} else {
+			res.Output = "Image attached in chat. Give its source page as a normal link; do not repeat the image in Markdown."
+		}
+	}
 	text, truncated, saved := a.capOutput(info.ID, res.Output)
 	if d.Taints || res.Taints {
 		why := res.TaintReason

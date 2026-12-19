@@ -36,6 +36,7 @@ type Kind string
 
 const (
 	HTML     Kind = "html"     // a self-contained page, shown only in an isolated frame
+	Image    Kind = "image"    // normalized PNG from an authorized web fetch, never an editable document
 	Markdown Kind = "markdown" // a document, rendered by the UI's escaping Markdown renderer
 )
 
@@ -105,6 +106,9 @@ func Open(dir string) (*Store, error) {
 }
 
 func ext(k Kind) string {
+	if k == Image {
+		return ".png.b64"
+	}
 	if k == HTML {
 		return ".html"
 	}
@@ -140,6 +144,10 @@ func (s *Store) Create(n New) (Meta, error) {
 	if err := check(n.Kind, n.Content); err != nil {
 		return Meta{}, err
 	}
+	return s.create(n)
+}
+
+func (s *Store) create(n New) (Meta, error) {
 	if n.Session == "" {
 		return Meta{}, errors.New("an artifact belongs to a session")
 	}
@@ -210,6 +218,9 @@ func (s *Store) Restore(id string, rev int) (Meta, error) {
 	m, err := s.getLocked(id)
 	if err != nil {
 		return Meta{}, err
+	}
+	if m.Kind == Image {
+		return Meta{}, ErrBadKind
 	}
 	b, err := s.contentLocked(m, rev)
 	if err != nil {

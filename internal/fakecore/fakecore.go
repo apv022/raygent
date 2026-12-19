@@ -8,10 +8,13 @@
 package fakecore
 
 import (
+	"bytes"
 	"context"
 	_ "embed"
 	"errors"
 	"fmt"
+	"image"
+	"image/png"
 	"slices"
 	"strings"
 	"sync"
@@ -357,6 +360,25 @@ func (c *Core) chat(ctx context.Context, s *session, prompt string) {
 		c.say(s, core.Event{Type: core.EvArtifact, Artifact: &core.ArtifactRef{ID: m.ID, Rev: m.Rev, Title: m.Title, Kind: string(m.Kind)}})
 		c.say(s, core.Event{Type: core.EvUsage, Usage: &core.UsageInfo{Model: "demo-model", Role: "main", Input: 1400, Output: 900, Millis: 2100}})
 		c.finish(s, "Made the Wave simulator artifact.", nil, core.StateIdle)
+		return
+	}
+	if c.arts != nil && prompt == "Browser fixture: inline raster" {
+		var b bytes.Buffer
+		if err := png.Encode(&b, image.NewGray(image.Rect(0, 0, 3, 2))); err != nil {
+			c.finish(s, "", err, core.StateFailed)
+			return
+		}
+		c.mu.Lock()
+		turn := s.lastUser
+		c.mu.Unlock()
+		m, err := c.arts.CreateImage(string(s.info.ID), turn, c.node, "Fixture thumbnail", b.Bytes())
+		if err != nil {
+			c.finish(s, "", err, core.StateFailed)
+			return
+		}
+		c.say(s, core.Event{Type: core.EvArtifact, Artifact: &core.ArtifactRef{ID: m.ID, Rev: 1, Title: m.Title, Kind: string(m.Kind), Source: "https://example.test/inline-source"}})
+		c.stream(ctx, s, "Here is the fixture thumbnail.")
+		c.finish(s, "Scripted image reply.", nil, core.StateIdle)
 		return
 	}
 	if prompt == "Browser fixture: source link" {

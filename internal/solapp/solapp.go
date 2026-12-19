@@ -216,6 +216,7 @@ func (a *App) buildHandler() http.Handler {
 	mux.HandleFunc("GET /api/sessions/stream", a.streamSessions)
 	mux.HandleFunc("GET /api/sessions/{id}/events", a.streamEvents)
 	mux.HandleFunc("GET /api/artifacts/{id}/{rev}/view", a.viewArtifact)
+	mux.HandleFunc("GET /api/sessions/{session}/images/{id}", a.inlineImage)
 	mux.Handle("GET /kit/", http.StripPrefix("/kit/", http.FileServerFS(kit.FS)))
 	mux.HandleFunc("GET /sol.js", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")

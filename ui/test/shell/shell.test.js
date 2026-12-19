@@ -107,6 +107,20 @@ test('Sol Android uses its native top-level link path; browsers keep a new tab',
   assert.deepEqual(observed, [['_blank', false], ['_self', false]]);
 });
 
+test('inline normalized thumbnail uses the session origin and reopens', async () => {
+  let a = await app(360, 720);
+  const selector = '#timeline .reply-image img';
+  type(a, 'Browser fixture: inline raster');
+  a.$('#compose').requestSubmit();
+  await until(() => a.$(selector)?.naturalWidth === 3, 'decoded inline image');
+  assert.equal(a.$(selector).alt, 'Fixture thumbnail');
+  assert.ok(a.$(selector).src.startsWith(a.w.location.origin + '/api/sessions/'));
+  assert.equal(a.$('.reply-image figcaption a').href, 'https://example.test/inline-source');
+  await until(() => a.$('#timeline .reply [data-copy-text]'), 'completed image reply');
+  a = await app(360, 720, a.w.location.hash);
+  await until(() => a.$(selector)?.naturalHeight === 2, 'decoded reopened image');
+});
+
 for (const [w, h] of [[360, 400], [320, 360]]) {
   test(`${w}×${h}: an open artifact and a two-line draft keep Send and Close reachable`, async () => {
     const a = await app(w, h);

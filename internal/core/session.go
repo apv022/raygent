@@ -74,6 +74,7 @@ type task struct {
 	iterations  int
 	tokens      int // input + output, all roles
 	toolCalls   int
+	images      int
 	denials     map[string]int // by rule
 	confirms    map[string]int // by rule
 	input       int
