@@ -18,7 +18,7 @@
 // Alfred-parity scripts (alfred.go), for Chat sessions with grants: "websearch", "inject",
 // "addtask", "addevent", "runpy", "bibtex", "csv to table", "widen".
 //
-// In Chat (no tools offered), "try shell" makes the model call shell anyway; the core must
+// In Chat (even with grants), "try shell" makes the model call shell anyway; the core must
 // refuse it. GET /calls answers {"chat_completions": n, "by_script": {...}}.
 package main
 
@@ -70,14 +70,15 @@ type call struct {
 }
 
 var scripts = map[string][]call{
-	"smoke": {
-		{"list", map[string]any{"path": "."}},
-		{"read", map[string]any{"path": "README.md"}},
-		{"edit", map[string]any{"path": "README.md", "old": "status: draft", "new": "status: checked"}},
-		{"shell", map[string]any{"command": "sh test.sh"}},
-	},
-	"approval": {{"write", map[string]any{"path": "APPROVAL_GATE.txt", "content": "approved by the owner\n"}}},
-	"long":     {{"shell", map[string]any{"command": "sleep 300", "timeout": 600}}},
+	"smoke": {{"shell", map[string]any{"command": `set -eu
+test "$PWD" = /work
+ls .
+grep '^status: draft' README.md
+sed -i 's/^status: draft$/status: checked/' README.md
+sh test.sh
+git diff -- README.md`}}},
+	"approval": {{"shell", map[string]any{"command": "echo approved > APPROVAL_GATE.txt"}}},
+	"long":     {{"shell", map[string]any{"command": "touch STARTED && sleep 300", "timeout": 600}}},
 	"marker":   {{"shell", map[string]any{"command": "touch LOCAL_MARKER"}}},
 }
 
@@ -116,7 +117,7 @@ func (s *server) completions(w http.ResponseWriter, r *http.Request) {
 	alfredAnswer := ""
 	if an, c, a, ok := alfred(req, last, steps); ok {
 		name, ac, alfredAnswer = an, c, a
-	} else if !tools {
+	} else if !tools || strings.Contains(prompt, "try shell") {
 		name = "chat"
 		if strings.Contains(prompt, "try shell") {
 			name = "chat-shell"
@@ -152,7 +153,7 @@ func (s *server) completions(w http.ResponseWriter, r *http.Request) {
 	case name == "chat-shell" && steps == 0:
 		toolCall(call{"shell", map[string]any{"command": "touch CHAT_MARKER"}})
 	case name == "chat-shell", name == "chat":
-		answer("Scripted chat reply from the mock model. Chat has no shell or files.")
+		answer("Scripted chat reply from the mock model. Chat cannot call the Coder shell.")
 	case steps < len(scripts[name]):
 		toolCall(scripts[name][steps])
 	case name == "plain":

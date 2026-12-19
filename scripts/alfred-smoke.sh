@@ -28,6 +28,7 @@ go build -o "$D/raygent" ./cmd/raygent
 go build -o "$D/mockllm" ./cmd/raygent-mockllm
 go build -o "$D/mockalfred" ./cmd/raygent-mockalfred
 # Built with the real Go caches; from here on everything runs with a disposable HOME.
+export NO_PROXY=localhost,127.0.0.1,127.0.0.2 no_proxy=localhost,127.0.0.1,127.0.0.2
 export HOME="$D/home" SOL_NO_BROWSER=1 RAYGENT_SOL="$D/no-sol-command" RAYGENT_SOLDRIVE=off XDG_CONFIG_HOME="$D/home/.config"
 unset SOL_API SOL_APP_TOKEN RAYGENT_AUTO RAYGENT_DEV_UNSANDBOXED 2>/dev/null || true
 fails=0
@@ -159,4 +160,4 @@ if [ -n "${KEEP:-}" ]; then
   wait
 fi
 echo "alfred smoke: $fails failed, $blocked blocked"
-[ "$fails" -eq 0 ]
+[ "$fails" -eq 0 ] && [ "$blocked" -eq 0 ]
