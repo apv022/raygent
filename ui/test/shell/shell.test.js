@@ -1448,3 +1448,54 @@ for (const width of [360,1440]) test(`${width}: select and restore a signed-in r
   click(a,'[data-plan-op=status]');
   assert.equal(requests.length,3);
 });
+
+// ---------- Chat access (ui/access.js) ----------
+
+for (const width of [390, 1440]) test(`${width}: Chat shows its runner, /work mount and access level, and switches and revokes`, async () => {
+  const a = await app(width, 760);
+  await until(() => a.$('#access-chip')?.textContent === 'Ask before changes', 'the access chip');
+  reachable(a, '#access-chip');
+  assert.ok(a.$('#access-chip').title.includes('/home/runner/SolDrive'));
+  click(a, '#access-chip');
+  await until(() => a.$('#access-root')?.textContent === '/home/runner/SolDrive', 'the mounted root');
+  assert.equal(a.$('#access-node').textContent, 'laptop');
+  const body = a.$('#access-body');
+  assert.ok(body.textContent.includes('Raygent/Workspace stays writable') && body.textContent.includes('.sol'));
+  assert.equal(a.$('[data-access=changes]').getAttribute('aria-checked'), 'true');
+  // Full Access is an explicit opt-in: one more press, with what it allows spelled out.
+  click(a, '[data-access=full]');
+  await until(() => a.$('#access-full-yes'), 'the Full Access confirmation');
+  assert.equal(a.$('#access-chip').textContent, 'Ask before changes');
+  assert.ok(a.$('.access-confirm').textContent.includes('sharing and sending still ask'));
+  click(a, '#access-full-yes');
+  await until(() => a.$('#access-chip').textContent === 'Full access', 'Full Access');
+  click(a, '#access-revoke');
+  await until(() => a.$('#access-chip').textContent === 'Files off', 'revoked');
+  assert.ok(a.$('#access-chip').classList.contains('access-warn'));
+  assert.ok(a.$('#access-body').textContent.includes('File access is revoked'));
+  click(a, '[data-access=ask]');
+  await until(() => a.$('#access-chip').textContent === 'Ask every time', 'Ask Every Time');
+  click(a, '[data-access=changes]');
+  await until(() => a.$('#access-chip').textContent === 'Ask before changes', 'back to the default');
+  a.d.getElementById('access-dialog').close();
+  noSideScroll(a);
+  // Coder has its own project container: the chip is Chat's only.
+  a.$('#app').dataset.mode = 'coder';
+  await until(() => a.$('#access-chip').hidden, 'hidden in Coder');
+});
+
+test('360: an unreachable runner is shown as such, never replaced by this device', async () => {
+  const a = await app(360, 740);
+  await until(() => a.$('#access-chip')?.textContent === 'Ask before changes', 'the access chip');
+  const original = a.w.fetch.bind(a.w);
+  a.w.fetch = async (url, opts) => {
+    if (String(url).includes('/api/chat-access')) return new Response('the agent on Studio is not reachable now; nothing runs on this device', {status: 503});
+    return original(url, opts);
+  };
+  click(a, '#access-chip');
+  await until(() => a.$('#access-body [role=alert]')?.textContent.includes('Studio'), 'the runner error');
+  assert.ok(!a.$('[data-access]'), 'no level controls for an unreachable runner');
+  assert.equal(a.$('#access-chip').textContent, 'Access unavailable');
+  assert.ok(a.$('#access-chip').classList.contains('access-warn'));
+  a.d.getElementById('access-dialog').close();
+});

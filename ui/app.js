@@ -11,6 +11,7 @@ import {
 } from '/lib.js';
 import { CallAudio } from '/voice-audio.js';
 import { ReadAloud } from '/read-aloud.js';
+import '/access.js'; // Chat access: runner, /work mount and access level (docs/CHAT-ACCESS.md)
 
 const $ = (id) => document.getElementById(id);
 const $app = $('app'), $sessions = $('sessions'), $timeline = $('timeline'), $scroll = $('scroll');
