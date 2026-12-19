@@ -2,6 +2,8 @@
 
 ## Disposable smoke checks
 
+- The read-only CI workflow also runs browser tests on master, pull requests and validation/raygent-* pushes. Signed Latest remains restricted to master.
+
 - Coder smoke requires a rootless Podman runner and a prepared Coder image. It chooses an explicit synthetic project, checks a missing project before inference, runs the edit, tests and Git diff through the approved project shell, checks the host diff refusal, denies a second task and cancels a running command. No host-shell override.
 - Alfred smoke treats a blocked Workbox as unsuccessful. Both fixtures keep local mock requests out of the environment proxy. Use disposable Podman storage so that the Chat fixture has its own persistent container.
 
