@@ -34,11 +34,12 @@ import (
 // banner that says so; saving a model (raygent.setup) builds the real agent and swaps it in,
 // with no restart. Sessions live on disk, so the new agent sees the old ones.
 type hotCore struct {
-	coding *coding.Manager
-	paths  config.Paths
-	args   []string
-	sol    *sollink.Link // nil without Sol
-	arts   *artifact.Store
+	speechPack kokoroJob
+	coding     *coding.Manager
+	paths      config.Paths
+	args       []string
+	sol        *sollink.Link // nil without Sol
+	arts       *artifact.Store
 
 	settingsMu sync.Mutex
 	mu         sync.RWMutex
@@ -451,6 +452,7 @@ func (h *hotCore) Reachable(ctx context.Context) error {
 }
 
 func (h *hotCore) Close() error {
+	h.speechPack.close()
 	if h.coding != nil {
 		h.coding.Close()
 	}

@@ -1123,21 +1123,41 @@ for (const width of [360,1440]) test(`${width}: opt in to Kokoro only on a ready
   const a = await app(width, 820);
   const log = stubAudio(a);
   const fallback = a.w.fetch.bind(a.w);
-  let installed = false, engine = '';
+  let installed = false, engine = '', attempts = 0;
   a.w.fetch = (path, opts) => {
+    if (path === '/api/runner-kokoro') {
+      const {device,op} = JSON.parse(opts.body);
+      if (op === 'install') attempts++;
+      if (attempts === 2) installed = true;
+      return Promise.resolve(new Response(JSON.stringify({device,phase:installed?'installed':attempts?'failed':'available',message:attempts===1?'checksum mismatch':''})));
+    }
     if (path === '/api/voice/status') return Promise.resolve(new Response(JSON.stringify({ready:true,kokoro:installed,kokoro_install:true})));
     if (path === '/api/voice/speak') engine = JSON.parse(opts.body).engine;
     return fallback(path, opts);
   };
   try {
     click(a, '#status-btn');
-    await until(() => a.$('[data-speech-note]')?.textContent.includes('raygent kokoro install --yes'), 'missing pack');
+    const action = '[data-kokoro-actions] button';
+    await until(() => a.$(action)?.textContent.includes('Install Kokoro'), 'missing pack');
+    click(a, action);
+    assert.ok(a.$('[data-speech-note]').textContent.includes('333 MiB'));
+    click(a, action);
+    await until(() => a.$(action)?.textContent.includes('Install Kokoro'), 'cancel');
+    assert.equal(attempts,0);
+    click(a,action);
+    click(a,action+':last-child');
+    await until(() => a.$(action)?.textContent.includes('Retry'), 'failed verification');
+    assert.ok(a.$('[data-speech-note]').textContent.includes('checksum mismatch'));
     const first = a.$('[data-speech]');
     assert.equal(first.value, 'piper');
     assert.ok(first.options[1].disabled);
     noSideScroll(a);
+    click(a,action);
+    click(a,action+':last-child');
+    await until(() => !first.options[1].disabled,'pack verified');
+    assert.equal(first.value,'piper');
+    assert.equal(attempts,2);
     click(a, '#settings-back');
-    installed = true;
     click(a, '#status-btn');
     await until(() => a.$('[data-speech]') && !a.$('[data-speech]').options[1].disabled, 'pack ready');
     const picker = a.$('[data-speech]');

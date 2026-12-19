@@ -59,10 +59,12 @@ config directory. Explicit config paths remain separate.
 
 ### Optional English speech
 
-Piper is the default. On a Linux x64 runner with the voice-enabled release,
-run `raygent kokoro install` to review the requirements. Run
-`raygent kokoro install --yes` there to approve installation. Reopen
-**Settings → Speaking voice** to select Kokoro or switch back to Piper.
+Piper is the default. On a Sol manager, select your Linux x64 runner
+under **Settings → Run tasks on**. In **Speaking voice**, choose
+**Install Kokoro** and check the computer name before confirming the
+optional download. Settings shows progress and reconnects if you reopen
+it. Once verified, select Kokoro from the voice list. Select Piper to
+switch back at any time. Both devices need the updated release.
 See [speech notices and storage](docs/VOICE-NOTICES.md).
 
 ## What it does

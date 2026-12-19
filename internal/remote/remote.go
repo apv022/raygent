@@ -41,6 +41,7 @@ var errNoArchive = errors.New("the agent on that device can't archive chats yet 
 const Path = "/_raygent/remote"
 
 type request struct {
+	Kokoro     *KokoroRequest    `json:"kokoro_setup,omitempty"`
 	Plan       *PlanRequest      `json:"plan,omitempty"`
 	Correction *learn.Correction `json:"correction,omitempty"`
 	RequestID  string            `json:"request_id,omitempty"`
@@ -149,6 +150,17 @@ func ServeConn(ctx context.Context, c core.Core, conn net.Conn, caller sol.Calle
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go func() { _, _ = io.Copy(io.Discard, br); cancel() }() // the caller hung up
+	if req.M == KokoroSetup {
+		host, ok := c.(KokoroHost)
+		if !ok || req.Kokoro == nil {
+			return
+		}
+		ctx, stop := context.WithTimeout(ctx, 10*time.Second)
+		defer stop()
+		data, _ := json.Marshal(host.ManageKokoro(ctx, caller, *req.Kokoro))
+		writeLine(conn, answer{R: data})
+		return
+	}
 	if req.M == PlanCapability {
 		host, ok := c.(PlanHost)
 		if !ok || req.Plan == nil {
@@ -343,7 +355,7 @@ func (c *Client) call(ctx context.Context, q request, out any) error {
 		return err
 	}
 	var reader io.Reader = conn
-	if q.M == "shared-index" || q.M == PlanCapability {
+	if q.M == "shared-index" || q.M == PlanCapability || q.M == KokoroSetup {
 		reader = io.LimitReader(conn, 512<<10)
 	}
 	if q.M == "voice" || q.M == "kokoro" {

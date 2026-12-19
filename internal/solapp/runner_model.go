@@ -89,3 +89,21 @@ func ownerSettings(w http.ResponseWriter, r *http.Request, a *App) bool {
 	}
 	return true
 }
+
+func (a *App) runnerKokoro(w http.ResponseWriter, r *http.Request) {
+	if !ownerSettings(w, r, a) {
+		return
+	}
+	h, ok := a.cfg.Core.(interface {
+		RunnerKokoro(context.Context, remote.KokoroRequest) remote.KokoroState
+	})
+	var q remote.KokoroRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+	dec.DisallowUnknownFields()
+	if !ok || dec.Decode(&q) != nil || dec.Decode(new(any)) != io.EOF || q.Device == "" || (q.Op != "status" && q.Op != "install") {
+		http.Error(w, "Check runner selection.", 400)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(h.RunnerKokoro(r.Context(), q))
+}

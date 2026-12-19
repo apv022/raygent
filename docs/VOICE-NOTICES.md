@@ -32,16 +32,12 @@ the adjacent Raygent release source's `scripts/vendor-voice*.sh`.
 
 ## Optional English Kokoro voice
 
-Piper remains the default. To try Kokoro on a Linux x86-64 runner, use
-the account that runs Raygent. Install the ordinary voice-enabled release.
-Review and then explicitly approve the download on that computer.
-
-```sh
-raygent kokoro install
-raygent kokoro install --yes
-```
-
-The CLI shows progress for about 333 MiB from the upstream GitHub releases.
+Piper remains the default. Use **Settings → Speaking voice** on a Sol
+manager to install on the selected Linux x64 runner. Confirm the runner name
+and size before approving. That runner downloads about 333 MiB from GitHub.
+Settings shows progress and offers a retry if verification fails. Closing
+Settings leaves the approved download running. Reopen to check its progress.
+No terminal is needed. The optional CLI uses the same installer.
 It verifies each pinned SHA-256 before extracting files into private staging,
 then synthesizes a short test phrase locally before publishing the directory.
 No compiler, source checkout or administrator access is needed on the runner.
