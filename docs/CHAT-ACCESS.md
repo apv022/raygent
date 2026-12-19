@@ -228,6 +228,7 @@ Real rootless Podman (opt-in, on a disposable account; refuses to run where a Wo
 
 ```sh
 RAYGENT_TEST_CHAT_PODMAN=1 go test ./internal/cli -run TestChatAccessPodman -v
+RAYGENT_TEST_CHAT_PODMAN=1 go test ./internal/runner -run TestWorkboxV2NetworkPodman -v
 RAYGENT_TEST_CODER_PODMAN=1 go test ./internal/runner -run 'TestCoderPackageSeesOnlyItsProject|TestProjectContainers' -v
 RAYGENT_TEST_CODER_PODMAN=1 go test ./internal/appcore -run TestProjectStartAction -v
 ```
