@@ -817,9 +817,9 @@ func (t *skillSaveTool) Prepare(s *Session, args string) (*Prepared, error) {
 type runTool struct{ cfg Config }
 
 func (t *runTool) Def() llm.Tool {
-	desc := "Shell (sh) or Python in the runner's persistent Workbox. /work is its SolDrive root. " +
-		"Raygent's folder is read-only except Raygent/Workspace; Sol settings are hidden. Jobs start in /scratch. Keep caches and venvs under /root. " +
-		"Plain read-only sh lines run in a read-only view; others follow the owner's Chat access level."
+	desc := "Shell (sh) or Python in the runner's persistent Workbox. /work is its SolDrive root; Raygent/ is read-only except Raygent/Workspace. " +
+		"Jobs start in /scratch; caches go under /root. Unfamiliar installers or project code: suggest a Coder task. " +
+		"Plain read-only sh lines run read-only; others follow the owner's Chat access level."
 	if box, ok := t.cfg.Runner.(*runner.Podman); ok {
 		if box.Layout == nil {
 			desc = "Use this shell (language sh) or Python on the selected runner. Only Workspace is mounted at /work. Jobs start in their own folder unless project is supplied. Inspect /work and check git status before claiming access to a repository. No host home, keys, sockets or other repositories. Packages persist across calls."

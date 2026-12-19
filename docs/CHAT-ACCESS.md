@@ -209,7 +209,11 @@ phone's `remote.Client.Start`; both answer 8 without a prompt.
 
 Unfamiliar packages, installers and project code belong in a Coder task: its own
 `raygent-coder-*` container with only the selected project at `/work` (never the broad mount,
-whatever the Chat level). Tested with a Debian package whose install script tries to read a
+whatever the Chat level). Routing is guidance, not a classifier: the run tool tells the model
+to suggest a Coder task for unfamiliar installers and project code, and the Workbox itself never
+gets a project's credentials or another device's files. Ordinary package installs in the Workbox
+(apt, pip into /root) are changes: they ask under Ask Before Changes and run under Full Access.
+Tested with a Debian package whose install script tries to read a
 SolDrive sibling, the brain, a vault and a key and to find credentials: it saw none of them.
 
 ## Tests
