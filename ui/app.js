@@ -3419,7 +3419,9 @@ resizer('canvas-resizer', { cssVar: '--canvas-w', key: 'raygent.canvasw', min: 3
   other: () => ($app.dataset.side === 'closed' ? 0 : parseFloat(getComputedStyle($app).getPropertyValue('--side-w')) || 272) });
 
 // Notification intents navigate only. They never answer an approval.
-globalThis.raygentFocusPrompt = () => {
+// The Android assistant panel may pass screen text that Android shared with it, as a draft only:
+// it is never sent from here, and the note says where it goes when the person presses Send.
+globalThis.raygentFocusPrompt = (draft, note) => {
   // Never interrupt a live call, an approval dialog or an in-flight submission.
   if (voice.on || phoneCall || state.sending || document.querySelector('dialog[open]')) return false;
   closeSettings();
@@ -3431,6 +3433,15 @@ globalThis.raygentFocusPrompt = () => {
     renderHead();
   }
   if ($text.disabled || !$text.getClientRects().length) return false;
+  if (typeof draft === 'string' && draft.trim() && draft.length <= 16384) {
+    const cur = $text.value.trim();
+    $text.value = cur ? `${cur}\n\n${draft}` : draft;
+    $text.dispatchEvent(new Event('input', { bubbles: true }));
+    const runner = state.settings?.host_name || state.settings?.host || '';
+    const where = runner ? ` It goes to ${runner} only when you press Send.` : '';
+    toast(typeof note === 'string' && note.length <= 300 && !runner ? note
+      : `Screen text from Android is in your message.${where}`);
+  }
   $text.focus({ preventScroll: true });
   return document.activeElement === $text;
 };

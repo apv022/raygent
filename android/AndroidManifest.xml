@@ -50,6 +50,26 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+        <!-- Digital assistant (android/ASSISTANT.md). The system binds these only when the person
+             selects Raygent under Default apps > Digital assistant app; standby runs nothing. -->
+        <service android:name=".RaygentAssistantService" android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <meta-data android:name="android.voice_interaction" android:resource="@xml/raygent_assistant" />
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionService" />
+            </intent-filter>
+        </service>
+        <service android:name=".RaygentSessionService" android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION" />
+        <service android:name=".RaygentRecognitionService" android:exported="true"
+            android:label="@string/app_name">
+            <meta-data android:name="android.speech" android:resource="@xml/raygent_recognizer" />
+            <intent-filter>
+                <action android:name="android.speech.RecognitionService" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </service>
         <service android:name=".VoiceService" android:exported="false"
             android:foregroundServiceType="microphone|mediaPlayback" android:stopWithTask="true" />
         <provider android:name=".PreviewProvider" android:authorities="app.raygent.preview"

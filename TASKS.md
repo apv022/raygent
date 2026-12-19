@@ -1334,3 +1334,12 @@ Post-release mock check on 9f5fdb8. The original mock lacked raygent-terminal sc
 
 ## Gitbox
 - [ ] Gitbox (formerly Ritbox) should support standard Git push to an owner-configured remote with one repository-scoped credential. Keep remotes portable and GitHub optional. Never assume Gitbox access, require a plugin, or expose an SSH agent or ambient key to builds. Authorized sysadmin SSH remains a separate capability.
+
+## Native assistant UX (Android panel, desktop window explanation)
+
+- [x] Raygent as Android's digital assistant: VoiceInteractionService + session service + required (inert) RecognitionService. The assist gesture shows a bottom panel (the session's own window) with the animated mark, distinct listening/thinking/speaking/canceled/error/locked states, one Speak/Cancel button, mic indicator, live-region status, reduced motion and Open full Chat. ACTION_ASSIST → AssistActivity stays as the fallback. See android/ASSISTANT.md.
+- [x] One spoken turn from the panel reuses the voice lane's PhoneConversation (onset/15 s/WAV) and PhoneLink (loopback ticket/hold/turn) on the explicitly chosen runner, VOICE_RECOGNITION capture only after Speak, half duplex, no retries. Host tests with scripted audio plus TestAssistTurnWithJava against the real Go handler.
+- [x] Screen text only from Android's assist data (Use text from screen), screenshots disabled, passwords dropped, in memory until hide; Ask about this screen hands a quoted draft to the separate composer via an in-process one-time key. Browser test covers the draft path.
+- [x] android/test/compile-check.sh: aapt2 + javac -Werror against framework jars, dx, zipalign, apksigner (structural only; dx doesn't desugar like d8).
+- [ ] Run android/test/assist-session-emulator.sh on a disposable API 30+ emulator.
+- [ ] Pixel/GrapheneOS: the six checks at the end of android/ASSISTANT.md, especially whether audio policy lets the shown panel capture (the panel reports a silenced mic) and FLAG_SECURE apps.

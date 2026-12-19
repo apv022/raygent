@@ -47,11 +47,24 @@ public class MainActivity extends Activity implements Backend.Listener {
     private WebView web;
     private String pendingChat;
     static final String ACTION_FOCUS_PROMPT = "app.raygent.action.FOCUS_PROMPT";
+    /** From the assistant panel: open the assistant composer with a screen-text draft (AssistHandoff). */
+    static final String ACTION_ASSIST_SCREEN = "app.raygent.action.ASSIST_SCREEN";
+    static final String EXTRA_HANDOFF = "handoff";
     private long promptFocusRequest;
+    /** {draft, note} taken once from AssistHandoff; never read from intent extras. */
+    private String[] pendingDraft;
 
     private void readLaunch(Intent intent) {
         if (intent != null && ACTION_FOCUS_PROMPT.equals(intent.getAction())) {
             pendingChat = null;
+            pendingDraft = null;
+            promptFocusRequest++;
+            return;
+        }
+        if (intent != null && ACTION_ASSIST_SCREEN.equals(intent.getAction())) {
+            // Only the in-process key is read; any other extra (from another app) is ignored.
+            pendingChat = null;
+            pendingDraft = AssistHandoff.take(intent.getStringExtra(EXTRA_HANDOFF));
             promptFocusRequest++;
             return;
         }
@@ -65,9 +78,13 @@ public class MainActivity extends Activity implements Backend.Listener {
         if (view == null || origin == null || promptFocusRequest == focusedPromptRequest) return;
         if (!trustedVoicePage(view)) return;
         long request = promptFocusRequest;
-        view.evaluateJavascript("typeof raygentFocusPrompt === 'function' && raygentFocusPrompt()", result -> {
-            if ("true".equals(result) && view == web && request == promptFocusRequest)
+        String[] draft = pendingDraft;
+        String args = draft == null ? "" : org.json.JSONObject.quote(draft[0]) + "," + org.json.JSONObject.quote(draft[1]);
+        view.evaluateJavascript("typeof raygentFocusPrompt === 'function' && raygentFocusPrompt(" + args + ")", result -> {
+            if ("true".equals(result) && view == web && request == promptFocusRequest) {
                 focusedPromptRequest = request;
+                if (pendingDraft == draft) pendingDraft = null;
+            }
         });
     }
 
