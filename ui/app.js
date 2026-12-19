@@ -7,7 +7,7 @@ import {
   Timeline, markdown, listTime, clock, fmtMillis, usageLine, prettyArgs, callSummary,
   answerLabel, sendsOnKey, modeOf, artifactFileName, speakable, speechParts, agentName, agentIcon, spokenPrompt, unspoken, runnerLabel, turnLabel, turnModel, clampPane, artifactSegments,
   diffLines, changeGroups, taskChangeCount, statusWord, handoff, fileBlock, splitAttachments, fileSize, patchOf,
-  Catalogs, pickerOptions, normBase, libraryTimeline, libraryPrompt, webLinks,
+  Catalogs, pickerOptions, normBase, libraryTimeline, libraryPrompt, webLinks, chatBrowserURL,
 } from '/lib.js';
 import { CallAudio } from '/voice-audio.js';
 import { ReadAloud } from '/read-aloud.js';
@@ -878,6 +878,18 @@ async function copy(text, btn) {
     if (btn) { btn.classList.add('done'); setTimeout(() => btn.classList.remove('done'), 1200); }
   } catch { toast('Copy is not available here', { kind: 'error' }); }
 }
+
+// A streamed or re-opened reply is re-rendered; delegate the tap to the stable
+// timeline, and keep ordinary browser navigation on desktop.
+$timeline.addEventListener('click', (e) => {
+  const bridge = globalThis.RaygentAndroid;
+  const link = e.target.closest('.reply .md a[href]');
+  if (!link || typeof bridge?.openLink !== 'function' || e.defaultPrevented) return;
+  e.preventDefault();
+  const url = chatBrowserURL(link.getAttribute('href'));
+  if (url) bridge.openLink(url);
+  else toast('Only HTTPS links can open from Raygent on Android.', { kind: 'error' });
+});
 
 document.addEventListener('click', async (e) => {
   const ex = e.target.closest('[data-example]');

@@ -1,7 +1,7 @@
 // Tests for ui/lib.js: the timeline reducer, the markdown renderer and helpers. Run with
 // `make browser-test` (headless Firefox, no Node).
 import { test, assert } from '/kit/testing.js';
-import { Timeline, markdown, modeOf, artifactFileName, speakable, speechParts, agentName, agentIcon, spokenPrompt, unspoken, VOICE_TAG, runnerLabel, turnLabel, turnModel, clampPane, diffLines, changeGroups, taskChangeCount, handoff, fileBlock, splitAttachments, fileSize, artifactSegments, patchOf, Catalogs, pickerOptions, libraryTimeline, libraryPrompt, webLinks } from '../lib.js';
+import { Timeline, markdown, modeOf, artifactFileName, speakable, speechParts, agentName, agentIcon, spokenPrompt, unspoken, VOICE_TAG, runnerLabel, turnLabel, turnModel, clampPane, diffLines, changeGroups, taskChangeCount, handoff, fileBlock, splitAttachments, fileSize, artifactSegments, patchOf, Catalogs, pickerOptions, libraryTimeline, libraryPrompt, webLinks, chatBrowserURL } from '../lib.js';
 
 const ev = (seq, type, extra = {}) => ({ seq, type, time: '2026-12-13T00:00:00Z', ...extra });
 
@@ -31,6 +31,32 @@ test('markdown escapes before formatting', () => {
   const out = markdown('**hi** <img src=x onerror=alert(1)>');
   assert.ok(out.includes('<strong>hi</strong>'));
   assert.ok(!out.includes('<img'), out);
+});
+
+test('reply citations and plain HTTPS addresses are tappable while code is unchanged', () => {
+  const root = document.createElement('div');
+  root.innerHTML = markdown('See [Source](https://example.test/?a=1&b=2) or https://example.test/plain.\n' +
+    '\x60https://example.test/code\x60 and ![Ra](https://example.test/ra.png)');
+  const links = [...root.querySelectorAll('a')];
+  assert.deepEqual(links.map(a => [a.textContent, a.href]), [
+    ['Source', 'https://example.test/?a=1&b=2'],
+    ['https://example.test/plain', 'https://example.test/plain'],
+    ['Open image: Ra', 'https://example.test/ra.png'],
+  ]);
+  assert.ok(links.every(a => a.rel === 'noopener noreferrer' && a.referrerPolicy === 'no-referrer'));
+  assert.equal(root.querySelector('code').textContent, 'https://example.test/code');
+  assert.ok(!root.querySelector('img'), 'network images are never loaded merely by displaying a reply');
+  root.innerHTML = markdown('**[bold](https://example.test/a**b)**');
+  assert.equal(root.querySelector('strong a').href, 'https://example.test/a**b');
+});
+
+test('reply links and the native browser handoff retain the scheme policy', () => {
+  const root = document.createElement('div');
+  root.innerHTML = markdown('[bad](file:///tmp/a) [bad](javascript:alert(1)) [bad](https://user@example.test/) [ok](http://example.test/)');
+  assert.deepEqual([...root.querySelectorAll('a')].map(a => a.href), ['http://example.test/']);
+  assert.equal(chatBrowserURL('https://example.test/path'), 'https://example.test/path');
+  for (const url of ['http://example.test/', 'file:///tmp/a', 'javascript:alert(1)', 'https://user@example.test/'])
+    assert.equal(chatBrowserURL(url), null);
 });
 
 test('sessions from before modes are Coder', () => {

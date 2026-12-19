@@ -67,6 +67,27 @@ async function waveChat(a) {
   await until(() => a.$('[data-art-open]'), 'the artifact card');
 }
 
+test('Android hands an HTTPS citation to the browser after a streamed reply and reopen', async () => {
+  let a = await app(360, 720);
+  const opened = [];
+  const bridge = { openLink: url => opened.push(url) };
+  const citation = '#timeline .reply a[href="https://example.test/citation"]';
+  a.w.RaygentAndroid = bridge;
+  type(a, 'Browser fixture: source link');
+  a.$('#compose').requestSubmit();
+  await until(() => a.$(citation), 'streamed citation');
+  click(a, citation);
+  assert.deepEqual(opened, ['https://example.test/citation']);
+  await until(() => a.$('#timeline .reply [data-copy-text]'), 'completed reply');
+  const hash = a.w.location.hash;
+  a = await app(360, 720, hash);
+  a.w.RaygentAndroid = bridge;
+  await until(() => a.$(citation), 're-opened citation');
+  click(a, citation);
+  assert.deepEqual(opened, ['https://example.test/citation', 'https://example.test/citation']);
+  assert.equal(a.w.location.hash, hash, 'chat remains in its WebView');
+});
+
 for (const [w, h] of [[360, 400], [320, 360]]) {
   test(`${w}×${h}: an open artifact and a two-line draft keep Send and Close reachable`, async () => {
     const a = await app(w, h);

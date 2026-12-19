@@ -140,17 +140,49 @@ export function markdown(text) {
   return out.join('');
 }
 
-// inline applies the span rules to one line of already-untrusted text.
+// A URL always comes from model text. Android's existing external-browser bridge
+// deliberately accepts only HTTPS, while the desktop can open ordinary HTTP links.
+function httpURL(value) {
+  if (!/^https?:\/\//i.test(value) || /[\x00-\x20\x7f\\]/.test(value)) return null;
+  try {
+    const url = new URL(value);
+    return url.hostname && !url.username && !url.password ? url : null;
+  } catch { return null; }
+}
+
+export function chatBrowserURL(value) {
+  const url = httpURL(value);
+  return url?.protocol === 'https:' ? url.href : null;
+}
+
+// All text, labels and URL attributes are independently escaped before insertion.
 function inline(s) {
-  // Split out `code` first so its content is not formatted; escape every piece.
-  return s.split(/(`[^`\n]+`)/).map((part, k) => {
-    if (k % 2 === 1) return '<code>' + esc(part.slice(1, -1)) + '</code>';
-    let e = esc(part);
-    e = e.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`);
-    e = e.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
-    e = e.replace(/(^|[^*\w])\*([^*\s][^*\n]*?)\*(?![*\w])/g, '$1<em>$2</em>');
-    return e;
-  }).join('');
+  const strong = (part) => esc(part)
+    .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[^*\w])\*([^*\s][^*\n]*?)\*(?![*\w])/g, '$1<em>$2</em>');
+  const link = (label, url) => '<a href="' + esc(url.href)
+    + '" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">' + strong(label) + '</a>';
+  // Keep the generated markup out of the emphasis pass, including characters in URLs.
+  // A marker cannot originate in the message: discard its sentinel before scanning.
+  const plain = s.replace(/\0/g, '\ufffd'), markup = [];
+  const token = (h) => '\0' + (markup.push(h) - 1) + '\0';
+  const mark = /\x60([^\x60\n]+)\x60|(!?)\[([^\]\n]+)\]\(([^)\s]+)\)|<(https?:\/\/[^<>\s]+)>|(?:^|[\s(])(https?:\/\/[^\s<>"\x60]+)(?=$|\s|[<>])/gi;
+  const replaced = plain.replace(mark, (raw, code, image, label, target, angle, bare) => {
+    if (code !== undefined) return token('<code>' + esc(code) + '</code>');
+    if (label !== undefined) {
+      const url = httpURL(target);
+      return url ? token(link((image ? 'Open image: ' : '') + label, url)) : raw;
+    }
+    if (angle !== undefined) {
+      const url = httpURL(angle);
+      return url ? token(link(angle, url)) : raw;
+    }
+    let value = bare.replace(/[.,!?;:]+$/, '');
+    while (value.endsWith(')') && value.split(')').length > value.split('(').length) value = value.slice(0, -1);
+    const url = httpURL(value);
+    return url ? raw.slice(0, -bare.length) + token(link(value, url)) + bare.slice(value.length) : raw;
+  });
+  return strong(replaced).replace(/\0(\d+)\0/g, (_, at) => markup[Number(at)]);
 }
 
 // ---------- the timeline ----------

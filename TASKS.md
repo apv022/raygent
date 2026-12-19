@@ -126,8 +126,9 @@ Concurrent writers on separate devices still require coordination.
 
 ## Android Chat: inline images and tappable links
 
-- [ ] Make ordinary HTTPS links and Markdown source links in assistant replies tappable in the Android Chat WebView. APV reproduced non-clickable links on the Pixel while using Homelab Raygent. Verify a single tap opens the intended URL through the existing safe link path, without allowing `javascript:`, `file:`, or other unsafe schemes. Cover streamed and re-opened replies.
-- [ ] Render returned images inline in Android Chat instead of displaying only alt text or the Markdown source. Repro: ask for an image of Ra and its source on the paired Pixel; expect a visible image attachment/preview plus a tappable source link. Handle unavailable images with a clear fallback; use the supported media/artifact flow and preserve authorization. Canvas is a separate preview surface, not a substitute. Image display must not depend on saving a skill.
+- [x] Route an ordinary HTTPS link or Markdown source in a streamed or reopened Android Chat reply through the existing external-browser bridge. The browser fixture checks the bridge handoff; unsafe URLs are not made clickable.
+- [ ] Verify a single tap on the paired Pixel opens the right page in the browser from both a streamed and a reopened reply.
+- [ ] Render returned images inline in Android Chat instead of displaying only alt text or the Markdown source. Repro: ask for an image of Ra and its source on the paired Pixel; expect a visible image attachment/preview plus a tappable source link. Handle unavailable images with a clear fallback; use the supported media/artifact flow and preserve authorization. Canvas is a separate preview surface, not a substitute. Image display must not depend on saving a skill. Until a trusted media path exists, Markdown images offer an explicit Open image link and never fetch remote media merely by displaying a reply.
 
 ## Host notices and Canvas
 

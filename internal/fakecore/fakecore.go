@@ -359,6 +359,14 @@ func (c *Core) chat(ctx context.Context, s *session, prompt string) {
 		c.finish(s, "Made the Wave simulator artifact.", nil, core.StateIdle)
 		return
 	}
+	if prompt == "Browser fixture: source link" {
+		if !c.stream(ctx, s, "Read [the source](https://example.test/citation).") {
+			stop()
+			return
+		}
+		c.finish(s, "Scripted citation reply.", nil, core.StateIdle)
+		return
+	}
 	reply := "This is the demo core answering in **Chat**: no tools, only the conversation.\n\n" +
 		"| Mode | Tools |\n|---|---|\n| Chat | none |\n| Coder | shell, files, Sol, under your rules |\n\n" +
 		"Ask for a *wave simulator* to see the Canvas, or start a Coder session for project work. "
