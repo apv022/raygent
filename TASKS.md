@@ -124,6 +124,11 @@ exact name under the setup mutex before adding. A lost reply followed by a retry
 reuses a matching item and rejects a conflicting one. No automatic retries.
 Concurrent writers on separate devices still require coordination.
 
+## Android Chat: inline images and tappable links
+
+- [ ] Make ordinary HTTPS links and Markdown source links in assistant replies tappable in the Android Chat WebView. APV reproduced non-clickable links on the Pixel while using Homelab Raygent. Verify a single tap opens the intended URL through the existing safe link path, without allowing `javascript:`, `file:`, or other unsafe schemes. Cover streamed and re-opened replies.
+- [ ] Render returned images inline in Android Chat instead of displaying only alt text or the Markdown source. Repro: ask for an image of Ra and its source on the paired Pixel; expect a visible image attachment/preview plus a tappable source link. Handle unavailable images with a clear fallback; use the supported media/artifact flow and preserve authorization. Canvas is a separate preview surface, not a substitute. Image display must not depend on saving a skill.
+
 ## Host notices and Canvas
 
 On the host choose Settings → Task notifications → paired device. Confirm Sol notification
