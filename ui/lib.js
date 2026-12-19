@@ -106,11 +106,12 @@ export function answerLabel(a) {
 
 /**
  * Renders a small, safe subset of Markdown to HTML text: fenced code, inline code, **bold**,
- * *italic*, [text](http(s) link), "- " lists, paragraphs and line breaks. The whole input is
- * escaped first, so no markup from the model reaches the DOM; the rules then only add tags
+ * *italic*, [text](http(s) link), "- " lists, paragraphs and line breaks. Each piece is
+ * escaped before insertion, so no markup from the model reaches the DOM; the rules then only add tags
  * of their own. Returns a string for raw() (it is safe).
  */
-export function markdown(text) {
+export function markdown(text, previews = null) {
+  const inline = line => inlineMarkdown(line, previews);
   const src = String(text ?? '').replace(/\r\n?/g, '\n');
   const out = [];
   const lines = src.split('\n');
@@ -140,16 +141,58 @@ export function markdown(text) {
   return out.join('');
 }
 
-// inline applies the span rules to one line of already-untrusted text.
-function inline(s) {
-  // Split out `code` first so its content is not formatted; escape every piece.
+// Format text separately so emphasis cannot change a destination or add markup to attributes.
+function emphasis(text) {
+  return esc(text).replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[^*\w])\*([^*\s][^*\n]*?)\*(?![*\w])/g, '$1<em>$2</em>');
+}
+
+// Only decode PNG bytes already delivered in the reply. Never turn model URLs into
+// requests. Check the signature and IHDR dimensions before handing bytes to the browser.
+function smallPNG(src) {
+  const prefix = 'data:image/png;base64,';
+  if (!src.startsWith(prefix) || src.length > 512 * 1024) return false;
+  const body = src.slice(prefix.length);
+  if (body.length < 44 || body.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(body)) return false;
+  const header = atob(body.slice(0, 32));
+  if (!header.startsWith('\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR')) return false;
+  const bytes = new DataView(Uint8Array.from(header, c => c.charCodeAt(0)).buffer);
+  const w = bytes.getUint32(16), h = bytes.getUint32(20);
+  return w > 0 && h > 0 && w <= 2048 && h <= 2048 && w * h <= 2097152;
+}
+
+function inlineMarkdown(s, previews) {
   return s.split(/(`[^`\n]+`)/).map((part, k) => {
     if (k % 2 === 1) return '<code>' + esc(part.slice(1, -1)) + '</code>';
-    let e = esc(part);
-    e = e.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`);
-    e = e.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
-    e = e.replace(/(^|[^*\w])\*([^*\s][^*\n]*?)\*(?![*\w])/g, '$1<em>$2</em>');
-    return e;
+    // Support a balanced pair in a source URL, e.g. a Wikipedia article.
+    const links = /(!?)\[([^\[\]\n]*)\]\(((?:[^()\s]|\([^()\s]*\))+)\)|(?<![\w/])https:\/\/[^\s<>"'`]+/gi;
+    let out = '', from = 0;
+    for (const m of part.matchAll(links)) {
+      out += emphasis(part.slice(from, m.index));
+      let dest = m[3] || m[0];
+      if (!m[3]) {
+        dest = dest.replace(/[.,;:!?\]}]+$/, '');
+        if (dest.endsWith(')') && !dest.includes('(')) dest = dest.slice(0, -1);
+      }
+      from = m.index + (m[3] ? m[0].length : dest.length);
+      const image = m[1] === '!';
+      if (image && previews?.remaining > 0 && smallPNG(dest)) {
+        previews.remaining--;
+        out += `<img class="reply-image" loading="lazy" src="${dest}" alt="${esc(m[2] || 'Image')}">`;
+        continue;
+      }
+      const label = image ? 'Image unavailable inline · ' + (m[2] || 'Open image') : m[2] || dest;
+      let url;
+      if (/^https?:\/\/[^/\\]/i.test(dest) && !/[\\\x00-\x20]/.test(dest)) {
+        try { url = new URL(dest); } catch {}
+      }
+      if (!url || !url.hostname || url.username || url.password) {
+        out += image ? esc('Image unavailable · ' + (m[2] || 'No preview')) : esc(m[3] ? m[0] : dest);
+        continue;
+      }
+      out += `<a href="${esc(url.href)}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">${m[2] ? emphasis(label) : esc(label)}</a>`;
+    }
+    return out + emphasis(part.slice(from));
   }).join('');
 }
 

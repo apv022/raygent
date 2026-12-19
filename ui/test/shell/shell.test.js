@@ -960,6 +960,38 @@ test('1440×900: the Canvas pane resizes with the keyboard and keeps the chat us
   a.w.localStorage.removeItem('raygent.canvasw');
 });
 
+test('Android opens each HTTPS source once in streamed and reopened replies', async () => {
+  const a = await app(390, 820), opened = [];
+  a.w.RaygentAndroid = {openLink: url => opened.push(url)};
+  let stream;
+  a.w.EventSource = class {
+    constructor() { stream = this; }
+    close() {}
+  };
+  type(a, 'synthetic sources');
+  click(a, '#send');
+  await until(() => stream?.onmessage, 'stream');
+  const id = a.w.location.hash.slice(1);
+  for (const replay of [false, true]) {
+    if (replay) {
+      click(a, '#new');
+      click(a, '.sess-open[data-id="' + id + '"]');
+    }
+    const emit = (seq, text) => stream.onmessage({data: JSON.stringify({seq, type:'text', text})});
+    emit(1, 'See https://example.org/a?x=1&y=2. [Sou');
+    if (!replay) await until(() => a.$('#timeline .md a'), 'bare URL');
+    const png = a.d.createElement('canvas').toDataURL();
+    emit(2, 'rce](https://example.org/wiki/Ra_(god)) ![Ra](' + png + ')');
+    await until(() => a.$('#timeline .reply-image')?.naturalWidth, 'local PNG preview');
+    await until(() => a.d.querySelectorAll('#timeline .md a').length === 2, 'source links');
+    for (const link of a.d.querySelectorAll('#timeline .md a')) {
+      const tap = new a.w.MouseEvent('click', {bubbles:true, cancelable:true});
+      assert.ok(!link.dispatchEvent(tap), 'WebView navigation prevented');
+    }
+    assert.deepEqual(opened.splice(0), ['https://example.org/a?x=1&y=2', 'https://example.org/wiki/Ra_(god)']);
+  }
+});
+
 // The shared chat library: a chat no runner has is listed (tagged), opens read-only from the
 // library, and sending continues it as a new chat that carries the conversation as context.
 for (const [w, h] of [[360, 740], [1440, 900]]) {

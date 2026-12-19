@@ -777,10 +777,11 @@ function partHTML(p) {
 // assistantHTML shows a reply with the artifact blocks it writes folded away: the saved
 // artifact gets its own card, so only a short "Writing …" line shows while one streams.
 function assistantHTML(text) {
+  const previews = {remaining: 4};
   const segs = artifactSegments(text);
-  if (segs.length === 1 && segs[0].kind === 'text') return html`<div class="md">${raw(markdown(text))}</div>`;
+  if (segs.length === 1 && segs[0].kind === 'text') return html`<div class="md">${raw(markdown(text, previews))}</div>`;
   return html`${segs.map((s) => {
-    if (s.kind === 'text') return s.text.trim() ? html`<div class="md">${raw(markdown(s.text))}</div>` : '';
+    if (s.kind === 'text') return s.text.trim() ? html`<div class="md">${raw(markdown(s.text, previews))}</div>` : '';
     return s.done ? '' : html`<p class="art-writing"><sol-icon name="${s.type === 'html' ? 'grid' : 'file'}"></sol-icon>Writing ${s.title}…</p>`;
   })}`;
 }
@@ -879,6 +880,18 @@ async function copy(text, btn) {
     if (btn) { btn.classList.add('done'); setTimeout(() => btn.classList.remove('done'), 1200); }
   } catch { toast('Copy is not available here', { kind: 'error' }); }
 }
+
+$timeline.addEventListener('error', (e) => {
+  if (e.target.matches?.('img.reply-image')) e.target.replaceWith('Image unavailable · ' + e.target.alt);
+}, true);
+
+// WebView does not open target=_blank. Use the same external browser bridge as Canvas.
+$timeline.addEventListener('click', (e) => {
+  const a = e.target.closest('.md a');
+  if (!a || !globalThis.RaygentAndroid?.openLink) return;
+  e.preventDefault();
+  if (a.protocol === 'https:' && a.hostname && !a.username && !a.password) RaygentAndroid.openLink(a.href);
+});
 
 document.addEventListener('click', async (e) => {
   const ex = e.target.closest('[data-example]');

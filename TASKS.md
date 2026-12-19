@@ -130,6 +130,9 @@ Concurrent writers on separate devices still require coordination.
 
 ## Android Chat: inline images and tappable links
 
+- [x] Chromium with a simulated Android bridge opened bare and Markdown HTTPS sources once per tap in streamed and reopened replies. Embedded Markdown PNGs support up to four bounded previews per reply. Remote images remain explicit links, with no automatic fetch, new permission or CSP change.
+- [ ] Verify on the paired Pixel. The artifact store currently supports HTML and Markdown only. A runner returning only a remote URL still needs an authorized media delivery path for an inline preview.
+
 - [ ] Make ordinary HTTPS links and Markdown source links in assistant replies tappable in the Android Chat WebView. APV reproduced non-clickable links on the Pixel while using Homelab Raygent. Verify a single tap opens the intended URL through the existing safe link path, without allowing `javascript:`, `file:`, or other unsafe schemes. Cover streamed and re-opened replies.
 - [ ] Render returned images inline in Android Chat instead of displaying only alt text or the Markdown source. Repro: ask for an image of Ra and its source on the paired Pixel; expect a visible image attachment/preview plus a tappable source link. Handle unavailable images with a clear fallback; use the supported media/artifact flow and preserve authorization. Canvas is a separate preview surface, not a substitute. Image display must not depend on saving a skill.
 

@@ -325,3 +325,34 @@ test('identical queued messages match by request ID after reconnect', () => {
   tl.apply(ev(4,'waiting',{text:'review',request_id:'c'}));
   assert.equal(tl.items.at(-1).retry,'review');
 });
+
+test('reply links keep URLs out of emphasis and untrusted markup out of the DOM', () => {
+  const box = document.createElement('div');
+  box.innerHTML = markdown('[**Ra**](https://example.org/**docs**?a=1&b=2) <img src=x> ' +
+    '[bad](javascript:1) [file](file:///x) [user](https://name@example.org/) ' +
+    '`https://example.org/code` https://example.org/end.');
+  assert.equal(box.querySelectorAll('a').length, 2);
+  assert.equal(box.querySelector('a').href, 'https://example.org/**docs**?a=1&b=2');
+  assert.equal(box.querySelector('a strong').textContent, 'Ra');
+  assert.equal(box.querySelectorAll('a')[1].href, 'https://example.org/end');
+  assert.ok(!box.querySelector('img'));
+});
+
+test('only bounded local PNG previews render and remote images stay links', () => {
+  const box = document.createElement('div');
+  const png = document.createElement('canvas').toDataURL();
+  const text = '![Ra " onerror="bad](' + png + ') ![second](' + png + ') ' +
+    '![remote](https://example.org/test.png) ![unsafe](data:image/svg+xml;base64,AAAA)';
+  box.innerHTML = markdown(text);
+  assert.ok(!box.querySelector('img'));
+  box.innerHTML = markdown(text, {remaining:1});
+  assert.equal(box.querySelectorAll('img').length, 1);
+  assert.equal(box.querySelector('img').src, png);
+  assert.ok(!box.querySelector('[onerror]'));
+  assert.equal(box.querySelector('a').href, 'https://example.org/test.png');
+  assert.ok(box.textContent.includes('Image unavailable'));
+  const huge = png.split(',')[0] + ',' + btoa(atob(png.split(',')[1]).slice(0,16) +
+    '\xff\xff\xff\xff' + atob(png.split(',')[1]).slice(20));
+  box.innerHTML = markdown('![huge](' + huge + ')', {remaining:1});
+  assert.ok(!box.querySelector('img'));
+});
