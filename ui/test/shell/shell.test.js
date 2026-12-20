@@ -1706,41 +1706,148 @@ test('a slow attachment stays with its original conversation', async () => {
 
 // ---------- Chat access (ui/access.js) ----------
 
-for (const width of [390, 1440]) test(`${width}: Chat shows its runner, /work mount and access level, and switches and revokes`, async () => {
-  const a = await app(width, 760);
-  await until(() => a.$('#access-chip')?.textContent === 'Files off', 'the access chip');
+for (const width of [320, 360, 390, 1440]) test(`${width}: compact Chat access, review, re-open and revoke`, async () => {
+  const a = await app(width, 740);
+  const chip = a.$('#access-chip');
+  await until(() => chip.textContent === 'Files off', 'the access chip');
   reachable(a, '#access-chip');
-  assert.ok(a.$('#access-chip').title.includes('/home/runner/SolDrive'));
-  click(a, '#access-chip');
-  await until(() => a.$('#access-root')?.textContent === '/home/runner/SolDrive', 'the mounted root');
-  assert.equal(a.$('#access-node').textContent, 'laptop');
+  const dialog = a.$('#access-dialog dialog');
   const body = a.$('#access-body');
+  const fits = () => {
+    for (const e of [dialog, body, ...body.querySelectorAll('button')]) {
+      assert.ok(e.scrollWidth <= e.clientWidth + 1, `${e.id || e.textContent} fits at ${width}`);
+    }
+  };
+  async function open(mode) {
+    click(a, '#access-chip');
+    await until(() => dialog.open && a.$('#access-details'), 'access choices');
+    await settled(a, '#access-dialog dialog');
+    assert.equal(a.$('#access-node').textContent, 'laptop');
+    assert.ok(body.textContent.includes('SolDrive'));
+    assert.ok(!a.$('#access-root') && !a.$('#access-revoke') && !body.textContent.includes('.sol'));
+    const options = [...body.querySelectorAll('[data-access]')];
+    assert.equal(options.map(e => e.textContent).join('|'), 'Ask Every Time|Ask Before Changes|Full Access');
+    assert.equal(options.filter(e => e.getAttribute('aria-pressed') === 'true').map(e => e.dataset.access).join(), mode);
+    if (!mode) assert.ok(body.textContent.includes('Files off'));
+    for (const e of options) {
+      reachable(a, '[data-access=' + e.dataset.access + ']');
+      assert.ok(e.offsetHeight >= 44);
+    }
+    reachable(a, '#access-details');
+    fits();
+    if (width > 760) {
+      const r = dialog.getBoundingClientRect();
+      assert.ok(Math.abs(r.bottom + 8 - chip.getBoundingClientRect().top) < 2, 'anchored above chip');
+    }
+  }
+  async function saved(label) {
+    await until(() => !dialog.open && chip.textContent === label && a.d.activeElement === chip, label);
+  }
+  await open('');
+  assert.ok(dialog.offsetHeight < 370, 'compact picker');
+  click(a, '#access-details');
   assert.ok(body.textContent.includes('Raygent/Workspace stays writable') && body.textContent.includes('.sol'));
+  assert.ok(!a.$('#access-revoke') || a.$('#access-revoke').textContent === 'Retry revocation');
+  fits();
+  click(a, '#access-back');
+  assert.equal(a.d.activeElement.id, 'access-details');
   click(a, '[data-access=changes]');
-  await until(() => a.$('#access-chip').textContent === 'Ask before changes', 'grant access');
-  assert.equal(a.$('[data-access=changes]').getAttribute('aria-checked'), 'true');
-  // Full Access is an explicit opt-in: one more press, with what it allows spelled out.
-  click(a, '[data-access=full]');
-  await until(() => a.$('#access-full-yes'), 'the Full Access confirmation');
-  assert.equal(a.$('#access-chip').textContent, 'Ask before changes');
-  assert.ok(a.$('.access-confirm').textContent.includes('sharing and sending still ask'));
-  click(a, '#access-full-yes');
-  await until(() => a.$('#access-chip').textContent === 'Full access', 'Full Access');
+  assert.equal(a.$('#access-root').textContent, '/home/runner/SolDrive');
+  assert.ok(body.textContent.includes('model provider') && body.textContent.includes('sharing'));
+  assert.equal(chip.textContent, 'Files off');
+  fits();
+  click(a, '#access-cancel');
+  assert.equal(a.d.activeElement.dataset.access, 'changes');
+  assert.ok(a.w.raygentBack());
+  await saved('Files off');
+  if (width === 320) a.d.documentElement.style.fontSize = '160%';
+  for (const [mode, next, label] of [['', 'changes', 'Ask before changes'], ['changes', 'full', 'Full access'], ['full', 'ask', 'Ask every time'], ['ask', 'changes', 'Ask before changes']]) {
+    await open(mode);
+    click(a, '[data-access=' + next + ']');
+    assert.ok(body.textContent.includes('model provider') && body.textContent.includes('sharing'));
+    if (mode) assert.ok(body.textContent.includes('pending approvals') && body.textContent.includes('running Workbox jobs'));
+    if (next === 'full') assert.ok(body.textContent.includes('delete files') && body.textContent.includes('without asking'));
+    fits();
+    click(a, next === 'full' ? '#access-full-yes' : '#access-apply');
+    await saved(label);
+  }
+  await open('changes');
+  click(a, '#access-details');
+  fits();
   click(a, '#access-revoke');
-  await until(() => a.$('#access-chip').textContent === 'Files off', 'revoked');
-  assert.ok(a.$('#access-chip').classList.contains('access-warn'));
-  assert.ok(a.$('#access-body').textContent.includes('File access is revoked'));
-  click(a, '[data-access=ask]');
-  await until(() => a.$('#access-chip').textContent === 'Ask every time', 'Ask Every Time');
-  click(a, '[data-access=changes]');
-  await until(() => a.$('#access-chip').textContent === 'Ask before changes', 'back to the default');
-  click(a, '#access-revoke');
-  await until(() => a.$('#access-chip').textContent === 'Files off', 'leave the runner revoked');
-  a.d.getElementById('access-dialog').close();
+  await saved('Files off');
+  await open('');
+  a.$('#access-dialog').close();
+  await saved('Files off');
+  a.d.documentElement.style.removeProperty('font-size');
   noSideScroll(a);
-  // Coder has its own project container: the chip is Chat's only.
   a.$('#app').dataset.mode = 'coder';
-  await until(() => a.$('#access-chip').hidden, 'hidden in Coder');
+  await until(() => chip.hidden, 'hidden in Coder');
+});
+
+test('Chat access rejects stale confirmation and reports failed updates without replaying them', async () => {
+  const a = await app(360, 740);
+  const chip = a.$('#access-chip');
+  await until(() => chip.textContent === 'Files off', 'access ready');
+  const original = a.w.fetch.bind(a.w);
+  let posts = 0;
+  a.w.fetch = async (url, opts) => {
+    if (!String(url).includes('/api/chat-access') || opts?.method !== 'POST') return original(url, opts);
+    posts++;
+    return new Response('Runner changed. Cannot confirm job stop.', {status: 503});
+  };
+  click(a, '#access-chip');
+  await until(() => a.$('[data-access=full]'), 'choices');
+  click(a, '[data-access=full]');
+  const confirm = a.$('#access-full-yes');
+  a.$('#runner-chip').textContent = 'Studio';
+  await until(() => a.$('[data-access=full]'), 'new runner check');
+  confirm.click();
+  assert.equal(posts, 0);
+  click(a, '[data-access=full]');
+  click(a, '#access-full-yes');
+  await until(() => a.$('#access-body [role=alert]')?.textContent.includes('job stop'), 'failed save');
+  assert.equal(chip.textContent, 'Access unavailable');
+  assert.ok(!a.$('[data-access]'));
+  click(a, '#access-retry');
+  await until(() => a.$('[data-access=full]'), 're-read runner');
+  assert.equal(chip.textContent, 'Files off');
+  assert.equal(posts, 1);
+  a.$('#access-dialog').close();
+});
+
+test('320: an unavailable Workbox can still be revoked and an unconfirmed stop retried', async () => {
+  const a = await app(320, 640);
+  await until(() => a.$('#access-chip')?.textContent === 'Files off', 'access ready');
+  const original = a.w.fetch.bind(a.w);
+  const runner = { mode: 'changes', node: 'studio', revision: 'before', label: 'Ask Before Changes',
+    root: '/' + 'very-long-project-name'.repeat(8), available: false, reason: 'Container unavailable' };
+  const writes = [];
+  a.w.fetch = async (url, opts) => {
+    if (!String(url).includes('/api/chat-access')) return original(url, opts);
+    if (opts?.method === 'POST') {
+      writes.push(JSON.parse(opts.body));
+      Object.assign(runner, { mode: 'off', revision: 'after', label: 'File access revoked' });
+      if (writes.length === 1) return new Response('Stopping jobs is unconfirmed. Retry revocation.', {status: 503});
+    }
+    return Response.json(runner);
+  };
+  click(a, '#access-chip');
+  await until(() => a.$('#access-details'), 'read access');
+  assert.equal(a.d.querySelectorAll('[data-access]:disabled').length, 3);
+  click(a, '#access-details');
+  const dialog = a.$('#access-dialog dialog');
+  assert.ok(dialog.scrollWidth <= dialog.clientWidth + 1);
+  click(a, '#access-revoke');
+  await until(() => a.$('#access-retry'), 'unconfirmed stop');
+  click(a, '#access-retry');
+  await until(() => a.$('#access-details'), 'refresh only');
+  assert.equal(writes.length, 1);
+  click(a, '#access-details');
+  assert.equal(a.$('#access-revoke').textContent, 'Retry revocation');
+  click(a, '#access-revoke');
+  await until(() => !dialog.open, 'retry successful');
+  assert.equal(writes.map(w => w.mode + '/' + w.revision).join(), 'off/before,off/after');
 });
 
 test('360: an unreachable runner is shown as such, never replaced by this device', async () => {

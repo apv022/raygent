@@ -3,10 +3,12 @@
 // shows it and asks the runner to change it. A runner that can't be reached is shown as such,
 // never replaced by this device.
 
+import { toast } from '/kit/kit.js';
+
 const LEVELS = [
-  { mode: 'ask', label: 'Ask Every Time', short: 'Ask every time', why: 'Every tool call waits for you, reads included.' },
-  { mode: 'changes', label: 'Ask Before Changes', short: 'Ask before changes', why: 'Reads run without asking. Writes, moves, deletes, installs and anything Raygent can’t prove is a read wait for you.' },
-  { mode: 'full', label: 'Full Access', short: 'Full access', why: 'Reads, writes, deletes and installs in the Workbox run without asking. Publishing, sharing and sending data to someone still ask. Untrusted project code still goes to a Coder container.' },
+  { mode: 'ask', label: 'Ask Every Time', short: 'Ask every time', why: 'Approve every tool call, including reads.' },
+  { mode: 'changes', label: 'Ask Before Changes', short: 'Ask before changes', why: 'Known reads run automatically. Changes, installs and unrecognized commands need approval.' },
+  { mode: 'full', label: 'Full Access', short: 'Full access', why: 'Chat can read, change and delete files and install packages in the Workbox without asking.' },
 ];
 const SHORT = { off: 'Files off', ...Object.fromEntries(LEVELS.map(l => [l.mode, l.short])) };
 
@@ -22,7 +24,7 @@ const el = (tag, props = {}, ...kids) => {
   return e;
 };
 
-let state = { access: null, error: '', confirmFull: false, busy: false };
+const state = { access: null, error: '', busy: false };
 let chip, dialog, body, sequence = 0;
 
 async function request(init) {
@@ -33,9 +35,9 @@ async function request(init) {
 }
 
 export async function refreshAccess() {
+  if (state.busy) return;
   const seq = ++sequence;
-  state.busy = false;
-  state.confirmFull = false;
+  if (dialog?.open) render([note('Checking the runner…', 'status')]);
   try {
     const access = await request({});
     if (seq !== sequence) return;
@@ -49,10 +51,12 @@ export async function refreshAccess() {
   paint();
 }
 
-async function setLevel(mode) {
+async function setLevel(shown, mode) {
+  if (state.busy || state.access !== shown || !dialog.open) return;
   const seq = ++sequence;
-  const revision = state.access.revision;
-  state.busy = true; paint();
+  const revision = shown.revision;
+  state.busy = true;
+  render([note('Saving on ' + state.access.node + '…', 'status')]);
   try {
     const access = await request({ method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Raygent-Settings': 'access' }, body: JSON.stringify({ mode, revision }) });
     if (seq !== sequence) return refreshAccess();
@@ -63,7 +67,9 @@ async function setLevel(mode) {
     state.access = null;
     state.error = e.message;
   }
-  state.busy = false; state.confirmFull = false;
+  state.busy = false;
+  if (state.access) dialog.close();
+  else if (!dialog.open) toast(state.error, { kind: 'error' });
   paint();
 }
 
@@ -74,60 +80,122 @@ function paint() {
   chip.textContent = a ? SHORT[a.mode] || a.label : 'Access unavailable';
   chip.title = a ? `Chat access on ${a.node}: ${a.label}. /work is ${a.root || 'not set'}.` : 'Chat access: ' + (state.error || 'the selected runner can’t be reached');
   chip.setAttribute('aria-label', chip.title);
-  if (!body || !dialog?.querySelector('dialog[open]')) return;
-  body.replaceChildren(...content());
-}
-
-function content() {
-  const a = state.access;
+  if (!dialog.open) return;
   if (!a) {
-    return [el('p', { class: 'notice t-err', role: 'alert', text: state.error || 'The selected runner can’t be reached.' }),
-      el('p', { class: 'why', text: 'Nothing runs on this device instead. Check Run tasks on in Settings.' })];
+    render([note(state.error || 'The selected runner can’t be reached.', 'alert'),
+      note('Check Run tasks on in Settings. Nothing runs on this device instead.'),
+      action('access-retry', 'Check again', refreshAccess)]);
+    return;
   }
-  const where = a.root_kind === 'soldrive' ? 'this runner’s SolDrive' : 'a runner-local folder (no SolDrive on this runner)';
-  const out = [
-    el('dl', { class: 'access-facts' },
-      el('dt', { text: 'Runner' }), el('dd', { id: 'access-node', text: a.node }),
-      el('dt', { text: a.mode === 'off' ? 'Proposed /work' : 'Mounted at /work' }), el('dd', {}, el('code', { id: 'access-root', text: a.root || '—' }), ' · ' + where),
-      el('dt', { text: 'Read-only' }), el('dd', { text: (a.read_only || []).join(', ') + ((a.read_only || []).includes('Raygent') ? ' (Raygent/Workspace stays writable)' : '') || 'nothing' }),
-      el('dt', { text: 'Hidden' }), el('dd', { text: (a.hidden || []).join(', ') || 'nothing' }),
-      el('dt', { text: 'Container' }), el('dd', { text: (a.container || '—') + (a.network ? ' · networking on' : ' · offline') })),
-  ];
-  if (!a.available) out.push(el('p', { class: 'notice t-err', role: 'alert', text: 'Workbox unavailable: ' + (a.reason || 'unknown') }));
-  out.push(el('p', { class: 'why', text: 'Applies to every Chat on this runner. File contents used by Chat can reach your model provider. Files persist on the runner. Packages and home survive restarts, but reset when the container is replaced. Reads use a separate offline view.' }));
-  if (a.mode === 'off') out.push(el('p', { class: 'notice', role: 'status', text: 'File access is revoked. Choose a level to grant access to this root. Ask Before Changes is recommended.' }));
-  const group = el('div', { class: 'access-levels', role: 'radiogroup', 'aria-label': 'Chat access level' });
-  for (const l of LEVELS) {
-    const on = a.mode === l.mode;
-    group.append(el('button', {
-      type: 'button', class: 'access-level', role: 'radio', 'aria-checked': on ? 'true' : 'false', 'data-access': l.mode, disabled: state.busy || !a.available || !a.revision,
-      onclick: () => {
-        if (on) return;
-        if (l.mode === 'full') { state.confirmFull = true; paint(); return; }
-        setLevel(l.mode);
-      },
-    }, el('strong', { text: l.label + (on && a.default ? ' (default)' : '') }), el('span', { class: 'why', text: l.why })));
-  }
-  out.push(group);
-  if (state.confirmFull) {
-    out.push(el('div', { class: 'access-confirm', role: 'group', 'aria-label': 'Confirm Full Access' },
-      el('p', { class: 'why', text: `Full Access lets Chat on ${a.node} change and delete files in ${a.root} and install packages in its container without asking. Raygent’s rules and Sol’s settings stay protected; sharing and sending still ask.` }),
-      el('div', { class: 'row-actions' },
-        el('button', { type: 'button', class: 'mini', text: 'Cancel', onclick: () => { state.confirmFull = false; paint(); } }),
-        el('button', { type: 'button', class: 'mini mini-danger', id: 'access-full-yes', text: 'Turn on Full Access', disabled: state.busy, onclick: () => setLevel('full') }))));
-  }
-  out.push(el('div', { class: 'row-actions' },
-    el('button', { type: 'button', class: 'mini mini-danger', id: 'access-revoke', text: 'Revoke file access', disabled: state.busy || a.mode === 'off', onclick: () => setLevel('off') })));
-  out.push(el('p', { class: 'why', text: 'Switching cancels pending approvals. Narrowing or revoking stops Workbox jobs that are still running. Approving one command doesn’t make the programs it starts ask again.' }));
-  if (state.error) out.push(el('p', { class: 'notice t-err', role: 'alert', text: state.error }));
-  return out;
+  choices(a);
 }
 
-async function open() {
-  state.confirmFull = false;
+function note(text, role) {
+  return el('p', { class: role === 'alert' ? 'notice t-err' : 'why', role, text });
+}
+
+function action(id, text, onclick, style = '') {
+  return el('button', { type: 'button', class: 'mini ' + style, id, text, onclick });
+}
+
+// Keep the native modal (focus containment, Escape, Android Back and swipe dismissal).
+// On wider screens align it above the trigger, falling back to the centred dialog.
+function position() {
+  if (!dialog.open) return;
+  const d = dialog.querySelector('dialog');
+  const r = chip.getBoundingClientRect();
+  const above = r.top - d.offsetHeight - 8;
+  const anchored = innerWidth > 760 && above >= 12 && r.top <= innerHeight;
+  d.classList.toggle('access-anchored', anchored);
+  if (anchored) {
+    d.style.left = Math.max(12, Math.min(r.left, innerWidth - d.offsetWidth - 12)) + 'px';
+    d.style.top = above + 'px';
+  } else {
+    d.style.removeProperty('left');
+    d.style.removeProperty('top');
+  }
+}
+
+function render(children, focus) {
+  body.replaceChildren(...children.filter(Boolean));
+  position();
+  dialog.querySelector('dialog').scrollTop = 0;
+  if (focus) focus.focus();
+  else body.focus({ preventScroll: true });
+}
+
+function context(a) {
+  return el('p', { class: 'access-context' }, el('span', { id: 'access-node', text: a.node }),
+    a.root_kind === 'soldrive' ? ' · SolDrive' : ' · Local folder');
+}
+
+function choices(a, restore) {
+  const group = el('div', { class: 'access-levels', role: 'group', 'aria-label': 'Chat access level' });
+  const unavailable = !a.available || !a.revision || !a.root;
+  let focus;
+  for (const level of LEVELS) {
+    const selected = a.mode === level.mode;
+    const button = el('button', {
+      type: 'button', class: 'access-level', 'aria-pressed': String(selected),
+      'data-access': level.mode, disabled: unavailable,
+      onclick: () => selected ? dialog.close() : review(a, level),
+    }, el('span', { text: level.label }), el('span', { class: 'access-mark', 'aria-hidden': 'true' }));
+    group.append(button);
+    if (level.mode === (restore || a.mode)) focus = button;
+  }
+  const detailsButton = action('access-details', 'Details', () => details(a));
+  const status = a.mode === 'off' ? 'Files off · Choose a level to continue.' : 'Sharing still needs approval.';
+  render([el('div', { class: 'access-summary' }, context(a), detailsButton),
+    unavailable ? note('Workbox unavailable. ' + (a.reason || 'Check the runner.'), 'alert') : null,
+    group, note(unavailable ? a.label : status)], restore === 'details' || unavailable ? detailsButton : focus || group.firstChild);
+}
+
+const provider = 'Applies to all chats on this runner. File contents used by Chat can reach your model provider.';
+const sharing = 'Publishing, sharing and sending data still require approval.';
+const pending = 'Switching cancels pending approvals.';
+const jobs = pending + ' Reducing or revoking access asks the runner to stop running Workbox jobs. Completed changes remain.';
+
+function scope(a) {
+  return el('p', { class: 'access-scope' }, a.mode === 'off' ? 'Proposed folder for /work' : 'Folder mounted at /work', el('code', { id: 'access-root', text: a.root || '—' }));
+}
+
+function review(a, level) {
+  const full = level.mode === 'full';
+  const confirm = action(full ? 'access-full-yes' : 'access-apply',
+    full ? 'Turn on Full Access' : a.mode === 'off' ? 'Grant access' : 'Apply change',
+    () => setLevel(a, level.mode), full ? 'mini-danger' : 'mini-go');
+  render([context(a), el('strong', { text: level.label }), scope(a),
+    note(level.why), note(provider), note(sharing),
+    full ? note('Protected files and rules stay restricted. Use Coder for unfamiliar code.') : null,
+    note(a.mode === 'off' ? pending : jobs),
+    el('div', { class: 'row-actions' },
+      action('access-cancel', 'Cancel', () => choices(a, level.mode)), confirm)]);
+}
+
+function details(a) {
+  const protectedPaths = a.read_only || [];
+  const facts = el('dl', { class: 'access-facts' },
+    el('dt', { text: 'Read-only' }), el('dd', { text: (protectedPaths.join(', ') || 'None') +
+      (protectedPaths.includes('Raygent') ? ' (Raygent/Workspace stays writable)' : '') }),
+    el('dt', { text: 'Hidden' }), el('dd', { text: (a.hidden || []).join(', ') || 'None' }),
+    el('dt', { text: 'Container' }), el('dd', { text: (a.container || '—') + (a.network ? ' · networking on' : ' · offline') }));
+  const actions = el('div', { class: 'row-actions' }, action('access-back', 'Back', () => choices(a, 'details')));
+  // The runner can persist 'off' before confirming that existing jobs stopped.
+  const retry = a.mode === 'off' && !a.default && a.revision;
+  if (a.revision && (a.mode !== 'off' || retry)) {
+    actions.append(action('access-revoke', retry ? 'Retry revocation' : 'Revoke file access',
+      () => setLevel(a, 'off'), 'mini-danger'));
+  }
+  render([context(a), el('strong', { text: a.label + (a.default && a.mode !== 'off' ? ' (default)' : '') }), scope(a), facts, note(provider), note(sharing),
+    note('Files persist on the runner. Packages and home survive restarts but reset when the container is replaced. Reads use a separate offline view.'),
+    note('Approval covers everything a command starts. Use Coder for unfamiliar code and installers.'),
+    note(jobs), retry ? note('If a job stop was unconfirmed, retry revocation to stop it again.') : null, actions]);
+}
+
+function open() {
   dialog.show();
-  body.replaceChildren(el('p', { class: 'why', role: 'status', text: 'Checking the runner…' }));
-  await refreshAccess();
+  chip.setAttribute('aria-expanded', 'true');
+  if (!state.busy) refreshAccess();
 }
 
 function init() {
@@ -137,20 +205,34 @@ function init() {
   chip = el('button', { id: 'access-chip', class: 'chip', type: 'button', 'aria-haspopup': 'dialog', text: 'Access…' });
   runner.before(chip);
   dialog = el('sol-dialog', { id: 'access-dialog', heading: 'Chat access' });
-  body = el('div', { id: 'access-body', class: 'access-body' });
+  body = el('div', { id: 'access-body', class: 'access-body', tabindex: '-1' });
   dialog.append(body);
   document.body.append(dialog);
   chip.addEventListener('click', open);
+  chip.setAttribute('aria-controls', dialog.id);
+  chip.setAttribute('aria-expanded', 'false');
+  dialog.addEventListener('close', () => {
+    if (dialog.open) return;
+    chip.setAttribute('aria-expanded', 'false');
+    if (!chip.hidden) chip.focus({ preventScroll: true });
+  });
+  new ResizeObserver(position).observe(dialog.querySelector('dialog'));
+  window.addEventListener('resize', position);
   // Chat only: Coder has its own project container and strip.
   const app = document.getElementById('app');
-  const showFor = () => { chip.hidden = app?.dataset.mode === 'coder'; };
+  const showFor = () => {
+    chip.hidden = app?.dataset.mode === 'coder';
+    if (chip.hidden && dialog.open) dialog.close();
+  };
   new MutationObserver(showFor).observe(app, { attributes: true, attributeFilter: ['data-mode'] });
   // A different runner means a different Workbox and level.
   let lastRunner = runner.textContent;
   new MutationObserver(() => {
     if (runner.textContent === lastRunner) return;
     lastRunner = runner.textContent;
-    state.access = null; paint();
+    state.busy = false;
+    state.access = null;
+    paint();
     refreshAccess();
   }).observe(runner, { childList: true, characterData: true, subtree: true });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshAccess(); });

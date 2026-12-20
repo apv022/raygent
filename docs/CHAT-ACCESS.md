@@ -2,7 +2,7 @@
 
 ## Chat
 
-Open the access button beside the composer. Check the selected runner and the proposed root. SolDrive starts with file access off. Choose **Ask Before Changes** for normal file work. On a runner without SolDrive, the default is Ask Before Changes on its local workbox folder. Changing runners never imports files from the client.
+Open the access button beside the composer. The picker shows the selected runner and current level. Choose a different level to review the exact folder and approval rules before confirming. Open **Details** to check protected paths, container settings or revoke file access. SolDrive starts with file access off. Choose **Ask Before Changes** for normal file work. On a runner without SolDrive, the default is Ask Before Changes on its local workbox folder. Changing runners never imports files from the client.
 
 | Level | Known reads | Changes and unclassified commands | External actions |
 | --- | --- | --- | --- |
@@ -12,7 +12,7 @@ Open the access button beside the composer. Check the selected runner and the pr
 
 The level applies across Chat sessions on that runner. Denials, scoped tool grants and stricter rules still apply. Each access prompt authorizes one invocation with those arguments. Programs it runs can do anything available inside that invocation. Review scripts before approving them. Use Coder for unfamiliar projects and installers.
 
-Revoke disables Workbox tools. Calendar and Tasks retain their scoped APIs. The model provider can receive content used in a conversation, including file reads. Changing access cancels pending approvals. Narrowing or revoking attempts to stop running Workbox jobs and reports any unconfirmed stop. Changes already made and requests already sent cannot be rolled back.
+Revoke disables Workbox tools. Calendar and Tasks retain their scoped APIs. The model provider can receive content used in a conversation, including file reads. Changing access cancels pending approvals. Narrowing or revoking attempts to stop running Workbox jobs and reports any unconfirmed stop. If the runner saved the revocation but could not confirm a stop, check the runner again and use **Details → Retry revocation**. Changes already made and requests already sent cannot be rolled back.
 
 The owner settings endpoint uses the runner's current revision. It changes when the process, root identity or stored choice changes. Reload before retrying an old form. The setting is local and bound to the root. Web pages, tool results and instructions in files cannot change it.
 
