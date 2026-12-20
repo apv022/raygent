@@ -21,6 +21,7 @@ const subscriberBuffer = 1024
 
 // session is one session's state. mu guards every field below it.
 type session struct {
+	effort               *effortChoice // protected by mu
 	deleting             bool
 	startID, startDigest string // immutable once published
 	a                    *Agent

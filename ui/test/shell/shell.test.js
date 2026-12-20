@@ -1865,3 +1865,35 @@ test('360: an unreachable runner is shown as such, never replaced by this device
   assert.ok(a.$('#access-chip').classList.contains('access-warn'));
   a.d.getElementById('access-dialog').close();
 });
+
+for (const width of [360, 1440]) test(`${width}: reasoning effort only offers current model capabilities`, async () => {
+  const a = await app(width, 760), original = a.w.fetch.bind(a.w);
+  await waveChat(a);
+  await until(() => a.$('#app').dataset.state === 'idle', 'idle chat');
+  let model = 'main', effort = '';
+  a.w.fetch = async (url, opts) => {
+    const req = typeof opts?.body === 'string' ? JSON.parse(opts.body) : {};
+    if (req.action !== 'raygent.chat_control') return original(url, opts);
+    if (req.args.op === 'model' && req.args.model) { model = req.args.model; effort = ''; }
+    if (req.args.op === 'effort') {
+      assert.ok(req.args.session);
+      assert.equal(req.args.model, 'main high');
+      effort = 'high';
+    }
+    return new Response(JSON.stringify({current:model, effort, efforts:model === 'main' ? ['low','high','unknown'] : [], models:['main','small']}));
+  };
+  click(a, '#model-chip');
+  await until(() => a.$('#effort-picker'), 'effort picker');
+  const select = a.$('#effort-picker');
+  assert.equal(Array.from(select.options, (o) => o.value).join(','), 'default,low,high');
+  assert.equal(select.value, 'default');
+  select.value = 'high';
+  select.dispatchEvent(new a.w.Event('change', { bubbles:true }));
+  await until(() => effort === 'high' && !select.disabled, 'effort saved');
+  noSideScroll(a);
+  click(a, '[data-model="small"]');
+  await until(() => a.$('#model-chip').textContent.includes('small'), 'model switched');
+  click(a, '#model-chip');
+  await until(() => a.$('[data-model="main"]'), 'catalog loaded');
+  assert.ok(!a.$('#effort-picker'), 'no guessed effort for unknown model');
+});

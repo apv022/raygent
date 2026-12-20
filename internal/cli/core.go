@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -156,7 +157,10 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 		if err != nil {
 			return core.Model{}, err
 		}
-		m := core.Model{Client: c, Name: mc.Model, MaxTokens: mc.MaxTokens}
+		// Bind any saved selection to this provider, transport, and endpoint without
+		// putting endpoint text or credentials in the session log.
+		scope := sha256.Sum256([]byte(strings.Join([]string{mc.Provider, mc.API, mc.BaseURL, mc.Issuer}, "\x00")))
+		m := core.Model{Client: c, Name: mc.Model, MaxTokens: mc.MaxTokens, EffortScope: fmt.Sprintf("%x", scope)}
 		cache[role] = m
 		return m, nil
 	}
@@ -191,10 +195,14 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 		b.Model = name
 		return nil
 	}
-	b.listModels = func(ctx context.Context) ([]string, error) {
+	catalog := func(ctx context.Context) ([]llm.ModelChoice, error) {
 		mu.Lock()
 		defer mu.Unlock()
-		return l.listFor(ctx, config.RoleMain) // the same credentials as model calls, Raypass included
+		return l.catalogFor(ctx, config.RoleMain) // same credentials as model calls
+	}
+	b.listModels = func(ctx context.Context) ([]string, error) {
+		choices, err := catalog(ctx)
+		return modelIDs(choices), err
 	}
 	b.Learner = &learn.Learner{Redactor: l.red, Dir: l.paths.AgentDir, StateDir: l.paths.StateDir, AutoApprove: o.Auto, Log: l.log, Model: func() (learn.Model, error) {
 		m, err := models(config.RoleCheap)
@@ -206,16 +214,16 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 		l.log.Debug("auto mode: confirmations are allowed without asking")
 	}
 	opts := core.Options{
-		Node:       l.paths.Node,
-		AgentDir:   l.paths.AgentDir,
-		StateDir:   l.paths.StateDir,
-		Config:     l.cfg,
-		Models:     models,
-		ListModels: b.Models,
-		Decider:    dec,
-		Redactor:   l.red,
-		Logger:     l.log,
-		Artifacts:  o.Artifacts,
+		Node:             l.paths.Node,
+		AgentDir:         l.paths.AgentDir,
+		StateDir:         l.paths.StateDir,
+		Config:           l.cfg,
+		Models:           models,
+		ListModelChoices: catalog,
+		Decider:          dec,
+		Redactor:         l.red,
+		Logger:           l.log,
+		Artifacts:        o.Artifacts,
 		AfterTask: func(ctx context.Context, d core.TaskDone) {
 			b.Learner.AfterTask(ctx, d.Transcript, d.Tainted, d.Failed)
 		},
@@ -528,6 +536,22 @@ func ResolveWorkDir(p config.Paths, dir string) string {
 
 // listModels asks an OpenAI-compatible endpoint for its models (GET <base>/models).
 func listModels(ctx context.Context, base, key string) ([]string, error) {
+	choices, err := modelCatalog(ctx, base, key)
+	if err != nil {
+		return nil, err
+	}
+	return modelIDs(choices), nil
+}
+
+func modelIDs(choices []llm.ModelChoice) []string {
+	var ids []string
+	for _, c := range choices {
+		ids = append(ids, c.ID)
+	}
+	return ids
+}
+
+func modelCatalog(ctx context.Context, base, key string) ([]llm.ModelChoice, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(base, "/")+"/models", nil)
@@ -552,9 +576,7 @@ func listModels(ctx context.Context, base, key string) ([]string, error) {
 		return nil, fmt.Errorf("listing models: %s answered %s", req.URL.Host, resp.Status)
 	}
 	var out struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
+		Data   []llm.ModelChoice `json:"data"`
 		Models []struct {
 			Name string `json:"name"`
 		} `json:"models"` // Ollama's native shape, just in case
@@ -562,15 +584,65 @@ func listModels(ctx context.Context, base, key string) ([]string, error) {
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&out); err != nil {
 		return nil, fmt.Errorf("listing models: %w", err)
 	}
-	var ids []string
-	for _, d := range out.Data {
-		ids = append(ids, d.ID)
-	}
 	for _, m := range out.Models {
-		ids = append(ids, m.Name)
+		out.Data = append(out.Data, llm.ModelChoice{ID: m.Name})
 	}
-	sort.Strings(ids)
-	return ids, nil
+	sort.SliceStable(out.Data, func(i, j int) bool { return out.Data[i].ID < out.Data[j].ID })
+	return out.Data, nil
+}
+
+// apiCatalog fills a small, exact-ID fallback only for OpenAI's official API.
+// Its /models may not advertise reasoning levels. The documented capabilities:
+// https://developers.openai.com/api/docs/models
+// https://developers.openai.com/api/docs/guides/deployment-checklist
+// https://developers.openai.com/api/docs/guides/reasoning?api-mode=chat
+// The official ChatGPT plan flow uses the same public Responses endpoint:
+// https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference
+// Custom URLs never borrow its API-level assumptions.
+func apiCatalog(ctx context.Context, base, key string, responses bool) ([]llm.ModelChoice, error) {
+	choices, err := modelCatalog(ctx, base, key)
+	if err == nil {
+		addOfficialAPIEfforts(base, responses, choices)
+	}
+	return choices, err
+}
+
+func addOfficialAPIEfforts(base string, responses bool, choices []llm.ModelChoice) {
+	if strings.TrimRight(base, "/") != "https://api.openai.com/v1" {
+		return
+	}
+	for i := range choices {
+		if choices[i].Efforts == nil {
+			choices[i].Efforts = officialAPIEfforts(choices[i].ID, responses)
+		}
+	}
+}
+
+func officialAPIEfforts(model string, responses bool) []llm.EffortPreset {
+	var names []string
+	switch model {
+	case "gpt-6-luna":
+		// With tools Chat Completions only accepts "none".
+		if !responses {
+			return []llm.EffortPreset{{Effort: "none"}}
+		}
+		fallthrough
+	case "gpt-6-sol", "gpt-6.1-terra":
+		names = append(names, "none")
+	case "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-astra", "gpt-6.1-sol":
+	default:
+		return nil
+	}
+	names = append(names, "low", "medium", "high", "xhigh")
+	// The Chat Completions endpoint may reject max; do not infer it from Responses.
+	if responses {
+		names = append(names, "max")
+	}
+	var out []llm.EffortPreset
+	for _, name := range names {
+		out = append(out, llm.EffortPreset{Effort: name})
+	}
+	return out
 }
 
 // reservedPorts are loopback ports a preview must never take: Sol's own and Raygent's web UI.

@@ -63,15 +63,24 @@ func (c *Client) luna(model string) bool {
 // effort is the reasoning_effort to send, or a CompatError for a combination this endpoint
 // refuses (it would answer 400).
 func (c *Client) effort(req llm.Request) (string, error) {
-	if len(req.Tools) == 0 || !c.luna(req.Model) {
-		return c.ReasoningEffort, nil
+	effort := req.ReasoningEffort
+	if effort == "" {
+		effort = c.ReasoningEffort
 	}
-	switch c.ReasoningEffort {
+	if len(req.Tools) == 0 || !c.luna(req.Model) {
+		return effort, nil
+	}
+	switch effort {
 	case "", "none":
 		return "none", nil
 	}
 	return "", &CompatError{Message: fmt.Sprintf(`%s can't combine reasoning (reasoning_effort = %q) with tools on Chat Completions: `+
-		`set api = "responses" for this model's role to keep both, or reasoning_effort = "none". Nothing was sent.`, req.Model, c.ReasoningEffort)}
+		`set api = "responses" for this model's role to keep both, or reasoning_effort = "none". Nothing was sent.`, req.Model, effort)}
+}
+
+// AllowsReasoningEffort reports the known transport restriction for agent turns with tools.
+func (c *Client) AllowsReasoningEffort(model, effort string) bool {
+	return !c.luna(model) || effort == "none"
 }
 
 var _ llm.Client = (*Client)(nil)

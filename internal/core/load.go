@@ -202,6 +202,10 @@ func (r *replay) entry(e entry) {
 		ev.Type, ev.RequestID, ev.Text = e.ResultState, e.RequestID, e.Text
 	case entModel:
 		s.info.ModelOverride = e.Text
+		s.setReasoningEffort(nil)
+		return
+	case entEffort:
+		s.setReasoningEffort(e.Effort)
 		return
 	case entTitle:
 		s.info.Title = e.Text

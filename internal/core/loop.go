@@ -50,7 +50,7 @@ func (a *Agent) startTaskLocked(s *session, prompts []followUp) {
 // for, repeat until it answers without tools or a limit is hit.
 func (a *Agent) runTask(ctx context.Context, s *session, t *task, prompts []followUp) (string, error) {
 	s.mu.Lock()
-	selected := s.info.ModelOverride
+	selected, effort := s.info.ModelOverride, s.effort
 	s.mu.Unlock()
 	for _, p := range prompts {
 		a.addUser(s, p.text)
@@ -68,6 +68,9 @@ func (a *Agent) runTask(ctx context.Context, s *session, t *task, prompts []foll
 		}
 		if selected != "" {
 			m.Name = selected
+		}
+		if effort != nil && effort.Model == m.Name && effort.Scope == m.EffortScope && m.allowsEffort(m.Name, effort.Value) {
+			m.ReasoningEffort = effort.Value
 		}
 		if err := a.maybeCompact(s, m); err != nil {
 			return "", err
@@ -145,7 +148,7 @@ func (a *Agent) callModel(ctx context.Context, s *session, t *task, m Model) (ll
 	s.emit(Event{Type: EvModelStart, Text: a.red.String(m.Name)})
 	start := time.Now()
 	var first time.Duration
-	resp, err := m.Client.Stream(ctx, llm.Request{Model: m.Name, Messages: msgs, Tools: defs, MaxTokens: m.MaxTokens}, func(e llm.Event) {
+	resp, err := m.Client.Stream(ctx, llm.Request{Model: m.Name, Messages: msgs, Tools: defs, MaxTokens: m.MaxTokens, ReasoningEffort: m.ReasoningEffort}, func(e llm.Event) {
 		if first == 0 && (e.Kind == llm.EventText || e.Kind == llm.EventReasoning) {
 			first = time.Since(start)
 		}

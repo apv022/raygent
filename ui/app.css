@@ -462,7 +462,9 @@ sol-toast, sol-toast .toast { pointer-events: none; }
 .model-menu { width: 320px; max-width: calc(100vw - 16px); padding: 6px; }
 .model-menu input { width: 100%; box-sizing: border-box; margin: 0 0 6px; padding: 8px 10px; border: 1px solid var(--rule); border-radius: 8px; background: var(--paper); color: var(--ink); font: inherit; font-size: .875rem; box-shadow: none; }
 .model-menu input:focus { outline: 0; border-color: var(--beam); }
-.model-list { max-height: 320px; overflow-y: auto; }
+.model-list { max-height: min(320px, 44dvh); overflow-y: auto; }
+.model-effort { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; padding: 6px 10px; font-size: .8125rem; }
+.model-effort select { max-width: 100%; font-size: inherit; padding-block: 4px; }
 .model-opt { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 7px 10px; border: 0; border-radius: 8px; background: none; color: var(--ink); text-align: start; cursor: pointer; font-family: var(--mono); font-size: .8125rem; font-stretch: 87.5%; }
 .model-opt span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .model-opt:hover, .model-opt.is-sel { background: var(--panel-hover); }

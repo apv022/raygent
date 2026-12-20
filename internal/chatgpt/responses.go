@@ -85,8 +85,12 @@ func (c *Client) stream(ctx context.Context, req llm.Request, onEvent func(llm.E
 		// API-key Responses path and local task limits independent.
 		w.MaxTokens = 0
 	}
-	if c.ReasoningEffort != "" {
-		w.Reasoning = &reasoning{Effort: c.ReasoningEffort}
+	effort := req.ReasoningEffort
+	if effort == "" {
+		effort = c.ReasoningEffort
+	}
+	if effort != "" {
+		w.Reasoning = &reasoning{Effort: effort}
 	}
 	body, err := json.Marshal(w)
 	if err != nil {
@@ -146,8 +150,9 @@ func (c *Client) Models(ctx context.Context) ([]string, error) {
 }
 
 type Choice struct {
-	Slug        string `json:"slug"`
-	DisplayName string `json:"display_name"`
+	Slug        string             `json:"slug"`
+	DisplayName string             `json:"display_name"`
+	Efforts     []llm.EffortPreset `json:"supported_reasoning_levels"`
 }
 
 // Catalog preserves the account's display order. Older endpoints used data/id.

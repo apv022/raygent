@@ -131,18 +131,30 @@ func (l *loaded) model(role string) (llm.Client, config.ModelConfig, error) {
 }
 
 // listFor lists role's models with the same credentials as its model calls.
-func (l *loaded) listFor(ctx context.Context, role string) ([]string, error) {
+func (l *loaded) catalogFor(ctx context.Context, role string) ([]llm.ModelChoice, error) {
 	c, mc, err := l.model(role)
 	if err != nil {
 		return nil, err
 	}
 	if g, ok := c.(*chatgpt.Client); ok {
 		if g.Auth == nil {
-			return listModels(ctx, mc.BaseURL, g.Key)
+			return apiCatalog(ctx, mc.BaseURL, g.Key, true)
 		}
-		return g.Models(ctx)
+		catalog, err := g.Catalog(ctx)
+		if err != nil {
+			return nil, err
+		}
+		var choices []llm.ModelChoice
+		for _, m := range catalog {
+			choices = append(choices, llm.ModelChoice{ID: m.Slug, Efforts: m.Efforts})
+		}
+		// The plan catalog determines which models this account can use. If it
+		// does not publish levels, the same official Responses API accepts the
+		// documented request fields for its exact public model IDs.
+		addOfficialAPIEfforts(mc.BaseURL, true, choices)
+		return choices, nil
 	}
-	return listModels(ctx, mc.BaseURL, c.(*openai.Client).APIKey)
+	return apiCatalog(ctx, mc.BaseURL, c.(*openai.Client).APIKey, false)
 }
 
 const chatgptUsage = `usage: raygent chatgpt login [--port N, 0 = any free] | status [--json] | logout

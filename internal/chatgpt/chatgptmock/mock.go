@@ -274,14 +274,16 @@ func (s *Server) models(w http.ResponseWriter, r *http.Request) {
 	if !s.authed(w, r) {
 		return
 	}
-	data := []map[string]string{{"id": "hidden-internal", "visibility": "hide"}}
+	data := []map[string]any{{"id": "hidden-internal", "visibility": "hide"}}
 	for _, m := range s.Models {
-		data = append(data, map[string]string{"id": m, "visibility": "list"})
+		data = append(data, map[string]any{"id": m, "visibility": "list", "supported_reasoning_levels": []map[string]string{
+			{"effort": "low", "description": "Low"}, {"effort": "high", "description": "High"},
+		}})
 	}
 	if s.ModernCatalog {
 		for _, m := range data {
 			m["slug"] = m["id"]
-			m["display_name"] = "Plan " + m["id"]
+			m["display_name"] = "Plan " + m["id"].(string)
 			delete(m, "id")
 		}
 		writeJSON(w, 200, map[string]any{"models": data})

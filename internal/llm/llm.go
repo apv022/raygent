@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 )
 
 // Errors from listing an endpoint's models (GET /models), so a settings panel can say what to
@@ -53,12 +54,38 @@ type Tool struct {
 	Parameters  json.RawMessage
 }
 
+// EffortPreset is a request-level choice advertised by the model catalog.
+type EffortPreset struct {
+	Effort string `json:"effort"`
+}
+
+type ModelChoice struct {
+	ID      string         `json:"id"`
+	Efforts []EffortPreset `json:"supported_reasoning_levels"`
+}
+
+// ReasoningLevels extracts only actual wire values, not descriptions, unknown values
+// or Codex-specific orchestration presets such as Ultra.
+func (m ModelChoice) ReasoningLevels() []string {
+	var out []string
+	for _, p := range m.Efforts {
+		switch p.Effort {
+		case "none", "minimal", "low", "medium", "high", "xhigh", "max":
+			if !slices.Contains(out, p.Effort) {
+				out = append(out, p.Effort)
+			}
+		}
+	}
+	return out
+}
+
 // Request is one model call.
 type Request struct {
-	Model     string
-	Messages  []Message
-	Tools     []Tool
-	MaxTokens int
+	ReasoningEffort string // blank preserves the configured role behavior
+	Model           string
+	Messages        []Message
+	Tools           []Tool
+	MaxTokens       int
 }
 
 // Usage is the token count the provider reported. Cached is nil when the

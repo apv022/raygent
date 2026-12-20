@@ -255,3 +255,63 @@ func TestChatControlsSaveFailureKeepsOriginal(t *testing.T) {
 		t.Fatal("mutated working state on write failure")
 	}
 }
+
+func TestChatEffortIsAdvertisedScopedAndPersistent(t *testing.T) {
+	ctx := t.Context()
+	sc := &script{steps: []func(llm.Request) llm.Response{say("first"), say("restored"), say("changed"), say("new selection"), say("reset")}}
+	env := &grantEnv{}
+	catalog := func(context.Context) ([]llm.ModelChoice, error) {
+		return []llm.ModelChoice{
+			{ID: "m", Efforts: []llm.EffortPreset{{Effort: "low"}, {Effort: "low"}, {Effort: "medium"}, {Effort: "orchestrator"}}},
+			{ID: "small", Efforts: []llm.EffortPreset{{Effort: "high"}}},
+		}, nil
+	}
+	a := newGrantAgent(t, sc, env)
+	a.modelMenu = catalog
+	id := startWait(t, a, NewSession{Prompt: "start", Mode: ModeChat}).ID
+	out, err := a.ChatControl(ctx, id, "model", "")
+	if err != nil || !slices.Equal(out.Efforts, []string{"low", "medium"}) || out.Effort != "" {
+		t.Fatal(out, err)
+	}
+	for _, bad := range []string{"m high", "small high", "m orchestrator"} {
+		if _, err := a.ChatControl(ctx, id, "effort", bad); err == nil {
+			t.Fatalf("accepted unsupported %q", bad)
+		}
+	}
+	if out, err = a.ChatControl(ctx, id, "effort", "m medium"); err != nil || out.Effort != "medium" {
+		t.Fatal(out, err)
+	}
+	a.Close()
+	b := newGrantAgent(t, sc, env)
+	b.modelMenu = catalog
+	if out, err = b.ChatControl(ctx, id, "model", ""); err != nil || out.Effort != "medium" {
+		t.Fatal(out, err)
+	}
+	prompt := func(text string) {
+		t.Helper()
+		if err := b.Prompt(ctx, id, text); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.Wait(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prompt("restored")
+	if out, err = b.ChatControl(ctx, id, "model", "small"); err != nil || out.Effort != "" || !slices.Equal(out.Efforts, []string{"high"}) {
+		t.Fatal(out, err)
+	}
+	prompt("changed")
+	if _, err := b.ChatControl(ctx, id, "effort", "small high"); err != nil {
+		t.Fatal(err)
+	}
+	prompt("new selection")
+	if _, err := b.ChatControl(ctx, id, "effort", "small default"); err != nil {
+		t.Fatal(err)
+	}
+	prompt("reset")
+	for i, want := range []string{"", "medium", "", "high", ""} {
+		if got := sc.reqs[i].ReasoningEffort; got != want {
+			t.Errorf("request %d: %q, want %q", i, got, want)
+		}
+	}
+}

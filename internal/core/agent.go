@@ -48,7 +48,9 @@ import (
 
 // Model is a model client for one role, with what the loop needs to know about it.
 type Model struct {
-	Client llm.Client
+	Client          llm.Client
+	EffortScope     string // opaque provider identity for saved effort choices
+	ReasoningEffort string // per-request override, set only for the main turn
 	// Name is sent in requests and used to look up prices.
 	Name string
 	// MaxTokens caps one reply; zero means the provider's default.
@@ -106,8 +108,9 @@ type Options struct {
 	// reach. May be nil.
 	Config *config.Config
 	// Models returns the client for each role. Required.
-	Models     ModelFunc
-	ListModels func(context.Context) ([]string, error)
+	Models           ModelFunc
+	ListModels       func(context.Context) ([]string, error)
+	ListModelChoices func(context.Context) ([]llm.ModelChoice, error)
 	// Decider is the rules engine. Required.
 	Decider rules.Decider
 	// Sandbox runs shell; nil means no shell tool (a phone node).
@@ -155,6 +158,7 @@ type Agent struct {
 	cfg        *config.Config
 	models     ModelFunc
 	listModels func(context.Context) ([]string, error)
+	modelMenu  func(context.Context) ([]llm.ModelChoice, error)
 	decider    rules.Decider
 	red        *redact.Redactor
 	log        *slog.Logger
@@ -222,6 +226,7 @@ func New(o Options) (*Agent, error) {
 		cfg:        o.Config,
 		models:     o.Models,
 		listModels: o.ListModels,
+		modelMenu:  o.ListModelChoices,
 		decider:    o.Decider,
 		red:        o.Redactor,
 		log:        o.Logger,

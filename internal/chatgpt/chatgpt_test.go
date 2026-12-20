@@ -242,3 +242,24 @@ func TestDisconnectRevokesAndForgets(t *testing.T) {
 		t.Fatal("still signed in")
 	}
 }
+
+func TestSubscriptionReasoningEffortOverride(t *testing.T) {
+	m, _, c := client(t)
+	c.ReasoningEffort = "low"
+	catalog, err := c.Catalog(t.Context())
+	if err != nil || len(catalog) != 1 || len(catalog[0].Efforts) != 2 || catalog[0].Efforts[1].Effort != "high" {
+		t.Fatal(catalog, err)
+	}
+	for _, effort := range []string{"high", ""} {
+		if _, err := c.Stream(t.Context(), llm.Request{Model: "gpt-test", ReasoningEffort: effort, Messages: []llm.Message{{Role: llm.RoleUser, Content: "hello"}}}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, want := range []string{"high", "low"} {
+		body := m.Snapshot().Responses[i]
+		r, _ := body["reasoning"].(map[string]any)
+		if r["effort"] != want || body["reasoning_effort"] != nil {
+			t.Fatal(body)
+		}
+	}
+}

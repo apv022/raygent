@@ -803,7 +803,7 @@ func (a *App) actChatControl(ctx context.Context, c sol.Call) (any, error) {
 		return nil, sol.ErrForbidden
 	}
 	var in struct{ Session, Op, Model string }
-	if c.Decode(&in) != nil || (in.Op != "model" && in.Op != "compress") {
+	if c.Decode(&in) != nil || (in.Op != "model" && in.Op != "effort" && in.Op != "compress") {
 		return nil, sol.Errorf("bad_request", "invalid chat command")
 	}
 	id, err := sessionArg(in.Session)

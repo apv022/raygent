@@ -2012,7 +2012,7 @@ async function openModelMenu() {
   const session = state.cur;
   if (!session || state.libChat) { openSettings(); return; }
   mmFor = null;
-  Object.assign(models, { session, sel: 0, list: null, error: '', current: '' });
+  Object.assign(models, { session, sel: 0, list: null, error: '', current: '', effort: '', efforts: [] });
   placeModelMenu($('model-chip'), true);
   $('model-filter').value = '';
   $('model-filter').focus();
@@ -2020,7 +2020,7 @@ async function openModelMenu() {
   try {
     const out = await call('raygent.chat_control', { session, op: 'model' });
     if (models.session !== session) return;
-    Object.assign(models, { list: out.models || [], current: out.current, error: out.notice || '' });
+    Object.assign(models, { list: out.models || [], current: out.current, error: out.notice || '', effort: out.effort || '', efforts: out.efforts || [] });
   } catch (e) {
     if (models.session !== session) return;
     models.error = e.message; models.list = [];
@@ -2052,7 +2052,18 @@ function menuOptions() {
   return pickerOptions(c?.models || [], formModel(mmFor.form), q);
 }
 
+const effortNames = { none: 'None', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' };
 function renderModels() {
+  const efforts = (models.efforts || []).filter((e) => Object.hasOwn(effortNames, e));
+  render($('model-effort'), !mmFor && efforts.length ? html`
+    <label class="model-effort" for="effort-picker">Reasoning effort
+      <select class="select" id="effort-picker">
+        <option value="default">Runner default</option>
+        ${efforts.map((e) => html`<option value="${e}">${effortNames[e]}</option>`)}
+      </select>
+    </label>` : html``);
+  const picker = $('effort-picker');
+  if (picker) picker.value = efforts.includes(models.effort) ? models.effort : 'default';
   const opts = menuOptions();
   models.sel = Math.min(models.sel, Math.max(0, opts.length - 1));
   const cur = mmFor ? formModel(mmFor.form) : models.current;
@@ -2110,6 +2121,25 @@ async function chatCommand(op, model = '') {
 }
 function closeModelMenu() { if ($mm.hidden) return; $mm.hidden = true; if (mmFor?.anchor?.isConnected) mmFor.anchor.focus(); else $text.focus(); mmFor = null; }
 
+$('model-effort').addEventListener('change', async (e) => {
+  const pick = e.target.closest('#effort-picker');
+  if (!pick || mmFor || state.sending || models.session !== state.cur) return;
+  const session = state.cur, model = models.current;
+  pick.disabled = true;
+  state.sending = true;
+  try {
+    const out = await call('raygent.chat_control', { session, op: 'effort', model: model + ' ' + pick.value });
+    if (models.session !== session || state.cur !== session || models.current !== model || mmFor) return;
+    models.effort = out.effort || '';
+    models.efforts = out.efforts || [];
+    toast(models.effort ? 'Reasoning effort: ' + effortNames[models.effort] : 'Using runner default effort');
+  } catch (err) { fail(err); }
+  finally {
+    state.sending = false;
+    pick.disabled = false;
+    if (pick.isConnected) pick.value = models.effort || 'default';
+  }
+});
 $('model-chip').addEventListener('click', (e) => { e.stopPropagation(); if ($mm.hidden || mmFor) openModelMenu(); else $mm.hidden = true; });
 $('model-filter').addEventListener('input', () => { models.sel = 0; renderModels(); });
 $('model-filter').addEventListener('keydown', (e) => {

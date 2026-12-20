@@ -5,6 +5,10 @@
 - [x] Integrate final-only vocabulary, adaptive noise handling, earlier previews and bounded recognition recovery. Check stale runners, muted and ended calls, and replay. See [VOICE-BENCH.md](docs/VOICE-BENCH.md).
 - [ ] Confirm microphone, speaker echo and foreground service behavior on a physical Pixel using the beta build.
 
+## Model picker
+
+- [x] Choose per-chat or Coder reasoning effort from the selected runner’s advertised model capabilities. Unknown capabilities leave the existing runner configuration alone.
+
 ## Runner permissions
 
 - [x] Keep the Chat access picker compact. Review the runner, folder and sharing rules before changes. Move protected paths and revocation into Details.

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -63,11 +64,35 @@ func TestResponsesAPIWithKey(t *testing.T) {
 	if r["effort"] != "medium" || len(got["tools"].([]any)) != 1 || got["reasoning_effort"] != nil {
 		t.Fatalf("body %v", got)
 	}
+	if _, err := c.Stream(t.Context(), llm.Request{Model: "gpt-6-luna", ReasoningEffort: "high", Messages: []llm.Message{{Role: llm.RoleUser, Content: "hi"}}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := got["reasoning"].(map[string]any); r["effort"] != "high" {
+		t.Fatal(got)
+	}
 	// Bad values are refused when the config loads.
 	for _, bad := range []string{"api = \"assistants\"\n", "reasoning_effort = \"max\"\n"} {
 		_ = os.WriteFile(f, append(b, []byte(bad)...), 0o644)
 		if _, err := config.Load(f); err == nil || !strings.Contains(err.Error(), strings.SplitN(bad, " ", 2)[0]) {
 			t.Fatalf("%q: %v", bad, err)
+		}
+	}
+}
+
+func TestDocumentedOpenAIEffortLevels(t *testing.T) {
+	for _, tc := range []struct {
+		model     string
+		responses bool
+		want      []string
+	}{
+		{"gpt-6.2-sol", true, []string{"low", "medium", "high", "xhigh", "max"}},
+		{"gpt-6.3-astra", false, []string{"low", "medium", "high", "xhigh"}},
+		{"gpt-6-luna", false, []string{"none"}},
+		{"gpt-6-luna-third-party", true, nil},
+	} {
+		model := llm.ModelChoice{ID: tc.model, Efforts: officialAPIEfforts(tc.model, tc.responses)}
+		if got := model.ReasoningLevels(); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %v; want %v", tc.model, got, tc.want)
 		}
 	}
 }

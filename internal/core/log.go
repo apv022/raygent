@@ -55,6 +55,7 @@ type entry struct {
 	System    string         `json:"system,omitempty"`
 	Tools     []string       `json:"tools,omitempty"`
 	Text      string         `json:"text,omitempty"`
+	Effort    *effortChoice  `json:"effort,omitempty"`
 	ToolCalls []ToolCallInfo `json:"tool_calls,omitempty"`
 	Call      *ToolCallInfo  `json:"call,omitempty"`
 	Decision  *DecisionInfo  `json:"decision,omitempty"`

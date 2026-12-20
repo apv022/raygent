@@ -49,12 +49,15 @@ func TestLunaToolsRequestShape(t *testing.T) {
 	hc := &http.Client{Transport: toServer{u}}
 	tools := []llm.Tool{{Name: "calendar_agenda", Description: "agenda", Parameters: json.RawMessage(`{"type":"object","properties":{}}`)}}
 	msgs := []llm.Message{{Role: llm.RoleUser, Content: "next exam?"}}
-	send := func(base, effort, model string, withTools bool) (map[string]any, error) {
+	send := func(base, effort, model string, withTools bool, override ...string) (map[string]any, error) {
 		mu.Lock()
 		n := len(bodies)
 		mu.Unlock()
 		c := &Client{BaseURL: base, APIKey: "synthetic-key", HTTP: hc, ReasoningEffort: effort}
 		req := llm.Request{Model: model, Messages: msgs}
+		if len(override) != 0 {
+			req.ReasoningEffort = override[0]
+		}
 		if withTools {
 			req.Tools = tools
 		}
@@ -82,7 +85,10 @@ func TestLunaToolsRequestShape(t *testing.T) {
 	if b, err = send("https://api.openai.com/v1", "low", "gpt-4.1", true); err != nil || b["reasoning_effort"] != "low" {
 		t.Fatalf("a configured effort: %v %v", b, err)
 	}
-	b, err = send("https://api.openai.com/v1", "high", "gpt-6-luna", true)
+	if b, err = send("https://api.openai.com/v1", "low", "gpt-6.2-sol", true, "high"); err != nil || b["reasoning_effort"] != "high" {
+		t.Fatalf("a request-level override with tools: %v %v", b, err)
+	}
+	b, err = send("https://api.openai.com/v1", "", "gpt-6-luna", true, "high")
 	var ce *CompatError
 	if b != nil || !errors.As(err, &ce) || !strings.Contains(err.Error(), `api = "responses"`) {
 		t.Fatalf("luna+tools+high: sent %v, err %v", b, err)

@@ -227,7 +227,7 @@ func ServeConn(ctx context.Context, c core.Core, conn net.Conn, caller sol.Calle
 
 func serve(ctx context.Context, c core.Core, q request) (any, error) {
 	switch q.M {
-	case "chat-model", "chat-compress":
+	case "chat-model", "chat-effort", "chat-compress":
 		ctrl, ok := c.(core.ChatController)
 		if !ok {
 			return nil, errors.New("update Raygent on the selected runner to use chat controls")
@@ -714,7 +714,7 @@ func (c *Client) Voice(ctx context.Context, q voice.Request) (voice.Result, erro
 }
 
 func (c *Client) ChatControl(ctx context.Context, id core.SessionID, op, name string) (out core.ChatResult, err error) {
-	if op != "model" && op != "compress" {
+	if op != "model" && op != "effort" && op != "compress" {
 		return out, errors.New("unknown chat command")
 	}
 	err = c.call(ctx, request{M: "chat-" + op, ID: id, Text: name}, &out)

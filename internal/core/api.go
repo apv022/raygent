@@ -64,14 +64,16 @@ const (
 
 // SessionInfo is a session as listed.
 type SessionInfo struct {
-	ProjectNetwork string    `json:"project_network,omitempty"`
-	ModelOverride  string    `json:"model_override,omitempty"`
-	StreamEpoch    string    `json:"stream_epoch,omitempty"`
-	Project        string    `json:"project,omitempty"`
-	ID             SessionID `json:"id"`
-	Title          string    `json:"title"`
-	Owner          string    `json:"owner"` // node name
-	Origin         Origin    `json:"origin"`
+	ProjectNetwork  string `json:"project_network,omitempty"`
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+
+	ModelOverride string    `json:"model_override,omitempty"`
+	StreamEpoch   string    `json:"stream_epoch,omitempty"`
+	Project       string    `json:"project,omitempty"`
+	ID            SessionID `json:"id"`
+	Title         string    `json:"title"`
+	Owner         string    `json:"owner"` // node name
+	Origin        Origin    `json:"origin"`
 	// Mode is chat or coder. Sessions from before modes load as coder and keep the tools
 	// their log recorded, never more.
 	Mode Mode `json:"mode,omitempty"`

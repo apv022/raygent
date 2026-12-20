@@ -184,7 +184,7 @@ func TestChatControlsTransport(t *testing.T) {
 			go ServeConn(ctx, chatHost{}, back, caller)
 			return front, nil
 		}, "desk")
-		for _, op := range []string{"model", "compress"} {
+		for _, op := range []string{"model", "effort", "compress"} {
 			out, err := c.ChatControl(t.Context(), "desk-chat", op, "small")
 			if caller.Self {
 				if err != nil || out.Current != "small" || out.Notice != "desk-chat/"+op {
