@@ -3420,7 +3420,9 @@ resizer('canvas-resizer', { cssVar: '--canvas-w', key: 'raygent.canvasw', min: 3
   other: () => ($app.dataset.side === 'closed' ? 0 : parseFloat(getComputedStyle($app).getPropertyValue('--side-w')) || 272) });
 
 // Notification intents navigate only. They never answer an approval.
-globalThis.raygentFocusPrompt = () => {
+// The Android assistant panel may pass screen text that Android shared with it, as a draft only:
+// it is never sent from here, and the note says where it goes when the person presses Send.
+globalThis.raygentFocusPrompt = (draft, note) => {
   // Never interrupt a live call, an approval dialog or an in-flight submission.
   if (voice.on || phoneCall || state.sending || document.querySelector('dialog[open]')) return false;
   closeSettings();
@@ -3432,9 +3434,30 @@ globalThis.raygentFocusPrompt = () => {
     renderHead();
   }
   if ($text.disabled || !$text.getClientRects().length) return false;
+  if (typeof draft === 'string' && draft.trim() && draft.length <= 16384) {
+    const cur = $text.value.trim();
+    $text.value = cur ? `${cur}\n\n${draft}` : draft;
+    $text.dispatchEvent(new Event('input', { bubbles: true }));
+    const runner = state.settings?.host_name || state.settings?.host || '';
+    const where = runner ? ` It goes to ${runner} only when you press Send.` : '';
+    toast(typeof note === 'string' && note.length <= 300 && !runner ? note
+      : `Screen text from Android is in your message.${where}`);
+  }
   $text.focus({ preventScroll: true });
   return document.activeElement === $text;
 };
+// The desktop assistant window (assist.html) leaves one unsent draft in this tab's sessionStorage.
+// Take it once; it is placed in the assistant composer and never sent by itself.
+function takeAssistDraft() {
+  const raw = sessionStorage.getItem('raygent.assist.draft');
+  if (!raw) return;
+  sessionStorage.removeItem('raygent.assist.draft');
+  try {
+    const { draft, note } = JSON.parse(raw);
+    globalThis.raygentFocusPrompt(draft, note);
+  } catch { /* malformed: dropped */ }
+}
+setTimeout(takeAssistDraft, 0);
 globalThis.raygentChat = (id) => {
   if (/^[A-Za-z0-9_.-]{1,128}$/.test(id) && id !== '.' && id !== '..') open(id);
 };

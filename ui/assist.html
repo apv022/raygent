@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Raygent assistant</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/kit/tokens.css">
+<link rel="stylesheet" href="/kit/kit.css">
+<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/assist.css">
+</head>
+<body class="assist">
+<!-- A small window for the desktop: share one window through the desktop's own picker, see exactly
+     what was captured and where it is processed, then decide whether it goes into Chat. -->
+<main id="assist" data-state="idle">
+  <header class="assist-head">
+    <img class="assist-mark" src="/icon.svg" alt="" width="32" height="32">
+    <h1>Raygent</h1>
+  </header>
+  <p id="assist-status" class="assist-status" role="status" aria-live="polite">Checking this desktop…</p>
+  <p id="assist-where" class="assist-where"></p>
+  <div class="assist-actions">
+    <button id="assist-share" class="btn primary" type="button" disabled>Share a window…</button>
+    <button id="assist-cancel" class="btn" type="button" hidden>Cancel</button>
+  </div>
+  <section id="assist-result" hidden aria-label="What was captured">
+    <figure>
+      <img id="assist-preview" alt="The window you shared">
+      <figcaption id="assist-caption"></figcaption>
+    </figure>
+    <label for="assist-text">Text Raygent will see (edit or remove anything first)</label>
+    <textarea id="assist-text" rows="8" spellcheck="false"></textarea>
+    <label for="assist-ask">Your question</label>
+    <input id="assist-ask" type="text" value="Explain this window." maxlength="500">
+    <div class="assist-actions">
+      <button id="assist-chat" class="btn primary" type="button">Ask in Chat</button>
+      <button id="assist-discard" class="btn" type="button">Discard</button>
+    </div>
+    <p class="assist-note">Ask in Chat opens Raygent with this as a draft. Nothing is sent until you press Send; then it goes to the runner you chose, like any message. Talk to Raygent there with the call button.</p>
+  </section>
+  <p class="assist-note" id="assist-control">Raygent cannot click or type in your apps.</p>
+</main>
+<script type="module" src="/assist.js"></script>
+</body>
+</html>
