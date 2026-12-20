@@ -899,6 +899,84 @@ test('speech during a slow final extends the turn and discards the stale result'
   click(a, '#call-end');
 });
 
+test('live partials start early, a dropped final is retried once, and the turn is sent once', async () => {
+  const a = await app(390, 850);
+  const log = stubAudio(a);
+  const original = a.w.fetch;
+  const frames = (n, v) => { for (let i = 0; i < n; i++) log.frame(v); };
+  const sent = [];
+  let finals = 0;
+  a.w.fetch = (path, opts) => {
+    if (path !== '/api/voice/transcribe') {
+      if (typeof opts?.body === 'string' && JSON.parse(opts.body).action === 'raygent.start') sent.push(opts.body);
+      return original(path, opts);
+    }
+    const n = (opts.body.byteLength - 44) / 640;
+    if (opts.headers['X-Raygent-Preview'] === '1') return Promise.resolve(new Response(JSON.stringify({text: n < 60 ? 'How many' : 'How many folders'})));
+    // The speculative tail decode (116 frames) succeeds with stale text;
+    // the real final (148 frames) is dropped in transit once.
+    if (n < 140) return Promise.resolve(new Response(JSON.stringify({text: ''})));
+    if (++finals === 1) return Promise.reject(new TypeError('Failed to fetch'));
+    return Promise.resolve(new Response(JSON.stringify({text: 'How many folders are in my SolDrive?'})));
+  };
+  click(a, '#voice');
+  await until(() => log.enabled, 'listening');
+  frames(40, 0.1); // the first preview goes out at 0.8 s of capture
+  await until(() => a.$('#call-heard').textContent === 'Hearing: How many…', 'first partial');
+  frames(60, 0.1);
+  await until(() => a.$('#call-heard').textContent === 'Hearing: How many folders…', 'next partial a second later');
+  frames(50, 0);
+  await until(() => a.$('.msg-user'), 'final after one retry');
+  assert.equal(finals, 2, 'one retry with the same audio');
+  assert.equal(sent.length, 1, 'the chat turn is sent once');
+  assert.ok(a.$('.msg-user').textContent.includes('SolDrive'));
+  click(a, '#call-end');
+});
+
+test('a final that fails twice mutes the call and sends nothing', async () => {
+  const a = await app(390, 850);
+  const log = stubAudio(a);
+  const original = a.w.fetch;
+  const frames = (n, v) => { for (let i = 0; i < n; i++) log.frame(v); };
+  let finals = 0;
+  a.w.fetch = (path, opts) => {
+    if (path !== '/api/voice/transcribe') return original(path, opts);
+    if (opts.headers['X-Raygent-Preview'] === '1') return Promise.resolve(new Response(JSON.stringify({text: ''})));
+    if ((opts.body.byteLength - 44) / 640 < 60) return Promise.resolve(new Response(JSON.stringify({text: ''}))); // the tail decode
+    finals++;
+    return Promise.resolve(new Response(JSON.stringify({error: 'Local transcription took too long and was stopped. Please try again.'}), {status: 503}));
+  };
+  click(a, '#voice');
+  await until(() => log.enabled, 'listening');
+  frames(35, 0.1);
+  frames(40, 0);
+  await until(() => a.$('#call').dataset.muted === 'true', 'muted after the failure');
+  assert.equal(finals, 2);
+  assert.ok(!a.$('.msg-user'), 'nothing sent');
+  assert.ok(/took too long.*Nothing was sent/.test(a.$('#call-note').textContent), a.$('#call-note').textContent);
+  click(a, '#call-end');
+});
+
+test('steady background noise still ends a turn', async () => {
+  const a = await app(390, 850);
+  const log = stubAudio(a);
+  const original = a.w.fetch;
+  let uploads = 0;
+  a.w.fetch = (path, opts) => {
+    if (path === '/api/voice/transcribe' && opts.headers['X-Raygent-Preview'] !== '1') uploads++;
+    return original(path, opts);
+  };
+  const frames = (n, v) => { for (let i = 0; i < n; i++) log.frame(v); };
+  click(a, '#voice');
+  await until(() => log.enabled, 'listening');
+  frames(150, 0.016); // a fan above the fixed 0.012 speech level: not speech
+  assert.equal(a.$('#call').dataset.phase, 'listening');
+  frames(40, 0.1);
+  frames(60, 0.016);
+  await until(() => uploads === 1, 'the turn ended in noise');
+  click(a, '#call-end');
+});
+
 test('mic denial closes the panel without hiding the composer', async () => {
   const a = await app(390, 850);
   const log = stubAudio(a, { deny: true });

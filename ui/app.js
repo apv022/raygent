@@ -1647,6 +1647,18 @@ function listen(echo = '') {
   const decode = (wav, partial = false) => voiceFetch('transcribe', {
     method: 'POST', body: wav, headers: { 'Content-Type': 'audio/wav', 'X-Raygent-Preview': partial ? '1' : '0' }, signal: req.signal,
   }).then(r => r.json());
+  // Transcribing has no side effect, so a final that failed in transit
+  // (dropped connection, busy or restarting host) is retried once with the
+  // same audio. The chat turn itself is still sent exactly once, by said().
+  async function finalDecode(wav, current) {
+    try { return await decode(wav); }
+    catch (err) {
+      if (err?.name === 'AbortError' || !current()) throw err;
+      await new Promise(resolve => setTimeout(resolve, 700));
+      if (!current()) throw err;
+      return decode(wav);
+    }
+  }
   function preview(wav, tail) {
     if (busy) return false;
     busy = true;
@@ -1673,7 +1685,7 @@ function listen(echo = '') {
       let out = last;
       if (!reuse || !last?.text?.trim()) {
         busy = true;
-        const final = decode(wav).finally(() => { busy = false; });
+        const final = finalDecode(wav, current).finally(() => { busy = false; });
         pending = final.catch(() => null);
         out = await final;
       }
@@ -1693,7 +1705,7 @@ function listen(echo = '') {
       voice.request = null;
       voice.audio.pause();
       if (voice.audio.native) { endCall(); fail(err); return; }
-      voice.note = err.message;
+      voice.note = `${err.message} Nothing was sent. Unmute to speak again.`;
       voice.muted = true;
       listen();
     }

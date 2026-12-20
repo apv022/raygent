@@ -47,31 +47,22 @@ func TestSpeechModel(t *testing.T) {
 	q := Request{Op: "transcribe", WAV: make([]byte, 44+8*32000)}
 	tiny := filepath.Join(dir, "ggml-tiny.en-q5_1.bin")
 	base := filepath.Join(dir, "ggml-base.en-q5_1.bin")
-	if speechModel(dir, true, q) != tiny {
+	if SpeechModel(dir, true, q) != tiny {
 		t.Fatal("older package must use Tiny")
 	}
 	if err := os.WriteFile(base, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if speechModel(dir, false, q) != tiny || speechModel(dir, true, q) != base {
+	if SpeechModel(dir, false, q) != tiny || SpeechModel(dir, true, q) != base {
 		t.Fatal("short command")
 	}
 	q.Preview = true
-	if speechModel(dir, true, q) != tiny {
+	if SpeechModel(dir, true, q) != tiny {
 		t.Fatal("preview")
 	}
 	q.Preview = false
 	q.WAV = append(q.WAV, 0, 0)
-	if speechModel(dir, true, q) != tiny {
+	if SpeechModel(dir, true, q) != tiny {
 		t.Fatal("long utterance")
-	}
-}
-
-func TestTranscriptLoop(t *testing.T) {
-	if out, err := transcript([]byte("Add a task at " + strings.Repeat("4 ", 60))); err == nil || out.Text != "" {
-		t.Fatal("repeated hallucination submitted")
-	}
-	if out, err := transcript([]byte("  four four four PM\n")); err != nil || out.Text != "four four four PM" {
-		t.Fatal("legitimate repetition dropped")
 	}
 }

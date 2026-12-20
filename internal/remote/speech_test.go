@@ -2,8 +2,10 @@ package remote
 
 import (
 	"context"
+	"errors"
 	"net"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -51,4 +53,37 @@ func TestPairedSpeechPack(t *testing.T) {
 		t.Fatal("fresh synthesis failed", err)
 	}
 	<-closed
+}
+
+// A runner that drops the connection mid-request fails that one request
+// with a clear host error; the next request dials again and is answered.
+// Each voice request is its own connection, so nothing is replayed.
+func TestSpeechReconnectAfterDrop(t *testing.T) {
+	n := memsol.New()
+	me := n.AddPerson("owner")
+	phone := me.AddDevice("phone", false)
+	dials := 0
+	me.OnDial("raygent", func(conn net.Conn, caller sol.Caller, path string) {
+		dials++
+		if dials == 1 {
+			conn.Close() // the runner went away before answering
+			return
+		}
+		ServeConn(t.Context(), nil, conn, caller)
+	})
+	client := NewClient(Dialer(phone.Client("raygent"), me.ID, me.Devices[0].ID), "runner")
+	_, err := client.Voice(t.Context(), voice.Request{Op: "transcribe", WAV: make([]byte, 46)})
+	var he *HostError
+	if !errors.As(err, &he) || he.Kind != KindUnavailable || !strings.Contains(err.Error(), "runner") {
+		t.Fatalf("dropped request: %v", err)
+	}
+	// The test binary has no speech payload, so a healthy runner reports
+	// the missing provider as a status, not as a transport failure.
+	st, err := client.Voice(t.Context(), voice.Request{Op: "status"})
+	if err != nil || st.Ready || !strings.Contains(st.Error, "speech tools") {
+		t.Fatalf("after reconnect: %+v %v", st, err)
+	}
+	if dials != 2 {
+		t.Fatalf("dials %d", dials)
+	}
 }

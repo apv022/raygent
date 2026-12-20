@@ -16,7 +16,12 @@ heartbeat, transport failure, revoked audio or notification access, task
 removal or process loss must never restart recording.
 
 Use short turns. The service listens between replies and waits for one
-second of quiet. The 15-second capture limit includes onset and trailing
+second of quiet. Quiet is measured against the room: a frame counts as
+speech only above a fixed level and above 2.5 times the quietest frame of
+the last three seconds (capped), and a lone loud frame does not restart
+the pause, so a fan or hum cannot hold a turn open. After each reply the
+first 160 ms of microphone input are dropped so the room's echo of the
+reply is not taken as the next turn. The 15-second capture limit includes onset and trailing
 silence. Excess input ends the call without submitting a partial command.
 The selected runner transcribes the WAV, runs an ordinary Chat turn and
 synthesizes the reply with Piper. The service plays mono PCM at 16 kHz.
