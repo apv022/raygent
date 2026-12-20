@@ -6,7 +6,6 @@ import (
 	"embed"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -209,13 +208,9 @@ func CopyBrain(from, to string) (bool, error) {
 	return true, nil
 }
 
-// UpgradeInstructions appends only the new guidance. A local marker lets
-// the owner edit or remove it later without the next launch restoring it.
+// UpgradeInstructions updates only an untouched stock instruction file.
+// User-authored rules, including stricter install policies, take precedence.
 func UpgradeInstructions(dir, state string) error {
-	marker := filepath.Join(state, ".workbox-instructions-v1")
-	if _, err := os.Stat(marker); err == nil {
-		return nil
-	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
@@ -225,24 +220,10 @@ func UpgradeInstructions(dir, state string) error {
 	if err != nil {
 		return err
 	}
-	starter, _ := templates.ReadFile("template/AGENT.md")
-	i := strings.Index(string(starter), "- Before installing")
-	if i < 0 {
-		return fmt.Errorf("missing installation guidance in template")
+	current, _ := templates.ReadFile("template/AGENT.md")
+	old := strings.Replace(string(current), "- Before installing software, follow the runner’s approval policy. Use a separate Coder project for unfamiliar installers. Public downloads do not authorize publishing or uploading private files.", "- Before installing any software, including packages in the workbox, ask APV in chat and wait for an explicit yes.", 1)
+	if string(b) != old {
+		return nil
 	}
-	line, _, _ := strings.Cut(string(starter[i:]), "\n")
-	rule := line + "\n"
-	if !strings.Contains(string(b), strings.TrimSpace(rule)) {
-		f, err := root.OpenFile("AGENT.md", os.O_APPEND|os.O_WRONLY, 0)
-		if err != nil {
-			return err
-		}
-		_, err = f.WriteString("\n" + rule)
-		if e := f.Close(); err != nil {
-			return err
-		} else if e != nil {
-			return e
-		}
-	}
-	return os.WriteFile(marker, nil, 0600)
+	return root.WriteFile("AGENT.md", current, 0644)
 }

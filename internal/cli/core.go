@@ -239,9 +239,13 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 	}
 	opts.Tools.WorkDir = ResolveWorkDir(o.Paths, o.WorkDir)
 	opts.Tools.Skills = b.Learner
-	box := &runner.Podman{Image: l.cfg.Runner.Image, WorkDir: workboxDir(l.paths), Network: l.cfg.Runner.Network, Preview: l.cfg.Runner.Preview}
+	// Chat's Workbox v2: the runner's SolDrive root at /work, protected paths, runner-local
+	// home and scratch, and the owner's Chat access level (docs/CHAT-ACCESS.md). The v1 box on
+	// SolDrive/Raygent/Workspace is left as it is.
+	box, rootKind := chatWorkbox(l.paths, l.cfg)
 	opts.Tools.Runner = box
 	opts.Tools.Previews = &preview.Manager{Launch: box.LaunchPreview, Reserved: reservedPorts()}
+	opts.Access = chatAccess(l.paths, box, rootKind, opts.Tools.Previews)
 	opts.Tools.Web.AllowLocal = l.cfg.Web.AllowLocal
 	if u := l.cfg.Web.SearchURL; u != "" {
 		p, err := websearch.NewSearXNG(u, tools.WebClient(opts.Tools.Web))
@@ -276,7 +280,7 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 	}
 	b.WorkDir = opts.Tools.WorkDir
 	if o.ProjectOnly {
-		projects := &runner.Projects{State: l.paths.StateDir, Drive: config.SolDrive(), Private: []string{l.paths.AgentDir, l.paths.ConfigDir}, Network: box.Network}
+		projects := &runner.Projects{State: l.paths.StateDir, Drive: config.SolDrive(), Private: []string{l.paths.AgentDir, l.paths.ConfigDir, l.paths.Secrets}, Offline: l.cfg.Runner.NetworkSet && !l.cfg.Runner.Network}
 		opts.Sandbox = projects
 		opts.Tools.WorkboxOnly = true
 		opts.Tools.WorkDir, opts.Tools.ShellDir = "/work", "/work"
@@ -313,7 +317,9 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 		b.HostShell = true
 		l.log.Debug("shell on, running as this user")
 	} else {
-		shell := runner.CoderShell{Box: box}
+		// The terminal's Coder keeps the v1 Workbox on Workspace: never the broad SolDrive
+		// mount, which belongs to Chat and its access levels.
+		shell := runner.CoderShell{Box: &runner.Podman{Image: l.cfg.Runner.Image, WorkDir: workboxDir(l.paths), Network: l.cfg.Runner.Network}}
 		opts.Sandbox = shell
 		opts.Tools.WorkboxOnly = true
 		opts.Tools.WorkDir, opts.Tools.ShellDir = "/work", "/work"

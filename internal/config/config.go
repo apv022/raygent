@@ -56,6 +56,8 @@ type Runner struct {
 	Image string `toml:"image"`
 	// Network gives the workbox network access; off by default.
 	Network bool `toml:"network"`
+	// Omission means internet for new Coder projects only. An explicit false remains binding.
+	NetworkSet bool `toml:"-"`
 	// Preview lets the agent start a local preview server for a page it built, in a separate
 	// container whose one port is published on 127.0.0.1 only. Off by default.
 	Preview bool `toml:"preview"`
@@ -141,6 +143,7 @@ func Load(path string) (*Config, error) {
 		}
 		return nil, fmt.Errorf("%s: unknown keys: %s", path, strings.Join(keys, ", "))
 	}
+	c.Runner.NetworkSet = md.IsDefined("runner", "network")
 	c.applyDefaults()
 	if err := c.Validate(); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)

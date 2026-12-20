@@ -104,7 +104,7 @@ func TestInstallGuidancePreservesOwnerEdits(t *testing.T) {
 		}
 	}
 	b, err := os.ReadFile(f)
-	if err != nil || string(b) != "Custom rules\n- Before installing any software, including packages in the workbox, ask APV in chat and wait for an explicit yes.\n" {
+	if err != nil || string(b) != "Custom rules" {
 		t.Fatalf("%q %v", b, err)
 	}
 	write("Revised")

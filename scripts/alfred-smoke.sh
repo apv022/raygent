@@ -93,11 +93,38 @@ chat() {
   if [ "$#" -gt 1 ]; then extra=",\"grants\":$2"; fi
   s=$(act raygent.start "{\"prompt\":\"$1\",\"mode\":\"chat\"$extra}" | sid)
   [ -n "$s" ] || { echo "start failed: $1" >&2; return 1; }
-  waitfor "$s" '"type":"done"\|"type":"error"' || true
+  # Only approve the known synthetic search/page requests, individually.
+  for _ in $(seq 150); do
+    ev=$(events "$s")
+    echo "$ev" | grep -q '"type":"done"\|"type":"error"' && break
+    id=$(printf '%s' "$ev" | python3 -c '
+import json,sys
+def pending(o):
+    if isinstance(o,list):
+        for x in o: pending(x)
+    elif isinstance(o,dict):
+        c=o.get("confirm",{})
+        if o.get("type")=="confirm" and c.get("call",{}).get("tool") in ("web_search","web_read"):
+            ids.add(c["id"])
+        if o.get("type")=="confirmed": ids.discard(c["id"])
+        for v in o.values(): pending(v)
+ids=set()
+pending(json.load(sys.stdin))
+print(next(iter(ids),""))')
+    if [ -n "$id" ]; then
+      act raygent.confirm "{\"session\":\"$s\",\"id\":\"$id\",\"answer\":\"once\"}" >/dev/null
+    fi
+    sleep 0.1
+  done
   echo "$s"
 }
 
 act raygent.save_settings '{"auto":false}' >/dev/null
+# This synthetic smoke expects prompt-free local edits. Explicitly opt in on this disposable runner.
+url="http://127.0.0.1:$WEB_PORT"
+rev=$(curl -fsS -H "Cookie: raygent_ui=$T" "$url/api/chat-access" | python3 -c 'import json,sys;print(json.load(sys.stdin)["revision"])')
+curl -fsS -H "Cookie: raygent_ui=$T" -H "Origin: $url" -H 'Sec-Fetch-Site: same-origin' -H 'Content-Type: application/json' \
+  -H 'X-Raygent-Settings: access' -d "{\"mode\":\"full\",\"revision\":\"$rev\"}" "$url/api/chat-access" | grep -q '"mode":"full"' || exit 1
 act raygent.grants '{}' | grep -q '"name":"tasks","label":"Tasks","available":true' && ok "raygent.grants lists Tasks as available" || bad "raygent.grants: $(act raygent.grants '{}')"
 
 # 1. Older clients send an empty list. Available runner tools still work.

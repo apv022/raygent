@@ -140,6 +140,9 @@ type Options struct {
 	// Tools configures the tool set. AgentDir, Sandbox and Delegate are taken
 	// from these Options; the model endpoints are added to Fetch.DenyHosts.
 	Tools tools.Config
+	// Access is the owner's Chat access level on this runner (access.go). nil: Chat tool calls
+	// are decided by the rules alone, as before access levels existed (tests, terminal tools).
+	Access *ChatAccess
 }
 
 // Agent implements Core.
@@ -172,6 +175,12 @@ type Agent struct {
 	mu         sync.Mutex
 	sessions   map[SessionID]*session
 	starting   map[string]chan struct{}
+
+	access       *ChatAccess
+	accessID     string
+	accessChange sync.Mutex
+	accessMu     sync.Mutex
+	accessGen    int64 // bumped by every SetChatAccess
 }
 
 var _ Core = (*Agent)(nil)
@@ -225,6 +234,8 @@ func New(o Options) (*Agent, error) {
 		arts:       o.Artifacts,
 		limits:     resolveLimits(o.Limits, o.Config),
 		sessions:   map[SessionID]*session{},
+		access:     o.Access,
+		accessID:   randomHex(16),
 	}
 	if a.red == nil {
 		a.red = redact.New()

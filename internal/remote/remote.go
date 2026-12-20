@@ -24,6 +24,7 @@ import (
 	"github.com/apv022/raygent/internal/artifact"
 	"github.com/apv022/raygent/internal/core"
 	"github.com/apv022/raygent/internal/learn"
+	"github.com/apv022/raygent/internal/runner"
 	"github.com/apv022/raygent/internal/tools"
 	"github.com/apv022/raygent/internal/voice"
 	"github.com/apv022/raygent/internal/workspace"
@@ -34,6 +35,9 @@ import (
 // older host's "unknown request" to it.
 var errNoWorkspaces = errors.New("the agent on that device can't show its working folder yet (update Raygent there)")
 
+// errNoAccess is what a host without Chat access levels answers.
+var errNoAccess = errors.New("the runner can't show or set Chat access yet (update Raygent there)")
+
 // errNoArchive is what a host without archiving answers.
 var errNoArchive = errors.New("the agent on that device can't archive chats yet (update Raygent there)")
 
@@ -41,22 +45,25 @@ var errNoArchive = errors.New("the agent on that device can't archive chats yet 
 const Path = "/_raygent/remote"
 
 type request struct {
-	Kokoro     *KokoroRequest    `json:"kokoro_setup,omitempty"`
-	Plan       *PlanRequest      `json:"plan,omitempty"`
-	Correction *learn.Correction `json:"correction,omitempty"`
-	RequestID  string            `json:"request_id,omitempty"`
-	Device     string            `json:"device,omitempty"`
-	Voice      *voice.Request    `json:"voice,omitempty"`
-	Coding     *coding.Request   `json:"coding,omitempty"`
-	M          string            `json:"m"`
-	ID         core.SessionID    `json:"id,omitempty"`
-	Text       string            `json:"text,omitempty"`
-	After      int64             `json:"after,omitempty"`
-	New        *core.NewSession  `json:"new,omitempty"`
-	ConfirmA   core.Answer       `json:"answer,omitempty"`
-	ConfirmI   string            `json:"confirm,omitempty"`
-	Art        *artReq           `json:"art,omitempty"`
-	Grants     []string          `json:"grants,omitempty"`
+	Folder     *runner.FolderRequest `json:"folder,omitempty"`
+	Kokoro     *KokoroRequest        `json:"kokoro_setup,omitempty"`
+	Plan       *PlanRequest          `json:"plan,omitempty"`
+	Correction *learn.Correction     `json:"correction,omitempty"`
+	RequestID  string                `json:"request_id,omitempty"`
+	Device     string                `json:"device,omitempty"`
+	Voice      *voice.Request        `json:"voice,omitempty"`
+	Coding     *coding.Request       `json:"coding,omitempty"`
+	M          string                `json:"m"`
+	ID         core.SessionID        `json:"id,omitempty"`
+	Text       string                `json:"text,omitempty"`
+	After      int64                 `json:"after,omitempty"`
+	New        *core.NewSession      `json:"new,omitempty"`
+	ConfirmA   core.Answer           `json:"answer,omitempty"`
+	ConfirmI   string                `json:"confirm,omitempty"`
+	Art        *artReq               `json:"art,omitempty"`
+	Grants     []string              `json:"grants,omitempty"`
+	Revision   string                `json:"revision,omitempty"`
+	Access     string                `json:"access,omitempty"`
 }
 
 type answer struct {
@@ -177,6 +184,23 @@ func ServeConn(ctx context.Context, c core.Core, conn net.Conn, caller sol.Calle
 		writeLine(conn, answer{R: data})
 		return
 	}
+	if req.M == "project-folder" {
+		h, ok := c.(interface {
+			ReceiveFolder(context.Context, sol.Caller, runner.FolderRequest) (runner.FolderResult, error)
+		})
+		if !ok || req.Folder == nil {
+			writeLine(conn, answer{E: "runner does not support new folders"})
+			return
+		}
+		result, err := h.ReceiveFolder(ctx, caller, *req.Folder)
+		if err != nil {
+			writeLine(conn, answer{E: err.Error()})
+			return
+		}
+		data, _ := json.Marshal(result)
+		writeLine(conn, answer{R: data})
+		return
+	}
 	if req.M == "events" {
 		ch, err := c.Events(ctx, req.ID, req.After)
 		if err != nil {
@@ -234,6 +258,23 @@ func serve(ctx context.Context, c core.Core, q request) (any, error) {
 			return nil, errors.New("the agent on that device can't change a conversation's tools yet (update Raygent there)")
 		}
 		return g.SetGrants(ctx, q.ID, q.Grants)
+	case "chat-access", "chat-access-set-v2":
+		if _, ok := c.(Helloer); ok && State(helloOf(ctx, c), nil) != StateReady {
+			return nil, errors.New("select a local, ready runner for Chat access")
+		}
+		// Only the owner's own devices reach here (ServeConn checks Sol-Self and refuses
+		// agents); the level is stored on this runner and nothing a model reads can call this.
+		ac, ok := c.(core.AccessController)
+		if !ok {
+			return nil, errNoAccess
+		}
+		if q.M == "chat-access" {
+			return ac.ChatAccess(ctx)
+		}
+		if q.Revision == "" {
+			return nil, errors.New("check the runner before changing access")
+		}
+		return ac.SetChatAccess(core.WithAccessRevision(ctx, q.Revision), q.Access)
 	case "hello":
 		return helloOf(ctx, c), nil
 	case "sessions":
@@ -561,6 +602,15 @@ func (e *unavailableErr) Error() string {
 func (e *unavailableErr) Unwrap() error { return e.HostError }
 
 func (u Unavailable) Node() string { return u.Name }
+
+// ChatAccess says the chosen runner can't be reached; it never describes this device instead.
+func (u Unavailable) ChatAccess(context.Context) (core.AccessState, error) {
+	return core.AccessState{}, u.err()
+}
+func (u Unavailable) SetChatAccess(context.Context, string) (core.AccessState, error) {
+	return core.AccessState{}, u.err()
+}
+
 func (u Unavailable) Start(context.Context, core.NewSession) (core.SessionInfo, error) {
 	return core.SessionInfo{}, u.err()
 }
@@ -598,6 +648,35 @@ func (c *Client) Coding(ctx context.Context, q coding.Request) (coding.View, err
 
 // GrantStatus reports only the selected host's tools. A disconnected host
 // cannot advertise a grant based on what happens to be installed on the phone.
+// ChatAccess reads the runner's Chat access level and Workbox mount.
+func (c *Client) ChatAccess(ctx context.Context) (out core.AccessState, err error) {
+	err = c.call(ctx, request{M: "chat-access"}, &out)
+	if err != nil && strings.HasPrefix(err.Error(), "unknown request") {
+		err = errNoAccess
+	}
+	return out, err
+}
+
+// SetChatAccess sets the runner's Chat access level.
+func (c *Client) SetChatAccess(ctx context.Context, mode string) (out core.AccessState, err error) {
+	rev := core.AccessRevision(ctx)
+	if rev == "" {
+		before, e := c.ChatAccess(ctx)
+		if e != nil {
+			return out, e
+		}
+		rev = before.Revision
+	}
+	if rev == "" {
+		return out, errNoAccess
+	}
+	err = c.call(ctx, request{M: "chat-access-set-v2", Access: mode, Revision: rev}, &out)
+	if err != nil && strings.HasPrefix(err.Error(), "unknown request") {
+		err = errNoAccess
+	}
+	return out, err
+}
+
 func (c *Client) GrantStatus(ctx context.Context) []tools.GrantInfo {
 	var out []tools.GrantInfo
 	if err := c.call(ctx, request{M: "grant_status"}, &out); err != nil {
@@ -621,5 +700,10 @@ func (c *Client) ChatControl(ctx context.Context, id core.SessionID, op, name st
 		return out, errors.New("unknown chat command")
 	}
 	err = c.call(ctx, request{M: "chat-" + op, ID: id, Text: name}, &out)
+	return
+}
+
+func (c *Client) ProjectFolder(ctx context.Context, q runner.FolderRequest) (out runner.FolderResult, err error) {
+	err = c.call(ctx, request{M: "project-folder", Folder: &q}, &out)
 	return
 }

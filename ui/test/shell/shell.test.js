@@ -264,6 +264,47 @@ for (const [w, h] of [[360, 740], [1440, 900]]) {
   });
 }
 
+test('360×740: Create and select validates one name and keeps the selection on a duplicate', async () => {
+  const a = await app(360, 740);
+  const fetch = a.w.fetch.bind(a.w);
+  const parent = '/tmp/Projects';
+  let count = 0;
+  a.w.fetch = (url, init) => {
+    if (url !== '/api/project-folder') return fetch(url, init);
+    const q = JSON.parse(init.body);
+    if (!q.name) return Promise.resolve(Response.json({parents:[{path:parent, identity:'fixed'}]}));
+    assert.equal(q.parent, parent);
+    assert.equal(q.identity, 'fixed');
+    count++;
+    return Promise.resolve(count === 1 ? new Response('already exists', {status:409}) : Response.json({path:parent + '/' + q.name}));
+  };
+  click(a, '#plus');
+  a.d.querySelector('#menu [data-act="new-coder"]').click();
+  await until(() => a.$('#coder-dialog dialog[open]') && a.$('#cf-device option'), 'the dialog');
+  a.$('#cf-folder').value = '~/code/old';
+  click(a, '#cf-new');
+  await until(() => !a.$('#cf-create').hidden,'folder parents');
+  const enter = (s) => {
+    a.$('#cf-name').value = s;
+    a.$('#cf-name').dispatchEvent(new a.w.Event('input'));
+  };
+  enter('../invalid');
+  assert.ok(a.$('#cf-mkdir').disabled);
+  enter('demo');
+  assert.ok(a.$('#cf-path').textContent.includes(parent + '/demo'));
+  click(a, '#cf-mkdir');
+  await until(() => !a.$('#cf-error').hidden,'duplicate');
+  assert.equal(a.$('#cf-folder').value, '~/code/old');
+  enter('created');
+  click(a, '#cf-mkdir');
+  await until(() => a.$('#cf-folder').value === parent + '/created','new folder');
+  assert.ok(a.$('#cf-error').hidden);
+  assert.equal(count, 2);
+  noSideScroll(a);
+  click(a, '#cf-open');
+  await until(() => a.$('#coder-bar').textContent.includes(parent + '/created'), 'new selection');
+});
+
 test('360×740: Continue in Coder carries the last exchange as an editable draft', async () => {
   const a = await app(360, 740);
   type(a, 'Explain what pairing does');
@@ -1547,4 +1588,59 @@ test('a slow attachment stays with its original conversation', async () => {
   assert.ok(!a.$('.file-pill'));
   click(a, '.sess-open[data-id="' + id + '"]');
   assert.ok(a.$('.file-pill')?.textContent.includes('original.txt'));
+});
+
+// ---------- Chat access (ui/access.js) ----------
+
+for (const width of [390, 1440]) test(`${width}: Chat shows its runner, /work mount and access level, and switches and revokes`, async () => {
+  const a = await app(width, 760);
+  await until(() => a.$('#access-chip')?.textContent === 'Files off', 'the access chip');
+  reachable(a, '#access-chip');
+  assert.ok(a.$('#access-chip').title.includes('/home/runner/SolDrive'));
+  click(a, '#access-chip');
+  await until(() => a.$('#access-root')?.textContent === '/home/runner/SolDrive', 'the mounted root');
+  assert.equal(a.$('#access-node').textContent, 'laptop');
+  const body = a.$('#access-body');
+  assert.ok(body.textContent.includes('Raygent/Workspace stays writable') && body.textContent.includes('.sol'));
+  click(a, '[data-access=changes]');
+  await until(() => a.$('#access-chip').textContent === 'Ask before changes', 'grant access');
+  assert.equal(a.$('[data-access=changes]').getAttribute('aria-checked'), 'true');
+  // Full Access is an explicit opt-in: one more press, with what it allows spelled out.
+  click(a, '[data-access=full]');
+  await until(() => a.$('#access-full-yes'), 'the Full Access confirmation');
+  assert.equal(a.$('#access-chip').textContent, 'Ask before changes');
+  assert.ok(a.$('.access-confirm').textContent.includes('sharing and sending still ask'));
+  click(a, '#access-full-yes');
+  await until(() => a.$('#access-chip').textContent === 'Full access', 'Full Access');
+  click(a, '#access-revoke');
+  await until(() => a.$('#access-chip').textContent === 'Files off', 'revoked');
+  assert.ok(a.$('#access-chip').classList.contains('access-warn'));
+  assert.ok(a.$('#access-body').textContent.includes('File access is revoked'));
+  click(a, '[data-access=ask]');
+  await until(() => a.$('#access-chip').textContent === 'Ask every time', 'Ask Every Time');
+  click(a, '[data-access=changes]');
+  await until(() => a.$('#access-chip').textContent === 'Ask before changes', 'back to the default');
+  click(a, '#access-revoke');
+  await until(() => a.$('#access-chip').textContent === 'Files off', 'leave the runner revoked');
+  a.d.getElementById('access-dialog').close();
+  noSideScroll(a);
+  // Coder has its own project container: the chip is Chat's only.
+  a.$('#app').dataset.mode = 'coder';
+  await until(() => a.$('#access-chip').hidden, 'hidden in Coder');
+});
+
+test('360: an unreachable runner is shown as such, never replaced by this device', async () => {
+  const a = await app(360, 740);
+  await until(() => a.$('#access-chip')?.textContent === 'Files off', 'the access chip');
+  const original = a.w.fetch.bind(a.w);
+  a.w.fetch = async (url, opts) => {
+    if (String(url).includes('/api/chat-access')) return new Response('the agent on Studio is not reachable now; nothing runs on this device', {status: 503});
+    return original(url, opts);
+  };
+  click(a, '#access-chip');
+  await until(() => a.$('#access-body [role=alert]')?.textContent.includes('Studio'), 'the runner error');
+  assert.ok(!a.$('[data-access]'), 'no level controls for an unreachable runner');
+  assert.equal(a.$('#access-chip').textContent, 'Access unavailable');
+  assert.ok(a.$('#access-chip').classList.contains('access-warn'));
+  a.d.getElementById('access-dialog').close();
 });

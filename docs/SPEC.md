@@ -488,6 +488,8 @@ Because a deny always wins, a node-local `rules.toml` that denies something hold
 
 ### Confirm
 
+For current Workbox and Coder networking behavior, see [CHAT-ACCESS.md](CHAT-ACCESS.md). The egress proxy in the sandbox design is a future target. Chat sessions also follow the owner's Chat access level on the runner (Ask Every Time, Ask Before Changes, Full Access, or file access revoked), enforced in the core after the rules; the stricter decision wins. See [CHAT-ACCESS.md](CHAT-ACCESS.md).
+
 - A call that needs confirmation pauses the task. The prompt appears in the chat view of every device watching the session and as an Android notification, with the call, the rule name, the reason and the node it runs on.
 - Answers: **once**, **for this task** (the same match is allowed until the task ends), **deny**, or **always**.
 - "Always" writes a **saved approval** to `agent/rules/approvals.toml` after showing you its exact match. A saved approval is not a rule. It can only settle a `confirm`, and it can never override a `deny`, so it can't loosen anything you deliberately blocked. (An ordinary allow rule would not work here: under most-restrictive-wins, an allow never beats the confirm that triggered the prompt.)

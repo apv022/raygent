@@ -4,6 +4,7 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"net"
 	"os"
 	"path/filepath"
@@ -130,5 +131,151 @@ func TestProjectMapping(t *testing.T) {
 	}
 	if strings.Contains(args, "--userns") || strings.Count(args, " -v ") != 1 {
 		t.Fatal(args)
+	}
+}
+
+func TestCreateOneProjectFolder(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	drive := filepath.Join(home, "SolDrive")
+	parent := filepath.Join(drive, "Projects")
+	if err := os.MkdirAll(parent, 0700); err != nil {
+		t.Fatal(err)
+	}
+	p := Projects{State: t.TempDir(), Drive: drive, Private: []string{filepath.Join(drive, "Raygent")}}
+	list, err := p.Folder(t.Context(), FolderRequest{})
+	if err != nil || len(list.Parents) == 0 || list.Parents[0].Path != parent {
+		t.Fatalf("%+v %v", list, err)
+	}
+	q := FolderRequest{Parent: parent, Identity: list.Parents[0].Identity, Name: "demo-1"}
+	created, err := p.Folder(t.Context(), q)
+	if err != nil || created.Path != parent+"/demo-1" {
+		t.Fatal(created, err)
+	}
+	reject := func(q FolderRequest) {
+		t.Helper()
+		if got, e := p.Folder(t.Context(), q); e == nil || got.Path != "" {
+			t.Fatalf("accepted %+v", q)
+		}
+	}
+	reject(q)
+	for _, name := range []string{"", "..", "/tmp/demo", "one/two", "../outside", ".ssh", "Shared", "Raygent", "SolCrypt", " bad", "x:y", "a,b", "a\nb"} {
+		bad := q
+		bad.Name = name
+		reject(bad)
+	}
+	sibling := drive + "/sibling"
+	if err := os.Mkdir(sibling, 0700); err != nil {
+		t.Fatal(err)
+	}
+	id, _ := projectIdentity(sibling)
+	reject(FolderRequest{Parent: sibling, Identity: id, Name: "wrong"})
+	if err := os.Rename(parent, parent+"-old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(sibling, parent); err != nil {
+		t.Fatal(err)
+	}
+	q.Name = "wrong"
+	reject(q)
+	if _, err := os.Stat(sibling + "/wrong"); !os.IsNotExist(err) {
+		t.Fatal("sibling write")
+	}
+}
+
+func TestProjectNetworkPolicy(t *testing.T) {
+	p := Projects{}
+	if p.NewProjectNetwork() != "pasta" {
+		t.Fatal("missing internet default")
+	}
+	b := binding{Dir: "/tmp/demo", Identity: "1:2", Network: p.NewProjectNetwork()}
+	args := strings.Join(p.box("test", b).CreateArgs(), " ")
+	for _, flag := range []string{"--network=pasta:-t,none,-u,none,-T,none,-U,none,--no-map-gw", "--http-proxy=false", "--security-opt no-new-privileges"} {
+		if !strings.Contains(args, flag) {
+			t.Error(args)
+		}
+	}
+	if strings.Contains(args, " -p ") || strings.Count(args, " -v ") != 1 {
+		t.Error(args)
+	}
+	p.Offline = true
+	if p.NewProjectNetwork() != "none" {
+		t.Fatal("restriction ignored")
+	}
+}
+
+func TestExistingOfflineProject(t *testing.T) {
+	if os.Getenv("RAYGENT_TEST_CODER_PODMAN") != "1" {
+		t.Skip("disposable rootless Podman")
+	}
+	p := Projects{State: t.TempDir(), Offline: true}
+	project := t.TempDir()
+	ctx := t.Context()
+	id := project + "-legacy"
+	if _, err := p.Bind(ctx, id, project); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := p.Remove(context.Background(), id); err != nil {
+			t.Error(err)
+		}
+	}()
+	box, err := p.lookup(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(cmd string) {
+		res, err := p.Run(ctx, sandbox.Request{Session: id, Command: cmd})
+		if err != nil || res.ExitCode != 0 {
+			t.Fatalf("%v %s", err, res.Output)
+		}
+	}
+	run("echo kept >/root/marker")
+	// Simulate the old JSON which omitted network, then reopen with the new default.
+	data, _ := json.Marshal(binding{Dir: project, Identity: box.project})
+	if err := os.WriteFile(p.file(id), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	p.Offline = false
+	old, err := p.lookup(id)
+	if err != nil || old.Network {
+		t.Fatalf("offline task changed: %v", err)
+	}
+	run("grep kept /root/marker && test ! -e /sys/class/net/eth0")
+}
+
+// Opt-in because this downloads a public, pinned fixture (never executes it).
+// No container gets the runner's proxy environment, credentials or CA directory.
+func TestCoderPublicDependency(t *testing.T) {
+	if os.Getenv("RAYGENT_TEST_CODER_DOWNLOAD") != "1" {
+		t.Skip("needs disposable Podman with public HTTPS")
+	}
+	p := Projects{State: t.TempDir()}
+	project := t.TempDir()
+	ctx := t.Context()
+	id := project + "-download"
+	if _, err := p.Bind(ctx, id, project); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := p.Remove(context.Background(), id); err != nil {
+			t.Error(err)
+		}
+	}()
+	const cmd = `set -eu
+test -z "${HTTP_PROXY:-}${HTTPS_PROXY:-}${SSH_AUTH_SOCK:-}"
+test ! -e /var/run/docker.sock
+test "$(pwd)" = /work
+curl --version | head -1
+getent ahosts registry.npmjs.org >/dev/null
+curl -fsS --max-time 25 --proto '=https' https://registry.npmjs.org/is-number/-/is-number-7.0.0.tgz -o package.tgz
+echo '7b75c1057198cf97696909a9bee176c9c5e9bcb5b03bf3ecef2f484defadd51e  package.tgz' | sha256sum -c -`
+	res, err := p.Run(ctx, sandbox.Request{Session: id, Dir: "/work", Command: cmd})
+	if err != nil || res.ExitCode != 0 || !strings.Contains(string(res.Output), "package.tgz: OK") {
+		t.Fatalf("%v %s", err, res.Output)
+	}
+	t.Log(string(res.Output))
+	if _, err := os.Stat(project + "/package.tgz"); err != nil {
+		t.Fatal(err)
 	}
 }

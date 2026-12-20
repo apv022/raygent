@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/apv022/raygent/internal/sandbox"
 )
@@ -17,12 +18,13 @@ import (
 type Projects struct {
 	State, Drive string
 	Private      []string
-	Network      bool
+	Offline      bool // Explicit owner restriction. New projects otherwise have outbound internet.
 }
 
 type binding struct {
 	Dir      string
 	Identity string
+	Network  string `json:",omitempty"` // Missing for pre-policy tasks. Never infer from the new default.
 }
 
 func projectKey(id string) string { return fmt.Sprintf("raygent-coder-%x", sha256.Sum256([]byte(id))) }
@@ -43,54 +45,19 @@ func (p *Projects) selectDir(dir string) (binding, error) {
 	if strings.HasPrefix(dir, "~/") && home != "" {
 		dir = home + dir[1:]
 	}
-	bad := errors.New("choose one existing project on this runner, not a home, drive, private folder, system path or link")
-	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || strings.ContainsAny(dir, ":,\n\r\t") || len(dir) > 4096 {
-		return binding{}, bad
-	}
-	parts := strings.Split(strings.TrimPrefix(dir, "/"), "/")
-	if len(parts) < 2 {
-		return binding{}, bad
-	}
-	for _, part := range parts {
-		if strings.HasPrefix(part, ".") || filepath.Base(dir) == "SolDrive" {
-			return binding{}, bad
-		}
-	}
-	switch parts[0] {
-	case "home", "Users", "mnt", "media":
-		if len(parts) < 3 {
-			return binding{}, bad
-		}
-	case "tmp", "srv", "opt":
-	default:
-		if !within(dir, home) {
-			return binding{}, bad
-		}
-	}
-	if dir == home || within(home, dir) || dir == p.Drive || within(p.Drive, dir) || dir == filepath.Join(home, "SolDrive") {
-		return binding{}, bad
-	}
-	for _, root := range append([]string{p.State}, p.Private...) {
-		if root == "" {
-			continue
-		}
-		if within(root, dir) || within(dir, root) && !(root == filepath.Join(p.Drive, "Raygent") && within(dir, filepath.Join(root, "Workspace")) && dir != filepath.Join(root, "Workspace")) {
-			return binding{}, bad
-		}
-	}
-	if p.Drive != "" && dir == filepath.Join(p.Drive, "Raygent", "Workspace") {
-		return binding{}, bad
+	if err := p.validateLocation(dir); err != nil {
+		return binding{}, err
 	}
 	for _, n := range []string{".ssh", ".gnupg", ".aws", ".docker", ".kube", ".netrc", ".git-credentials", "secrets.toml", "id_rsa", "id_ed25519", ".env"} {
 		if _, err := os.Lstat(filepath.Join(dir, n)); !os.IsNotExist(err) {
-			return binding{}, bad
+			return binding{}, errors.New("project contains private configuration")
 		}
 	}
 	identity, err := projectIdentity(dir)
 	if err != nil {
 		return binding{}, err
 	}
-	return binding{dir, identity}, nil
+	return binding{Dir: dir, Identity: identity}, nil
 }
 
 func projectIdentity(dir string) (string, error) {
@@ -106,7 +73,14 @@ func projectIdentity(dir string) (string, error) {
 }
 
 func (p *Projects) box(id string, b binding) *Podman {
-	return &Podman{Name: projectKey(id), WorkDir: b.Dir, Network: p.Network, project: b.Identity}
+	return &Podman{Name: projectKey(id), WorkDir: b.Dir, Network: b.Network == "pasta", project: b.Identity}
+}
+
+func (p *Projects) NewProjectNetwork() string {
+	if p.Offline {
+		return "none"
+	}
+	return "pasta"
 }
 
 func (p *Projects) Bind(ctx context.Context, id, dir string) (string, error) {
@@ -114,25 +88,10 @@ func (p *Projects) Bind(ctx context.Context, id, dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// Inspect metadata only. A socket in a nested folder can grant host authority.
-	if err = filepath.WalkDir(b.Dir, func(path string, entry os.DirEntry, err error) error {
-		if err != nil {
-			return errors.New("cannot verify the entire project tree")
-		}
-		if e := ctx.Err(); e != nil {
-			return e
-		}
-		if entry.Type()&(os.ModeSocket|os.ModeDevice|os.ModeNamedPipe) != 0 {
-			return errors.New("project contains a socket, device or pipe")
-		}
-		switch entry.Name() {
-		case ".ssh", ".gnupg", ".aws", ".docker", ".kube", ".netrc", ".git-credentials", "secrets.toml", "id_rsa", "id_ed25519", ".env":
-			return errors.New("project contains private configuration. Choose a clean project directory")
-		}
-		return nil
-	}); err != nil {
+	if err = checkProjectTree(ctx, b.Dir); err != nil {
 		return "", err
 	}
+	b.Network = p.NewProjectNetwork()
 	file := p.file(id)
 	if err = os.MkdirAll(filepath.Dir(file), 0700); err != nil {
 		return "", err
@@ -163,8 +122,28 @@ func (p *Projects) lookup(id string) (*Podman, error) {
 		return nil, errors.New("start a new Coder task and select a project on this runner")
 	}
 	current, err := p.selectDir(b.Dir)
-	if err != nil || current != b {
+	if err != nil || current.Dir != b.Dir || current.Identity != b.Identity {
 		return nil, errors.New("selected project was moved, replaced or is unavailable")
+	}
+	if b.Network == "" {
+		// An old task has no recorded choice. Read from its actual container.
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		box := p.box(id, b)
+		if err := box.Status(ctx); err != nil {
+			return nil, err
+		}
+		raw, err := box.podman(ctx, "container", "inspect", "--format", "{{.HostConfig.NetworkMode}}", box.Name)
+		if err != nil {
+			return nil, errors.New("cannot verify existing task network. Start a new Coder task with the same project")
+		}
+		b.Network = strings.TrimSpace(string(raw))
+	}
+	if b.Network != "none" && b.Network != "pasta" {
+		return nil, errors.New("cannot verify Coder network")
+	}
+	if b.Network == "pasta" && p.Offline {
+		return nil, errors.New("runner now requires offline Coder. Start a new task on this project. The original container was preserved")
 	}
 	box := p.box(id, b)
 	box.requireExisting = true
@@ -190,6 +169,9 @@ func (p *Projects) Run(ctx context.Context, r sandbox.Request) (sandbox.Result, 
 	if err != nil {
 		return sandbox.Result{}, err
 	}
+	if err := checkProjectTree(ctx, box.WorkDir); err != nil {
+		return sandbox.Result{}, err
+	}
 	return (CoderShell{Box: box}).Run(ctx, r)
 }
 
@@ -209,6 +191,13 @@ func (p *Projects) Remove(ctx context.Context, id string) error {
 		return err
 	}
 	if _, err := box.podman(ctx, "container", "exists", box.Name); err == nil {
+		if b.Network == "" {
+			raw, e := box.podman(ctx, "container", "inspect", "--format", "{{.HostConfig.NetworkMode}}", box.Name)
+			if e != nil {
+				return e
+			}
+			box.Network = strings.TrimSpace(string(raw)) == "pasta"
+		}
 		if err := box.checkBox(ctx); err != nil {
 			return err
 		}
@@ -219,4 +208,71 @@ func (p *Projects) Remove(ctx context.Context, id string) error {
 		return err
 	}
 	return os.Remove(p.file(id))
+}
+
+func (p *Projects) validateLocation(dir string) error {
+	home, _ := os.UserHomeDir()
+	bad := errors.New("choose one existing project on this runner, not a home, drive, private folder, system path or link")
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || strings.ContainsAny(dir, ":,\n\r\t") || len(dir) > 4096 {
+		return bad
+	}
+	parts := strings.Split(strings.TrimPrefix(dir, "/"), "/")
+	if len(parts) < 2 {
+		return bad
+	}
+	for _, part := range parts {
+		if strings.HasPrefix(part, ".") || filepath.Base(dir) == "SolDrive" {
+			return bad
+		}
+	}
+	switch parts[0] {
+	case "home", "Users", "mnt", "media":
+		if len(parts) < 3 {
+			return bad
+		}
+	case "tmp", "srv", "opt":
+	default:
+		if !within(dir, home) {
+			return bad
+		}
+	}
+	if dir == home || within(home, dir) || dir == p.Drive || within(p.Drive, dir) || dir == filepath.Join(home, "SolDrive") {
+		return bad
+	}
+	for _, root := range append([]string{p.State}, p.Private...) {
+		if root == "" {
+			continue
+		}
+		if within(root, dir) || within(dir, root) && !(root == filepath.Join(p.Drive, "Raygent") && within(dir, filepath.Join(root, "Workspace")) && dir != filepath.Join(root, "Workspace")) {
+			return bad
+		}
+	}
+	for _, name := range []string{"Raypass", "SolCrypt", "Shared"} {
+		if p.Drive != "" && within(dir, filepath.Join(p.Drive, name)) {
+			return bad
+		}
+	}
+	if p.Drive != "" && dir == filepath.Join(p.Drive, "Raygent", "Workspace") {
+		return bad
+	}
+	return nil
+}
+
+func checkProjectTree(ctx context.Context, dir string) error {
+	// Inspect metadata only. A socket in a nested folder can grant host authority.
+	return filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return errors.New("cannot verify the entire project tree")
+		}
+		if e := ctx.Err(); e != nil {
+			return e
+		}
+		if entry.Type()&(os.ModeSocket|os.ModeDevice|os.ModeNamedPipe) != 0 {
+			return errors.New("project contains a socket, device or pipe")
+		}
+		if privateEntry(entry.Name()) {
+			return errors.New("project contains private configuration. Choose a clean project directory")
+		}
+		return nil
+	})
 }

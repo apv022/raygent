@@ -142,7 +142,8 @@ func (a *Agent) UseChatTools(id SessionID, gs []string) error {
 	}
 	// Old logs kept the contradictory "no shell" rule. Regenerate the chat
 	// instructions once when resuming a pre-upgrade session.
-	if !strings.Contains(s.system, "The tools attached to this request") || strings.Contains(s.system, "You have a shell via run") != slices.Contains(gs, "run") {
+	if !strings.Contains(s.system, "The tools attached to this request") || strings.Contains(s.system, "You have a shell via run") != slices.Contains(gs, "run") ||
+		slices.Contains(gs, "run") && !strings.Contains(s.system, privateFilesRule) {
 		s.system = a.chatSystem(s.tools)
 	}
 	return nil

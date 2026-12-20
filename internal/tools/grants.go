@@ -1,6 +1,7 @@
 package tools
 
-// Grants are visible and revocable per chat. The workbox only sees /work.
+// Grants are visible and revocable per chat. The Workbox sees only /work (the runner's SolDrive
+// root, with Raygent's rules and Sol's settings protected) and its own scratch folder.
 // The host supplies its own defaults when a new chat omits the list.
 //
 //	web_search  public web search through the configured provider (untrusted results)
@@ -8,7 +9,7 @@ package tools
 //	tasks       the owner's Sol Tasks app, tasks.* actions only, through Raygent's own Sol link
 //	calendar    the owner's Sol Calendar app, calendar.* actions only, the same way
 //	skills      find, read and save procedures (remembering grants nothing)
-//	run         Python or an approved utility in the host's rootless Podman workbox
+//	run         Python or a shell line in the runner's rootless Podman Workbox (SolDrive root at /work)
 //
 // The Sol actions go through the trusted link the core holds; no key or token is ever handed
 // to the model or mounted in the runner.
@@ -128,7 +129,7 @@ func (s *Session) untrustedSeen() bool { return s != nil && s.untrusted.Load() }
 // newGrantTools builds the tools of each grant.
 func newGrantTools(cfg Config) map[string][]Tool {
 	w := newWebClient(cfg.Web)
-	return map[string][]Tool{
+	g := map[string][]Tool{
 		GrantWebSearch: {&webSearchTool{cfg: cfg.Web, client: w}},
 		GrantWebRead:   {&webReadTool{cfg: cfg.Web, client: w}},
 		GrantTasks:     {&solScopedTool{app: "tasks", cfg: cfg}},
@@ -136,6 +137,10 @@ func newGrantTools(cfg Config) map[string][]Tool {
 		GrantSkills:    {&skillSearchTool{cfg: cfg}, &skillReadTool{cfg: cfg}, &skillSaveTool{cfg: cfg}, &skillRunTool{cfg: cfg}},
 		GrantRun:       {&runTool{cfg: cfg}, &previewStartTool{cfg: cfg}, &previewStopTool{cfg: cfg}},
 	}
+	if box, ok := cfg.Runner.(*runner.Podman); ok && box.Layout != nil {
+		g[GrantRun] = g[GrantRun][:1]
+	}
+	return g
 }
 
 // ForGrants returns the tools of grants, in the fixed order.
@@ -338,14 +343,14 @@ func (t *webSearchTool) Prepare(_ *Session, args string) (*Prepared, error) {
 	}
 	p := t.cfg.Search
 	if p == nil {
-		return &Prepared{Rule: rules.Call{Tool: "fetch", Host: "search.invalid", Scheme: "https", Method: "GET"},
+		return &Prepared{Effect: EffectRead, Rule: rules.Call{Tool: "fetch", Host: "search.invalid", Scheme: "https", Method: "GET"},
 			Run: func(context.Context) Result { return errorf("%v", websearch.ErrNoProvider) }}, nil
 	}
 	_, call, err := checkWebURL(t.cfg, p.Endpoint().String())
 	if err != nil {
 		return nil, fmt.Errorf("search provider: %w", err)
 	}
-	return &Prepared{Rule: call, Run: func(ctx context.Context) Result {
+	return &Prepared{Effect: EffectExternal, Rule: call, Run: func(ctx context.Context) Result {
 		res, err := p.Search(ctx, a.Query, a.Limit)
 		if err != nil {
 			return Result{Output: "web search (" + p.Name() + "): " + reachError(p.Endpoint(), err), IsError: true}
@@ -382,7 +387,7 @@ func (t *webReadTool) Prepare(_ *Session, args string) (*Prepared, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Prepared{Rule: call, Run: func(ctx context.Context) Result { return t.read(ctx, u) }}, nil
+	return &Prepared{Effect: EffectExternal, Rule: call, Run: func(ctx context.Context) Result { return t.read(ctx, u) }}, nil
 }
 
 func (t *webReadTool) read(ctx context.Context, u *url.URL) Result {
@@ -508,6 +513,18 @@ func plannerAction(name string) bool {
 	return false
 }
 
+// plannerEffect sorts planner verbs for the Chat access levels: lookups read, shares,
+// invitations and replies to an invitation reach other people, everything else changes.
+func plannerEffect(verb string) Effect {
+	switch verb {
+	case "list", "list_lists", "today", "search", "get", "upcoming", "agenda", "list_calendars":
+		return EffectRead
+	case "share", "invite", "respond":
+		return EffectExternal
+	}
+	return EffectChange
+}
+
 func (t *solScopedTool) Def() llm.Tool {
 	verbs := map[string]string{
 		"tasks":    "list, today, search, get, add, update, complete, move",
@@ -539,7 +556,7 @@ func (t *solScopedTool) Prepare(_ *Session, args string) (*Prepared, error) {
 	}
 	act := strings.TrimSpace(a.Action)
 	if act == "actions" || act == t.app+".actions" {
-		return &Prepared{Rule: rules.Call{Tool: "sol", Cmd: []string{"actions", t.app}}, Run: func(ctx context.Context) Result {
+		return &Prepared{Effect: EffectRead, Rule: rules.Call{Tool: "sol", Cmd: []string{"actions", t.app}}, Run: func(ctx context.Context) Result {
 			if t.cfg.Sol == nil {
 				return errorf("Sol is not connected, so %s is unavailable", t.app)
 			}
@@ -577,7 +594,7 @@ func (t *solScopedTool) Prepare(_ *Session, args string) (*Prepared, error) {
 			_ = json.Unmarshal(a.Args, &in)
 		}
 		// Recorded as the agenda read it is.
-		return &Prepared{Rule: rules.Call{Tool: "sol", Cmd: []string{"do", "calendar.agenda"}}, Run: func(ctx context.Context) Result {
+		return &Prepared{Effect: EffectRead, Rule: rules.Call{Tool: "sol", Cmd: []string{"do", "calendar.agenda"}}, Run: func(ctx context.Context) Result {
 			if t.cfg.Sol == nil {
 				return errorf("Sol is not connected, so calendar is unavailable")
 			}
@@ -593,7 +610,8 @@ func (t *solScopedTool) Prepare(_ *Session, args string) (*Prepared, error) {
 		}}, nil
 	}
 	return &Prepared{
-		Rule: rules.Call{Tool: "sol", Cmd: []string{"do", act}},
+		Effect: plannerEffect(verb),
+		Rule:   rules.Call{Tool: "sol", Cmd: []string{"do", act}},
 		Run: func(ctx context.Context) Result {
 			if t.cfg.Sol == nil {
 				return errorf("Sol is not connected, so %s is unavailable; nothing was changed", act)
@@ -632,6 +650,14 @@ func (t *skillSearchTool) Def() llm.Tool {
 }
 
 func (t *skillSearchTool) Prepare(_ *Session, args string) (*Prepared, error) {
+	p, err := t.prepare(args)
+	if p != nil {
+		p.Effect = EffectRead
+	}
+	return p, err
+}
+
+func (t *skillSearchTool) prepare(args string) (*Prepared, error) {
 	var a struct {
 		Query string `json:"query"`
 	}
@@ -670,6 +696,14 @@ func (t *skillReadTool) Def() llm.Tool {
 }
 
 func (t *skillReadTool) Prepare(_ *Session, args string) (*Prepared, error) {
+	p, err := t.prepare(args)
+	if p != nil {
+		p.Effect = EffectRead
+	}
+	return p, err
+}
+
+func (t *skillReadTool) prepare(args string) (*Prepared, error) {
 	var a struct {
 		Name string `json:"name"`
 	}
@@ -749,8 +783,13 @@ func (t *skillSaveTool) Prepare(s *Session, args string) (*Prepared, error) {
 type runTool struct{ cfg Config }
 
 func (t *runTool) Def() llm.Tool {
-	desc := "Use this shell (language sh) or Python on the selected runner. Only Workspace is mounted at /work. Jobs start in their own folder unless project is supplied. Inspect /work and check git status before claiming access to a repository. No host home, keys, sockets or other repositories. Packages persist across calls."
+	desc := "Shell (sh) or Python in the runner's persistent Workbox. /work is its SolDrive root; Raygent/ is read-only except Raygent/Workspace. " +
+		"Jobs start in /scratch; caches go under /root. Unfamiliar installers or project code: suggest a Coder task. " +
+		"Plain read-only sh lines run read-only; others follow the owner's Chat access level."
 	if box, ok := t.cfg.Runner.(*runner.Podman); ok {
+		if box.Layout == nil {
+			desc = "Use this shell (language sh) or Python on the selected runner. Only Workspace is mounted at /work. Jobs start in their own folder unless project is supplied. Inspect /work and check git status before claiming access to a repository. No host home, keys, sockets or other repositories. Packages persist across calls."
+		}
 		desc += " " + box.Description()
 	}
 	return llm.Tool{
@@ -760,7 +799,7 @@ func (t *runTool) Def() llm.Tool {
 			"language": map[string]any{"type": "string", "enum": []string{"python", "sh"}, "description": "Default python"},
 			"script":   str("The program"),
 			"files":    map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "Input files beside the script, name -> text"},
-			"project":  map[string]any{"type": "string", "description": "Optional project subfolder of the Workspace to run in, e.g. wave-demo (created if missing)"},
+			"project":  map[string]any{"type": "string", "description": "Optional subfolder of /work to run in, e.g. Projects/wave-demo (created if missing)"},
 		}, "script"),
 	}
 }
@@ -778,22 +817,35 @@ func (t *runTool) Prepare(_ *Session, args string) (*Prepared, error) {
 	if strings.TrimSpace(a.Script) == "" {
 		return nil, errors.New("script is empty")
 	}
+	// Only a plain sh line that provably reads, with no input files to write and no project
+	// folder to create, is a read. It then runs in the read-only view of /work.
+	effect := EffectChange
+	if a.Language == "sh" && len(a.Files) == 0 && strings.TrimSpace(a.Project) == "" {
+		effect = ClassifyShell(a.Script)
+	}
+	if box, ok := t.cfg.Runner.(*runner.Podman); ok && box.Network && effect != EffectRead {
+		effect = EffectExternal
+	}
+	readOnly := effect == EffectRead
 	// To the rules this is a shell call, so rules written for shell (such as "confirm shell in
 	// scheduled sessions") hold for it too.
-	return &Prepared{Rule: rules.Call{Tool: "shell"}, Run: func(ctx context.Context) Result {
+	return &Prepared{Effect: effect, Rule: rules.Call{Tool: "shell"}, Run: func(ctx context.Context) Result {
 		if t.cfg.Runner == nil {
 			return errorf("%v: no runner is configured", runner.ErrUnavailable)
 		}
-		r, err := t.cfg.Runner.Run(ctx, runner.Job{Language: a.Language, Script: a.Script, Files: a.Files, Project: a.Project})
+		r, err := t.cfg.Runner.Run(ctx, runner.Job{Language: a.Language, Script: a.Script, Files: a.Files, Project: a.Project, ReadOnly: readOnly})
 		if err != nil {
 			return errorf("%v", err)
 		}
 		out := r.Output
 		if r.ExitCode == 127 {
-			out += "\nCommand missing. Check command -v and PATH inside /work. The host's tools are separate."
+			out += "\nCommand missing. Check command -v and PATH inside the Workbox. The host's tools are separate."
 		}
 		if r.ExitCode != 0 && strings.Contains(out, "not a git repository") {
-			out += "\nInspect /work for a provided checkout. Ask the owner to put the repository in Workspace if absent."
+			out += "\nInspect /work for a provided checkout. Ask the owner where the repository is if absent."
+		}
+		if readOnly && r.ExitCode != 0 && strings.Contains(out, "Read-only file system") {
+			out += "\nThis ran in the read-only view of /work. Run the change as its own step; it follows the owner's Chat access level."
 		}
 		if r.TimedOut {
 			out += "\n[timed out]"
@@ -809,12 +861,11 @@ type previewStartTool struct{ cfg Config }
 func (t *previewStartTool) Def() llm.Tool {
 	return llm.Tool{
 		Name: "preview_start",
-		Description: "Start a local preview server for a page you built in the Workspace (e.g. python3 -m http.server 8000 --bind 0.0.0.0, run in a project subfolder). " +
-			"It returns only after the server answered an HTTP request; a timeout or an exit is reported as NOT started, and the process is stopped. " +
-			"Served on the owner's loopback only (http://127.0.0.1:<port>), from a read-only view of the Workspace, in its own container. Needs previews turned on by the owner.",
+		Description: "Start a local preview server for a page under /work (e.g. python3 -m http.server 8000 --bind 0.0.0.0 in a project subfolder). " +
+			"Returns only after it answered HTTP; otherwise NOT started and stopped. Loopback only (http://127.0.0.1:<port>), read-only view of /work, own container. Needs previews on.",
 		Parameters: schema(map[string]any{
 			"command":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "The server command as an argument list (no shell)"},
-			"project":  str("Workspace subfolder to serve from, e.g. wave-demo"),
+			"project":  str("Subfolder of /work to serve from, e.g. Projects/wave-demo"),
 			"port":     map[string]any{"type": "integer", "description": "1024-65535; the server must listen on it, on 0.0.0.0 inside the container"},
 			"path":     str("Page to probe, default /"),
 			"contains": str("Text the probed page must contain (e.g. its title), so an error page is not mistaken for the preview"),
@@ -887,7 +938,7 @@ func (t *skillRunTool) Prepare(_ *Session, args string) (*Prepared, error) {
 	if err := decode(args, &a); err != nil {
 		return nil, err
 	}
-	return &Prepared{NoRule: skillRule, Run: func(context.Context) Result {
+	return &Prepared{Effect: EffectRead, NoRule: skillRule, Run: func(context.Context) Result {
 		if t.cfg.Skills == nil {
 			return errorf("skills are unavailable")
 		}

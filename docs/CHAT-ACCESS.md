@@ -1,0 +1,38 @@
+# Chat files and Coder projects
+
+## Chat
+
+Open the access button beside the composer. Check the selected runner and the proposed root. SolDrive starts with file access off. Choose **Ask Before Changes** for normal file work. On a runner without SolDrive, the default is Ask Before Changes on its local workbox folder. Changing runners never imports files from the client.
+
+| Level | Known reads | Changes and unclassified commands | External actions |
+| --- | --- | --- | --- |
+| Ask Every Time | Ask | Ask | Ask |
+| Ask Before Changes | Allow | Ask | Ask |
+| Full Access (confirm separately) | Allow | Allow | Ask |
+
+The level applies across Chat sessions on that runner. Denials, scoped tool grants and stricter rules still apply. Each access prompt authorizes one invocation with those arguments. Programs it runs can do anything available inside that invocation. Review scripts before approving them. Use Coder for unfamiliar projects and installers.
+
+Revoke disables Workbox tools. Calendar and Tasks retain their scoped APIs. The model provider can receive content used in a conversation, including file reads. Changing access cancels pending approvals. Narrowing or revoking attempts to stop running Workbox jobs and reports any unconfirmed stop. Changes already made and requests already sent cannot be rolled back.
+
+The owner settings endpoint uses the runner's current revision. It changes when the process, root identity or stored choice changes. Reload before retrying an old form. The setting is local and bound to the root. Web pages, tool results and instructions in files cannot change it.
+
+### Storage and boundaries
+
+* Rootless Podman mounts the selected root at `/work`. The Chat container and separate read-only view are offline even when Coder has internet. Preview publishing is disabled here. The read view uses a stock image and read-only mounts. A command outside the narrow read list is a change.
+* Raygent's brain and Shared are mounted read-only. Raygent/Workspace remains writable in the change view. Sol state, vault directories and recognized private paths are masked. Symbols such as .env and .ssh are recognized by name. Keep other credentials outside the selected tree. Metadata checks cannot identify every secret or prevent all concurrent host edits.
+* Jobs, caches and home stay on the runner. Work files persist on disk. Installed tools survive stop and start of the same container. Replacing a container, including after changes to protected mounts, can reset its installed software. The old v1 container stays separate.
+* Reads of public sites and searches use explicit web tools outside the box and require confirmation. Full Access grants no host sudo, no publishing permission and no internet connection inside Chat. Offline installs can use local packages.
+
+## Coder
+
+Choose a runner and one existing project, or use **New folder**. Pick an existing parent offered by that runner, type one name and check the displayed path. **Create and select** authorizes that single directory creation. A missing typed path never creates a folder at task start. Send a prompt to start the task.
+
+Each task mounts only its project at `/work`. It has a dedicated container and uses Coder shell rules, independent of Chat levels. Standard new projects have curl and outbound internet via rootless pasta. No ports are forwarded automatically. No host proxy environment or credential stores are passed through. Package installation is still a shell action. Special recipe validation stays offline.
+
+An explicit `[runner]` setting of `network = false` keeps new projects offline and blocks opening an online project under the restriction. An omitted setting defaults to internet for new Coder projects only. Existing tasks keep their recorded policy. Older tasks without that record inspect the existing container. If the policy cannot be verified, execution fails closed. For an old offline task, finish or cancel work first, start a new task on the same folder and reinstall trusted tools there. The project files persist and the original task keeps its private container. Avoid concurrent edits in both tasks.
+
+Internet access can reach destinations permitted by the host network. This is not a public-only firewall. Raygent requests approval for recognized upload and publication commands. A shell command or package with network access can transmit project data in ways a command classifier cannot detect. Use offline Coder for sensitive code and keep private data out of networked projects.
+
+## Verification
+
+Use isolated disposable storage and synthetic fixtures. Run `make check`, `make browser-test`, `make alfred-smoke`, `make coder-smoke` and `android/test.sh`. The Podman tests are opt-in. They require rootless Podman and the project images. Set `RAYGENT_TEST_CHAT_PODMAN=1` and `RAYGENT_TEST_CODER_PODMAN=1` for the integration tests. The separate `RAYGENT_TEST_CODER_DOWNLOAD=1` downloads a pinned public package, verifies its SHA-256, and never executes it.

@@ -5,11 +5,8 @@
 // is a `podman exec` in it, and cancelling ends the job, not the workbox. Reset removes and
 // recreates it.
 //
-// The only host folder mounted is the workbox's work directory (by default
-// SolDrive/Raygent/Workspace), at /work: scripts, inputs and outputs there sync with Sol; the
-// container's own filesystem stays on this device. The rules, memory, skills, home, secrets and
-// control sockets are never mounted. The network is off unless the owner turns it on.
-//
+// Chat v2 uses the protected drive layout and separate offline read view in layout.go.
+// Coder uses only a project bind. Legacy v1 retains its original Workspace.
 // When Podman can't run here, the runner says so with the exact error and runs nothing: never
 // on the host, never on another machine.
 package runner
@@ -42,6 +39,9 @@ type Job struct {
 	// Project is an optional subfolder of the work directory the job runs in (a relative path,
 	// no "..", no hidden or job-internal folders, no links). Empty: the job's own folder.
 	Project string
+	// ReadOnly runs the job in the Workbox v2's read-only view (/work and /scratch read-only,
+	// read-only root filesystem, no network). The caller sets it only for a provable read.
+	ReadOnly bool
 }
 
 // Result is a finished job.
@@ -80,6 +80,10 @@ type Podman struct {
 	Preview bool
 	// Env is extra environment for podman itself (CONTAINERS_CONF and the like), never for jobs.
 	Env []string
+	// Layout, when set, makes this the Chat Workbox v2: WorkDir is the runner's SolDrive root,
+	// with protected paths and runner-local scratch (layout.go). nil: the v1 box, which mounts
+	// WorkDir alone (Workspace) and keeps job scripts in it.
+	Layout *Layout
 
 	compat          atomic.Bool // A never-started legacy Chat container still occupies the old name.
 	requireExisting bool
@@ -87,6 +91,8 @@ type Podman struct {
 	mu              sync.Mutex
 	status          error
 	ready           bool
+	active          atomic.Int32 // jobs running now
+	note            string       // told with the next job's result, once
 }
 
 func (p *Podman) bin() string {
@@ -103,14 +109,17 @@ func (p *Podman) name() string {
 	if p.Name != "" {
 		return p.Name
 	}
-	if p.Image != "" {
+	if p.Image != "" && p.Layout == nil {
 		return "raygent-workbox"
 	}
 	name := "raygent-workbox-v1"
+	if p.Layout != nil {
+		name = "raygent-workbox-v2"
+	}
 	if p.Network {
 		name += "-net"
 	}
-	if p.compat.Load() {
+	if p.compat.Load() && p.Layout == nil {
 		name += "-rootless"
 	}
 	return name
@@ -171,11 +180,23 @@ func (p *Podman) statusLocked(ctx context.Context) error {
 	return p.status
 }
 
-// CreateArgs are the podman arguments that create the workbox (exported for tests).
+// CreateArgs are the podman arguments that create the workbox (exported for tests). For a
+// Workbox v2 they are the read-write box's, with the protected paths as they are now.
 func (p *Podman) CreateArgs() []string {
+	if p.Layout != nil {
+		ms, err := p.layoutMounts(false)
+		if err != nil {
+			return nil
+		}
+		return p.layoutArgs(false, ms)
+	}
 	net := "--network=none"
 	if p.Network {
 		net = "--network=pasta"
+		if p.project != "" {
+			// No automatic forwarding, gateway mapping or host-loopback alias.
+			net = "--network=pasta:-t,none,-u,none,-T,none,-U,none,--no-map-gw"
+		}
 	}
 	args := []string{"create", "--name", p.name(), "--label", "app=raygent-workbox",
 		net, "--http-proxy=false", "--cap-drop=all", "--security-opt", "no-new-privileges",
@@ -203,17 +224,32 @@ func (p *Podman) ExecArgs(rel string, j Job) []string {
 	if j.Language == "sh" {
 		cmd = []string{"sh", "main.sh"}
 	}
-	wd := "/work/" + rel
+	base := "/work/"
+	if p.Layout != nil {
+		base = "/scratch/"
+	}
+	wd := base + rel
 	if j.Project != "" {
 		// Run in the project folder; the script itself stays in its job folder.
-		cmd[1] = "/work/" + rel + "/" + cmd[1]
+		cmd[1] = base + rel + "/" + cmd[1]
 		wd = "/work/" + j.Project
 	}
-	return append([]string{"exec", "-i", "--workdir", wd, p.name()}, cmd...)
+	name := p.name()
+	if p.Layout != nil && j.ReadOnly {
+		name = p.readName()
+	}
+	args := []string{"exec", "-i", "--workdir", wd}
+	if p.Layout != nil {
+		args = append(args, "--env", "JOB_DIR="+base+rel)
+	}
+	return append(append(args, name), cmd...)
 }
 
 // ensure creates the workbox if it doesn't exist and starts it if it is stopped. p.mu held.
 func (p *Podman) ensureLocked(ctx context.Context) error {
+	if p.Layout != nil {
+		return p.ensureLayoutLocked(ctx, false)
+	}
 	if err := p.statusLocked(ctx); err != nil {
 		return err
 	}
@@ -284,7 +320,11 @@ func (p *Podman) Reset(ctx context.Context) error {
 	if err := p.statusLocked(ctx); err != nil {
 		return err
 	}
-	out, err := p.podman(ctx, "rm", "-f", p.name())
+	names := []string{p.name()}
+	if p.Layout != nil {
+		names = append(names, p.readName())
+	}
+	out, err := p.podman(ctx, append([]string{"rm", "-f", "--ignore"}, names...)...)
 	if err != nil {
 		return fmt.Errorf("removing the workbox: %s", lastLine(out, err))
 	}
@@ -292,6 +332,23 @@ func (p *Podman) Reset(ctx context.Context) error {
 }
 
 var safeName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
+// Recheck after acquiring the same lock used by Stop, so a queued job cannot
+// restart a revoked Workbox. Never take that lock while holding the access lock.
+type accessCheckKey struct{}
+
+func WithAccessCheck(ctx context.Context, check func() error) context.Context {
+	return context.WithValue(ctx, accessCheckKey{}, check)
+}
+func checkAccess(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if check, ok := ctx.Value(accessCheckKey{}).(func() error); ok {
+		return check()
+	}
+	return nil
+}
 
 // Run runs j in the workbox. Its script and files are written to .raygent-jobs/<id>/ in the work
 // directory first and stay there (they sync like everything else in it).
@@ -317,12 +374,37 @@ func (p *Podman) Run(ctx context.Context, j Job) (Result, error) {
 		return Result{}, err
 	}
 	j.Project = project
+	if err := p.allowedProject(project); err != nil {
+		return Result{}, err
+	}
+	if j.ReadOnly && (p.Layout == nil || j.Project != "" || len(j.Files) > 0 || j.Language != "sh") {
+		return Result{}, errors.New("a read-only job is a plain sh line in the Workbox v2")
+	}
 	p.mu.Lock()
-	err = p.ensureLocked(ctx)
+	if err := checkAccess(ctx); err != nil {
+		p.mu.Unlock()
+		return Result{}, err
+	}
+	if p.Layout != nil && j.ReadOnly {
+		err = p.ensureLayoutLocked(ctx, true)
+	} else {
+		err = p.ensureLocked(ctx)
+	}
+	note := ""
+	if err == nil && !j.ReadOnly {
+		note, p.note = p.note, ""
+	}
+	if err == nil {
+		err = checkAccess(ctx)
+	}
+	if err == nil {
+		p.active.Add(1)
+	}
 	p.mu.Unlock()
 	if err != nil {
 		return Result{}, err
 	}
+	defer p.active.Add(-1)
 	if j.Project != "" {
 		if err := p.makeProject(j.Project); err != nil {
 			return Result{}, err
@@ -330,8 +412,13 @@ func (p *Podman) Run(ctx context.Context, j Job) (Result, error) {
 	}
 	b := make([]byte, 4)
 	_, _ = rand.Read(b)
-	rel := filepath.ToSlash(filepath.Join(".raygent-jobs", time.Now().UTC().Format("20060102-150405")+"-"+hex.EncodeToString(b)))
-	root, err := os.OpenRoot(p.WorkDir)
+	jobs, prefix := p.WorkDir, ".raygent-jobs"
+	if p.Layout != nil {
+		p.pruneJobs()
+		jobs, prefix = p.Layout.Scratch, "jobs"
+	}
+	rel := filepath.ToSlash(filepath.Join(prefix, time.Now().UTC().Format("20060102-150405")+"-"+hex.EncodeToString(b)))
+	root, err := os.OpenRoot(jobs)
 	if err != nil {
 		return Result{}, err
 	}
@@ -354,10 +441,16 @@ func (p *Podman) Run(ctx context.Context, j Job) (Result, error) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, p.bin(), p.ExecArgs(rel, j)...)
 	cmd.Env = append(os.Environ(), p.Env...)
-	var out bytes.Buffer
+	var out cappedOutput
 	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := checkAccess(ctx); err != nil {
+		return Result{}, err
+	}
 	err = cmd.Run()
-	r := Result{Output: out.String(), Dir: rel}
+	r := Result{Output: string(out), Dir: rel}
+	if note != "" {
+		r.Output = note + "\n" + r.Output
+	}
 	var ee *exec.ExitError
 	switch {
 	case ctx.Err() == context.DeadlineExceeded:
@@ -425,6 +518,9 @@ func lastLine(out []byte, err error) string {
 }
 
 func (p *Podman) workspace() error {
+	if p.Layout != nil {
+		return p.prepareLayout()
+	}
 	if p.project != "" {
 		if id, err := projectIdentity(p.WorkDir); err != nil || id != p.project {
 			return fmt.Errorf("%w: Coder project changed", ErrUnavailable)
@@ -478,15 +574,22 @@ func (p *Podman) CheckRecipe(ctx context.Context, steps []string) (string, error
 	if err := p.statusLocked(ctx); err != nil {
 		return "", err
 	}
-	if err := p.checkBox(ctx); err != nil {
-		return "", err
+	if p.Layout == nil {
+		if err := p.checkBox(ctx); err != nil {
+			return "", err
+		}
 	}
 	const check = `import sys
 s="  RiVer   BeTA  "
 for step in sys.argv[1:]:
     s={"trim":s.strip,"collapse_space":lambda:" ".join(s.split()),"lowercase":s.lower,"uppercase":s.upper}[step]()
 sys.stdout.write(s)`
-	out, err := p.podman(ctx, append([]string{"exec", "--workdir", "/", p.name(), "python3", "-I", "-S", "-c", check}, steps...)...)
+	args := []string{"exec", "--workdir", "/", p.name(), "python3", "-I", "-S", "-c", check}
+	if p.Layout != nil {
+		// No previous Chat code, writable home, drive or project in the validator.
+		args = []string{"run", "--rm", "--pull=never", "--network=none", "--http-proxy=false", "--no-hosts", "--cap-drop=all", "--security-opt=no-new-privileges", "--read-only", "--memory=128m", "--pids-limit=32", "--timeout=15", DefaultImage, "python3", "-I", "-S", "-c", check}
+	}
+	out, err := p.podman(ctx, append(args, steps...)...)
 	if err != nil {
 		return "", errors.New("synthetic check failed. Check that the offline Workbox is running with Python")
 	}

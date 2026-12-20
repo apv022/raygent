@@ -7,4 +7,4 @@ RUN set -eu; \
     apt-get -o Acquire::Check-Valid-Until=false -o APT::Update::Error-Mode=any update; \
     apt-get install -y --no-install-recommends ca-certificates curl git jq make python3 python3-venv; \
     mv /tmp/debian.sources "$src"; rm -rf /var/lib/apt/lists/*; \
-    git --version && make --version && python3 -m venv --help >/dev/null
+    curl --version && git --version && make --version && python3 -m venv --help >/dev/null

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/apv022/raygent/internal/runner"
 	"strings"
 	"sync"
 	"time"
@@ -306,6 +307,10 @@ func (a *Agent) runCall(ctx context.Context, s *session, t *task, c llm.ToolCall
 		return "not run: " + err.Error()
 	}
 
+	s.mu.Lock()
+	chat := s.info.Mode == ModeChat
+	project := s.info.Project != ""
+	s.mu.Unlock()
 	var d rules.Decision
 	if prep.NoRule != "" {
 		// Remembering procedures (the skills grant): no permission is involved or granted.
@@ -313,12 +318,26 @@ func (a *Agent) runCall(ctx context.Context, s *session, t *task, c llm.ToolCall
 	} else {
 		d = a.decider.Decide(prep.Rule, s.rulesSession())
 	}
+	// The Chat access level, enforced here at the tool boundary, never in a client.
+	fromAccess := false
+	var gen string
+	var mode AccessMode
+	if !chat && a.access != nil && workboxTool(c.Name) {
+		return a.reject(s, info, "the Chat Workbox is unavailable in Coder")
+	}
+	if project && (prep.Effect == tools.EffectExternal || c.Name == "sol_call" || c.Name == "delegate") {
+		d, fromAccess = stricter(d, rules.Decision{Action: rules.Confirm, Reason: "This Coder call may publish, transfer data or act outside the project. Check the complete command and destination."})
+	}
+	if chat && a.access != nil {
+		mode, gen = a.accessMode()
+		d, fromAccess = stricter(d, accessDecision(mode, c.Name, prep.Effect))
+	}
 	di := &DecisionInfo{Action: string(d.Action), Rules: d.Rules, Reason: a.red.String(d.Reason)}
 	key := c.Name + "\x00" + c.Arguments
 
 	s.mu.Lock()
 	repeated := a.countRepeatLocked(t, key)
-	taskApproved := t.approvals[key]
+	taskApproved := !fromAccess && t.approvals[key]
 	s.mu.Unlock()
 
 	needConfirm := d.Action == rules.Confirm && !taskApproved
@@ -331,9 +350,14 @@ func (a *Agent) runCall(ctx context.Context, s *session, t *task, c llm.ToolCall
 		return a.deny(s, t, info, di, d)
 	}
 	if needConfirm {
-		ans, err := a.confirm(ctx, s, t, info, prep.Rule, d, reason)
+		ans, err := a.confirm(ctx, s, t, info, prep.Rule, d, reason, fromAccess)
 		if err != nil {
 			return "not run: " + err.Error()
+		}
+		if chat && a.access != nil {
+			if _, now := a.accessMode(); now != gen {
+				return a.reject(s, info, "approval revoked because Chat access changed. Nothing ran.")
+			}
 		}
 		switch ans {
 		case AnswerDeny:
@@ -344,8 +368,29 @@ func (a *Agent) runCall(ctx context.Context, s *session, t *task, c llm.ToolCall
 			t.approvals[key] = true
 			s.mu.Unlock()
 		}
+
 		di.Action = string(rules.Allow)
 	}
+	if s.tool(c.Name) == nil {
+		return a.reject(s, info, "tool access revoked. Nothing ran.")
+	}
+	if chat && a.access != nil {
+		check := func() error {
+			if _, now := a.accessMode(); now != gen || s.tool(c.Name) == nil {
+				return errors.New("Chat access changed or was revoked. Nothing ran.")
+			}
+			return nil
+		}
+		if err := check(); err != nil {
+			return a.reject(s, info, err.Error())
+		}
+		ctx = runner.WithAccessCheck(ctx, check)
+	}
+	return a.finishCall(ctx, s, t, info, di, d, prep)
+}
+
+// finishCall runs a decided call.
+func (a *Agent) finishCall(ctx context.Context, s *session, t *task, info ToolCallInfo, di *DecisionInfo, d rules.Decision, prep *tools.Prepared) string {
 	if a.onRead != nil && prep.Rule.Tool == "read" && prep.Rule.Path != "" {
 		a.onRead(prep.Rule.Path)
 	}
@@ -398,14 +443,15 @@ func (a *Agent) deny(s *session, t *task, info ToolCallInfo, di *DecisionInfo, d
 
 // confirm pauses the call until the owner answers or the task ends. It never
 // times out into yes.
-func (a *Agent) confirm(ctx context.Context, s *session, t *task, info ToolCallInfo, rc rules.Call, d rules.Decision, reason string) (Answer, error) {
+func (a *Agent) confirm(ctx context.Context, s *session, t *task, info ToolCallInfo, rc rules.Call, d rules.Decision, reason string, fromAccess bool) (Answer, error) {
 	ci := &ConfirmInfo{
-		ID:     randomHex(4),
-		Call:   info,
-		Rules:  d.Rules,
-		Reason: a.red.String(reason),
-		Node:   a.node,
-		Match:  a.red.String(rules.DescribeCall(rc)),
+		OnceOnly: fromAccess,
+		ID:       randomHex(4),
+		Call:     info,
+		Rules:    d.Rules,
+		Reason:   a.red.String(reason),
+		Node:     a.node,
+		Match:    a.red.String(rules.DescribeCall(rc)),
 	}
 	ch := make(chan Answer, 1)
 	s.mu.Lock()
@@ -432,6 +478,9 @@ func (a *Agent) confirm(ctx context.Context, s *session, t *task, info ToolCallI
 		}
 		s.mu.Unlock()
 		return "", context.Cause(ctx)
+	}
+	if (ans == AnswerAlways || ans == AnswerTask) && fromAccess {
+		ans = AnswerOnce
 	}
 	if ans == AnswerAlways {
 		if a.save == nil {

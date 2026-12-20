@@ -408,6 +408,9 @@ func (a *App) actCancel(ctx context.Context, c sol.Call) (any, error) {
 }
 
 func (a *App) actConfirm(ctx context.Context, c sol.Call) (any, error) {
+	if !c.Caller.Self || c.Caller.IsAgent() {
+		return nil, sol.Errorf("forbidden", "only the owner can answer an approval")
+	}
 	var in struct {
 		Session string `json:"session"`
 		ID      string `json:"id"`

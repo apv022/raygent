@@ -11,6 +11,7 @@ import {
 } from '/lib.js';
 import { CallAudio } from '/voice-audio.js';
 import { ReadAloud } from '/read-aloud.js';
+import '/access.js'; // Chat access: runner, /work mount and access level (docs/CHAT-ACCESS.md)
 
 const $ = (id) => document.getElementById(id);
 const $app = $('app'), $sessions = $('sessions'), $timeline = $('timeline'), $scroll = $('scroll');
@@ -552,7 +553,8 @@ function renderCoderBar(c, mode) {
   const i = info();
   const device = i?.owner || (st?.host ? st.host_name || 'another device' : s.node || 'this device');
   const folder = state.cur ? i?.project : state.coderProject?.path;
-  const perm = folder ? 'Dedicated container · /work' : 'Project required · start a new Coder task';
+  const network = i?.project_network === 'pasta' ? 'Internet enabled' : i?.project_network === 'none' ? 'Offline' : state.cur ? 'Network unverified · new task for defaults' : 'Network set at start';
+  const perm = folder ? 'Dedicated container · /work · ' + network : 'Project required · start a new Coder task';
   bar.hidden = false;
   render(bar, html`<span class="cb-item" title="Runs on"><sol-icon name="device"></sol-icon>${device}</span>
     ${folder ? html`<span class="cb-item cb-dir" title="Starting folder"><sol-icon name="folder"></sol-icon><code>${folder}</code></span>` : 'Folder unverified'}
@@ -714,7 +716,7 @@ async function loadGrants() {
 function chatToolsPanel() {
   const list = state.grantInfo || [];
   return html`<section class="sec"><h2>Chat tools</h2>
-    <p class="why">Available tools work automatically on the selected runner. Sol permissions still apply.</p>
+    <p class="why">Chat access on the selected runner governs tool approvals. Sol permissions still apply.</p>
     ${list.length ? list.map(g => html`<p class="why" data-capability="${g.name}"><strong>${g.label}</strong> · ${g.available ? g.detail || 'Available' : g.reason || 'Unavailable on this runner'}</p>`)
       : html`<p class="why">Check the runner connection and model setup to see available tools.</p>`}
   </section>`;
@@ -861,9 +863,9 @@ function confirmHTML(it) {
   const busy = state.busy.has(c.id);
   return html`<section class="gate" aria-label="Raygent is waiting for you">
     <p class="gate-q">Allow Raygent to run this?</p>
-    <pre class="gate-call"><span class="tool-name">${c.call.tool}</span> ${callSummary(c.call, 400)}</pre>
+    <pre class="gate-call"><span class="tool-name">${c.call.tool}</span> ${c.once_only ? c.call.arguments : callSummary(c.call, 400)}</pre>
     ${c.reason ? html`<p class="why">${c.reason}</p>` : ''}
-    <div class="answers">${['once', 'task', 'always', 'deny'].map((a) => html`
+    <div class="answers">${(c.once_only ? ['once','deny'] : ['once', 'task', 'always', 'deny']).map((a) => html`
       <button type="button" class="ans ans-${a}" data-confirm="${c.id}" data-answer="${a}" ${busy ? raw('disabled') : ''}>${ANSWER_COPY[a]}</button>`)}</div>
   </section>`;
 }
@@ -2810,7 +2812,7 @@ function renderSettings() {
       <p class="why">Remote notices need both devices online and notifications allowed in Sol on the receiving device. No offline queue. Tap a notice to open the chat.</p>
     </section>` : ''}
     ${st.client_only || st.host ? '' : html`<section class="sec"><h2>Coder and approvals</h2>
-      <p class="why">Each Coder task uses a new rootless Debian container. Only the selected project is mounted at /work. Chat keeps its own Workbox.</p>
+      <p class="why">Each Coder task mounts only your project at /work. New tasks include curl and outbound internet unless the runner explicitly disables it. Existing offline tasks keep their packages and stay offline. For internet, start a new task with the same folder and reinstall dependencies.</p>
       <label class="switch"><input type="checkbox" data-setting="auto" ${st.auto ? raw('checked') : ''} ${st.auto_locked ? raw('disabled') : ''}>
         <span><strong>Auto mode</strong>
         <span class="why">Don't stop to ask about steps your rules mark for review. Denied steps stay denied.${st.auto_locked ? ' Turned on when Raygent was started.' : ''}</span></span></label>
@@ -3280,7 +3282,7 @@ async function openCoderDialog({ from = null }) {
   coderDlg.draft = from ? '' : $text.value.trim();
   const fromInfo = from && state.sessions.find((x) => x.id === from);
   $('coder-dialog').querySelector('h2').textContent = from ? 'Continue in Coder' : 'New coding task';
-  $('cf-intro').textContent = 'Coder is a separate task that can use the shell and files of one folder on one device, under your rules. This chat stays as it is.';
+  $('cf-intro').textContent = 'Project files persist. Installed packages stay with each task.';
   $('cf-carry').textContent = from
     ? `The title of “${fromInfo?.title || 'this chat'}” and its last exchange go into your first message as text, which you can edit before sending. No files, artifacts or permissions carry over.`
     : coderDlg.draft ? 'Your draft goes into the first message; you can edit it before sending.' : 'Nothing: the task starts empty.';
@@ -3305,10 +3307,78 @@ async function openCoderDialog({ from = null }) {
   }
 }
 
+let folderSeq = 0;
+function closeNewFolder() {
+  ++folderSeq;
+  $('cf-new').setAttribute('aria-expanded', 'false');
+  $('cf-create').hidden = true;
+  $('cf-folder').disabled = $('cf-device').disabled = $('cf-new').disabled = $('cf-open').disabled = false;
+  $('cf-parent').replaceChildren();
+  $('cf-name').value = '';
+  $('cf-error').hidden = true;
+}
+async function folderRequest(data) {
+  const res = await fetch('/api/project-folder', { method: 'POST', redirect: 'error', cache: 'no-store',
+    headers: { 'Content-Type': 'application/json', 'X-Raygent-Settings': 'access' }, body: JSON.stringify(data) });
+  if (!res.ok) throw new Error((await res.text()).trim() || 'Runner unavailable');
+  return res.json();
+}
+function folderPath() {
+  const name = $('cf-name').value, parent = $('cf-parent').value;
+  const valid = parent && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(name);
+  $('cf-path').textContent = valid ? 'Create ' + parent + '/' + name + ' on ' + $('cf-device').selectedOptions[0].textContent
+    : 'Use one name starting with a letter or number. Dots, underscores and hyphens are allowed.';
+  $('cf-mkdir').disabled = !valid;
+}
+$('cf-name').addEventListener('input', folderPath);
+$('cf-name').addEventListener('keydown', e => { if (e.key === 'Enter') e.preventDefault(); });
+$('cf-parent').addEventListener('change', folderPath);
+$('cf-new').addEventListener('click', async () => {
+  if (!$('cf-create').hidden) { closeNewFolder(); return; }
+  const device = $('cf-device').value, seq = ++folderSeq;
+  $('cf-error').hidden = true;
+  $('cf-new').disabled = true;
+  try {
+    if (!device && state.settings?.client_only) throw new Error('Select a runner first.');
+    const result = await folderRequest({device});
+    if (seq !== folderSeq) return;
+    if (!result.parents?.length) throw new Error('No available project parents on this runner. Choose an existing folder.');
+    for (const p of result.parents) {
+      const opt = new Option(p.path, p.path);
+      opt.dataset.identity = p.identity;
+      $('cf-parent').append(opt);
+    }
+    $('cf-create').hidden = false;
+    $('cf-new').setAttribute('aria-expanded', 'true');
+    $('cf-open').disabled = true;
+    folderPath();
+    $('cf-name').focus();
+  } catch (err) {
+    if (seq === folderSeq) { $('cf-error').textContent = err.message; $('cf-error').hidden = false; }
+  } finally { if (seq === folderSeq) $('cf-new').disabled = false; }
+});
+$('cf-mkdir').addEventListener('click', async () => {
+  const device = $('cf-device').value, seq = ++folderSeq;
+  const parent = $('cf-parent').value, identity = $('cf-parent').selectedOptions[0].dataset.identity;
+  const name = $('cf-name').value;
+  $('cf-error').hidden = true;
+  const controls = ['cf-new','cf-device','cf-folder','cf-mkdir','cf-parent','cf-name'];
+  for (const id of controls) $(id).disabled = true;
+  try {
+    const out = await folderRequest({device,parent,identity,name});
+    if (seq !== folderSeq || device !== $('cf-device').value || out.path !== parent + '/' + name) return;
+    $('cf-folder').value = out.path;
+    closeNewFolder();
+    $('cf-open').focus();
+  } catch (err) {
+    if (seq === folderSeq) { $('cf-error').textContent = err.message; $('cf-error').hidden = false; }
+  } finally { for (const id of controls) $(id).disabled = false; }
+});
+
 function coderFields() {
+  closeNewFolder();
   const label = $('cf-device').selectedOptions[0]?.textContent || 'selected runner';
-  $('cf-note').textContent = 'Use an existing project on ' + label +
-    '. It is mounted read/write at /work in a new Debian container. Files persist. Installed packages stay with this task. Nothing runs until you send.';
+  $('cf-note').textContent = label + ' · Only this folder mounts at /work. New tasks have curl and internet unless restricted. Code can send data. Nothing runs until you send.';
 }
 $('cf-device').addEventListener('change', () => { $('cf-folder').value = ''; coderFields(); });
 
@@ -3323,6 +3393,7 @@ $('cf-cancel').addEventListener('click', () => $('coder-dialog').close());
 
 $('coder-form').addEventListener('submit', async (e) => {
   e.preventDefault();
+  if (!$('cf-create').hidden) return;
   const st = state.settings || {}, device = $('cf-device').value;
   const args = { device };
   const project = { path: $('cf-folder').value.trim(), device };

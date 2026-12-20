@@ -252,6 +252,9 @@ func (a *Agent) newSession(ctx context.Context, ns NewSession) (*session, error)
 				return nil, errors.New("Chat grants cannot be attached to project containers")
 			}
 			s.info.Project, err = projects.Bind(ctx, string(s.info.ID), ns.Project)
+			if policy, ok := projects.(interface{ NewProjectNetwork() string }); ok {
+				s.info.ProjectNetwork = policy.NewProjectNetwork()
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -272,6 +275,11 @@ func (a *Agent) newSession(ctx context.Context, ns NewSession) (*session, error)
 	s.tools = a.toolsFor(mode, grants)
 	s.defs = tools.Defs(s.tools)
 	s.system = a.buildSystem(mode, s.tools)
+	if s.info.ProjectNetwork == "pasta" {
+		s.system += "\nThis project has outbound internet and curl for public dependencies. No extra network approval is needed. This never authorizes publishing or uploading private data. Tool approvals for changes still apply.\n"
+	} else if s.info.ProjectNetwork == "none" {
+		s.system += "\nThe owner restricted this project container to offline operation. A separate fetch tool does not change that.\n"
+	}
 	s.tsess = a.tools.NewSession(string(s.info.ID), s.tainted)
 	if s.log, err = openLog(a.state, s.info.ID, a.node, s.term, a.red); err != nil {
 		return nil, err

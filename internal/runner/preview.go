@@ -39,7 +39,7 @@ func (p *Podman) PreviewArgs(s preview.Spec, project string) []string {
 // LaunchPreview is a preview.Launcher that runs the command in a preview container. It fails
 // closed: previews off, Podman unusable, or a bad project folder start nothing.
 func (p *Podman) LaunchPreview(ctx context.Context, s preview.Spec) (preview.Proc, error) {
-	if !p.Preview {
+	if !p.Preview || p.Layout != nil {
 		return nil, ErrPreviewOff
 	}
 	p.mu.Lock()

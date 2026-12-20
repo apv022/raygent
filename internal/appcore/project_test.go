@@ -21,6 +21,7 @@ import (
 	"github.com/apv022/raygent/internal/config"
 	"github.com/apv022/raygent/internal/core"
 	"github.com/apv022/raygent/internal/remote"
+	boxes "github.com/apv022/raygent/internal/runner"
 	"github.com/apv022/raygent/internal/solapp"
 	"github.com/apv022/raygent/internal/sollink"
 	"github.com/apv022/sol/sdk/go/sol"
@@ -39,8 +40,9 @@ func TestProjectStartAction(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	home := t.TempDir()
-	project := home + "/demo"
-	if err := os.Mkdir(project, 0700); err != nil {
+	t.Setenv("HOME", home)
+	project := home + "/Projects/demo"
+	if err := os.Mkdir(home+"/Projects", 0700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(home+"/sibling", []byte("private"), 0600); err != nil {
@@ -112,6 +114,54 @@ func TestProjectStartAction(t *testing.T) {
 	if err := app.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
+	// Exercise the local owner-only UI endpoint and the paired runner RPC.
+	settings := func(url string, q any, agent string, want int) []byte {
+		t.Helper()
+		body, _ := json.Marshal(q)
+		req := httptest.NewRequest("POST", url, bytes.NewReader(body))
+		for k, v := range map[string]string{"Sol-Self": "1", "Sol-Person": me.ID, "Sol-Device": phone.ID, "Sol-Agent": agent, "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json", "X-Raygent-Settings": "access"} {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		app.Handler().ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("%s %d %s", url, rec.Code, rec.Body.String())
+		}
+		return rec.Body.Bytes()
+	}
+	const folders = "/api/project-folder"
+	q := boxes.FolderRequest{Device: host.ID}
+	var options boxes.FolderResult
+	if err := json.Unmarshal(settings(folders, q, "", 200), &options); err != nil || len(options.Parents) != 1 || options.Network != "pasta" {
+		t.Fatalf("parents: %+v %v", options, err)
+	}
+	q.Name, q.Parent, q.Identity = "demo", options.Parents[0].Path, options.Parents[0].Identity
+	settings(folders, q, "helper", 403)
+	bad := q
+	bad.Device = "wrong"
+	settings(folders, bad, "", 409)
+	bad = q
+	bad.Name = "../other"
+	settings(folders, bad, "", 409)
+	if _, err := os.Stat(project); !os.IsNotExist(err) {
+		t.Fatal("created without owner")
+	}
+	var created boxes.FolderResult
+	if err := json.Unmarshal(settings(folders, q, "", 200), &created); err != nil || created.Path != project {
+		t.Fatal(created, err)
+	}
+	settings(folders, q, "", 409)
+	before, err := client.ChatAccess(ctx)
+	if err != nil || before.Revision == "" {
+		t.Fatal(before, err)
+	}
+	change := map[string]string{"mode": "full", "revision": before.Revision}
+	settings("/api/chat-access", change, "", 200)
+	change["mode"] = "ask"
+	settings("/api/chat-access", change, "", 503)
+	if now, err := runner.ChatAccess(ctx); err != nil || now.Mode != core.AccessFull {
+		t.Fatalf("stale grant accepted %+v %v", now, err)
+	}
 	call := func(name string, args any, ok bool) string {
 		t.Helper()
 		body, _ := json.Marshal(args)
@@ -147,7 +197,7 @@ func TestProjectStartAction(t *testing.T) {
 		Session core.SessionID
 		Info    core.SessionInfo
 	}
-	if json.Unmarshal([]byte(result), &out) != nil || out.Info.Project != project || out.Session == "" {
+	if json.Unmarshal([]byte(result), &out) != nil || out.Info.ProjectNetwork != "pasta" || out.Info.Project != project || out.Session == "" {
 		t.Fatalf("bad project receipt %s", result)
 	}
 	defer func() {

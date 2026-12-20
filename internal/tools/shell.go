@@ -46,8 +46,13 @@ func (t *shellTool) Prepare(s *Session, args string) (*Prepared, error) {
 	if a.Timeout > 0 {
 		timeout = min(timeout*5, secondsDur(a.Timeout)) // the model may extend, within reason
 	}
+	effect := EffectChange
+	if Outbound(a.Command) {
+		effect = EffectExternal
+	}
 	return &Prepared{
-		Rule: rules.Call{Tool: "shell"},
+		Effect: effect,
+		Rule:   rules.Call{Tool: "shell"},
 		Run: func(ctx context.Context) Result {
 			res, err := t.cfg.Sandbox.Run(ctx, sandbox.Request{
 				Command: wrapShell(a.Command),

@@ -64,13 +64,14 @@ const (
 
 // SessionInfo is a session as listed.
 type SessionInfo struct {
-	ModelOverride string    `json:"model_override,omitempty"`
-	StreamEpoch   string    `json:"stream_epoch,omitempty"`
-	Project       string    `json:"project,omitempty"`
-	ID            SessionID `json:"id"`
-	Title         string    `json:"title"`
-	Owner         string    `json:"owner"` // node name
-	Origin        Origin    `json:"origin"`
+	ProjectNetwork string    `json:"project_network,omitempty"`
+	ModelOverride  string    `json:"model_override,omitempty"`
+	StreamEpoch    string    `json:"stream_epoch,omitempty"`
+	Project        string    `json:"project,omitempty"`
+	ID             SessionID `json:"id"`
+	Title          string    `json:"title"`
+	Owner          string    `json:"owner"` // node name
+	Origin         Origin    `json:"origin"`
 	// Mode is chat or coder. Sessions from before modes load as coder and keep the tools
 	// their log recorded, never more.
 	Mode Mode `json:"mode,omitempty"`
@@ -177,12 +178,13 @@ type DecisionInfo struct {
 
 // ConfirmInfo is a pending confirmation.
 type ConfirmInfo struct {
-	ID     string       `json:"id"`
-	Call   ToolCallInfo `json:"call"`
-	Rules  []string     `json:"rules"`
-	Reason string       `json:"reason"`
-	Node   string       `json:"node"`
-	Match  string       `json:"match"` // what "always" would save, shown before saving
+	OnceOnly bool         `json:"once_only,omitempty"`
+	ID       string       `json:"id"`
+	Call     ToolCallInfo `json:"call"`
+	Rules    []string     `json:"rules"`
+	Reason   string       `json:"reason"`
+	Node     string       `json:"node"`
+	Match    string       `json:"match"` // what "always" would save, shown before saving
 }
 
 // Answer to a confirmation.

@@ -139,3 +139,20 @@ func TestConfigDirUnderSol(t *testing.T) {
 		t.Fatalf("bundled settings: %s %s", p.ConfigDir, p.Secrets)
 	}
 }
+
+func TestNetworkOmittedVersusDisabled(t *testing.T) {
+	for _, v := range []string{"", "false", "true"} {
+		f := t.TempDir() + "/config.toml"
+		body := "[runner]\n"
+		if v != "" {
+			body += "network = " + v + "\n"
+		}
+		if err := os.WriteFile(f, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(f)
+		if err != nil || cfg.Runner.NetworkSet != (v != "") || cfg.Runner.Network != (v == "true") {
+			t.Fatal(v, cfg, err)
+		}
+	}
+}
