@@ -1,6 +1,7 @@
 package solapp
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"mime"
@@ -33,8 +34,12 @@ func (a *App) handleVoice(w http.ResponseWriter, r *http.Request) {
 				bad(400, "Expected up to 45 seconds of mono 16 kHz PCM WAV.")
 				return
 			}
+			q.Binding = r.Header.Get("X-Raygent-Voice-Binding")
 			q.WAV = b
 			q.Preview = r.Header.Get("X-Raygent-Preview") == "1"
+			if !q.Preview {
+				q.Terms = a.voiceTerms(r.Context())
+			}
 		case "speak":
 			if media != "application/json" {
 				bad(415, "Expected JSON speech text.")
@@ -58,6 +63,10 @@ func (a *App) handleVoice(w http.ResponseWriter, r *http.Request) {
 		engine = svc.Voice
 	}
 	out, err := engine(r.Context(), q)
+	if err == voice.ErrRunnerChanged {
+		bad(http.StatusConflict, err.Error())
+		return
+	}
 	if err != nil {
 		bad(503, err.Error())
 		return
@@ -80,4 +89,28 @@ func (a *App) handleVoice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	send(200, out)
+}
+
+// voiceTerms is the owner's chosen agent name from this node's settings,
+// the only extra word recognition is biased toward. It never comes from
+// the request, a file or a transcript.
+func (a *App) voiceTerms(ctx context.Context) []string {
+	if a == nil {
+		return nil
+	}
+	// Reading the name never needs the settings panel's device or rule lists.
+	if h, ok := a.cfg.Core.(interface{ VoiceName() string }); ok {
+		return voice.CleanTerms([]string{h.VoiceName()})
+	}
+	if a.cfg.Settings == nil {
+		return nil
+	}
+	st, err := a.cfg.Settings.Settings(ctx)
+	if err != nil {
+		return nil
+	}
+	if name, ok := st["agent_name"].(string); ok && name != "" {
+		return voice.CleanTerms([]string{name})
+	}
+	return nil
 }

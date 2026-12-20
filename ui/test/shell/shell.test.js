@@ -822,9 +822,17 @@ test('a streamed sentence plays once and echo-cancelled interruption keeps the f
   const log = stubAudio(a, {echoCancellation: true});
   const original = a.w.fetch;
   const spoken = [], lengths = [];
+  let lateFinal;
   a.w.fetch = (path, opts) => {
     if (path === '/api/voice/speak') spoken.push(JSON.parse(opts.body).text);
-    if (path === '/api/voice/transcribe') lengths.push((opts.body.byteLength - 44) / 640);
+    if (path === '/api/voice/transcribe' && opts.headers['X-Raygent-Preview'] !== '1') {
+      lengths.push((opts.body.byteLength - 44) / 640);
+      // Hold the second final until End. An immediate second reply could
+      // legitimately begin playing before the browser gets to click End.
+      if (lengths.length === 2) return new Promise(resolve => {
+        lateFinal = () => resolve(Response.json({text:'This must be discarded'}));
+      });
+    }
     return original(path, opts);
   };
   const frames = (n, v) => { for (let i = 0; i < n; i++) log.frame(v); };
@@ -845,7 +853,9 @@ test('a streamed sentence plays once and echo-cancelled interruption keeps the f
   await until(() => lengths.length === 2, 'next utterance');
   assert.ok(lengths[1] >= 51, 'includes trigger speech and quiet tail');
   click(a, '#call-end');
+  lateFinal();
   await sleep(50);
+  assert.equal(log.turns.length, 1, 'no chat delivery after End');
   assert.equal(log.played, 1, 'cancelled playback does not restart');
 });
 
@@ -942,6 +952,110 @@ test('speech during a slow final extends the turn and discards the stale result'
   assert.ok(lengths[1] > 110, 'both segments retained');
   assert.equal(a.d.querySelectorAll('.msg-user').length, 1);
   assert.ok(a.$('.msg-user').textContent.includes('4:44 PM'));
+  click(a, '#call-end');
+});
+
+test('live partials start early, a dropped final is retried once, and the turn is sent once', async () => {
+  const a = await app(390, 850);
+  const log = stubAudio(a);
+  const original = a.w.fetch;
+  const frames = (n, v) => { for (let i = 0; i < n; i++) log.frame(v); };
+  const sent = [];
+  let finals = 0;
+  a.w.fetch = (path, opts) => {
+    if (path !== '/api/voice/transcribe') {
+      if (typeof opts?.body === 'string' && JSON.parse(opts.body).action === 'raygent.start') sent.push(opts.body);
+      return original(path, opts);
+    }
+    const n = (opts.body.byteLength - 44) / 640;
+    if (opts.headers['X-Raygent-Preview'] === '1') return Promise.resolve(new Response(JSON.stringify({text: n < 60 ? 'How many' : 'How many folders'})));
+    // The speculative tail decode (116 frames) succeeds with stale text;
+    // the real final (148 frames) is dropped in transit once.
+    if (n < 140) return Promise.resolve(new Response(JSON.stringify({text: ''})));
+    if (++finals === 1) return Promise.reject(new TypeError('Failed to fetch'));
+    return Promise.resolve(new Response(JSON.stringify({text: 'How many folders are in my SolDrive?'})));
+  };
+  click(a, '#voice');
+  await until(() => log.enabled, 'listening');
+  frames(40, 0.1); // the first preview goes out at 0.8 s of capture
+  await until(() => a.$('#call-heard').textContent === 'Hearing: How many…', 'first partial');
+  frames(60, 0.1);
+  await until(() => a.$('#call-heard').textContent === 'Hearing: How many folders…', 'next partial a second later');
+  frames(50, 0);
+  await until(() => a.$('.msg-user'), 'final after one retry');
+  assert.equal(finals, 2, 'one retry with the same audio');
+  assert.equal(sent.length, 1, 'the chat turn is sent once');
+  assert.ok(a.$('.msg-user').textContent.includes('SolDrive'));
+  click(a, '#call-end');
+});
+
+test('a final that fails twice mutes the call and sends nothing', async () => {
+  const a = await app(390, 850);
+  const log = stubAudio(a);
+  const original = a.w.fetch;
+  const frames = (n, v) => { for (let i = 0; i < n; i++) log.frame(v); };
+  let finals = 0;
+  a.w.fetch = (path, opts) => {
+    if (path !== '/api/voice/transcribe') return original(path, opts);
+    if (opts.headers['X-Raygent-Preview'] === '1') return Promise.resolve(new Response(JSON.stringify({text: ''})));
+    if ((opts.body.byteLength - 44) / 640 < 60) return Promise.resolve(new Response(JSON.stringify({text: ''}))); // the tail decode
+    finals++;
+    return Promise.resolve(new Response(JSON.stringify({error: 'Local transcription took too long and was stopped. Please try again.'}), {status: 503}));
+  };
+  click(a, '#voice');
+  await until(() => log.enabled, 'listening');
+  frames(35, 0.1);
+  frames(40, 0);
+  await until(() => a.$('#call').dataset.muted === 'true', 'muted after the failure');
+  assert.equal(finals, 2);
+  assert.ok(!a.$('.msg-user'), 'nothing sent');
+  assert.ok(/took too long.*No chat turn was sent/.test(a.$('#call-note').textContent), a.$('#call-note').textContent);
+  click(a, '#call-end');
+});
+
+for (const action of ['mute','end']) test(action + ' during a dropped final prevents retry and chat delivery', async () => {
+  const a = await app(390, 850);
+  const log = stubAudio(a);
+  const original = a.w.fetch;
+  let finals = 0, turns = 0;
+  a.w.fetch = (path, opts) => {
+    if (path === '/api/voice/transcribe') {
+      if (opts.headers['X-Raygent-Preview'] === '1' || (opts.body.byteLength - 44) / 640 < 60) return Promise.resolve(Response.json({text:''}));
+      finals++;
+      return Promise.reject(new TypeError('connection lost'));
+    }
+    if (typeof opts?.body === 'string' && ['raygent.start','raygent.prompt'].includes(JSON.parse(opts.body).action)) turns++;
+    return original(path, opts);
+  };
+  click(a, '#voice');
+  await until(() => log.enabled, 'listening');
+  for (let i=0; i<75; i++) log.frame(i<35 ? 0.1 : 0);
+  await until(() => finals === 1, 'dropped final');
+  click(a, '#call-' + action);
+  await sleep(850);
+  assert.equal(finals, 1);
+  assert.equal(turns, 0);
+  assert.ok(!log.enabled, 'mic disabled');
+  if (action === 'mute') click(a, '#call-end');
+});
+
+test('steady background noise still ends a turn' , async () => {
+  const a = await app(390, 850);
+  const log = stubAudio(a);
+  const original = a.w.fetch;
+  let uploads = 0;
+  a.w.fetch = (path, opts) => {
+    if (path === '/api/voice/transcribe' && opts.headers['X-Raygent-Preview'] !== '1') uploads++;
+    return original(path, opts);
+  };
+  const frames = (n, v) => { for (let i = 0; i < n; i++) log.frame(v); };
+  click(a, '#voice');
+  await until(() => log.enabled, 'listening');
+  frames(150, 0.016); // a fan above the fixed 0.012 speech level: not speech
+  assert.equal(a.$('#call').dataset.phase, 'listening');
+  frames(40, 0.1);
+  frames(60, 0.016);
+  await until(() => uploads === 1, 'the turn ended in noise');
   click(a, '#call-end');
 });
 

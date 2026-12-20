@@ -16,7 +16,51 @@ public final class PhoneConversationTest {
         finally { c.disconnect(); }
     }
 
+    static byte[] frame(int amplitude, boolean sine) {
+        byte[] f = new byte[PhoneConversation.FRAME];
+        for (int j = 0; j < f.length / 2; j++) {
+            short x = (short)(sine ? amplitude * Math.sin(2*Math.PI*400*j/16000) : (j % 2 == 0 ? amplitude : -amplitude));
+            f[2*j] = (byte)x; f[2*j+1] = (byte)(x >> 8);
+        }
+        return f;
+    }
+
+    // Steady noise above the fixed level must neither start a turn nor hold
+    // one open; speech over it still ends after the usual quiet second.
+    static void noiseChecks() {
+        PhoneConversation c = new PhoneConversation();
+        byte[] fan = frame(560, false), voice = frame(8000, true);
+        for (int i = 0; i < 200; i++) if (c.accept(fan) != null) throw new AssertionError("noise started a turn");
+        for (int i = 0; i < 40; i++) if (c.accept(voice) != null) throw new AssertionError("ended during speech");
+        byte[] wav = null;
+        int n = 0;
+        while (wav == null && n < 80) { wav = c.accept(fan); n++; }
+        if (wav == null || n != 50) throw new AssertionError("no endpoint in noise: " + n);
+        // A lone burst in the pause is ignored; two loud frames resume speech.
+        c = new PhoneConversation();
+        for (int i = 0; i < 40; i++) c.accept(voice);
+        byte[] silent = new byte[PhoneConversation.FRAME];
+        for (int i = 0; i < 50; i++) { // 49 quiet frames and one burst
+            if (c.accept(i == 25 ? voice : silent) != null) throw new AssertionError("early endpoint");
+        }
+        if (c.accept(silent) == null) throw new AssertionError("burst reset the pause");
+        // Reaching the cap must terminate capture without sending a fragment.
+        c = new PhoneConversation();
+        try {
+            for (int i = 0; i < 760; i++) {
+                if (c.accept(voice) != null) throw new AssertionError("partial turn submitted");
+            }
+            throw new AssertionError("unbounded capture");
+        } catch (IllegalStateException expected) {
+            if (!"utterance too long".equals(expected.getMessage())) throw expected;
+        }
+        c.stop();
+        try { c.accept(silent); throw new AssertionError("capture after End"); }
+        catch (IllegalStateException expected) { /* stopped */ }
+    }
+
     public static void main(String[] args) throws Exception {
+        noiseChecks();
         String origin = args[0];
         PhoneConversation call = new PhoneConversation();
         PhoneLink link = new PhoneLink(origin, "fixture", "native-fixture");

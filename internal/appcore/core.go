@@ -3,6 +3,7 @@ package appcore
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"github.com/apv022/raygent/internal/coding"
@@ -34,12 +35,14 @@ import (
 // banner that says so; saving a model (raygent.setup) builds the real agent and swaps it in,
 // with no restart. Sessions live on disk, so the new agent sees the old ones.
 type hotCore struct {
-	speechPack kokoroJob
-	coding     *coding.Manager
-	paths      config.Paths
-	args       []string
-	sol        *sollink.Link // nil without Sol
-	arts       *artifact.Store
+	speechPack   kokoroJob
+	voiceClient  *remote.Client
+	voiceBinding string
+	coding       *coding.Manager
+	paths        config.Paths
+	args         []string
+	sol          *sollink.Link // nil without Sol
+	arts         *artifact.Store
 
 	settingsMu sync.Mutex
 	mu         sync.RWMutex
@@ -817,17 +820,42 @@ func (h *hotCore) Coding(ctx context.Context, q coding.Request) (coding.View, er
 	return coding.View{}, errors.New("unknown paired host")
 }
 
+func (h *hotCore) VoiceName() string { return cli.LoadSettings(h.paths).AgentName }
+
+// Pin browser capture to the exact client seen at call start. Switching
+// runners during a partial or the one retry must never reroute the audio.
 func (h *hotCore) Voice(ctx context.Context, q voice.Request) (voice.Result, error) {
-	h.mu.RLock()
+	h.mu.Lock()
 	c, on := h.c, h.remoteOn
-	h.mu.RUnlock()
-	if remote, ok := c.(voice.Service); ok {
-		return remote.Voice(ctx, q)
+	client, _ := c.(*remote.Client)
+	if h.voiceBinding == "" || h.voiceClient != client {
+		h.voiceClient, h.voiceBinding = client, rand.Text()
 	}
-	if on != "" {
+	binding := h.voiceBinding
+	h.mu.Unlock()
+	if q.Binding != "" && q.Binding != binding {
+		return voice.Result{}, voice.ErrRunnerChanged
+	}
+	engine := voice.Local
+	if svc, ok := c.(voice.Service); ok {
+		engine = svc.Voice
+	} else if on != "" {
 		return voice.Result{Error: "The selected execution device is unavailable."}, nil
 	}
-	return voice.Local(ctx, q)
+	out, err := engine(ctx, q)
+	if q.Op == "status" {
+		out.Binding = binding
+	}
+	if q.Binding != "" {
+		h.mu.RLock()
+		now, _ := h.c.(*remote.Client)
+		changed := now != client || h.remoteOn != on || h.voiceBinding != binding
+		h.mu.RUnlock()
+		if changed {
+			return voice.Result{}, voice.ErrRunnerChanged
+		}
+	}
+	return out, err
 }
 
 // PhoneRunner pins the exact client, including its dial target. Never use the

@@ -404,6 +404,9 @@ func (c *Client) call(ctx context.Context, q request, out any) error {
 		_ = conn.SetDeadline(dl)
 	}
 	if err := writeLine(conn, q); err != nil {
+		if q.M == "voice" || q.M == "kokoro" {
+			return &HostError{Kind: KindUnavailable, Node: c.node, Err: fmt.Errorf("voice connection interrupted: %w", err)}
+		}
 		return err
 	}
 	var reader io.Reader = conn

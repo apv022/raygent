@@ -117,7 +117,7 @@ func (c *androidVoiceControl) turn(w http.ResponseWriter, r *http.Request) {
 		failed()
 		return
 	}
-	heard, err := p.speech.Voice(ctx, voice.Request{Op: "transcribe", WAV: data})
+	heard, err := p.speech.Voice(ctx, voice.Request{Op: "transcribe", WAV: data, Terms: c.app.voiceTerms(ctx)})
 	if err != nil || heard.Error != "" || !live() {
 		failed()
 		return

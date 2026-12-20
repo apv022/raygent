@@ -1,5 +1,10 @@
 # TASKS.md
 
+## Local speech
+
+- [x] Integrate final-only vocabulary, adaptive noise handling, earlier previews and bounded recognition recovery. Check stale runners, muted and ended calls, and replay. See [VOICE-BENCH.md](docs/VOICE-BENCH.md).
+- [ ] Confirm microphone, speaker echo and foreground service behavior on a physical Pixel using the beta build.
+
 ## Runner permissions
 
 - [x] Gate broad Chat access, bind settings and approvals to the selected runner, isolate read-only operations and keep Chat offline.

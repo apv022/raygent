@@ -96,12 +96,16 @@ export class CallAudio {
     this.pre = [];
     this.frames = null;
     this.quiet = this.loud = 0;
+    this.wasVoiced = false;
   }
   frame(f) {
     if ((!this.cb && !this.interrupt) || this.closed) return;
     let sum = 0;
     for (const x of f) sum += x*x;
-    const rms = Math.sqrt(sum / f.length), voiced = rms > 0.012;
+    const rms = Math.sqrt(sum / f.length), floor = noiseFloor(this, rms);
+    // Speech is louder than a fixed level and than the room's own noise,
+    // so steady background noise can still end a turn (docs/VOICE-BENCH.md).
+    const voiced = rms > Math.max(0.012, 2.5 * Math.min(floor, 0.02));
     if (this.interrupt) {
       this.pre.push(f);
       if (this.pre.length > 18) this.pre.shift();
@@ -134,14 +138,19 @@ export class CallAudio {
       return;
     }
     this.frames.push(f);
-    this.quiet = voiced ? 0 : this.quiet + 1;
+    // A lone loud frame in a pause is a noise burst, not speech resuming.
+    if (!voiced) this.quiet++;
+    else if (this.wasVoiced) this.quiet = 0;
+    this.wasVoiced = voiced;
     // Give longer instructions room for a pause. Start decoding during the
     // silence, but invalidate that snapshot even for soft trailing sounds.
     const n = this.frames.length;
-    if (rms > 0.004) this.candidate = false;
+    if (rms > Math.max(0.004, 2 * Math.min(floor, 0.02))) this.candidate = false;
     if (this.quiet < (n - this.quiet >= 75 ? 48 : 32) && n < (this.maxFrames || 775)) {
       const tail = this.quiet === 16 && n - this.quiet >= 13;
-      if (this.preview && (tail || (voiced && n % (n < 500 ? 100 : 250) === 75))) {
+      // Readable partials: the first at 0.8 s, then every second (every 3 s
+      // after 10 s). The host drops a preview while one is running.
+      if (this.preview && (tail || (voiced && n >= 40 && (n - 40) % (n < 500 ? 50 : 150) === 0))) {
         this.candidate = this.preview(wav(this.frames, this.native ? 16000 : this.ctx.sampleRate), tail) && tail;
       }
       return;
@@ -205,6 +214,20 @@ export class CallAudio {
     if (this.tap) { this.tap.port.close(); this.tap.disconnect(); }
     this.ctx.close().catch(() => {});
   }
+}
+
+// noiseFloor is the quietest 20 ms frame of the last three seconds or so:
+// six half-second bins plus the current one. It persists across turns.
+export function noiseFloor(state, rms) {
+  const b = state.noise ||= {cur: Infinity, n: 0, mins: []};
+  b.cur = Math.min(b.cur, rms);
+  if (++b.n === 25) {
+    b.mins.push(b.cur);
+    if (b.mins.length > 6) b.mins.shift();
+    b.cur = Infinity;
+    b.n = 0;
+  }
+  return Math.min(b.cur, ...b.mins);
 }
 
 export function wav(frames, inputRate) {

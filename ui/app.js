@@ -1518,7 +1518,9 @@ async function voiceFetch(route, init = {}) {
   const response = await fetch('/api/voice/' + route, { cache: 'no-store', ...init });
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
-    throw new Error(typeof data.error === 'string' ? data.error : (data.error?.message || data.message || 'Could not reach the voice engine.'));
+    const error = new Error(typeof data.error === 'string' ? data.error : (data.error?.message || data.message || 'Could not reach the voice engine.'));
+    error.status = response.status;
+    throw error;
   }
   return response;
 }
@@ -1544,6 +1546,7 @@ async function startCall() {
     if (voice.audio !== audio) return;
     if (!status.ready) throw new Error(status.error || 'The selected Raygent host does not have the voice package.');
     if (usesKokoro() && !status.kokoro) throw new Error('Install Kokoro on the runner or choose Piper in Settings.');
+    voice.binding = status.binding || '';
     if (status.max_seconds >= 45) audio.maxFrames = 2225; // older hosts accept only 16 s
     await audio.open();
     if (voice.audio !== audio) return;
@@ -1643,8 +1646,20 @@ function listen(echo = '') {
   const req = voice.request = new AbortController();
   let pending, busy = false, revision = 0;
   const decode = (wav, partial = false) => voiceFetch('transcribe', {
-    method: 'POST', body: wav, headers: { 'Content-Type': 'audio/wav', 'X-Raygent-Preview': partial ? '1' : '0' }, signal: req.signal,
+    method: 'POST', body: wav, headers: { 'Content-Type': 'audio/wav', 'X-Raygent-Preview': partial ? '1' : '0', 'X-Raygent-Voice-Binding': voice.binding }, signal: req.signal,
   }).then(r => r.json());
+  // Transcribing has no side effect, so a final that failed in transit
+  // (dropped connection, busy or restarting host) is retried once with the
+  // same audio. The chat turn itself is still sent exactly once, by said().
+  async function finalDecode(wav, current) {
+    try { return await decode(wav); }
+    catch (err) {
+      if (!current() || !(err?.name === 'TypeError' || [502, 503, 504].includes(err?.status))) throw err;
+      await new Promise(resolve => setTimeout(resolve, 700));
+      if (!current()) throw err;
+      return decode(wav);
+    }
+  }
   function preview(wav, tail) {
     if (busy) return false;
     busy = true;
@@ -1671,7 +1686,7 @@ function listen(echo = '') {
       let out = last;
       if (!reuse || !last?.text?.trim()) {
         busy = true;
-        const final = decode(wav).finally(() => { busy = false; });
+        const final = finalDecode(wav, current).finally(() => { busy = false; });
         pending = final.catch(() => null);
         out = await final;
       }
@@ -1690,8 +1705,8 @@ function listen(echo = '') {
       if (!current()) return;
       voice.request = null;
       voice.audio.pause();
-      if (voice.audio.native) { endCall(); fail(err); return; }
-      voice.note = err.message;
+      if (voice.audio.native || err?.status === 409) { endCall(); fail(err); return; }
+      voice.note = `${err.message} No chat turn was sent. Unmute to speak again.`;
       voice.muted = true;
       listen();
     }

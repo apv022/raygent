@@ -11,7 +11,13 @@ final class PhoneConversation {
     static final int FRAME = 640; // 20 ms of mono signed 16 kHz PCM
     private final ByteArrayOutputStream speech = new ByteArrayOutputStream();
     private final byte[][] onset = new byte[10][FRAME];
-    private int pos, voiced, quiet;
+    private int pos, voiced, quiet, skip;
+    private boolean wasLoud;
+    // Noise floor: the quietest frame (mean square) of the last ~3 s, kept
+    // as six half-second bins plus the current one, as in ui/voice-audio.js.
+    private final long[] mins = new long[6];
+    private int bins, binFrames;
+    private long binMin = Long.MAX_VALUE;
     private volatile boolean ended;
     private volatile String phase = "Connecting";
 
@@ -35,6 +41,8 @@ final class PhoneConversation {
             try {
                 while (!ended && wav == null) {
                     audio.read(frame);
+                    // Let the room's echo of the reply die away before listening.
+                    if (skip > 0) { skip--; continue; }
                     wav = accept(frame);
                 }
             } finally { audio.pause(); }
@@ -44,6 +52,7 @@ final class PhoneConversation {
             if (!ended && reply.length > 0) {
                 phase = "Speaking";
                 audio.play(reply);
+                skip = 8; // 160 ms
             }
         }
     }
@@ -55,7 +64,11 @@ final class PhoneConversation {
             int x = (frame[i] & 255) | (frame[i+1] << 8);
             energy += x*x;
         }
-        boolean loud = energy > 500L * 500 * (FRAME / 2);
+        long meanSquare = energy / (FRAME / 2);
+        // Louder than a fixed level and than 2.5 times the room's noise
+        // (capped), so a steady fan or hum does not hold the turn open.
+        long noise = Math.min(floor(meanSquare), 655L * 655);
+        boolean loud = meanSquare > Math.max(500L * 500, noise * 25 / 4);
         if (speech.size() == 0) {
             System.arraycopy(frame, 0, onset[pos], 0, FRAME);
             pos = (pos + 1) % onset.length;
@@ -63,7 +76,10 @@ final class PhoneConversation {
             if (voiced < 5) return null;
             for (int i = 0; i < onset.length; i++) speech.write(onset[(pos+i)%onset.length], 0, FRAME);
         } else speech.write(frame, 0, FRAME);
-        quiet = loud ? 0 : quiet + 1;
+        // A lone loud frame in a pause is a noise burst, not speech resuming.
+        if (!loud) quiet++;
+        else if (wasLoud) quiet = 0;
+        wasLoud = loud;
         if (speech.size() > 15 * 32000) throw new IllegalStateException("utterance too long");
         if (quiet < 50) return null;
         int n = speech.size();
@@ -76,6 +92,19 @@ final class PhoneConversation {
         speech.reset();
         for (byte[] old : onset) java.util.Arrays.fill(old, (byte)0);
         voiced = quiet = pos = 0;
+        wasLoud = false;
         return b.array();
+    }
+
+    private long floor(long meanSquare) {
+        binMin = Math.min(binMin, meanSquare);
+        if (++binFrames == 25) {
+            mins[bins++ % mins.length] = binMin;
+            binMin = Long.MAX_VALUE;
+            binFrames = 0;
+        }
+        long low = binMin;
+        for (int i = 0; i < Math.min(bins, mins.length); i++) low = Math.min(low, mins[i]);
+        return low;
     }
 }
