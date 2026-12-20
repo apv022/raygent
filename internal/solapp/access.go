@@ -3,11 +3,11 @@ package solapp
 import (
 	"context"
 	"encoding/json"
-	"github.com/apv022/raygent/internal/runner"
 	"io"
 	"net/http"
 
 	"github.com/apv022/raygent/internal/core"
+	"github.com/apv022/raygent/internal/runner"
 )
 
 // chatAccess shows (GET) or sets (POST) the selected runner's Chat access level

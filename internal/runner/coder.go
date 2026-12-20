@@ -37,7 +37,7 @@ func (c CoderShell) Run(ctx context.Context, r sandbox.Request) (sandbox.Result,
 	if err != nil {
 		return sandbox.Result{}, err
 	}
-	cmd := exec.CommandContext(ctx, p.bin(), "exec", "-i", "--workdir", dir, p.name(), "sh", "-c", r.Command)
+	cmd := exec.CommandContext(ctx, p.bin(), "exec", "-i", "--workdir", dir, p.target(), "sh", "-c", r.Command)
 	cmd.Env = append(os.Environ(), p.Env...)
 	var out cappedOutput
 	cmd.Stdout, cmd.Stderr = &out, &out
@@ -48,7 +48,7 @@ func (c CoderShell) Run(ctx context.Context, r sandbox.Request) (sandbox.Result,
 		// dedicated task container, preserving its filesystem for the next turn.
 		stop, cancelStop := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancelStop()
-		if _, stopErr := p.podman(stop, "stop", "--time", "1", p.name()); stopErr != nil {
+		if _, stopErr := p.podman(stop, "stop", "--time", "1", p.target()); stopErr != nil {
 			return sandbox.Result{}, errors.New("Coder interruption requested but container stop is unconfirmed")
 		}
 	}

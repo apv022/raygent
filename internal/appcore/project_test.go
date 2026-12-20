@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -31,6 +32,12 @@ import (
 // Exercise the browser action on a paired client, including the runner's
 // real settings, registration, synthetic provider and command output.
 func TestProjectStartAction(t *testing.T) {
+	t.Run("fresh", func(t *testing.T) { projectStart(t, false) })
+	if os.Getenv("RAYGENT_TEST_CODER_PODMAN") == "1" {
+		t.Run("old-offline", func(t *testing.T) { projectStart(t, true) })
+	}
+}
+func projectStart(t *testing.T, legacy bool) {
 	realBox := os.Getenv("RAYGENT_TEST_CODER_PODMAN") == "1"
 	if !realBox {
 		t.Setenv("RAYGENT_PODMAN", filepath.Join(t.TempDir(), "missing"))
@@ -95,6 +102,23 @@ func TestProjectStartAction(t *testing.T) {
 	if err := os.WriteFile(hp.ConfigDir+"/settings.toml", []byte("shell=true\ncoder_host_shell=true\nauto=true\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	network := func(on bool) {
+		t.Helper()
+		cfg, err := os.ReadFile(hp.ConfigFile())
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg = bytes.Split(cfg, []byte("\n[runner]"))[0]
+		cfg = append(cfg, []byte(fmt.Sprintf("\n[runner]\nnetwork=%t\n", on))...)
+		if err := os.WriteFile(hp.ConfigFile(), cfg, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantNetwork := "pasta"
+	if legacy {
+		network(false)
+		wantNetwork = "none"
+	}
 	runner, _, err := New(ctx, hp, sollink.FromAPI(host.Client("raygent"), "raygent"), "--dev-unsandboxed")
 	if err != nil {
 		t.Fatal(err)
@@ -132,7 +156,7 @@ func TestProjectStartAction(t *testing.T) {
 	const folders = "/api/project-folder"
 	q := boxes.FolderRequest{Device: host.ID}
 	var options boxes.FolderResult
-	if err := json.Unmarshal(settings(folders, q, "", 200), &options); err != nil || len(options.Parents) != 1 || options.Network != "pasta" {
+	if err := json.Unmarshal(settings(folders, q, "", 200), &options); err != nil || len(options.Parents) != 1 || options.Network != wantNetwork {
 		t.Fatalf("parents: %+v %v", options, err)
 	}
 	q.Name, q.Parent, q.Identity = "demo", options.Parents[0].Path, options.Parents[0].Identity
@@ -197,11 +221,20 @@ func TestProjectStartAction(t *testing.T) {
 		Session core.SessionID
 		Info    core.SessionInfo
 	}
-	if json.Unmarshal([]byte(result), &out) != nil || out.Info.ProjectNetwork != "pasta" || out.Info.Project != project || out.Session == "" {
+	if json.Unmarshal([]byte(result), &out) != nil || out.Info.ProjectNetwork != wantNetwork || out.Info.Project != project || out.Session == "" {
 		t.Fatalf("bad project receipt %s", result)
 	}
+	bindings, _ := filepath.Glob(hp.StateDir + "/coder-projects/*.json")
+	if len(bindings) != 1 {
+		t.Fatalf("bindings %v", bindings)
+	}
+	raw, _ := os.ReadFile(bindings[0])
+	var b struct{ ContainerID, Dir string }
+	if json.Unmarshal(raw, &b) != nil || len(b.ContainerID) != 64 || b.Dir != project {
+		t.Fatal("missing verified task ID")
+	}
 	defer func() {
-		if err := runner.Delete(ctx, out.Session); err != nil {
+		if err := exec.Command("podman", "rm", "-f", "-t", "1", b.ContainerID).Run(); err != nil {
 			t.Error(err)
 		}
 	}()
@@ -228,5 +261,48 @@ func TestProjectStartAction(t *testing.T) {
 	}
 	if b, e := os.ReadFile(project + "/output"); e != nil || string(b) != "first\nfollow\n" {
 		t.Fatalf("missing project output %q, %v", b, e)
+	}
+
+	deletion := map[string]any{"session": out.Session, "project_epoch": out.Info.StreamEpoch}
+	if legacy {
+		network(true)
+		if err := runner.Rebuild(); err != nil {
+			t.Fatal(err)
+		}
+		call("delete", deletion, false)
+	}
+	curr, err := client.Session(ctx, out.Session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deletion["project_epoch"] = curr.StreamEpoch
+	deletion["cleanup"] = true
+	if got := call("delete", deletion, false); !strings.Contains(got, "not stopped") {
+		t.Fatal(got)
+	}
+	if err := os.WriteFile(project+"/AGENTS.md", []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	inspect := func() string {
+		data, e := exec.Command("podman", "inspect", "--format", "{{.State.StartedAt}}", b.ContainerID).Output()
+		if e != nil {
+			t.Fatal(e)
+		}
+		return string(data)
+	}
+	started := inspect()
+	t.Setenv("RAYGENT_PODMAN", home+"/unavailable")
+	call("archive", map[string]any{"session": out.Session, "archived": true}, true)
+	deletion["cleanup"] = false
+	call("delete", deletion, true)
+	call("delete", deletion, false)
+	if _, err := runner.Session(ctx, out.Session); err == nil {
+		t.Fatal("history still present")
+	}
+	if started != inspect() {
+		t.Fatal("deletion restarted the box")
+	}
+	if data, e := os.ReadFile(project + "/AGENTS.md"); e != nil || string(data) != "keep" {
+		t.Fatal("project altered")
 	}
 }

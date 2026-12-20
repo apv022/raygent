@@ -18,6 +18,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -45,6 +46,7 @@ var errNoArchive = errors.New("the agent on that device can't archive chats yet 
 const Path = "/_raygent/remote"
 
 type request struct {
+	Deletion   *core.DeleteOptions   `json:"deletion,omitempty"`
 	Folder     *runner.FolderRequest `json:"folder,omitempty"`
 	Kokoro     *KokoroRequest        `json:"kokoro_setup,omitempty"`
 	Plan       *PlanRequest          `json:"plan,omitempty"`
@@ -320,7 +322,16 @@ func serve(ctx context.Context, c core.Core, q request) (any, error) {
 		return nil, ar.Archive(ctx, q.ID, q.Text == "archived")
 	case "rename":
 		return nil, c.Rename(ctx, q.ID, q.Text)
-	case "delete":
+	case "delete", "project-delete-v2":
+		if _, ok := c.(Helloer); ok && !slices.Contains(helloOf(ctx, c).Caps, "coder") {
+			return nil, errors.New("delete on the original runner")
+		}
+		if q.M == "project-delete-v2" {
+			if q.Deletion == nil || q.Deletion.Epoch == "" {
+				return nil, errors.New("refresh project history before deleting")
+			}
+			ctx = core.WithDeleteOptions(ctx, *q.Deletion)
+		}
 		return nil, c.Delete(ctx, q.ID)
 	case "workspace", "workspace_diff":
 		w, ok := c.(core.Workspaces)
@@ -529,6 +540,10 @@ func (c *Client) Archive(ctx context.Context, id core.SessionID, archived bool) 
 }
 
 func (c *Client) Delete(ctx context.Context, id core.SessionID) error {
+	o := core.Deletion(ctx)
+	if o.Epoch != "" || o.Cleanup {
+		return c.call(ctx, request{M: "project-delete-v2", ID: id, Deletion: &o}, nil)
+	}
 	return c.call(ctx, request{M: "delete", ID: id}, nil)
 }
 

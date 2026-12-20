@@ -389,6 +389,10 @@ func (a *Agent) Prompt(ctx context.Context, id SessionID, text string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.deleting {
+		return ErrNoSession
+	}
+
 	if s.info.Mode != ModeChat {
 		if p, ok := a.toolCfg.Sandbox.(projectSandbox); ok {
 			if err := p.Check(string(id), s.info.Project); err != nil {
@@ -532,12 +536,18 @@ var _ Archiver = (*Agent)(nil)
 
 // Archive puts a session away or back, kept in its log.
 func (a *Agent) Archive(ctx context.Context, id SessionID, archived bool) error {
-	s, err := a.get(id)
+	s, err := a.owned(id)
 	if err != nil {
 		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.deleting {
+		return ErrNoSession
+	}
+	if s.info.Project != "" && s.task != nil {
+		return errors.New("finish or cancel this task before archiving")
+	}
 	if s.info.Archived == archived {
 		return nil
 	}
@@ -571,34 +581,73 @@ func (a *Agent) Rename(ctx context.Context, id SessionID, title string) error {
 	return nil
 }
 
-// Delete stops a session's task, ends its event streams and removes its logs.
+// DeleteOptions pins destructive project operations to the exact runner session
+// shown to the owner. Cleanup must be requested separately from history removal.
+type DeleteOptions struct {
+	Epoch   string `json:"project_epoch,omitempty"`
+	Cleanup bool   `json:"cleanup,omitempty"`
+}
+type deleteKey struct{}
+
+func WithDeleteOptions(ctx context.Context, o DeleteOptions) context.Context {
+	return context.WithValue(ctx, deleteKey{}, o)
+}
+func Deletion(ctx context.Context) DeleteOptions {
+	o, _ := ctx.Value(deleteKey{}).(DeleteOptions)
+	return o
+}
+
+// Delete removes a session. Project history never needs to launch its sandbox.
 func (a *Agent) Delete(ctx context.Context, id SessionID) error {
-	s, err := a.get(id)
+	s, err := a.owned(id)
 	if err != nil {
 		return err
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	o := Deletion(ctx)
 	s.mu.Lock()
 	t := s.task
 	project := s.info.Project
+	if s.deleting || (project != "" && t != nil) {
+		s.mu.Unlock()
+		return errors.New("finish or cancel this task before deleting")
+	}
+	if project != "" && (o.Epoch == "" || o.Epoch != s.info.StreamEpoch) || project == "" && (o.Epoch != "" || o.Cleanup) {
+		s.mu.Unlock()
+		return errors.New("runner or task changed. Refresh history and confirm deletion again")
+	}
+	s.deleting = true
 	s.mu.Unlock()
+	removed := false
+	defer func() {
+		if !removed {
+			s.mu.Lock()
+			s.deleting = false
+			s.mu.Unlock()
+		}
+	}()
 	if t != nil {
 		t.cancel(ErrCanceled)
 		select {
 		case <-t.done:
 		case <-time.After(10 * time.Second):
+			return errors.New("session is still stopping")
 		case <-ctx.Done():
 			return ctx.Err()
 		}
 	}
-	if project != "" {
-		if projects, ok := a.toolCfg.Sandbox.(projectSandbox); ok {
-			if err := projects.Remove(ctx, string(id)); err != nil {
-				return err
-			}
-		} else {
-			return errors.New("delete this project task on its original runner")
+	if o.Cleanup {
+		projects, ok := a.toolCfg.Sandbox.(projectSandbox)
+		if !ok {
+			return errors.New("cleanup requires the original Coder runner")
+		}
+		if err := projects.Remove(ctx, string(id), project); err != nil {
+			return err
 		}
 	}
+	removed = true
 	a.mu.Lock()
 	delete(a.sessions, id)
 	a.mu.Unlock()

@@ -87,6 +87,7 @@ type Podman struct {
 
 	compat          atomic.Bool // A never-started legacy Chat container still occupies the old name.
 	requireExisting bool
+	containerID     string
 	project         string // Expected identity of an existing Coder project, never created implicitly.
 	mu              sync.Mutex
 	status          error
@@ -210,7 +211,7 @@ func (p *Podman) CreateArgs() []string {
 		args = append(args, "--userns=keep-id")
 	}
 	if p.project != "" {
-		return append(args, "--env", "HOME=/root", "--workdir", "/work", "-v", p.WorkDir+":/work:rw", p.image(), "sleep", "infinity")
+		return append(args, "--label", "raygent.project="+p.Name, "--env", "HOME=/root", "--workdir", "/work", "-v", p.WorkDir+":/work:rw", p.image(), "sleep", "infinity")
 	}
 	return append(args,
 		"--env", "HOME=/work/.home", "--workdir", "/work",
@@ -275,7 +276,14 @@ func (p *Podman) ensureLocked(ctx context.Context) error {
 		}
 		if out, err := p.podman(ctx, p.CreateArgs()...); err != nil {
 			return fmt.Errorf("%w: creating the workbox: %s", ErrUnavailable, lastLine(out, err))
+		} else if p.project != "" {
+			p.containerID = strings.TrimSpace(string(out))
+			if !validID(p.containerID) {
+				return errors.New("could not record project container ID")
+			}
 		}
+	} else if p.project != "" && !p.requireExisting {
+		return errors.New("a container already occupies this task name. Nothing started")
 	}
 	legacy, err := p.inspectBox(ctx)
 	if err != nil {
@@ -288,14 +296,14 @@ func (p *Podman) ensureLocked(ctx context.Context) error {
 		p.compat.Store(true)
 		return p.ensureLocked(ctx)
 	}
-	if out, err := p.podman(ctx, "start", p.name()); err != nil {
+	if out, err := p.podman(ctx, "start", p.target()); err != nil {
 		return fmt.Errorf("%w: starting the workbox: %s", ErrUnavailable, lastLine(out, err))
 	}
 	if p.project != "" {
 		if err := p.workspace(); err != nil {
 			return err
 		}
-		out, err := p.podman(ctx, "exec", p.name(), "stat", "-c", "%d:%i", "/work")
+		out, err := p.podman(ctx, "exec", p.target(), "stat", "-c", "%d:%i", "/work")
 		if err != nil || strings.TrimSpace(string(out)) != p.project {
 			return fmt.Errorf("%w: project mount identity mismatch", ErrUnavailable)
 		}
@@ -304,7 +312,7 @@ func (p *Podman) ensureLocked(ctx context.Context) error {
 	// account. Keep the normal downloader sandbox on multi-ID hosts.
 	if !p.ready && p.Image == "" {
 		const initAPT = `if [ "$(awk '{n+=$3} END {print n}' /proc/self/uid_map)" = 1 ]; then printf '%s\n' 'APT::Sandbox::User "root";' > /etc/apt/apt.conf.d/99raygent-single-id; fi`
-		if out, err := p.podman(ctx, "exec", p.name(), "sh", "-ec", initAPT); err != nil {
+		if out, err := p.podman(ctx, "exec", p.target(), "sh", "-ec", initAPT); err != nil {
 			return fmt.Errorf("%w: preparing apt: %s", ErrUnavailable, lastLine(out, err))
 		}
 	}
@@ -350,8 +358,7 @@ func checkAccess(ctx context.Context) error {
 	return nil
 }
 
-// Run runs j in the workbox. Its script and files are written to .raygent-jobs/<id>/ in the work
-// directory first and stay there (they sync like everything else in it).
+// Run stages scripts in private runner scratch for v2 and in .raygent-jobs for v1.
 func (p *Podman) Run(ctx context.Context, j Job) (Result, error) {
 	switch j.Language {
 	case "", "python":
@@ -594,4 +601,12 @@ sys.stdout.write(s)`
 		return "", errors.New("synthetic check failed. Check that the offline Workbox is running with Python")
 	}
 	return string(out), nil
+}
+
+// Use the immutable ID for new project tasks, including cancellation.
+func (p *Podman) target() string {
+	if p.containerID != "" {
+		return p.containerID
+	}
+	return p.name()
 }

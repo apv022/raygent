@@ -215,11 +215,7 @@ func TestExistingOfflineProject(t *testing.T) {
 	if _, err := p.Bind(ctx, id, project); err != nil {
 		t.Fatal(err)
 	}
-	defer func() {
-		if err := p.Remove(context.Background(), id); err != nil {
-			t.Error(err)
-		}
-	}()
+	cleanupFixture(t, &p, id)
 	box, err := p.lookup(id)
 	if err != nil {
 		t.Fatal(err)
@@ -231,12 +227,21 @@ func TestExistingOfflineProject(t *testing.T) {
 		}
 	}
 	run("echo kept >/root/marker")
+	// Reproduce the original toast: applying today's network to yesterday's box.
+	box.Network = true
+	if err := box.checkBox(ctx); err == nil || !strings.Contains(err.Error(), "different isolation") {
+		t.Fatalf("expected original rejection: %v", err)
+	}
+	box.Network = false
 	// Simulate the old JSON which omitted network, then reopen with the new default.
 	data, _ := json.Marshal(binding{Dir: project, Identity: box.project})
 	if err := os.WriteFile(p.file(id), data, 0600); err != nil {
 		t.Fatal(err)
 	}
 	p.Offline = false
+	if err := p.Remove(ctx, id, project); err == nil {
+		t.Fatal("accepted legacy binding without ID")
+	}
 	old, err := p.lookup(id)
 	if err != nil || old.Network {
 		t.Fatalf("offline task changed: %v", err)
@@ -257,11 +262,7 @@ func TestCoderPublicDependency(t *testing.T) {
 	if _, err := p.Bind(ctx, id, project); err != nil {
 		t.Fatal(err)
 	}
-	defer func() {
-		if err := p.Remove(context.Background(), id); err != nil {
-			t.Error(err)
-		}
-	}()
+	cleanupFixture(t, &p, id)
 	const cmd = `set -eu
 test -z "${HTTP_PROXY:-}${HTTPS_PROXY:-}${SSH_AUTH_SOCK:-}"
 test ! -e /var/run/docker.sock
@@ -277,5 +278,75 @@ echo '7b75c1057198cf97696909a9bee176c9c5e9bcb5b03bf3ecef2f484defadd51e  package.
 	t.Log(string(res.Output))
 	if _, err := os.Stat(project + "/package.tgz"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func cleanupFixture(t *testing.T, p *Projects, id string) {
+	t.Helper()
+	raw, err := os.ReadFile(p.file(id))
+	var b binding
+	if err != nil || json.Unmarshal(raw, &b) != nil || !validID(b.ContainerID) {
+		t.Fatal("missing fixture ID")
+	}
+	t.Cleanup(func() {
+		if out, e := p.box(id, b).podman(context.Background(), "rm", "-f", "-t", "1", "--ignore", b.ContainerID); e != nil {
+			t.Error(e, string(out))
+		}
+	})
+}
+func TestStoppedProjectCleanup(t *testing.T) {
+	if os.Getenv("RAYGENT_TEST_CODER_PODMAN") != "1" {
+		t.Skip("disposable Podman")
+	}
+	p := Projects{State: t.TempDir(), Offline: true}
+	ctx := t.Context()
+	project := t.TempDir()
+	id := project + "-cleanup"
+	if err := os.WriteFile(project+"/AGENTS.md", []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Bind(ctx, id, project); err != nil {
+		t.Fatal(err)
+	}
+	cleanupFixture(t, &p, id)
+	box, err := p.lookup(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = p.Remove(ctx, id, project); err == nil || !strings.Contains(err.Error(), "not stopped") {
+		t.Fatalf("removed active container: %v", err)
+	}
+	if out, err := box.podman(ctx, "stop", "-t", "1", box.containerID); err != nil {
+		t.Fatal(err, string(out))
+	}
+	raw, _ := os.ReadFile(p.file(id))
+	if err = os.WriteFile(p.file(id+"other"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = p.Remove(ctx, id, project+"other"); err == nil {
+		t.Fatal("wrong project")
+	}
+	if err = p.Remove(ctx, id+"other", project); err == nil {
+		t.Fatal("removed unrelated task")
+	}
+	// A runner upgrade can change the expected image. This old box can
+	// no longer start under that policy. Its owner can still dispose of it.
+	rawInspect, err := box.podman(ctx, "container", "inspect", box.containerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldImage := strings.ReplaceAll(string(rawInspect), coderImage, "localhost/raygent-coder:previous")
+	if _, err := box.validateLaunch([]byte(oldImage), nil); err == nil || !strings.Contains(err.Error(), "different isolation") {
+		t.Fatalf("image drift: %v", err)
+	}
+	p.Offline = false
+	if err = p.Remove(ctx, id, project); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = box.podman(ctx, "container", "exists", box.containerID); !missing(err) {
+		t.Fatalf("still present: %v", err)
+	}
+	if data, e := os.ReadFile(project + "/AGENTS.md"); e != nil || string(data) != "keep" {
+		t.Fatal("project was altered")
 	}
 }

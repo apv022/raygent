@@ -99,7 +99,12 @@ func (p *Podman) checkBox(ctx context.Context) error {
 // started. Unknown state or missing metadata must not divert an existing box.
 func (p *Podman) inspectBox(ctx context.Context) (bool, error) {
 	data, err := p.podman(ctx, "container", "inspect", p.name())
+	return p.validateLaunch(data, err)
+}
+
+func (p *Podman) validateLaunch(data []byte, err error) (bool, error) {
 	var boxes []struct {
+		ID        string
 		ImageName string
 		Config    struct {
 			Labels        map[string]string
@@ -119,6 +124,9 @@ func (p *Podman) inspectBox(ctx context.Context) (bool, error) {
 		return false, fmt.Errorf("%w: cannot verify container %s", ErrUnavailable, p.name())
 	}
 	b := boxes[0]
+	if p.containerID != "" && (!validID(p.containerID) || b.ID != p.containerID || b.Config.Labels["raygent.project"] != p.Name) {
+		return false, errors.New("project container identity mismatch")
+	}
 	if b.Config.Labels["app"] != "raygent-workbox" || b.HostConfig.Privileged || len(b.Mounts) != 1 || b.Mounts[0].Destination != "/work" || filepath.Clean(b.Mounts[0].Source) != filepath.Clean(p.WorkDir) ||
 		(!p.Network && b.HostConfig.NetworkMode != "none") || (p.Network && b.HostConfig.NetworkMode != "pasta") ||
 		(p.Image == "" && b.ImageName != p.image()) {

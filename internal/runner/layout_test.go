@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 func testLayout(t *testing.T) (*Podman, string) {
@@ -132,5 +133,27 @@ func TestLayoutRefusals(t *testing.T) {
 		if err := p.prepareLayout(); err == nil {
 			t.Error("non-empty mask folder accepted")
 		}
+	}
+}
+
+func TestScratchPruningStaysLocal(t *testing.T) {
+	p, drive := testLayout(t)
+	if err := os.MkdirAll(p.Layout.Scratch, 0700); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(drive, "Documents")
+	old := time.Now().Add(-48 * time.Hour)
+	if err := os.Chtimes(marker, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(drive, filepath.Join(p.Layout.Scratch, "jobs")); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.prepareLayout(); err == nil {
+		t.Fatal("accepted linked job directory")
+	}
+	p.pruneJobs()
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatal("pruned outside runner scratch")
 	}
 }

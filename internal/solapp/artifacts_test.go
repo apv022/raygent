@@ -270,3 +270,22 @@ func TestArtifactToDriveSurvivesDeletingTheChat(t *testing.T) {
 		t.Fatalf("deleting the chat touched the Drive: %v %v", md.files, md.dirs)
 	}
 }
+
+func TestHistoryRequiresOwner(t *testing.T) {
+	e, _ := newArtEnv(t)
+	id, _ := waitArtifact(t, e)
+	for _, name := range []string{"delete", "archive"} {
+		body := `{"session":"` + string(id) + `"}`
+		if name == "archive" {
+			body = `{"session":"` + string(id) + `","archived":true}`
+		}
+		for _, caller := range []map[string]string{{"Sol-Self": "1", "Sol-Agent": "helper"}, {"Sol-Person": "other"}} {
+			if code, _ := e.do(t, "POST", "/_sol/actions/raygent."+name, body, caller); code == 200 {
+				t.Fatal("unauthorized", name)
+			}
+		}
+		if got, err := e.core.Session(t.Context(), id); err != nil || got.Archived {
+			t.Fatal("history affected")
+		}
+	}
+}

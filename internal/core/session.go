@@ -21,6 +21,7 @@ const subscriberBuffer = 1024
 
 // session is one session's state. mu guards every field below it.
 type session struct {
+	deleting             bool
 	startID, startDigest string // immutable once published
 	a                    *Agent
 
@@ -206,7 +207,7 @@ func (s *session) tool(name string) tools.Tool {
 type projectSandbox interface {
 	Bind(context.Context, string, string) (string, error)
 	Check(string, string) error
-	Remove(context.Context, string) error
+	Remove(context.Context, string, string) error
 }
 
 // newSession creates a session, its log and its fixed prompt prefix.
@@ -262,16 +263,6 @@ func (a *Agent) newSession(ctx context.Context, ns NewSession) (*session, error)
 			return nil, errors.New("update the runner to support isolated Coder projects")
 		}
 	}
-	opened := false
-	if s.info.Project != "" {
-		defer func() {
-			if !opened {
-				clean, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-				defer cancel()
-				_ = a.toolCfg.Sandbox.(projectSandbox).Remove(clean, string(s.info.ID))
-			}
-		}()
-	}
 	s.tools = a.toolsFor(mode, grants)
 	s.defs = tools.Defs(s.tools)
 	s.system = a.buildSystem(mode, s.tools)
@@ -297,7 +288,6 @@ func (a *Agent) newSession(ctx context.Context, ns NewSession) (*session, error)
 	if err := s.log.append(entry{Type: entSession, RequestID: s.startID, Digest: s.startDigest, Text: first, Term: s.term, Time: now, Session: &info, System: s.system, Tools: names}); err != nil {
 		return nil, err
 	}
-	opened = true
 	return s, nil
 }
 

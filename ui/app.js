@@ -256,10 +256,15 @@ let deleting = null;
 function askDelete(id) {
   const s = allSessions().find((x) => x.id === id);
   if (!s) return;
-  deleting = {id, library: !!s.library};
+  const project = !s.library && !!s.project;
+  if (project && !s.stream_epoch) { toast('Refresh this runner’s task history before deleting.'); return; }
+  deleting = {id, library: !!s.library, epoch: project ? s.stream_epoch : ''};
+  $('del-cleanup-row').hidden = !project;
+  $('del-cleanup').checked = false;
   const name = s.title || 'This chat';
   $('del-text').textContent = s.library
     ? `Delete “${name}” from the shared Library on all your devices? This won’t delete a live session or any files saved to Drive.`
+     : project ? `Delete history for “${name}” on ${s.owner} and hide its Library copy? ${s.project} and AGENTS.md stay intact. The container stays as it is, even if running.`
     : `“${name}” will be deleted on its runner and hidden in the shared Library after sync. Files saved to Drive stay there.`;
   $('del-dialog').show();
 }
@@ -270,17 +275,18 @@ $('del-ok').addEventListener('click', async () => {
   $('del-dialog').close?.();
   $('del-dialog').removeAttribute('open');
   if (!target) return;
-  const {id, library} = target;
+  const {id, library, epoch} = target;
+  const cleanup = !!epoch && $('del-cleanup').checked;
   try {
     if (library) await call('raygent.library_delete', { chat: id });
-    else await call('raygent.delete', { session: id });
+    else await call('raygent.delete', { session: id, ...(epoch ? {project_epoch:epoch, cleanup} : {}) });
     removedLib.add(id);
     state.lib.chats = state.lib.chats.filter((x) => x.chat !== id);
     if (!library) state.sessions = state.sessions.filter((x) => x.id !== id);
     if (state.cur === id && (!library || !state.sessions.some((x) => x.id === id))) open(null);
     renderSessions();
     renderHead();
-    toast(library ? 'Library copy deleted.' : 'Chat deleted.');
+    toast(library ? 'Library copy deleted.' : epoch ? (cleanup ? 'History and stopped container deleted. Project kept.' : 'History deleted. Container and project kept.') : 'Chat deleted.');
     loadLibrary();
   } catch (err) { fail(err); }
 });

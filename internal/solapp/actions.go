@@ -577,6 +577,9 @@ func (a *App) actGrant(ctx context.Context, c sol.Call) (any, error) {
 }
 
 func (a *App) actArchive(ctx context.Context, c sol.Call) (any, error) {
+	if !c.Caller.Self || c.Caller.IsAgent() {
+		return nil, sol.Errorf("forbidden", "only the owner may change session history")
+	}
 	var in struct {
 		Session  string `json:"session"`
 		Archived bool   `json:"archived"`
@@ -602,7 +605,13 @@ func (a *App) actArchive(ctx context.Context, c sol.Call) (any, error) {
 }
 
 func (a *App) actDelete(ctx context.Context, c sol.Call) (any, error) {
-	var in struct{ Session string }
+	if !c.Caller.Self || c.Caller.IsAgent() {
+		return nil, sol.Errorf("forbidden", "only the owner may change session history")
+	}
+	var in struct {
+		Session string
+		core.DeleteOptions
+	}
 	if err := c.Decode(&in); err != nil {
 		return nil, sol.Errorf("bad_request", "bad arguments")
 	}
@@ -610,7 +619,10 @@ func (a *App) actDelete(ctx context.Context, c sol.Call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := a.cfg.Core.Delete(ctx, id); err != nil {
+	if c.DryRun {
+		return map[string]any{"dry_run": true, "cleanup": in.Cleanup}, nil
+	}
+	if err := a.cfg.Core.Delete(core.WithDeleteOptions(ctx, in.DeleteOptions), id); err != nil {
 		return nil, sol.Errorf("bad_request", err.Error())
 	}
 	// A plain store is cleaned here; the app's core cleans its own when it deletes the session,

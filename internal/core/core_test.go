@@ -532,3 +532,39 @@ func TestRenameAndDelete(t *testing.T) {
 		t.Fatalf("logs left: %v", err)
 	}
 }
+
+func TestProjectHistoryGuards(t *testing.T) {
+	a := newAgent(t, &script{steps: []func(llm.Request) llm.Response{say("ok")}}, allowAll)
+	info, _, err := run(t, a, "hi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := a.get(info.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := WithDeleteOptions(t.Context(), DeleteOptions{Epoch: info.StreamEpoch})
+	s.mu.Lock()
+	s.info.Project = t.TempDir()
+	s.task = &task{}
+	s.mu.Unlock()
+	if a.Archive(ctx, info.ID, true) == nil || a.Delete(ctx, info.ID) == nil {
+		t.Fatal("changed running project")
+	}
+	s.mu.Lock()
+	s.task = nil
+	s.info.Owner = "other"
+	s.mu.Unlock()
+	if a.Archive(ctx, info.ID, true) == nil || a.Delete(ctx, info.ID) == nil {
+		t.Fatal("wrong owner")
+	}
+	s.mu.Lock()
+	s.info.Owner = a.node
+	s.mu.Unlock()
+	if a.Delete(t.Context(), info.ID) == nil {
+		t.Fatal("missing session epoch")
+	}
+	if err := a.Delete(ctx, info.ID); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -4,6 +4,7 @@
 
 - [x] Gate broad Chat access, bind settings and approvals to the selected runner, isolate read-only operations and keep Chat offline.
 - [x] Give fresh Coder projects outbound networking by default, preserve explicit restrictions and existing task policy, and create one authorized project folder from the picker.
+- [x] Separate Coder history deletion from optional verified stopped-container cleanup. Reject running tasks, stale requests, missing identities and other containers.
 - [ ] Repeat on physical paired hardware, including the older offline task migration. See docs/CHAT-ACCESS.md for scope and limitations.
 
 ## Disposable smoke checks

@@ -211,8 +211,12 @@ func (p *Podman) prepareLayout() error {
 	} else if err != nil || !fi.Mode().IsRegular() || fi.Size() != 0 {
 		return fmt.Errorf("%w: the Workbox mask file %s must stay empty", ErrUnavailable, l.EmptyFile)
 	}
-	if err := os.MkdirAll(filepath.Join(l.Scratch, "jobs"), 0o700); err != nil {
+	jobs := filepath.Join(l.Scratch, "jobs")
+	if err := os.Mkdir(jobs, 0700); err != nil && !os.IsExist(err) {
 		return err
+	}
+	if info, err := os.Lstat(jobs); err != nil || !info.IsDir() {
+		return errors.New("invalid local job directory")
 	}
 	r, err := os.OpenRoot(root)
 	if err != nil {
@@ -463,15 +467,24 @@ func (p *Podman) Protected() (readOnly, hidden []string) {
 
 // pruneJobs removes job folders older than a day from the runner-local scratch folder.
 func (p *Podman) pruneJobs() {
-	dir := filepath.Join(p.Layout.Scratch, "jobs")
-	ents, err := os.ReadDir(dir)
+	root, err := os.OpenRoot(p.Layout.Scratch)
+	if err != nil {
+		return
+	}
+	defer root.Close()
+	dir, err := root.Open("jobs")
+	if err != nil {
+		return
+	}
+	defer dir.Close()
+	ents, err := dir.ReadDir(-1)
 	if err != nil {
 		return
 	}
 	cut := time.Now().Add(-24 * time.Hour)
 	for _, e := range ents {
 		if info, err := e.Info(); err == nil && e.IsDir() && info.ModTime().Before(cut) {
-			_ = os.RemoveAll(filepath.Join(dir, e.Name()))
+			_ = root.RemoveAll(filepath.Join("jobs", e.Name()))
 		}
 	}
 }

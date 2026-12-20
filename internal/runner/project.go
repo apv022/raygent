@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,9 +23,10 @@ type Projects struct {
 }
 
 type binding struct {
-	Dir      string
-	Identity string
-	Network  string `json:",omitempty"` // Missing for pre-policy tasks. Never infer from the new default.
+	ContainerID string `json:",omitempty"`
+	Dir         string
+	Identity    string
+	Network     string `json:",omitempty"` // Missing for pre-policy tasks. Never infer from the new default.
 }
 
 func projectKey(id string) string { return fmt.Sprintf("raygent-coder-%x", sha256.Sum256([]byte(id))) }
@@ -73,7 +75,7 @@ func projectIdentity(dir string) (string, error) {
 }
 
 func (p *Projects) box(id string, b binding) *Podman {
-	return &Podman{Name: projectKey(id), WorkDir: b.Dir, Network: b.Network == "pasta", project: b.Identity}
+	return &Podman{Name: projectKey(id), WorkDir: b.Dir, Network: b.Network == "pasta", project: b.Identity, containerID: b.ContainerID}
 }
 
 func (p *Projects) NewProjectNetwork() string {
@@ -100,13 +102,14 @@ func (p *Projects) Bind(ctx context.Context, id, dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	err = json.NewEncoder(f).Encode(b)
+	box := p.box(id, b)
+	if err = box.ensureLocked(ctx); err == nil {
+		b.ContainerID = box.containerID
+		err = json.NewEncoder(f).Encode(b)
+	}
 	closeErr := f.Close()
 	if err == nil {
 		err = closeErr
-	}
-	if err == nil {
-		err = p.box(id, b).ensureLocked(ctx)
 	}
 	if err != nil {
 		os.Remove(file)
@@ -175,37 +178,58 @@ func (p *Projects) Run(ctx context.Context, r sandbox.Request) (sandbox.Result, 
 	return (CoderShell{Box: box}).Run(ctx, r)
 }
 
-// Remove only this task's verified disposable container. The bind source
-// belongs to the user and is never removed, even when deleting a session.
-func (p *Projects) Remove(ctx context.Context, id string) error {
+func validID(id string) bool {
+	_, err := hex.DecodeString(id)
+	return len(id) == 64 && err == nil && id == strings.ToLower(id)
+}
+
+// Remove is optional, explicit disposal of the stopped container. The ID
+// recorded at creation is the authority, never a name or current launch policy.
+func (p *Projects) Remove(ctx context.Context, id, project string) error {
 	data, err := os.ReadFile(p.file(id))
-	if os.IsNotExist(err) {
-		return nil
-	}
 	var b binding
-	if err != nil || json.Unmarshal(data, &b) != nil {
-		return errors.New("cannot verify project binding")
+	if err != nil || json.Unmarshal(data, &b) != nil || !validID(b.ContainerID) {
+		return errors.New("no verified container ID for this task. Leave cleanup unchecked to delete only history")
+	}
+	if current, e := projectIdentity(b.Dir); e != nil || current != b.Identity || project != b.Dir {
+		return errors.New("project identity changed. Container preserved")
 	}
 	box := p.box(id, b)
 	if err := box.Status(ctx); err != nil {
 		return err
 	}
-	if _, err := box.podman(ctx, "container", "exists", box.Name); err == nil {
-		if b.Network == "" {
-			raw, e := box.podman(ctx, "container", "inspect", "--format", "{{.HostConfig.NetworkMode}}", box.Name)
-			if e != nil {
-				return e
-			}
-			box.Network = strings.TrimSpace(string(raw)) == "pasta"
+	raw, err := box.podman(ctx, "container", "inspect", b.ContainerID)
+	var boxes []struct {
+		ID, Name   string
+		Config     struct{ Labels map[string]string }
+		HostConfig struct{ Privileged bool }
+		State      struct {
+			Status  string
+			Running bool
 		}
-		if err := box.checkBox(ctx); err != nil {
-			return err
+		Mounts []struct {
+			Type, Source, Destination string
+			RW                        bool
 		}
-		if _, err := box.podman(ctx, "rm", "-f", box.Name); err != nil {
-			return err
-		}
-	} else if !missing(err) {
-		return err
+	}
+	mismatch := errors.New("could not verify this task’s container. Leave cleanup unchecked to delete only history")
+	if err != nil || json.Unmarshal(raw, &boxes) != nil || len(boxes) != 1 {
+		return mismatch
+	}
+	c := boxes[0]
+	if c.ID != b.ContainerID || c.Name != box.Name || c.Config.Labels["app"] != "raygent-workbox" ||
+		c.Config.Labels["raygent.project"] != box.Name || c.HostConfig.Privileged || len(c.Mounts) != 1 {
+		return mismatch
+	}
+	mount := c.Mounts[0]
+	if mount.Type != "bind" || !mount.RW || mount.Source != b.Dir || mount.Destination != "/work" {
+		return mismatch
+	}
+	if c.State.Running || (c.State.Status != "exited" && c.State.Status != "stopped") {
+		return errors.New("container is not stopped. Stop it on the runner or leave cleanup unchecked to delete only history")
+	}
+	if _, err := box.podman(ctx, "rm", b.ContainerID); err != nil {
+		return errors.New("container cleanup failed. Task history was kept")
 	}
 	return os.Remove(p.file(id))
 }

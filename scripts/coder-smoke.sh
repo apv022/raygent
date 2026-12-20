@@ -15,6 +15,7 @@ MOCK_PORT=${MOCK_PORT:-18160}
 WEB_PORT=${WEB_PORT:-18150}
 D=$(mktemp -d "${TMPDIR:-/tmp}/raygent-smoke.XXXXXX")
 export NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,127.0.0.1
+export RAYGENT_STATE_DIR="$D/agent"
 export SOL_NO_BROWSER=1 RAYGENT_SOL=off RAYGENT_SOLDRIVE=off
 unset RAYGENT_DEV_UNSANDBOXED RAYGENT_AUTO SOL_APP_TOKEN SOL_API
 [ "$(podman info --format '{{.Host.Security.Rootless}}')" = true ] || { echo "Requires rootless Podman" >&2; exit 1; }
@@ -62,13 +63,30 @@ coder() {
   args=$(python3 -c 'import json,sys; print(json.dumps(dict(mode="coder",prompt=sys.argv[1],project=sys.argv[2])))' "$1" "$D/fixture")
   response=$(act raygent.start "$args")
   s=$(printf '%s' "$response" | sid)
+  epoch=$(printf '%s' "$response" | sed -n 's/.*"stream_epoch":"\([^"]*\)".*/\1/p')
   [ -n "$s" ] || { bad "Coder start: $response"; exit 1; }
   waitfor "$s" '"type":"confirm"' || { bad "expected shell confirmation"; exit 1; }
   id=$(events "$s" | grep -o '"confirm":{"id":"[^"]*"' | head -1 | cut -d '"' -f6)
   [ -n "$id" ] || { bad "missing confirmation id"; exit 1; }
   act raygent.confirm "{\"session\":\"$s\",\"id\":\"$id\",\"answer\":\"$2\"}" >/dev/null
 }
-discard() { act raygent.delete "{\"session\":\"$s\"}" >/dev/null; }
+discard() {
+  # Only stop a fixture ID recorded inside this temporary smoke directory.
+  cid=$(python3 - "$D" "$s" <<'PYTHON'
+import hashlib, json, re, sys
+root, task = sys.argv[1:]
+key = "raygent-coder-" + hashlib.sha256(task.encode()).hexdigest()
+with open(root + "/agent/coder-projects/" + key + ".json") as f:
+    binding = json.load(f)
+if binding["Dir"] != root + "/fixture" or not re.fullmatch("[0-9a-f]{64}", binding["ContainerID"]):
+    sys.exit("fixture mismatch")
+print(binding["ContainerID"])
+PYTHON
+)
+  podman stop -t 1 "$cid" >/dev/null
+  result=$(act raygent.delete "{\"session\":\"$s\",\"project_epoch\":\"$epoch\",\"cleanup\":true}")
+  if podman container exists "$cid" || [ ! -f "$D/fixture/README.md" ]; then bad "fixture cleanup: $result"; fi
+}
 
 s=$(act raygent.start '{"prompt":"try shell please","mode":"chat"}' | sid)
 waitfor "$s" '"state":"idle"' && events "$s" | grep -q 'unknown tool.*shell' && [ ! -e "$D/fixture/CHAT_MARKER" ] && ok "chat refuses Coder shell" || bad "chat shell isolation"

@@ -33,6 +33,14 @@ An explicit `[runner]` setting of `network = false` keeps new projects offline a
 
 Internet access can reach destinations permitted by the host network. This is not a public-only firewall. Raygent requests approval for recognized upload and publication commands. A shell command or package with network access can transmit project data in ways a command classifier cannot detect. Use offline Coder for sensitive code and keep private data out of networked projects.
 
+### Archive and delete
+
+Finish or cancel a running task first. Archive keeps the task and its container. Delete removes the selected task history, session artifacts and shared Library entry after sync. It leaves the project, AGENTS.md, private container and its binding in place. A running container can stay running. Use Archive if you want to reopen the task.
+
+The optional cleanup checkbox requests removal of that task’s **stopped** container and its installed packages as well. A container must have a full ID recorded at creation and still match the original task, label and project mount. If verification fails, history stays. Older tasks without an ID support history removal only. The runner never removes project files. Reload history after a runner restart before confirming.
+
+The owner action `raygent.delete` takes `session`, the Coder session’s `stream_epoch` as `project_epoch`, and optionally `cleanup: true`. Project requests use the versioned paired RPC. Upgrade both ends before using it. The existing Chat and Library deletion actions keep their own semantics.
+
 ## Verification
 
 Use isolated disposable storage and synthetic fixtures. Run `make check`, `make browser-test`, `make alfred-smoke`, `make coder-smoke` and `android/test.sh`. The Podman tests are opt-in. They require rootless Podman and the project images. Set `RAYGENT_TEST_CHAT_PODMAN=1` and `RAYGENT_TEST_CODER_PODMAN=1` for the integration tests. The separate `RAYGENT_TEST_CODER_DOWNLOAD=1` downloads a pinned public package, verifies its SHA-256, and never executes it.
