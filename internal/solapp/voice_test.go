@@ -91,3 +91,81 @@ func TestVoiceHTTP(t *testing.T) {
 		t.Fatalf("invalid WAV: %d", w.Code)
 	}
 }
+
+type namedSettings struct{ SettingsPanel }
+
+func (namedSettings) Settings(context.Context) (map[string]any, error) {
+	return map[string]any{"agent_name": "Jarvis"}, nil
+}
+
+// flakyCore is a voice provider that is offline, then stalls, then answers.
+type flakyCore struct {
+	*fakecore.Core
+	calls int
+	seen  []voice.Request
+}
+
+func (c *flakyCore) Voice(ctx context.Context, q voice.Request) (voice.Result, error) {
+	c.calls++
+	c.seen = append(c.seen, q)
+	switch c.calls {
+	case 1:
+		return voice.Result{Error: "The selected execution device is unavailable."}, nil
+	case 2:
+		return voice.Result{}, voice.ErrStalled
+	}
+	return voice.Result{Text: "How many folders are in my SolDrive?"}, nil
+}
+
+func TestVoiceTermsAndProviderRecovery(t *testing.T) {
+	c := &flakyCore{Core: fakecore.New("desktop", fakecore.Options{})}
+	h := New(nil, Config{Core: c, Settings: namedSettings{}}).Handler()
+	post := func(preview bool) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/api/voice/transcribe", bytes.NewReader(okWAV()))
+		r.Header.Set("Sol-Self", "1")
+		r.Header.Set("Content-Type", "audio/wav")
+		r.Header.Set("Sec-Fetch-Site", "same-origin")
+		if preview {
+			r.Header.Set("X-Raygent-Preview", "1")
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	errorOf := func(w *httptest.ResponseRecorder) string {
+		var out map[string]string
+		_ = json.NewDecoder(w.Body).Decode(&out)
+		return out["error"]
+	}
+	if w := post(false); w.Code != 503 || errorOf(w) != "The selected execution device is unavailable." {
+		t.Fatalf("offline runner: %d", w.Code)
+	}
+	if w := post(true); w.Code != 503 || errorOf(w) != voice.ErrStalled.Error() {
+		t.Fatalf("stalled provider: %d", w.Code)
+	}
+	w := post(false)
+	if w.Code != 200 || errorOf(w) != "" {
+		t.Fatalf("recovered: %d", w.Code)
+	}
+	if len(c.seen[0].Terms) != 1 || c.seen[0].Terms[0] != "Jarvis" || len(c.seen[1].Terms) != 0 || !c.seen[1].Preview {
+		t.Fatalf("terms: final %q preview %q", c.seen[0].Terms, c.seen[1].Terms)
+	}
+}
+
+func okWAV() []byte {
+	b := make([]byte, 44+3200)
+	copy(b, "RIFF")
+	copy(b[8:], "WAVEfmt ")
+	copy(b[36:], "data")
+	u := binary.LittleEndian
+	u.PutUint32(b[4:], uint32(len(b)-8))
+	u.PutUint32(b[16:], 16)
+	u.PutUint16(b[20:], 1)
+	u.PutUint16(b[22:], 1)
+	u.PutUint32(b[24:], 16000)
+	u.PutUint32(b[28:], 32000)
+	u.PutUint16(b[32:], 2)
+	u.PutUint16(b[34:], 16)
+	u.PutUint32(b[40:], 3200)
+	return b
+}

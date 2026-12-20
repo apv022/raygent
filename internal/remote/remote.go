@@ -367,7 +367,9 @@ func (c *Client) call(ctx context.Context, q request, out any) error {
 		_ = conn.SetDeadline(dl)
 	}
 	if err := writeLine(conn, q); err != nil {
-		return err
+		// The runner closed the connection before reading: as unavailable
+		// as one that never answers, and worded the same way.
+		return &HostError{Kind: KindUnavailable, Node: c.node, Err: fmt.Errorf("it did not answer: %w", err)}
 	}
 	var reader io.Reader = conn
 	if q.M == "shared-index" || q.M == PlanCapability || q.M == KokoroSetup {
