@@ -9,6 +9,7 @@ import {
   diffLines, changeGroups, taskChangeCount, statusWord, handoff, fileBlock, splitAttachments, fileSize, patchOf,
   Catalogs, pickerOptions, normBase, libraryTimeline, libraryPrompt, webLinks,
 } from '/lib.js';
+import { dictation } from '/dictation.js';
 import { CallAudio } from '/voice-audio.js';
 import { ReadAloud } from '/read-aloud.js';
 import '/access.js'; // Chat access: runner, /work mount and access level (docs/CHAT-ACCESS.md)
@@ -115,6 +116,7 @@ function renderSessions() {
 
 // startNew opens an empty session in mode: Chat for New chat, Coder only from the handoff.
 function startNew(mode = 'chat') {
+  dictating.discard();
   if (assistantPrompt) {
     keepDraft();
     assistantPrompt = false;
@@ -299,6 +301,7 @@ function setSide(v) { $app.dataset.side = v; localStorage.setItem('raygent.side'
 const drawerOpen = () => $app.dataset.drawer === 'open';
 function openDrawer() {
   if (!PHONE.matches) { setSide('open'); return; }
+  dictating.discard();
   $app.dataset.drawer = 'open';
   $('scrim').hidden = false;
   $('side-open').setAttribute('aria-expanded', 'true');
@@ -433,6 +436,7 @@ function clearDraft() {
 function open(id) {
   if (!$('settings').hidden) { $('settings').hidden = true; $('chat').hidden = false; }
   if (id !== state.cur) {
+    dictating.discard();
     if (voice.on && id !== voice.session) endCall();
     closeCanvas(); keepDraft(); assistantPrompt = false; restoreDraft(id);
   }
@@ -449,6 +453,7 @@ $('new-coder').addEventListener('click', () => openCoderDialog({}));
 // first: a dialog, a menu, the history drawer, the canvas, settings; then a chat goes back to
 // a new one; only then does Back leave the app.
 globalThis.raygentBack = () => {
+  if (dictating.active) { dictating.discard(); return true; }
   const dlg = document.querySelector('sol-dialog > dialog[open]');
   if (dlg) { dlg.closest('sol-dialog').close(); return true; }
   if (!$menu.hidden) { hideMenu(true); return true; }
@@ -903,7 +908,7 @@ $timeline.addEventListener('click', (e) => {
 
 document.addEventListener('click', async (e) => {
   const ex = e.target.closest('[data-example]');
-  if (ex) { $text.value = ex.dataset.example; autosize(); $text.focus(); return; }
+  if (ex) { dictating.discard(); $text.value = ex.dataset.example; autosize(); $text.focus(); return; }
   const cc = e.target.closest('[data-copy-code]');
   if (cc) { copy(cc.closest('.codeblock').querySelector('code').textContent, cc); return; }
   const ct = e.target.closest('[data-copy-text]');
@@ -912,6 +917,7 @@ document.addEventListener('click', async (e) => {
   if (rd) { readReply(Number(rd.dataset.read)); return; }
   const ed = e.target.closest('[data-edit]');
   if (ed) {
+    dictating.discard();
     // Edit sends a new message; the earlier turn stays where it is, so nothing is lost.
     const { files, text } = splitAttachments(ed.dataset.edit);
     state.files = files;
@@ -1444,7 +1450,7 @@ function readKey(i) { return `${state.cur || ''}#${i}`; }
 async function readReply(i) {
   const key = readKey(i);
   if (reader.key === key) { reader.stop(); return; }
-  if (voice.on) return; // a call already speaks its replies
+  if (voice.on || dictating.active) return;
   const ts = turns(state.tl.items);
   const t = ts[i];
   const text = t ? speakable(t.parts.filter((p) => p.kind === 'assistant').map((p) => p.text).join('\n\n'), 6000) : '';
@@ -1474,6 +1480,7 @@ function setLevel(rms) {
 }
 
 function renderCall() {
+  dictating.syncCall();
   const box = $('call');
   box.hidden = !voice.on;
   $app.dataset.call = voice.on ? 'on' : 'off';
@@ -1630,7 +1637,10 @@ document.addEventListener('visibilitychange', () => {
   else if (!document.hidden && voice.audio.ctx.state === 'suspended') voice.audio.ctx.resume().catch(() => {});
 });
 // The native app calls this when it goes to the background.
-globalThis.raygentEndVoice = () => { if (voice.on && (voice.nativeCall || voice.phase !== 'starting')) endCall(); };
+globalThis.raygentEndVoice = () => {
+  dictating.discard();
+  if (voice.on && (voice.nativeCall || voice.phase !== 'starting')) endCall();
+};
 
 function listen(echo = '') {
   if (!voice.on) return;
@@ -1897,8 +1907,13 @@ function voiceSaw(id, ev) {
 // The service owns a hands-free call. A new renderer can observe and end
 // that generation, but cannot restore recording or resend a spoken turn.
 let phoneCall = null, phoneIntent = '', phoneStop = '', checkingPhone = false;
+const dictating = dictation({
+  field: $text, voiceFetch, micError, fail,
+  inCall: () => voice.on || !!phoneCall,
+  beforeStart: () => reader.stop(),
+});
 globalThis.raygentPhoneIntent = runner => {
-  const ok = !!runner && runner === phoneIntent && !voice.on && !phoneCall && !state.cur &&
+  const ok = !!runner && runner === phoneIntent && !dictating.active && !voice.on && !phoneCall && !state.cur &&
     curMode() === 'chat' && !document.hidden && state.settings?.host === runner && !state.settings.host_auto;
   phoneIntent = '';
   return ok;
@@ -1919,6 +1934,7 @@ async function observePhone() {
     if (!r.ok) throw new Error();
     const data = await r.json();
     phoneCall = data.audio && data.control_connected ? data : null;
+    dictating.syncCall();
     $('phone-call').hidden = !phoneCall;
     $('phone-rejoin').hidden = true;
     if (phoneCall) {
@@ -1950,11 +1966,12 @@ if (globalThis.RaygentAndroid?.startPhoneCall) {
   setInterval(observePhone, 1000);
 }
 $('voice').addEventListener('click', async () => {
+  if (dictating.active) return;
   if (voice.on) { endCall(); return; }
   if (phoneCall) { $('phone-stop').focus(); return; }
   if (globalThis.RaygentAndroid?.startPhoneCall && !state.cur && curMode() === 'chat') {
     await loadSettings(false);
-    if (state.cur || voice.on || phoneCall || curMode() !== 'chat') return;
+    if (state.cur || dictating.active || voice.on || phoneCall || curMode() !== 'chat') return;
     if (!state.settings?.host || state.settings.host_auto) {
       toast('Choose a paired runner for a hands-free call.');
       $('runner-chip').click();
@@ -2279,7 +2296,7 @@ function drivePrompt(text) {
 
 $('compose').addEventListener('submit', async (e) => {
   e.preventDefault();
-  if (!$text.value.trim() && !state.files.length) return;
+  if (dictating.active || (!$text.value.trim() && !state.files.length)) return;
   if (state.sending) return;
   const command = /^\/(model|compress)(?:\s+([\s\S]*))?$/.exec($text.value.trim());
   if (command) {
@@ -2391,6 +2408,7 @@ $('runner-chip').addEventListener('click', async () => {
 function showStatus() { openSettings(); }
 
 async function openSettings() {
+  dictating.discard();
   closeDrawer(false);
   closeCanvas();
   $('chat').hidden = true;
@@ -3327,6 +3345,7 @@ async function makeSkill() {
 
 const coderDlg = { from: null, draft: '' };
 async function openCoderDialog({ from = null }) {
+  dictating.discard();
   hideMenu();
   closeDrawer(false);
   coderDlg.from = from;
@@ -3538,7 +3557,7 @@ resizer('canvas-resizer', { cssVar: '--canvas-w', key: 'raygent.canvasw', min: 3
 // Notification intents navigate only. They never answer an approval.
 globalThis.raygentFocusPrompt = () => {
   // Never interrupt a live call, an approval dialog or an in-flight submission.
-  if (voice.on || phoneCall || state.sending || document.querySelector('dialog[open]')) return false;
+  if (dictating.active || voice.on || phoneCall || state.sending || document.querySelector('dialog[open]')) return false;
   closeSettings();
   if (!assistantPrompt) {
     startNew('chat');

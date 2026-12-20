@@ -274,7 +274,8 @@ sol-toast, sol-toast .toast { pointer-events: none; }
 .grow { flex: 1; }
 .field-row > * { flex: none; }
 .field-row > .grow { flex: 1 1 0; min-width: 0; }
-.field-row > .chip { flex: 0 1 auto; min-width: 0; display: block; text-align: left; }
+.composer-options { display: contents; }
+.composer-options > .chip:not([hidden]) { flex: 0 1 auto; min-width: 0; display: block; text-align: left; }
 .chip { max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 5px 10px; border: 0; border-radius: 8px; background: none; color: var(--ink-2); cursor: pointer; font-size: var(--t-small); }
 .chip:hover { background: var(--paper); color: var(--ink); }
 /* The chat's tools: quiet when none, tinted when the chat has some (a visible boundary). */
@@ -557,6 +558,31 @@ sol-toast, sol-toast .toast { pointer-events: none; }
   .raygent[data-canvas="open"] .canvas-title { min-height: 36px; }
   .raygent[data-canvas="open"] .field textarea { max-height: 30vh; max-height: 30dvh; }
   .raygent[data-canvas="open"] .files-where { display: none; }
+}
+
+/* Manual dictation keeps the stop control in the mic's slot. */
+#dictate, #dictate-cancel, #voice { min-width: 40px; min-height: 40px; }
+#dictate-status:empty, #dictate-time:empty, #dictate .stop-square, #dictate .dictate-ready,
+#dictate-cancel { display: none; }
+#dictate-status { flex: 1; min-width: 0; font-size: var(--t-small); overflow-wrap: anywhere; }
+#dictate-time { color: var(--ink-2); font-variant-numeric: tabular-nums; font-size: var(--t-small); }
+#compose[data-dictation] :is(#plus, .grow, .composer-options, #send) { display: none; }
+#compose[data-dictation] #dictate-cancel { display: grid; }
+[data-dictation="recording"] #dictate { background: var(--stop); }
+[data-dictation="recording"] #dictate .stop-square { display: block; border-radius: 2px; }
+[data-dictation="ready"] #dictate .dictate-ready { display: block; }
+:is([data-dictation="recording"], [data-dictation="ready"]) #dictate svg { display: none; }
+@media (max-width: 500px) {
+  .field-row { gap: 3px; }
+  .field-row .chip { padding-inline: 5px; }
+  .field-row .chip::after { content: none; }
+}
+@media (max-width: 500px) and (min-height: 500px) {
+  .raygent[data-mode="chat"] .field-row { flex-wrap: wrap; }
+  .raygent[data-mode="chat"] .composer-options {
+    display: flex; order: -1; flex: 0 0 100%; min-width: 0; align-items: center; gap: 4px;
+  }
+  .composer-options #model-chip { margin-left: auto; white-space: nowrap; }
 }
 
 /* ---------- voice calls ---------- */

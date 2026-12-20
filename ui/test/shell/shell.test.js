@@ -672,11 +672,11 @@ for (const [w, h] of [[360, 740], [1440, 900]]) {
 }
 
 // Call shell tests use deterministic audio and exercise the real chat/event path.
-function stubAudio(a, { ready = true, deny = false, busy = false, echoCancellation = false } = {}) {
+function stubAudio(a, { binding = 'local', seconds = 45, ready = true, deny = false, busy = false, echoCancellation = false } = {}) {
   const log = { opened: 0, enabled: false, stopped: 0, played: 0, uploads: 0 };
   const track = {
     getSettings() { return {echoCancellation}; },
-    addEventListener() {}, set enabled(v) { log.enabled = v; },
+    addEventListener(event, fn) { if (event === 'ended') log.disconnect = fn; }, set enabled(v) { log.enabled = v; },
     stop() { log.stopped++; log.enabled = false; },
   };
   const stream = { getTracks: () => [track], getAudioTracks: () => [track] };
@@ -710,15 +710,17 @@ function stubAudio(a, { ready = true, deny = false, busy = false, echoCancellati
   };
   const old = a.w.fetch.bind(a.w);
   a.w.fetch = (path, opts) => {
-    if (path === '/api/voice/status') return Promise.resolve(new Response(JSON.stringify({ready, max_seconds: 45})));
+    if (path === '/api/voice/status') return Promise.resolve(new Response(JSON.stringify({ready, binding, max_seconds: seconds})));
     if (path === '/api/voice/transcribe') {
       const wav = new DataView(opts.body);
       assert.equal(wav.getUint32(24, true), 16000);
       assert.equal(wav.getUint16(22, true), 1);
       log.uploads++;
+      log.binding = opts.headers['X-Raygent-Voice-Binding'];
+      log.samples = wav.getUint32(40, true) / 2;
       return Promise.resolve(new Response(JSON.stringify({text:'Build a wave simulator for the voice test'})));
     }
-    if (path === '/api/voice/speak') return Promise.resolve(new Response(new Uint8Array(44)));
+    if (path === '/api/voice/speak') { log.spoke = true; return Promise.resolve(new Response(new Uint8Array(44))); }
     if (typeof opts?.body === 'string') {
       const req = JSON.parse(opts.body);
       if (['raygent.start','raygent.prompt'].includes(req.action)) (log.turns ||= []).push(req.args.request_id);
@@ -728,6 +730,177 @@ function stubAudio(a, { ready = true, deny = false, busy = false, echoCancellati
   return log;
 }
 
+async function recordDraft(a, log) {
+  click(a, '#dictate');
+  await until(() => log.enabled && a.$('[data-dictation="recording"]'), 'recording');
+  for (let i = 0; i < 20; i++) log.frame(.1);
+}
+
+for (const width of [320, 390, 1440]) test(`${width}: dictation inserts one final transcript at the caret, without sending`, async () => {
+  const a = await app(width, 760);
+  const paired = width < 500;
+  if (paired) {
+    a.w.RaygentAndroid = {solConnected: () => true, startPhoneCall() { throw new Error('unexpected call'); }};
+    const original = a.w.fetch.bind(a.w);
+    a.w.fetch = async (path, opts) => {
+      if (path === '/api/android/voice-control/status') return Response.json({control_connected:false});
+      if (typeof opts?.body === 'string' && JSON.parse(opts.body).action === 'raygent.settings')
+        return Response.json({sol:true, client_only:true, host:'studio', host_name:'Studio', rules:[],
+          devices:[{id:'studio', name:'Studio', anchor:true, state:'ready', model_configured:true}]});
+      return original(path, opts);
+    };
+    click(a, '#status-btn');
+    await until(() => a.$('[data-host]'), 'paired runner');
+    click(a, '#settings-back');
+    assert.equal(a.$('#runner-chip').textContent, 'Studio');
+  }
+  const binding = paired ? 'studio-1' : 'desktop-1';
+  const log = stubAudio(a, {binding});
+  const t = a.$('#text'), before = await sessions();
+  type(a, 'First last');
+  reachable(a, '#dictate');
+  reachable(a, '#voice');
+  await recordDraft(a, log);
+  noSideScroll(a);
+  reachable(a, '#dictate');
+  reachable(a, '#dictate-cancel');
+  assert.ok(a.$('#voice').disabled && !a.w.raygentFocusPrompt());
+  a.$('#compose').requestSubmit();
+  for (let i = 0; i < 75; i++) log.frame(0);
+  for (let i = 0; i < 15; i++) log.frame(.1);
+  assert.equal(log.uploads, 0, 'pauses do not submit');
+  type(a, 'First edited last');
+  t.setSelectionRange(5, 5);
+  click(a, '#dictate');
+  click(a, '#dictate'); // repeated tap while waiting
+  assert.equal(log.stopped, 1, 'released before decode');
+  await until(() => !a.$('[data-dictation]'), 'draft');
+  assert.equal(log.uploads, 1);
+  assert.equal(log.binding, binding);
+  assert.equal(log.samples, 110 * 320);
+  assert.equal(t.value, 'First Build a wave simulator for the voice test edited last');
+  assert.equal(t.selectionStart, t.value.indexOf(' edited'));
+  assert.equal(a.w.sessionStorage.getItem('raygent.draft.'), t.value);
+  assert.equal(await sessions(), before);
+  assert.ok(!log.turns && !log.spoke && !log.played && !a.$('#voice').disabled);
+  reachable(a, '#send');
+});
+
+test('Coder dictation keeps selected text, caps recording, and waits for explicit confirmation', async () => {
+  const a = await app(360, 660);
+  click(a, '#plus');
+  click(a, '#menu [data-act="new-coder"]');
+  await until(() => a.$('#coder-dialog dialog[open]') && a.$('#cf-device option'), 'Coder dialog');
+  a.$('#cf-folder').value = '~/code/demo';
+  click(a, '#cf-open');
+  await until(() => a.$('#app').dataset.mode === 'coder' && !a.$('#coder-dialog dialog[open]'), 'Coder');
+  const log = stubAudio(a, {seconds:1});
+  type(a, 'Keep me');
+  a.$('#text').setSelectionRange(0, 4, 'backward');
+  await recordDraft(a, log);
+  for (let i = 0; i < 30; i++) log.frame(.1);
+  assert.ok(a.$('[data-dictation="ready"]') && !log.enabled && !log.uploads);
+  reachable(a, '#dictate');
+  click(a, '#dictate');
+  await until(() => !a.$('[data-dictation]'), 'ready');
+  assert.equal(a.$('#text').value, 'Build a wave simulator for the voice test Keep me');
+  assert.ok(!log.turns && !log.spoke && log.stopped === 1);
+});
+
+test('dictation cancels pending permission, disconnect, Back, background and silence without uploads', async () => {
+  const a = await app(320, 365);
+  type(a, 'Untouched');
+  const log = stubAudio(a);
+  const media = a.w.navigator.mediaDevices, acquire = media.getUserMedia;
+  let release;
+  media.getUserMedia = () => new Promise(resolve => { release = () => resolve(acquire()); });
+  click(a, '#dictate');
+  await until(() => release, 'permission request');
+  click(a, '#dictate-cancel');
+  release();
+  await until(() => log.stopped === 1, 'late microphone released');
+  media.getUserMedia = acquire;
+  for (const stop of [() => log.disconnect(), () => a.w.raygentBack(), () => a.w.raygentEndVoice(),
+    () => click(a, '#dictate-cancel'), () => a.d.dispatchEvent(new a.w.KeyboardEvent('keydown', {key:'Escape'}))]) {
+    await recordDraft(a, log);
+    reachable(a, '#dictate-cancel');
+    stop();
+    assert.ok(!log.enabled && !a.$('[data-dictation]'));
+  }
+  click(a, '#dictate');
+  await until(() => log.enabled, 'silent microphone');
+  for (let i = 0; i < 40; i++) log.frame(0);
+  click(a, '#dictate');
+  assert.equal(log.stopped, 7);
+  assert.ok(!log.uploads && !log.turns && !a.$('[data-dictation]'));
+  assert.equal(a.$('#text').value, 'Untouched');
+});
+
+test('dictation handles missing binding, denied permission, empty speech and runner change without retry', async () => {
+  const a = await app(390, 680);
+  type(a, 'Untouched');
+  for (const settings of [{binding:''}, {deny:true}]) {
+    const log = stubAudio(a, settings);
+    click(a, '#dictate');
+    await until(() => !a.$('[data-dictation]'), 'setup failure');
+    assert.ok(!log.uploads && log.opened === Number(!!settings.deny));
+  }
+  const log = stubAudio(a);
+  const original = a.w.fetch.bind(a.w);
+  let attempts = 0;
+  for (const status of [200, 409, 503]) {
+    a.w.fetch = (path, opts) => {
+      if (path !== '/api/voice/transcribe') return original(path, opts);
+      attempts++;
+      return Response.json(status === 200 ? {text:'  '} : {error:'Runner unavailable'}, {status});
+    };
+    await recordDraft(a, log);
+    click(a, '#dictate');
+    await until(() => !a.$('[data-dictation]'), 'recognition failure');
+    assert.equal(a.$('#text').value, 'Untouched');
+  }
+  assert.ok(!log.turns && !log.spoke && attempts === 3 && log.stopped === 3);
+});
+
+test('a new Android renderer checks for an active service call before opening the mic', async () => {
+  const a = await app(390, 700);
+  a.w.RaygentAndroid = {solConnected: () => true, startPhoneCall() {}};
+  const log = stubAudio(a);
+  const original = a.w.fetch.bind(a.w);
+  let checks = 0;
+  a.w.fetch = (path, opts) => {
+    if (path !== '/api/android/voice-control/status') return original(path, opts);
+    checks++;
+    return Response.json({audio:true, control_connected:true});
+  };
+  click(a, '#dictate');
+  await until(() => !a.$('[data-dictation]'), 'native call left alone');
+  assert.ok(checks === 1 && !log.opened && !log.uploads && !log.turns);
+});
+
+test('switching chats discards a delayed transcript even if the runner ignores abort', async () => {
+  const a = await app(1440, 850);
+  await waveChat(a);
+  const log = stubAudio(a);
+  const original = a.w.fetch.bind(a.w);
+  let finish, signal;
+  a.w.fetch = (path, opts) => {
+    if (path !== '/api/voice/transcribe') return original(path, opts);
+    signal = opts.signal;
+    return new Promise(resolve => { finish = () => resolve(Response.json({text:'late'})); });
+  };
+  await recordDraft(a, log);
+  click(a, '#dictate');
+  await until(() => finish, 'transcription');
+  click(a, '#side-new');
+  type(a, 'New draft');
+  assert.ok(signal.aborted && !a.$('[data-dictation]'));
+  finish();
+  await sleep(60);
+  assert.equal(a.$('#text').value, 'New draft');
+  assert.ok(!log.turns && !log.spoke && log.stopped === 1);
+});
+
 for (const width of [390, 1440]) test(`${width}: microphone to chat to speaker, plus mute and teardown`, async () => {
   const a = await app(width, 850);
   const log = stubAudio(a);
@@ -735,6 +908,9 @@ for (const width of [390, 1440]) test(`${width}: microphone to chat to speaker, 
   await until(() => log.enabled, 'listening');
   assert.ok(a.$('#text') && !a.$('#call-type'), 'only the normal composer');
   assert.ok(!a.w.raygentFocusPrompt(), 'assist cannot interrupt a call');
+  assert.ok(a.$('#dictate').disabled, 'dictation cannot interrupt a call');
+  click(a, '#dictate');
+  assert.equal(log.opened, 1);
   const beforeMute = log.generation;
   click(a, '#call-mute');
   assert.ok(!log.enabled);
@@ -1552,6 +1728,7 @@ test('phone call survives a fresh renderer and stops by exact generation without
   a = await renderer();
   await until(() => !a.$('#phone-call').hidden, 'fresh renderer attached');
   assert.ok(a.$('#phone-phase').textContent.includes('Listening'));
+  assert.ok(a.$('#dictate').disabled, 'native call owns the microphone');
   disconnected = true;
   a.d.dispatchEvent(new a.w.Event('visibilitychange'));
   await until(() => !a.$('#phone-rejoin').hidden, 'call connection interrupted');

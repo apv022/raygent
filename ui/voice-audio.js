@@ -66,6 +66,13 @@ export class CallAudio {
     }
     return next;
   }
+  // Manual dictation shares the microphone, generation fence and speech
+  // detector, but leaves pauses intact until the owner stops recording.
+  record(onFrame) {
+    this.pause();
+    this.onFrame = onFrame;
+    this.track(true);
+  }
   capture(onSpeech, onPreview, onResume) {
     this.pause();
     this.cb = onSpeech;
@@ -90,7 +97,7 @@ export class CallAudio {
   }
   pause() {
     this.track(false);
-    this.cb = this.preview = this.interrupt = this.onResume = null;
+    this.onFrame = this.cb = this.preview = this.interrupt = this.onResume = null;
     this.finishing = false;
     this.candidate = false;
     this.pre = [];
@@ -99,13 +106,14 @@ export class CallAudio {
     this.wasVoiced = false;
   }
   frame(f) {
-    if ((!this.cb && !this.interrupt) || this.closed) return;
+    if ((!this.onFrame && !this.cb && !this.interrupt) || this.closed) return;
     let sum = 0;
     for (const x of f) sum += x*x;
     const rms = Math.sqrt(sum / f.length), floor = noiseFloor(this, rms);
     // Speech is louder than a fixed level and than the room's own noise,
     // so steady background noise can still end a turn (docs/VOICE-BENCH.md).
     const voiced = rms > Math.max(0.012, 2.5 * Math.min(floor, 0.02));
+    if (this.onFrame) return this.onFrame(f, voiced);
     if (this.interrupt) {
       this.pre.push(f);
       if (this.pre.length > 18) this.pre.shift();

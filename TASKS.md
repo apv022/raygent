@@ -2,6 +2,7 @@
 
 ## Local speech
 
+- [x] Dictate into Chat and Coder drafts with the composer microphone. Preserve the draft, use the selected speech runner and leave sending to the owner. See [VOICE-BENCH.md](docs/VOICE-BENCH.md).
 - [x] Integrate final-only vocabulary, adaptive noise handling, earlier previews and bounded recognition recovery. Check stale runners, muted and ended calls, and replay. See [VOICE-BENCH.md](docs/VOICE-BENCH.md).
 - [ ] Confirm microphone, speaker echo and foreground service behavior on a physical Pixel using the beta build.
 

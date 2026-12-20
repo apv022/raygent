@@ -1,5 +1,11 @@
 # Local speech checks
 
+## Dictating a draft
+
+In Chat or Coder, put the caret in the message and tap the microphone beside Send. Tap Stop to transcribe. The selected runner receives one recording for recognition. Pauses stay in the recording. At the runner's limit (up to 45 seconds), capture stops and the check mark lets you confirm transcription. The text appears at the current caret, keeping the surrounding draft and any selected text. Review it and press Send when ready. Dictation never submits a turn or speaks a reply. The handset in the header starts a full call.
+
+Cancel, Escape, Android Back, leaving the foreground or switching chats discards the recording or pending result. A recording already submitted for recognition may have reached the runner. A changed runner cannot receive a retry. Test with a disposable draft on the phone, including a permission denial, a pause, an edit while waiting and a switch to another chat. Check that the microphone indicator turns off and the other draft remains intact.
+
 ## What a call does
 
 A call uses the selected runner's bundled speech engines. Audio goes to that runner for recognition. The final text sent to Chat can reach its configured model provider. Live previews are display-only. The final decode uses a short fixed vocabulary and the sanitized agent display name. It can correct spacing in names such as Sol Drive, but never replaces ordinary words such as “salt drive” based on sound alone. Review consequential requests in the transcript.
