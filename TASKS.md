@@ -15,6 +15,8 @@
 - [x] Keep the Chat access picker compact. Review the runner, folder and sharing rules before changes. Move protected paths and revocation into Details.
 - [x] Gate broad Chat access, bind settings and approvals to the selected runner, isolate read-only operations and keep Chat offline.
 - [x] Give fresh Coder projects outbound networking by default, preserve explicit restrictions and existing task policy, and create one authorized project folder from the picker.
+- [x] Preflight the typed Coder path on the selected runner and offer explicit creation for one missing directory under an existing parent. Do not broaden the isolation boundary.
+- [ ] Design a separate owner-authorized host operations mode with an execution identity that cannot read Raygent credentials. Do not use a broad project mount or reuse the development-only host shell.
 - [x] Separate Coder history deletion from optional verified stopped-container cleanup. Reject running tasks, stale requests, missing identities and other containers.
 - [ ] Repeat on physical paired hardware, including the older offline task migration. See docs/CHAT-ACCESS.md for scope and limitations.
 

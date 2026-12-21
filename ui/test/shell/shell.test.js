@@ -26,7 +26,16 @@ export async function app(w, h, hash = '') {
   await new Promise((r) => f.addEventListener('load', r, { once: true }));
   const d = f.contentDocument;
   await until(() => d.getElementById('model-chip')?.textContent.trim(), 'the app to start');
-  return { f, d, w: f.contentWindow, $: (s) => d.querySelector(s) };
+  const wView = f.contentWindow;
+  const fetch = wView.fetch.bind(wView);
+  wView.fetch = (url, init) => {
+    if (url === '/api/project-folder') {
+      const q = JSON.parse(init.body);
+      if (q.path && !q.create) return Promise.resolve(Response.json({path: q.path}));
+    }
+    return fetch(url, init);
+  };
+  return { f, d, w: wView, $: (s) => d.querySelector(s) };
 }
 
 const type = (a, text) => {
@@ -272,6 +281,7 @@ test('360×740: Create and select validates one name and keeps the selection on 
   a.w.fetch = (url, init) => {
     if (url !== '/api/project-folder') return fetch(url, init);
     const q = JSON.parse(init.body);
+    if (q.path) return fetch(url, init);
     if (!q.name) return Promise.resolve(Response.json({parents:[{path:parent, identity:'fixed'}]}));
     assert.equal(q.parent, parent);
     assert.equal(q.identity, 'fixed');
@@ -303,6 +313,57 @@ test('360×740: Create and select validates one name and keeps the selection on 
   noSideScroll(a);
   click(a, '#cf-open');
   await until(() => a.$('#coder-bar').textContent.includes(parent + '/created'), 'new selection');
+});
+
+test('360×740: An absent typed Coder path is created only after explicit approval', async () => {
+  const a = await app(360, 740);
+  const path = '/tmp/projects/new';
+  const before = await sessions();
+  const fetch = a.w.fetch.bind(a.w);
+  let created = 0;
+  a.w.fetch = (url, init) => {
+    if (url !== '/api/project-folder') return fetch(url, init);
+    const q = JSON.parse(init.body);
+    assert.equal(q.path, path);
+    if (q.create) {
+      assert.equal(q.identity, 'expected-parent');
+      created++;
+    }
+    return Promise.resolve(Response.json(created ? {path} : {path, missing: true, identity:'expected-parent'}));
+  };
+  click(a, '#plus');
+  a.d.querySelector('#menu [data-act="new-coder"]').click();
+  await until(() => a.$('#coder-dialog dialog[open]') && a.$('#cf-device option'), 'the dialog');
+  a.$('#cf-folder').value = path;
+  click(a, '#cf-open');
+  await until(() => !a.$('#cf-create-path').hidden, 'explicit creation offer');
+  assert.ok(a.$('#cf-error').textContent.includes('Directory does not exist'));
+  assert.equal(created, 0);
+  click(a, '#cf-create-path');
+  await until(() => a.$('#cf-create-path').hidden && !a.$('#cf-open').disabled, 'the selected directory');
+  assert.equal(created, 1);
+  click(a, '#cf-open');
+  await until(() => a.$('#coder-bar').textContent.includes(path), 'the Coder task');
+  assert.equal(await sessions(), before, 'nothing started');
+});
+
+test('360×740: Existing Coder paths can still open with an older runner, but not after refusal', async () => {
+  const a = await app(360, 740);
+  const fetch = a.w.fetch.bind(a.w);
+  let refused = true;
+  a.w.fetch = (url, init) => url !== '/api/project-folder' ? fetch(url, init)
+    : Promise.resolve(refused ? new Response('Use the paired owner interface.', {status:403}) : Response.json({network:'none',parents:[]}));
+  click(a, '#plus');
+  a.d.querySelector('#menu [data-act="new-coder"]').click();
+  await until(() => a.$('#coder-dialog dialog[open]') && a.$('#cf-device option'), 'the dialog');
+  a.$('#cf-folder').value = '~/code/demo';
+  click(a, '#cf-open');
+  await until(() => !a.$('#cf-error').hidden, 'permission refusal');
+  assert.ok(a.$('#cf-error').textContent.includes('paired owner'));
+  assert.ok(a.$('#coder-dialog dialog[open]'));
+  refused = false;
+  click(a, '#cf-open');
+  await until(() => a.$('#coder-bar').textContent.includes('~/code/demo'), 'older runner compatibility');
 });
 
 test('360×740: Continue in Coder carries the last exchange as an editable draft', async () => {

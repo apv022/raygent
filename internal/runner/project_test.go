@@ -350,3 +350,74 @@ func TestStoppedProjectCleanup(t *testing.T) {
 		t.Fatal("project was altered")
 	}
 }
+
+func TestTypedProjectFolder(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	p := Projects{State: filepath.Join(dir, "app-state"), Drive: filepath.Join(dir, "SolDrive")}
+	parent := filepath.Join(dir, "Projects")
+	if err := os.Mkdir(parent, 0700); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(parent, "verify")
+	missing, err := p.Folder(t.Context(), FolderRequest{Path: "~/Projects/verify"})
+	if err != nil || !missing.Missing || missing.Path != dest || missing.Identity == "" {
+		t.Fatal(missing, err)
+	}
+	if _, err := os.Lstat(dest); !os.IsNotExist(err) {
+		t.Fatal("preflight mutated the filesystem")
+	}
+	for _, tc := range []struct{ path, want string }{
+		{"/", "choose one existing project"},
+		{dir, "choose one existing project"},
+		{filepath.Join(dir, "app-state", "hidden"), "choose one existing project"},
+		{filepath.Join(parent, "absent", "child"), "parent directory does not exist"},
+	} {
+		if _, err := p.Folder(t.Context(), FolderRequest{Path: tc.path}); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("path %q: got %v; want %q", tc.path, err, tc.want)
+		}
+	}
+	for _, path := range []string{filepath.Join(parent, "file"), filepath.Join(parent, "link")} {
+		if filepath.Base(path) == "file" {
+			err = os.WriteFile(path, nil, 0600)
+		} else {
+			err = os.Symlink(dir, path)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.Folder(t.Context(), FolderRequest{Path: path}); err == nil || !strings.Contains(err.Error(), "path exists") {
+			t.Fatalf("expected existing non-directory: %v", err)
+		}
+	}
+	add := FolderRequest{Path: dest, Create: true, Identity: "wrong"}
+	if _, err := p.Folder(t.Context(), add); err == nil {
+		t.Fatal("accepted a stale parent")
+	}
+	add.Identity = missing.Identity
+	created, err := p.Folder(t.Context(), add)
+	if err != nil || created.Missing || created.Path != dest {
+		t.Fatal(created, err)
+	}
+	if _, err := p.Folder(t.Context(), add); err == nil {
+		t.Fatal("duplicate should not report creation")
+	}
+	selected, err := p.Folder(t.Context(), FolderRequest{Path: dest})
+	if err != nil || selected.Missing || selected.Path != dest {
+		t.Fatal(selected, err)
+	}
+	replacement := filepath.Join(parent, "stale")
+	pending, err := p.Folder(t.Context(), FolderRequest{Path: replacement})
+	if err != nil || pending.Identity != missing.Identity {
+		t.Fatal(pending, err)
+	}
+	if err := os.Rename(parent, parent+"-old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(parent, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Folder(t.Context(), FolderRequest{Path: replacement, Create: true, Identity: pending.Identity}); err == nil {
+		t.Fatal("created in a replacement parent")
+	}
+}

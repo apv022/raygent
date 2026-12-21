@@ -64,11 +64,17 @@ func (p *Projects) selectDir(dir string) (binding, error) {
 
 func projectIdentity(dir string) (string, error) {
 	real, err := filepath.EvalSymlinks(dir)
-	if err != nil || real != dir {
+	if err != nil {
+		return "", fmt.Errorf("project unavailable or linked on the runner: %w", err)
+	}
+	if real != dir {
 		return "", errors.New("project unavailable or linked on the runner")
 	}
 	fi, err := os.Lstat(dir)
-	if err != nil || !fi.IsDir() {
+	if err != nil {
+		return "", fmt.Errorf("project directory unavailable: %w", err)
+	}
+	if !fi.IsDir() {
 		return "", errors.New("project directory unavailable")
 	}
 	return fileIdentity(fi)

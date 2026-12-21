@@ -3378,8 +3378,51 @@ async function openCoderDialog({ from = null }) {
 }
 
 let folderSeq = 0;
+let missingFolder;
+function clearMissingFolder() {
+  missingFolder = null;
+  $('cf-create-path').hidden = true;
+}
+function offerMissingFolder(checked, device, entered) {
+  missingFolder = { checked, device, entered };
+  $('cf-error').textContent = 'Directory does not exist on this runner: ' + checked.path;
+  $('cf-error').hidden = false;
+  $('cf-create-path').hidden = false;
+  $('cf-create-path').focus();
+}
+$('cf-folder').addEventListener('input', () => {
+  ++folderSeq;
+  clearMissingFolder();
+  $('cf-error').hidden = true;
+  $('cf-open').disabled = false;
+});
+$('cf-create-path').addEventListener('click', async () => {
+  const todo = missingFolder, seq = ++folderSeq;
+  if (!todo || todo.device !== $('cf-device').value || todo.entered !== $('cf-folder').value.trim()) return;
+  $('cf-create-path').disabled = true;
+  $('cf-open').disabled = true;
+  try {
+    const out = await folderRequest({device: todo.device, path: todo.checked.path, create: true, identity: todo.checked.identity});
+    if (seq !== folderSeq) return;
+    if (out.missing || out.path !== todo.checked.path) throw new Error('The runner did not confirm the folder was created.');
+    $('cf-folder').value = out.path;
+    clearMissingFolder();
+    $('cf-error').hidden = true;
+    $('cf-open').focus();
+  } catch (err) {
+    if (seq === folderSeq) {
+      clearMissingFolder();
+      $('cf-error').textContent = err.message;
+      $('cf-error').hidden = false;
+    }
+  } finally {
+    $('cf-create-path').disabled = false;
+    if (seq === folderSeq) $('cf-open').disabled = false;
+  }
+});
 function closeNewFolder() {
   ++folderSeq;
+  clearMissingFolder();
   $('cf-new').setAttribute('aria-expanded', 'false');
   $('cf-create').hidden = true;
   $('cf-folder').disabled = $('cf-device').disabled = $('cf-new').disabled = $('cf-open').disabled = false;
@@ -3469,34 +3512,60 @@ $('coder-form').addEventListener('submit', async (e) => {
   const project = { path: $('cf-folder').value.trim(), device };
   if (!project.path || (st.client_only && !device)) {
     $('cf-error').hidden = false;
-    $('cf-error').textContent = 'Select a runner and an existing project directory.';
+    $('cf-error').textContent = 'Select a runner and enter a project directory.';
     return;
   }
   if (coderDlg.from) args.session = coderDlg.from;
   if (coderDlg.draft) args.draft = coderDlg.draft;
+  const seq = ++folderSeq;
+  clearMissingFolder();
   $('cf-open').disabled = true;
   $('cf-error').hidden = true;
   try {
+    let checked, legacy = false;
+    try {
+      checked = await folderRequest({device, path: project.path});
+      // Earlier runners ignored the new request field and returned project parents.
+      legacy = !checked.path && !checked.missing && ['none', 'pasta'].includes(checked.network);
+    } catch (err) {
+      // Fall back only when the runner explicitly lacks this endpoint, never on
+      // authorization, invalid path, or transport errors.
+      if (err.message !== 'runner does not support new folders' &&
+          err.message !== 'Update the selected runner to create a project folder.') throw err;
+      legacy = true;
+    }
+    if (seq !== folderSeq || !$('coder-dialog').querySelector('dialog').open) return;
+    if (!legacy && (!checked?.path || (checked.missing && !checked.identity))) {
+      throw new Error('The runner did not confirm that project directory.');
+    }
+    if (checked?.missing) {
+      offerMissingFolder(checked, device, project.path);
+      return;
+    }
+    if (!legacy) project.path = checked.path;
     const out = await call('raygent.coder_prepare', args);
+    if (seq !== folderSeq || !$('coder-dialog').querySelector('dialog').open) return;
     $('coder-dialog').close();
     if (out.changed.includes('host')) {
       // The agent this page talks to changed: reload, then open the task from here.
-      sessionStorage.setItem('raygent.coderDraft', JSON.stringify({ draft: out.draft, project }));
+      sessionStorage.setItem('raygent.coderDraft', JSON.stringify({ draft: out.draft, project, legacy }));
       location.hash = '';
       location.reload();
       return;
     }
     await loadSettings(false);
-    enterCoder(out.draft, out, project);
+    enterCoder(out.draft, out, project, legacy);
   } catch (err) {
+    if (seq !== folderSeq) return;
     $('cf-error').textContent = err?.message || String(err);
     $('cf-error').hidden = false;
-    $('cf-open').disabled = false;
     if (device !== (st.host || '')) loadSettings(false);
+  } finally {
+    if (seq === folderSeq) $('cf-open').disabled = false;
   }
 });
 
-function enterCoder(draft, out, project) {
+function enterCoder(draft, out, project, legacy = false) {
   startNew('coder');
   state.coderProject = project;
   $text.value = draft || '';
@@ -3504,7 +3573,8 @@ function enterCoder(draft, out, project) {
   keepDraft();
   renderHead();
   $text.focus();
-  toast(`Project selected on ${out?.device_name || 'this device'}. Nothing runs until you send.`);
+  toast(legacy ? 'Update the selected runner to check or create typed folders. Nothing runs until you send.'
+    : `Project selected on ${out?.device_name || 'this device'}. Nothing runs until you send.`);
 }
 
 // ---------- resizable panes ----------
@@ -3590,7 +3660,7 @@ loadStatus().then((s) => {
   const pending = sessionStorage.getItem('raygent.coderDraft');
   if (pending) {
     sessionStorage.removeItem('raygent.coderDraft');
-    try { const p = JSON.parse(pending); loadSettings(false).then(() => enterCoder(p.draft, { device_name: state.settings?.host_name }, p.project)); } catch {}
+    try { const p = JSON.parse(pending); loadSettings(false).then(() => enterCoder(p.draft, { device_name: state.settings?.host_name }, p.project, p.legacy)); } catch {}
   }
 }
 restoreDraft(state.cur);

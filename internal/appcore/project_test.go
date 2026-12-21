@@ -154,6 +154,20 @@ func projectStart(t *testing.T, legacy bool) {
 		return rec.Body.Bytes()
 	}
 	const folders = "/api/project-folder"
+
+	typed := boxes.FolderRequest{Device: host.ID, Path: project + "-typed"}
+	var checked boxes.FolderResult
+	settings(folders, typed, "helper", 403)
+	if err := json.Unmarshal(settings(folders, typed, "", 200), &checked); err != nil || !checked.Missing || checked.Identity == "" {
+		t.Fatal(checked, err)
+	}
+	if _, err := os.Stat(typed.Path); !os.IsNotExist(err) {
+		t.Fatal("typed project preflight created a folder")
+	}
+	typed.Create, typed.Identity = true, checked.Identity
+	settings(folders, typed, "helper", 403)
+	settings(folders, typed, "", 200)
+	settings(folders, typed, "", 409)
 	q := boxes.FolderRequest{Device: host.ID}
 	var options boxes.FolderResult
 	if err := json.Unmarshal(settings(folders, q, "", 200), &options); err != nil || len(options.Parents) != 1 || options.Network != wantNetwork {

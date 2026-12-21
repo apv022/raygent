@@ -25,7 +25,7 @@ The owner settings endpoint uses the runner's current revision. It changes when 
 
 ## Coder
 
-Choose a runner and one existing project, or use **New folder**. Pick an existing parent offered by that runner, type one name and check the displayed path. **Create and select** authorizes that single directory creation. A missing typed path never creates a folder at task start. Send a prompt to start the task.
+Choose a runner and one existing project, or use **New folder**. Pick an existing parent offered by that runner, type one name and check the displayed path. **Create and select** authorizes that single directory creation. For a typed path, **Open Coder** checks the selected runner first. If the folder is missing and its parent exists, **Create and select** creates only that folder. Files, linked paths and protected folders are not eligible. A missing path never creates a folder at task start. Send a prompt to start the task.
 
 Each task mounts only its project at `/work`. It has a dedicated container and uses Coder shell rules, independent of Chat levels. Standard new projects have curl and outbound internet via rootless pasta. No ports are forwarded automatically. No host proxy environment or credential stores are passed through. Package installation is still a shell action. Special recipe validation stays offline.
 

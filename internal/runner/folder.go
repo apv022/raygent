@@ -15,20 +15,33 @@ type FolderRequest struct {
 	Parent   string `json:"parent"`
 	Identity string `json:"identity"`
 	Name     string `json:"name"`
+	Path     string `json:"path,omitempty"`
+	Create   bool   `json:"create,omitempty"`
 }
 type FolderParent struct {
 	Path     string `json:"path"`
 	Identity string `json:"identity"`
 }
 type FolderResult struct {
-	Parents []FolderParent `json:"parents,omitempty"`
-	Path    string         `json:"path,omitempty"`
-	Network string         `json:"network"`
+	Parents  []FolderParent `json:"parents,omitempty"`
+	Path     string         `json:"path,omitempty"`
+	Missing  bool           `json:"missing,omitempty"`
+	Identity string         `json:"identity,omitempty"`
+	Network  string         `json:"network"`
 }
 
 func (p *Projects) Folder(ctx context.Context, q FolderRequest) (FolderResult, error) {
 	var out FolderResult
 	out.Network = p.NewProjectNetwork()
+	if q.Path != "" {
+		if q.Parent != "" || q.Name != "" || q.Create != (q.Identity != "") {
+			return FolderResult{}, errors.New("invalid project path request")
+		}
+		return p.typedFolder(ctx, q, out)
+	}
+	if q.Create {
+		return FolderResult{}, errors.New("a project path is required")
+	}
 	home, _ := os.UserHomeDir()
 	var roots []string
 	if p.Drive != "" {
@@ -101,4 +114,87 @@ func (p *Projects) Folder(ctx context.Context, q FolderRequest) (FolderResult, e
 		return FolderResult{Path: path, Network: out.Network}, nil
 	}
 	return FolderResult{}, bad
+}
+
+// typedFolder preflights one explicit path. Creation pins the exact existing
+// parent, creates only the final component, and never replaces an existing file.
+func (p *Projects) typedFolder(ctx context.Context, q FolderRequest, out FolderResult) (FolderResult, error) {
+	dir := q.Path
+	if home, _ := os.UserHomeDir(); strings.HasPrefix(dir, "~/") && home != "" {
+		dir = home + dir[1:]
+	}
+	if err := p.validateLocation(dir); err != nil {
+		return FolderResult{}, err
+	}
+	parent, name := filepath.Dir(dir), filepath.Base(dir)
+	parentID, err := projectIdentity(parent)
+	if err != nil {
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			return FolderResult{}, errors.New("parent directory does not exist. Choose a directory with an existing parent")
+		case errors.Is(err, os.ErrPermission):
+			return FolderResult{}, errors.New("cannot access the parent directory on this runner")
+		default:
+			return FolderResult{}, errors.New("parent directory is not a verified directory on this runner")
+		}
+	}
+	root, err := os.OpenRoot(parent)
+	if err != nil {
+		return FolderResult{}, errors.New("cannot open the parent directory on this runner")
+	}
+	defer root.Close()
+	if fi, err := root.Stat("."); err != nil {
+		return FolderResult{}, errors.New("cannot verify the parent directory")
+	} else if id, err := fileIdentity(fi); err != nil || id != parentID {
+		return FolderResult{}, errors.New("parent directory changed; check the path again")
+	}
+	st, err := root.Lstat(name)
+	if err == nil {
+		if q.Create {
+			return FolderResult{}, errors.New("path already exists; nothing was created")
+		}
+		if !st.IsDir() {
+			return FolderResult{}, errors.New("path exists but is not a directory or is a link")
+		}
+		b, err := p.selectDir(dir)
+		if err != nil {
+			return FolderResult{}, err
+		}
+		id, err := fileIdentity(st)
+		if err != nil || id != b.Identity {
+			return FolderResult{}, errors.New("directory changed; check the path again")
+		}
+		out.Path = b.Dir
+		return out, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return FolderResult{}, errors.New("cannot inspect that path on this runner")
+	}
+	if !safeName.MatchString(name) || privateEntry(name) {
+		return FolderResult{}, errors.New("directory does not exist and that name is not permitted for a new project")
+	}
+	out.Path = dir
+	if !q.Create {
+		out.Missing, out.Identity = true, parentID
+		return out, nil
+	}
+	if q.Identity != parentID {
+		return FolderResult{}, errors.New("parent directory changed; check the path again")
+	}
+	if err := ctx.Err(); err != nil {
+		return FolderResult{}, err
+	}
+	if cur, err := projectIdentity(parent); err != nil || cur != parentID {
+		return FolderResult{}, errors.New("parent directory changed; check the path again")
+	}
+	if err := root.Mkdir(name, 0700); err != nil {
+		return FolderResult{}, errors.New("folder already exists or could not be created. Selection unchanged")
+	}
+	if cur, err := projectIdentity(parent); err != nil || cur != parentID {
+		return FolderResult{}, errors.New("parent changed during creation. Check the runner before retrying")
+	}
+	if _, err := p.selectDir(dir); err != nil {
+		return FolderResult{}, err
+	}
+	return out, nil
 }
