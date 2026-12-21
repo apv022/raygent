@@ -125,6 +125,10 @@ func terminalTarget(ctx context.Context, p config.Paths, l *sollink.Link, choice
 }
 
 func runOn(ctx context.Context, c core.Core, env Env, prompt string) error {
+	return runOnProject(ctx, c, env, prompt, "")
+}
+
+func runOnProject(ctx context.Context, c core.Core, env Env, prompt, project string) error {
 	fmt.Fprintf(env.Stderr, "[runner %s]\n", c.Node())
 	t := newTerm(env)
 	var id core.SessionID
@@ -140,7 +144,11 @@ func runOn(ctx context.Context, c core.Core, env Env, prompt string) error {
 			}
 		}
 		if id == "" {
-			i, err := c.Start(ctx, core.NewSession{Mode: core.ModeChat, Prompt: prompt, Origin: core.OriginClient})
+			mode := core.ModeChat
+			if project != "" {
+				mode = core.ModeCoder
+			}
+			i, err := c.Start(ctx, core.NewSession{Mode: mode, Project: project, Prompt: prompt, Origin: core.OriginClient})
 			if err != nil {
 				return err
 			}

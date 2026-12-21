@@ -14,6 +14,34 @@ Claude Code.
 
 <p align="center"><img src="docs/img/session-light.png" alt="A task in Raygent: each step on a beam, a refused write, and a confirmation" width="100%"></p>
 
+## Raygent on a headless server
+
+Install Raygent from your normal installer or its Sol app channel, and keep the app running.
+SSH into the host as the same OS user that runs Sol:
+
+```sh
+~/.local/bin/raygent --version
+~/.local/bin/agent
+```
+
+Use just `agent` if `~/.local/bin` is on PATH. On Linux, the installed Sol app adds
+the two shortcuts if those names are not already in use. If an older standalone binary
+occupies `raygent`, use `agent` or rerun the main installer to point `raygent` to the Sol app.
+An existing unrelated `agent` command is left alone. If you installed Sol in a custom data
+directory, use that same `SOL_DIR` in SSH when troubleshooting the CLI.
+
+Terminal Chat uses the web app's live session history, runner, provider and approvals.
+Use `/sessions` to open a prior chat, `/models` to choose a model, or
+`raygent tui --dir /absolute/project/path` for a new isolated Coder conversation.
+The latter uses the same folder checks and tool gates as web Coder; it does not give
+Raygent broad server access. `raygent run "your prompt"` offers a noninteractive entry
+point with stdout for the response. One-off `raygent ask` is still a direct provider
+query, not a saved chat.
+
+Neither the CLI nor the web app starts another model service. The live client connects
+over an OS-user-private Unix socket, not an exposed HTTP or SSH service. If the managed
+app is stopped, start it in Sol instead of creating a second history.
+
 ## Update the standalone CLI
 
 On versions with this command, run `raygent update --check` to check the latest stable build without replacing anything, then `raygent update` to replace only the personal executable in `~/.local/bin`. The CLI verifies the publisher signature on the checksum list before trusting the raw CLI. Keep RAYGENT_BIN_DIR set if you used a custom installer directory. For an installed Raygent Sol bundle use `sol update --app raygent` on a Sol version that supports it.

@@ -14,12 +14,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
 	"github.com/apv022/raygent"
 	"github.com/apv022/raygent/internal/cli"
 	"github.com/apv022/raygent/internal/config"
+	"github.com/apv022/raygent/internal/localcli"
 	"github.com/apv022/raygent/internal/solapp"
 	"github.com/apv022/raygent/internal/sollink"
 	"github.com/apv022/sol/sdk/go/sol"
@@ -82,6 +84,14 @@ func serveStandalone(ctx context.Context, paths config.Paths, ln net.Listener, p
 		return err
 	}
 	defer c.Close()
+	if runtime.GOOS != "android" && os.Getenv("ANDROID_ROOT") == "" {
+		stop, err := localcli.Serve(ctx, c, false)
+		if err != nil {
+			log.Printf("local terminal unavailable: %v", err)
+		} else {
+			defer stop()
+		}
+	}
 	n := memsol.New()
 	me := n.AddPerson("me")
 	m, err := sol.ParseManifest(raygent.ManifestJSON)

@@ -105,13 +105,23 @@ func readRequest(br *bufio.Reader) ([]byte, error) {
 
 // ServeConn answers one request on a dialed stream and closes it.
 func ServeConn(ctx context.Context, c core.Core, conn net.Conn, caller sol.Caller) {
+	serveConn(ctx, c, conn, caller, false)
+}
+
+// ServeLocalConn is only for the app's private, same-user Unix listener. Do not
+// forward peer RPCs (or setup/credential operations) through this transport.
+func ServeLocalConn(ctx context.Context, c core.Core, conn net.Conn) {
+	serveConn(ctx, c, conn, sol.Caller{}, true)
+}
+
+func serveConn(ctx context.Context, c core.Core, conn net.Conn, caller sol.Caller, local bool) {
 	defer conn.Close()
 	br := bufio.NewReader(conn)
 	line, err := readRequest(br) // read first: a refusal written over an unread request can stall
 	if err != nil {
 		return
 	}
-	if !caller.Self || caller.IsAgent() {
+	if !local && (!caller.Self || caller.IsAgent()) {
 		writeLine(conn, answer{E: "only your own devices can use this agent"})
 		return
 	}
@@ -119,6 +129,21 @@ func ServeConn(ctx context.Context, c core.Core, conn net.Conn, caller sol.Calle
 	if err := json.Unmarshal(line, &req); err != nil {
 		writeLine(conn, answer{E: "bad request"})
 		return
+	}
+	if local {
+		_ = conn.SetReadDeadline(time.Time{})
+		switch req.M {
+		case "hello", "node", "events", "sessions", "session", "prompt", "prompt-receipt", "wait",
+			"cancel", "confirm", "chat-model", "chat-effort", "chat-compress", "grant_status", "grant":
+		case "start", "project-start":
+			if err := validateLocalStart(req); err != nil {
+				writeLine(conn, answer{E: err.Error()})
+				return
+			}
+		default:
+			writeLine(conn, answer{E: "not available in the terminal connection"})
+			return
+		}
 	}
 	if req.M == "memory-correct" {
 		host, ok := c.(correctionHost)
@@ -216,13 +241,44 @@ func ServeConn(ctx context.Context, c core.Core, conn net.Conn, caller sol.Calle
 		}
 		return
 	}
-	res, err := serve(ctx, c, req)
+	var res any
+	if local && (req.M == "hello" || req.M == "start" || req.M == "project-start") {
+		res, err = serveLocal(ctx, c, req)
+	} else {
+		res, err = serve(ctx, c, req)
+	}
 	if err != nil {
 		writeLine(conn, answer{E: err.Error()})
 		return
 	}
 	b, _ := json.Marshal(res)
 	writeLine(conn, answer{R: b})
+}
+
+func validateLocalStart(q request) error {
+	n := q.New
+	if n == nil || n.Origin != core.OriginClient || n.ProjectDevice != "" ||
+		(q.M == "start" && (n.Mode != core.ModeChat || n.Project != "")) ||
+		(q.M == "project-start" && (n.Mode != core.ModeCoder || n.Project == "")) {
+		return errors.New("choose ordinary Chat or a local Coder project")
+	}
+	return nil
+}
+
+func serveLocal(ctx context.Context, c core.Core, q request) (any, error) {
+	info := helloOf(ctx, c)
+	if h, ok := c.(interface{ LocalHello(context.Context) Info }); ok {
+		info = h.LocalHello(ctx)
+	}
+	if q.M == "hello" {
+		return info, nil
+	}
+	if !info.ModelConfigured {
+		return nil, errors.New("set up a model on the selected runner before sending")
+	}
+	// The same app core used by the browser selects the runner, grants tools
+	// and checks project paths. The terminal opens no independent core.
+	return c.Start(ctx, *q.New)
 }
 
 func serve(ctx context.Context, c core.Core, q request) (any, error) {

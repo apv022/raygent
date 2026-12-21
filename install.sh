@@ -59,6 +59,9 @@ dir=${RAYGENT_BIN_DIR:-$HOME/.local/bin}
 mkdir -p "$dir"
 cp "$tmp/$asset" "$dir/.raygent.new" && chmod 755 "$dir/.raygent.new" && mv -f "$dir/.raygent.new" "$dir/raygent"
 say "Installed $dir/raygent"
+if [ ! -e "$dir/agent" ] && [ ! -L "$dir/agent" ] && ! command -v agent >/dev/null 2>&1; then
+  ln -s raygent "$dir/agent" 2>/dev/null || :
+fi
 
 case ":$PATH:" in *":$dir:"*) on_path=1 ;; *) on_path= ;; esac
 if [ -z "$on_path" ] && [ -z "${RAYGENT_NO_PATH:-}" ]; then
@@ -90,4 +93,16 @@ tar -xzf "$tmp/$package" -C "$tmp" raygent-app
 if ! sol app install "$tmp/raygent-app"; then
   die "Sol could not register Raygent. Check sol status, then rerun the installer."
 fi
-say "Open Raygent in Sol’s sidebar to start a chat, or run sol open raygent."
+# The executable lives at a stable path across Sol's own updates. Point the
+# terminal at that executable so the installer and updater cannot drift apart.
+case "$os" in
+  linux) sol_dir=${SOL_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/sol} ;;
+  darwin) sol_dir=${SOL_DIR:-$HOME/Library/Application Support/Sol} ;;
+esac
+managed="$sol_dir/apps/raygent/raygent"
+if [ -x "$managed" ]; then
+  rm -f "$dir/.raygent.new"
+  ln -s "$managed" "$dir/.raygent.new"
+  mv -f "$dir/.raygent.new" "$dir/raygent"
+fi
+say "Open Raygent in Sol’s sidebar or run raygent over SSH."

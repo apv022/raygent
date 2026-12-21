@@ -41,7 +41,7 @@ jobs:
           go-version-file: go.mod
           cache: false
       - if: steps.diff.outputs.changed == 'true'
-        run: make check && bash android/test.sh
+        run: make check && make terminal-smoke && bash android/test.sh
   voice:
     needs: plan
     if: needs.plan.outputs.changed == 'true'

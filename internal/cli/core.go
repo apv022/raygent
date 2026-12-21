@@ -24,6 +24,7 @@ import (
 	"github.com/apv022/raygent/internal/core"
 	"github.com/apv022/raygent/internal/learn"
 	"github.com/apv022/raygent/internal/llm"
+	"github.com/apv022/raygent/internal/localcli"
 	"github.com/apv022/raygent/internal/logx"
 	"github.com/apv022/raygent/internal/preview"
 	"github.com/apv022/raygent/internal/rules"
@@ -359,11 +360,27 @@ func cmdRun(ctx context.Context, g globals, args []string, env Env) error {
 		return err
 	}
 	rest := o.ParseFlags(tail)
-	o.Sol = SolLink(ctx, g.paths)
 	if len(rest) == 0 && env.Stdin != nil && isTerminal(env.Stdin) {
 		// Interactive with no task: the full-screen UI is the better way to talk.
 		return cmdTUI(ctx, g, args, env)
 	}
+	if (choice == "" || choice == "local") && g.paths == (config.Paths{}) {
+		c, _, err := localcli.Connect(ctx)
+		if err != nil {
+			return err
+		}
+		if c != nil {
+			project := ""
+			if o.WorkDir != "" {
+				project, err = filepath.Abs(o.WorkDir)
+				if err != nil {
+					return err
+				}
+			}
+			return runOnProject(ctx, c, env, joinArgs(rest), project)
+		}
+	}
+	o.Sol = SolLink(ctx, g.paths)
 	c, _, err := terminalTarget(ctx, g.paths, o.Sol, choice)
 	if err != nil {
 		return err

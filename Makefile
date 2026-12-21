@@ -4,7 +4,7 @@ EXE := $(shell $(GO) env GOEXE)
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X github.com/apv022/raygent/internal/version.Version=$(VERSION)
 
-.PHONY: check build dev browser-test coder-smoke alfred-smoke package package-voice apk clean
+.PHONY: check build dev browser-test coder-smoke alfred-smoke terminal-smoke package package-voice apk clean
 
 # gofmt + go vet + tests with -race. Must pass before a change is done.
 check:
@@ -26,6 +26,10 @@ coder-smoke:
 # The end-to-end Alfred-parity proof: grants, web, Sol Tasks/Calendar, skills (scripts/alfred-smoke.sh).
 alfred-smoke:
 	scripts/alfred-smoke.sh
+
+# One packaged executable, headless terminal and Web with shared live history.
+terminal-smoke:
+	scripts/terminal-smoke.sh
 
 # Every */test/index.html in headless Firefox ($$SOL_BROWSER, else ~/.local/opt/firefox).
 browser-test:

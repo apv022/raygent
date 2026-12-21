@@ -14,5 +14,6 @@ jobs:
         with:
           go-version-file: go.mod
       - run: make check
+      - run: make terminal-smoke
       - name: Test Chat, Coder, Library and Canvas in headless Chrome
         run: SOL_BROWSER="$(command -v google-chrome)" make browser-test

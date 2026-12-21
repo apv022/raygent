@@ -5,22 +5,43 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	xterm "golang.org/x/term"
 
+	"github.com/apv022/raygent/internal/config"
+	"github.com/apv022/raygent/internal/localcli"
 	"github.com/apv022/raygent/internal/tui"
 )
 
 // cmdTUI opens the full-screen terminal UI in the working directory.
 func cmdTUI(ctx context.Context, g globals, args []string, env Env) error {
 	o := CoreOptions{Paths: g.paths, Verbose: g.verbose} // no log: it would scribble over the screen
-	o.Sol = SolLink(ctx, g.paths)
 	choice, tail, err := targetArgs(args)
 	if err != nil {
 		return err
 	}
 	rest := o.ParseFlags(tail)
+	if (choice == "" || choice == "local") && g.paths == (config.Paths{}) {
+		c, i, err := localcli.Connect(ctx)
+		if err != nil || c != nil {
+			if err != nil {
+				return err
+			}
+			where, project := "Shared Raygent app", ""
+			if o.WorkDir != "" {
+				project, err = filepath.Abs(o.WorkDir)
+				if err != nil {
+					return err
+				}
+				where = project + " · Coder /work"
+			}
+			return tui.Run(ctx, c, tui.Options{Node: i.Node, Model: i.Model, Prompt: joinArgs(rest),
+				Remote: true, WorkDir: where, Project: project, Shell: i.Sandbox})
+		}
+	}
+	o.Sol = SolLink(ctx, g.paths)
 	c, i, err := terminalTarget(ctx, g.paths, o.Sol, choice)
 	if err != nil {
 		return err

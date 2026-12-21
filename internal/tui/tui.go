@@ -36,6 +36,7 @@ type Options struct {
 	Prompt string
 	// WorkDir is shown in the status line.
 	WorkDir string
+	Project string // optional app-owned isolated Coder project
 }
 
 // Run takes over the terminal until the person quits.
@@ -348,10 +349,10 @@ func (t *ui) send(text string) {
 	t.scroll = 0
 	if t.cur == "" {
 		mode := core.ModeCoder
-		if t.o.Remote {
+		if t.o.Remote && t.o.Project == "" {
 			mode = core.ModeChat
 		}
-		info, err := t.c.Start(t.ctx, core.NewSession{Mode: mode, Prompt: text, Origin: core.OriginClient})
+		info, err := t.c.Start(t.ctx, core.NewSession{Mode: mode, Project: t.o.Project, Prompt: text, Origin: core.OriginClient})
 		if err != nil {
 			t.input = []rune(text)
 			t.cursor = len(t.input)

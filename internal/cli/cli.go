@@ -49,7 +49,7 @@ const (
 
 const usage = `usage: raygent [global flags] [command] [args]
 
-  raygent              the terminal UI, working in this directory
+  raygent, agent       open the terminal UI for the running Raygent app
 
 commands:
   init                 create the agent directory and a secrets file
@@ -87,7 +87,7 @@ commands:
                          --device NAME             device that sent the prompt
                          --method METHOD           fetch method (default GET)
   update [--check]     verify or update only this standalone CLI
-  version              print the version
+  version, --version   print the version
 
 global flags:
   --agent-dir DIR      agent directory (env RAYGENT_AGENT_DIR)
@@ -106,6 +106,11 @@ type globals struct {
 
 // Run executes the command line args (without the program name) and returns the exit code.
 func Run(ctx context.Context, args []string, env Env) int {
+	if len(args) == 1 && args[0] == "--version" {
+		fmt.Fprintln(env.Stdout, "raygent", version.Version)
+		return exitOK
+	}
+
 	var g globals
 	fs := flag.NewFlagSet("raygent", flag.ContinueOnError)
 	fs.SetOutput(env.Stderr)

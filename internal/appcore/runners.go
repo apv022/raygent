@@ -47,6 +47,15 @@ func (h *hotCore) Hello(ctx context.Context) remote.Info {
 		Sandbox: st.Sandbox.Available, Caps: caps, CoderShell: st.CoderShell}
 }
 
+// LocalHello describes the same active runner as the web app to the local terminal.
+// It is never used by peers, who must not discover a client-only node as a runner.
+func (h *hotCore) LocalHello(ctx context.Context) remote.Info {
+	st := h.Status(ctx)
+	return remote.Info{Node: h.Node(), Version: version.Version, Proto: remote.ProtoVersion,
+		ModelConfigured: st.ModelConfigured, Model: st.Model, Sandbox: st.Sandbox.Available,
+		CoderShell: st.CoderShell, Caps: []string{"chat", "coder", "events"}}
+}
+
 var _ remote.Helloer = (*hotCore)(nil)
 
 // runners asks each other online device whether Raygent runs there and what it can do.

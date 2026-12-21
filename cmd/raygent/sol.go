@@ -13,6 +13,7 @@ import (
 
 	"github.com/apv022/raygent"
 	"github.com/apv022/raygent/internal/config"
+	"github.com/apv022/raygent/internal/localcli"
 	"github.com/apv022/raygent/internal/remote"
 	"github.com/apv022/raygent/internal/solapp"
 	"github.com/apv022/raygent/internal/sollink"
@@ -78,6 +79,13 @@ func serveSol(ctx context.Context) int {
 	app := solapp.New(api, solapp.Config{Core: c, Status: status, Artifacts: c, Setup: c.Setup, Learning: c, Settings: c, Library: c.Library(),
 		Remote: remote.Handler(c), Drive: link, Logf: log.Printf})
 	if secret == "" {
+		stop, err := localcli.Serve(ctx, c, true)
+		if err != nil {
+			log.Printf("local terminal unavailable: %v", err)
+		} else {
+			defer stop()
+			localcli.Launchers(log.Printf)
+		}
 		return report(app.Run(ctx), ctx)
 	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
