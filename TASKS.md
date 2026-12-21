@@ -25,6 +25,10 @@
 - Coder smoke requires a rootless Podman runner and a prepared Coder image. It chooses an explicit synthetic project, checks a missing project before inference, runs the edit, tests and Git diff through the approved project shell, checks the host diff refusal, denies a second task and cancels a running command. No host-shell override.
 - Alfred smoke treats a blocked Workbox as unsuccessful. Both fixtures keep local mock requests out of the environment proxy. Use disposable Podman storage so that the Chat fixture has its own persistent container.
 
+## Headless CLI in the main Raygent install
+
+- [ ] Ship the existing `raygent` CLI as part of the main Raygent install, including the Sol-managed Linux package. Over an ordinary SSH shell, the owner should be able to run Raygent without a desktop session or a second Raygent install. Reuse the main app’s state, configured providers, and runner permissions; do not start a second service or create a second credential store. Acceptance: on a fresh headless Linux VM, install only the main app, SSH in, check `raygent --version`, run one task, and verify its history appears in the web UI.
+
 ## Local CLI update
 
 - [x] Add `raygent update [--check]` for the personal installer binary using the shared Sol CLI updater. Reject peer targeting. The signed fixture and real 0.3.14 binary passed on Linux. Keep Sol-managed voice bundles on their own signed channel.
