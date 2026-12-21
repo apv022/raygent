@@ -131,7 +131,7 @@ func TestStoppedManagedDoesNotFallBack(t *testing.T) {
 	}
 }
 
-func TestLauncherPreservesExistingAgent(t *testing.T) {
+func TestInstallsOnlyRaygentLauncher(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("managed launchers currently supported on Linux")
 	}
@@ -149,13 +149,19 @@ func TestLauncherPreservesExistingAgent(t *testing.T) {
 	if err := os.Symlink(self, bin); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("PATH", cli)
+	logf := log.New(io.Discard, "", 0).Printf
+	InstallLauncher(logf)
 	agent := filepath.Join(cli, "agent")
+	if _, err := os.Lstat(agent); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("installed an alias", err)
+	}
 	if err := os.WriteFile(agent, []byte("keep me"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	Launchers(log.New(io.Discard, "", 0).Printf)
+	InstallLauncher(logf)
 	if b, _ := os.ReadFile(agent); string(b) != "keep me" {
-		t.Fatal("overwrote an unrelated agent command")
+		t.Fatal("overwrote an unrelated command")
 	}
 	link := filepath.Join(cli, "raygent")
 	if target, err := os.Readlink(link); err != nil || target != bin {
@@ -169,5 +175,15 @@ func TestLauncherPreservesExistingAgent(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(link); string(b) != "new app release" {
 		t.Fatal("launcher did not track the new app binary")
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(link, []byte("existing user launcher"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	InstallLauncher(logf)
+	if b, _ := os.ReadFile(link); string(b) != "existing user launcher" {
+		t.Fatal("overwrote an existing Raygent launcher; switching it requires an explicit reinstall")
 	}
 }

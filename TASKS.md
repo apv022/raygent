@@ -30,7 +30,7 @@
 ## Headless CLI in the main Raygent install
 
 - [x] Ship the existing `raygent` CLI as part of the main Raygent install, including the Sol-managed Linux package. Over an ordinary SSH shell, the owner should be able to run Raygent without a desktop session or a second Raygent install. Reuse the main app’s state, configured providers, and runner permissions; do not start a second service or create a second credential store. Acceptance: on a fresh headless Linux VM, install only the main app, SSH in, check `raygent --version`, run one task, and verify its history appears in the web UI.
-  - Both entry points use the installed app binary; the terminal connects to the same core via a private, same-UID Unix socket. Existing commands are not overwritten. Chat streams and resumes from shared history. An explicitly selected project still uses ordinary Coder isolation.
+  - The only shell command is `raygent`, pointing to the same Sol-installed executable as the web app. The terminal connects to the same core via a private, same-UID Unix socket. The app never overwrites existing user commands; the README explains moving a stale standalone copy. Chat streams and resumes from shared history. An explicitly selected project still uses ordinary Coder isolation.
   - Local package and protocol tests cover version matching, shared event/session state and refusal of unapproved paths. Verify the signed install from a real SSH client before reporting end-to-end deployment.
 
 

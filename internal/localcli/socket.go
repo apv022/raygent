@@ -210,7 +210,7 @@ func Connect(ctx context.Context) (*remote.Client, remote.Info, error) {
 			return nil, empty, fmt.Errorf("Raygent %s service is not ready: %w", name, err)
 		}
 		if info.Version != version.Version {
-			return nil, empty, fmt.Errorf("Raygent terminal version %s differs from the running app %s; use `agent` or the binary from your Sol app install", version.Version, info.Version)
+			return nil, empty, fmt.Errorf("Raygent terminal version %s differs from the running app %s; run the binary from your Sol app install (see Headless server in the README)", version.Version, info.Version)
 		}
 		if !info.ModelConfigured || remote.State(info, nil) != remote.StateReady {
 			return nil, empty, errors.New("configure or select the model runner in Raygent before starting a terminal session")

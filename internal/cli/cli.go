@@ -49,7 +49,7 @@ const (
 
 const usage = `usage: raygent [global flags] [command] [args]
 
-  raygent, agent       open the terminal UI for the running Raygent app
+  raygent              open the terminal UI for the running Raygent app
 
 commands:
   init                 create the agent directory and a secrets file

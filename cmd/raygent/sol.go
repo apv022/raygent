@@ -84,7 +84,7 @@ func serveSol(ctx context.Context) int {
 			log.Printf("local terminal unavailable: %v", err)
 		} else {
 			defer stop()
-			localcli.Launchers(log.Printf)
+			localcli.InstallLauncher(log.Printf)
 		}
 		return report(app.Run(ctx), ctx)
 	}

@@ -8,9 +8,9 @@ import (
 	"runtime"
 )
 
-// Launchers creates names pointing to Sol's installed binary, not a second executable.
+// InstallLauncher points the terminal command at the installed Sol app binary.
 // Only standard Sol installations publish shortcuts, and existing commands are never replaced.
-func Launchers(logf func(string, ...any)) {
+func InstallLauncher(logf func(string, ...any)) {
 	if runtime.GOOS != "linux" {
 		return
 	}
@@ -36,15 +36,13 @@ func Launchers(logf func(string, ...any)) {
 	}
 	bin := filepath.Join(home, ".local", "bin")
 	if err := os.MkdirAll(bin, 0755); err != nil {
-		logf("Raygent terminal launchers unavailable: %v", err)
+		logf("Raygent terminal command unavailable: %v", err)
 		return
 	}
-	for _, name := range []string{"raygent", "agent"} {
-		if _, err := exec.LookPath(name); err == nil {
-			continue
-		}
-		if err := os.Symlink(path, filepath.Join(bin, name)); err != nil && !errors.Is(err, os.ErrExist) {
-			logf("cannot install terminal launcher %s: %v", name, err)
-		}
+	if _, err := exec.LookPath("raygent"); err == nil {
+		return
+	}
+	if err := os.Symlink(path, filepath.Join(bin, "raygent")); err != nil && !errors.Is(err, os.ErrExist) {
+		logf("cannot install raygent terminal command: %v", err)
 	}
 }

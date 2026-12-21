@@ -62,18 +62,19 @@ sol_started=1
 "$D/sol-bin" start >"$D/sol-start.log"
 "$D/sol-bin" app install "$pkg"
 for _ in $(seq 100); do
-  if test -x "$HOME/.local/bin/agent" && test -S "$XDG_CONFIG_HOME/raygent-terminal/managed.sock"; then break; fi
+  if test -x "$HOME/.local/bin/raygent" && test -S "$XDG_CONFIG_HOME/raygent-terminal/managed.sock"; then break; fi
   sleep .1
 done
 test -S "$XDG_CONFIG_HOME/raygent-terminal/managed.sock"
 managed="$SOL_DIR/apps/raygent/raygent"
 test "$(readlink "$HOME/.local/bin/raygent")" = "$managed"
-test "$(readlink "$HOME/.local/bin/agent")" = "$managed"
+test ! -e "$HOME/.local/bin/agent"
+test ! -L "$HOME/.local/bin/agent"
 test "$(raygent --version)" = "raygent 0.0.0-terminal-smoke"
-test "$(agent --version)" = "$("$managed" --version)"
+test "$(raygent --version)" = "$("$managed" --version)"
 "$D/sol-bin" do raygent.status --json >"$D/status.json"
 grep -q '0.0.0-terminal-smoke' "$D/status.json"
-agent run "Headless script fixture" </dev/null | grep -q 'mock model'
+raygent run "Headless script fixture" </dev/null | grep -q 'mock model'
 python3 - <<'PY'
 import errno
 import fcntl
@@ -87,7 +88,7 @@ import time
 
 master, slave = pty.openpty()
 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 36, 120, 0, 0))
-p = subprocess.Popen(["agent", "tui", "Terminal PTY fixture"], stdin=slave, stdout=slave, stderr=slave)
+p = subprocess.Popen(["raygent", "tui", "Terminal PTY fixture"], stdin=slave, stdout=slave, stderr=slave)
 os.close(slave)
 try:
     output = b""

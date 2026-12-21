@@ -59,9 +59,7 @@ dir=${RAYGENT_BIN_DIR:-$HOME/.local/bin}
 mkdir -p "$dir"
 cp "$tmp/$asset" "$dir/.raygent.new" && chmod 755 "$dir/.raygent.new" && mv -f "$dir/.raygent.new" "$dir/raygent"
 say "Installed $dir/raygent"
-if [ ! -e "$dir/agent" ] && [ ! -L "$dir/agent" ] && ! command -v agent >/dev/null 2>&1; then
-  ln -s raygent "$dir/agent" 2>/dev/null || :
-fi
+
 
 case ":$PATH:" in *":$dir:"*) on_path=1 ;; *) on_path= ;; esac
 if [ -z "$on_path" ] && [ -z "${RAYGENT_NO_PATH:-}" ]; then

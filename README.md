@@ -20,15 +20,32 @@ Install Raygent from your normal installer or its Sol app channel, and keep the 
 SSH into the host as the same OS user that runs Sol:
 
 ```sh
-~/.local/bin/raygent --version
-~/.local/bin/agent
+raygent --version
+raygent
 ```
 
-Use just `agent` if `~/.local/bin` is on PATH. On Linux, the installed Sol app adds
-the two shortcuts if those names are not already in use. If an older standalone binary
-occupies `raygent`, use `agent` or rerun the main installer to point `raygent` to the Sol app.
-An existing unrelated `agent` command is left alone. If you installed Sol in a custom data
-directory, use that same `SOL_DIR` in SSH when troubleshooting the CLI.
+On Linux, the Sol app creates `~/.local/bin/raygent` when that name is free. If the
+directory isn't on PATH, call `~/.local/bin/raygent` directly. It points to the exact
+executable Sol runs, so Sol updates both the web app and terminal command together.
+
+### Switching from an older standalone install
+
+Sol never replaces an existing shell command on its own. If `command -v raygent`
+points to an older standalone copy at `~/.local/bin/raygent`, rerun the main installer
+or use this one-time switch on Linux. It verifies the installed executable before
+moving the old launcher to a private backup. It doesn't move settings or credentials.
+
+```sh
+launcher="$HOME/.local/bin/raygent"
+installed="${SOL_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/sol}/apps/raygent/raygent"
+"$installed" --version &&
+  if [ ! "$launcher" -ef "$installed" ]; then
+    backup=$(mktemp -d "$HOME/.local/bin/raygent-old.XXXXXX") &&
+      mv -- "$launcher" "$backup/raygent" &&
+      ln -s -- "$installed" "$launcher" &&
+      printf 'Previous command backed up to %s/raygent\n' "$backup"
+  fi
+```
 
 Terminal Chat uses the web app's live session history, runner, provider and approvals.
 Use `/sessions` to open a prior chat, `/models` to choose a model, or
