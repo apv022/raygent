@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -34,4 +36,77 @@ func TestNameRecall(t *testing.T) {
 	if hit != 2 || total != 5 {
 		t.Fatalf("got %d of %d", hit, total)
 	}
+}
+
+func TestPreviewGrace(t *testing.T) {
+	for _, tc := range []struct{ gap, want int }{{0, 40}, {5, 45}, {14, 54}, {15, 90}} {
+		pcm := make([]float64, 100*320)
+		for i := range pcm {
+			if i/320 < 39 || i/320 >= 39+tc.gap {
+				pcm[i] = .1
+			}
+		}
+		events, _ := endpoint(candidate{Adaptive: true, First: 40, Grace: 14, Every: 50, Later: 150, MaxFrame: 2225}, pcm)
+		if len(events) == 0 || events[0].frames != tc.want || !events[0].preview {
+			t.Fatalf("gap %d events %+v", tc.gap, events)
+		}
+	}
+}
+
+// Compare only clips for which the first request moves, alternating which
+// candidate runs first. Use the same cached audio as the full call matrix.
+func TestPreviewPairs(t *testing.T) {
+	work := os.Getenv("RAYGENT_TEST_PREVIEW_CORPUS")
+	if work == "" {
+		t.Skip("see docs/VOICE-CALLS.md for the synthetic corpus")
+	}
+	dir := os.Getenv("RAYGENT_VOICE_PAYLOAD")
+	if dir == "" {
+		t.Fatal("set RAYGENT_VOICE_PAYLOAD")
+	}
+	corpus, err := readCorpus(filepath.Join(sourceDir(), "corpus.tsv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	clips, err := buildClips(dir, work, corpus, []string{"clean", "pink15"}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var before, after candidate
+	for _, c := range candidates(dir) {
+		switch c.Name {
+		case "prior-live":
+			before = c
+		case "proposed-live":
+			after = c
+		}
+	}
+	var rows []outcome
+	var advances []float64
+	for _, cl := range clips {
+		if cl.Ref == "" {
+			continue
+		}
+		a, ae := endpoint(before, cl.PCM)
+		b, be := endpoint(after, cl.PCM)
+		if ae != be || len(a) == 0 || len(b) == 0 || a[len(a)-1].frames != b[len(b)-1].frames {
+			t.Fatalf("endpoint mismatch for %s/%s/%s", cl.Voice, cl.Name, cl.Cond)
+		}
+		if a[0].at <= b[0].at {
+			continue
+		}
+		pair := [2]candidate{before, after}
+		if len(advances)%2 == 1 {
+			pair[0], pair[1] = pair[1], pair[0]
+		}
+		advances = append(advances, a[0].at-b[0].at)
+		for _, c := range pair {
+			rows = append(rows, simulate(c, cl))
+		}
+	}
+	if len(rows) == 0 {
+		t.Fatal("no changed preview deadlines")
+	}
+	t.Logf("%d earlier requests, median advance %s s", len(advances), quantile(advances, .5))
+	report(os.Stdout, rows, dir)
 }

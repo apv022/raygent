@@ -77,17 +77,20 @@ type Tool interface {
 // because parallel tool calls of one session share it.
 type Session struct {
 	// CanRecall filters memory search hits through the session's file rules.
-	CanRecall func(path string) bool
+	CanRecall   func(path string) bool
+	RecallChats func(context.Context, string) []ChatMatch
 	// ID is the session's id, used to label sandbox connections and delegations.
 	ID string
 	// Tainted reports the session's current taint, for delegate.
 	Tainted func() bool
 
-	mu          sync.Mutex
-	shellDir    string
-	lastProject string
-	tested      fixture
-	untrusted   atomic.Bool // a call of this session brings in untrusted content
+	mu                      sync.Mutex
+	shellDir                string
+	lastProject             string
+	patchMu                 sync.Mutex
+	previewPatch, undoPatch patch
+	tested                  fixture
+	untrusted               atomic.Bool // a call of this session brings in untrusted content
 }
 
 // ShellDir returns the shell working directory remembered for the session.

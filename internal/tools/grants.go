@@ -691,21 +691,7 @@ func (t *skillSearchTool) prepare(args string) (*Prepared, error) {
 		if t.cfg.Skills == nil {
 			return errorf("skills are unavailable until a model is set up")
 		}
-		hits := t.cfg.Skills.Find(a.Query, 20)
-		q := strings.TrimSpace(strings.ToLower(a.Query))
-		switch q {
-		case "", "skill-authoring", "authoring", "make a skill", "make a script":
-			if len(hits) == 20 {
-				hits = hits[:19]
-			}
-			hits = append(hits, learn.Hit{Name: learn.AuthoringName, Description: "Draft and test skills or scripts", Status: "built-in"})
-		}
-		if learn.GoalsMatch(q) {
-			if len(hits) >= 20 {
-				hits = hits[:19]
-			}
-			hits = append(hits, learn.Hit{Name: learn.GoalsName, Description: "Plan the day from owner goals, Sol tasks and calendar", Status: "built-in"})
-		}
+		hits := learn.WithPlaybooks(t.cfg.Skills.Find(a.Query, 20), a.Query, 20)
 		if len(hits) == 0 {
 			return Result{Output: "No skill matches. Solve it, test the procedure on the example, then save it with skill_save."}
 		}
@@ -743,11 +729,8 @@ func (t *skillReadTool) prepare(args string) (*Prepared, error) {
 		if t.cfg.Skills == nil {
 			return errorf("skills are unavailable until a model is set up")
 		}
-		if strings.TrimSpace(a.Name) == learn.GoalsName {
-			return Result{Output: learn.GoalsGuide}
-		}
-		if strings.TrimSpace(a.Name) == learn.AuthoringName {
-			return Result{Output: learn.AuthoringGuide}
+		if guide := learn.Guide(strings.TrimSpace(a.Name)); guide != "" {
+			return Result{Output: guide}
 		}
 		body, err := t.cfg.Skills.Load(a.Name)
 		if err != nil {

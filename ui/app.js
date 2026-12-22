@@ -1676,10 +1676,10 @@ function listen(echo = '') {
   }
   voice.partial = '';
   voice.phase = 'listening';
-  // Whisper has one slot per host. Drop overlapping previews and drain
-  // the last one before submitting a final. Only the final can call said().
-  const req = voice.request = new AbortController();
-  let pending, busy = false, revision = 0;
+  // Each continuation owns a new signal. A late response from a cancelled
+  // decode must not clear the next request's busy flag or publish text.
+  let req = voice.request = new AbortController();
+  let pending, busy = false;
   const decode = (wav, partial = false) => voiceFetch('transcribe', {
     method: 'POST', body: wav, headers: { 'Content-Type': 'audio/wav', 'X-Raygent-Preview': partial ? '1' : '0', 'X-Raygent-Voice-Binding': voice.binding }, signal: req.signal,
   }).then(r => r.json());
@@ -1698,9 +1698,11 @@ function listen(echo = '') {
   function preview(wav, tail) {
     if (busy) return false;
     busy = true;
+    const at = req;
     pending = decode(wav, !tail).catch(() => null).then(out => {
+      if (voice.request !== at) return null;
       busy = false;
-      if (voice.request === req && voice.phase === 'listening' && out?.text?.trim()) {
+      if (voice.phase === 'listening' && out?.text?.trim()) {
         voice.partial = out.text.trim();
         renderCall();
       }
@@ -1710,8 +1712,8 @@ function listen(echo = '') {
   }
   voice.audio.capture(async (wav, reuse) => {
     if (voice.request !== req) return;
-    const at = revision;
-    const current = () => voice.request === req && revision === at;
+    const at = req;
+    const current = () => voice.request === at;
     voice.phase = 'transcribing';
     voice.note = '';
     renderCall();
@@ -1721,7 +1723,7 @@ function listen(echo = '') {
       let out = last;
       if (!reuse || !last?.text?.trim()) {
         busy = true;
-        const final = finalDecode(wav, current).finally(() => { busy = false; });
+        const final = finalDecode(wav, current).finally(() => { if (current()) busy = false; });
         pending = final.catch(() => null);
         out = await final;
       }
@@ -1746,7 +1748,11 @@ function listen(echo = '') {
       listen();
     }
   }, preview, () => {
-    revision++;
+    if (voice.request !== req) return;
+    req.abort();
+    req = voice.request = new AbortController();
+    pending = null;
+    busy = false;
     voice.phase = 'listening';
     renderCall();
   });

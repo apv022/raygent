@@ -322,6 +322,9 @@ func (a *Agent) newSession(ctx context.Context, ns NewSession) (*session, error)
 
 func (s *session) initToolSession(a *Agent) {
 	s.tsess = a.tools.NewSession(string(s.info.ID), s.tainted)
+	if s.info.Mode == ModeChat && s.info.Parent == "" && s.info.Origin == OriginClient {
+		s.tsess.RecallChats = func(ctx context.Context, q string) []tools.ChatMatch { return a.recall(ctx, s, q) }
+	}
 	s.tsess.CanRecall = func(path string) bool {
 		d := a.decider.Decide(rules.Call{Tool: "read", Path: path}, s.rulesSession())
 		return d.Action == rules.Allow && !d.Taints

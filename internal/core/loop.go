@@ -362,6 +362,10 @@ func (a *Agent) runCall(ctx context.Context, s *session, t *task, c llm.ToolCall
 	if d.Action != rules.Deny && repeated >= repeatLimit && !taskApproved {
 		needConfirm = true
 		reason = fmt.Sprintf("The same call was made %d times in a row; the agent may be stuck.", repeated)
+		// Keep the exact scope and diff visible on repeated one-time approvals.
+		if prep.ConfirmOnce != "" {
+			reason += "\n" + prep.ConfirmOnce
+		}
 	}
 	if d.Action == rules.Deny {
 		return a.deny(s, t, info, di, d)

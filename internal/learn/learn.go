@@ -285,6 +285,9 @@ func (l *Learner) sight(name, desc, body string, direct bool) error {
 		return ErrSecret
 	}
 	name = slug(name)
+	if Guide(name) != "" {
+		return errors.New("reserved built-in skill name")
+	}
 	desc = strings.TrimSpace(desc)
 	if r := []rune(desc); len(r) > maxDescription {
 		desc = string(r[:maxDescription-1]) + "…"
@@ -690,7 +693,7 @@ func (l *Learner) SaveDraft(d Draft) (Saved, error) {
 	desc := strings.TrimSpace(d.Description)
 	body := strings.TrimSpace(d.Body)
 	switch {
-	case name == AuthoringName || name == GoalsName:
+	case Guide(name) != "":
 		return Saved{}, errors.New("reserved built-in skill name")
 	case name == "":
 		return Saved{}, errors.New("a skill needs a name")

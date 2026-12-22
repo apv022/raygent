@@ -356,3 +356,19 @@ test('only bounded local PNG previews render and remote images stay links', () =
   box.innerHTML = markdown('![huge](' + huge + ')', {remaining:1});
   assert.ok(!box.querySelector('img'));
 });
+
+test('echo-cancelled playback ignores the room floor and retains interruption frames', async () => {
+  const {CallAudio} = await import('../voice-audio.js');
+  const audio = Object.create(CallAudio.prototype);
+  Object.assign(audio, {native:true, echo:true, captureGeneration:0});
+  let trigger;
+  audio.monitor(frames => { trigger = frames; }, true);
+  const feed = (n, v) => { for (let i=0; i<n; i++) audio.frame(new Float32Array(320).fill(v)); };
+  feed(180, .04);
+  assert.ok(!trigger, 'steady background');
+  feed(7, .1);
+  assert.ok(!trigger, 'too short');
+  feed(1, .1);
+  assert.equal(trigger.length, 18);
+  assert.equal(trigger.filter(frame => frame[0] > .08).length, 8);
+});

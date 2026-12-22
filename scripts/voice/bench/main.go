@@ -59,6 +59,7 @@ type candidate struct {
 	Name     string
 	Note     string
 	Decode   func(pcm []float64, preview bool) decoded
+	Grace    int // extra frames allowed for the first voiced preview
 	First    int // first preview at this many captured frames
 	Every    int // then every this many frames while under 10 s
 	Later    int // and every this many after 10 s
@@ -448,7 +449,7 @@ func endpoint(c candidate, pcm []float64) (events []event, ended bool) {
 	var pre [][]float64
 	var frames [][]float64
 	quiet, loud := 0, 0
-	candidateTail := false
+	candidateTail, previewed := false, false
 	var floor noiseFloor
 	wasVoiced := false
 	for i := 0; i+frame <= len(pcm); i += frame {
@@ -491,18 +492,21 @@ func endpoint(c candidate, pcm []float64) (events []event, ended bool) {
 			need = 48
 		}
 		if quiet < need && n < c.MaxFrame {
-			tail := quiet == 16 && n-quiet >= 13
+			tail := quiet == 16 && n-quiet >= 13 && (!voiced || c.Grace == 0)
 			every := c.Every
 			if n >= 500 {
 				every = c.Later
 			}
-			if tail || (voiced && (n == c.First || (n > c.First && (n-c.First)%every == 0))) {
+			first := n >= c.First && n <= c.First+c.Grace && (!previewed || c.Grace == 0)
+			if tail || (voiced && (first || (n > c.First && (n-c.First)%every == 0))) {
+				previewed = true
 				events = append(events, event{at: at, preview: !tail, tail: tail, frames: n})
 				candidateTail = tail // simulate clears it if the preview was skipped
 			}
 			continue
 		}
 		if n-quiet < 13 { // too short: the browser restarts capture
+			previewed = false
 			frames, pre, quiet, loud, candidateTail, wasVoiced = nil, nil, 0, 0, false, false
 			continue
 		}
@@ -816,7 +820,10 @@ func candidates(voiceDir string) []candidate {
 		return c
 	}
 	fast := candidate{First: 40, Every: 50, Later: 150, MaxFrame: 2225, Adaptive: true}
+	prior := fast
+	fast.Grace = 14
 	return []candidate{
+		with(prior, "prior-live", "integrated voice before the first-preview grace window", prod),
 		with(old, "v0.3.16", "shipped: -nt, no prompt, previews at 1.5 s then every 2 s", raw(legacy, legacyClean, false)),
 		with(old, "timestamps", "v0.3.16 without -nt", raw(func(a []string, p bool, n int) []string { return withoutPrompt(a) }, legacyClean, false)),
 		with(old, "prompt-all", "timestamps + vocabulary prompt on previews too", raw(func(a []string, p bool, n int) []string {

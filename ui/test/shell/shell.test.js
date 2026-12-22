@@ -1158,37 +1158,62 @@ test('Android keeps a hidden call only after foreground notification confirmatio
   assert.equal(log.stopped, 2);
 });
 
-test('speech during a slow final extends the turn and discards the stale result', async () => {
+for (const pause of [20, 70]) test('a correction cancels a stale decode after '+pause+' quiet frames', async () => {
   const a = await app(390, 850);
-  const log = stubAudio(a);
+  const log = stubAudio(a, {binding:'same-runner'});
   const original = a.w.fetch;
   const frames = (n, v) => { for (let i = 0; i < n; i++) log.frame(v); };
+  const finals = [];
   let release;
-  const lengths = [];
   a.w.fetch = (path, opts) => {
     if (path !== '/api/voice/transcribe') return original(path, opts);
-    lengths.push((opts.body.byteLength - 44) / 640);
-    if (lengths.length === 1) return new Promise(resolve => {
-      release = () => resolve(new Response(JSON.stringify({text:'Add'})));
+    assert.equal(opts.headers['X-Raygent-Voice-Binding'], 'same-runner');
+    if (opts.headers['X-Raygent-Preview'] === '1') return Promise.resolve(Response.json({text:'Add'}));
+    finals.push(opts);
+    // Simulate a transport that delivers stale text even after abort.
+    if (finals.length === 1) return new Promise(resolve => {
+      release = () => resolve(Response.json({text:'Wrong time'}));
     });
-    return Promise.resolve(new Response(JSON.stringify({text:'Add Pray today at 4:44 PM'})));
+    return Promise.resolve(Response.json({text:'Add Pray today at 4:44 PM'}));
   };
   click(a, '#voice');
   await until(() => log.enabled, 'listening');
   frames(35, 0.1);
-  frames(70, 0);
-  assert.equal(a.$('#call').dataset.phase, 'transcribing');
-  assert.ok(log.enabled);
-  frames(35, 0.1);
+  frames(pause, 0);
+  assert.equal(a.$('#call').dataset.phase, pause === 20 ? 'listening' : 'transcribing');
+  frames(1, 0.1);
+  assert.ok(!finals[0].signal.aborted, 'one noisy frame cannot cancel');
+  frames(34, 0.1);
+  assert.ok(finals[0].signal.aborted, 'obsolete decode cancelled on speech');
   assert.equal(a.$('#call').dataset.phase, 'listening');
   frames(50, 0);
-  assert.equal(lengths.length, 1, 'no competing requests');
+  await until(() => a.$('.msg-user'), 'new final without waiting for stale response');
   release();
-  await until(() => a.$('.msg-user'), 'one final');
-  assert.equal(lengths.length, 2);
-  assert.ok(lengths[1] > 110, 'both segments retained');
+  await sleep(50);
+  assert.equal(finals.length, 2);
+  const pcm = new Int16Array(finals[1].body, 44);
+  assert.equal(pcm.filter(x => x !== 0).length, 70*320, 'both clauses retained once');
   assert.equal(a.d.querySelectorAll('.msg-user').length, 1);
   assert.ok(a.$('.msg-user').textContent.includes('4:44 PM'));
+  assert.ok(!a.$('#call-heard').textContent.includes('Wrong time'));
+  click(a, '#call-end');
+});
+
+test('a pause on frame 40 defers one preview to the next syllable', async () => {
+  const a = await app(390, 850);
+  const log = stubAudio(a);
+  const frames = (n, v) => { for (let i = 0; i < n; i++) log.frame(v); };
+  click(a, '#voice');
+  await until(() => log.enabled, 'listening');
+  frames(39, 0.1);
+  frames(5, 0);
+  assert.equal(log.uploads, 0);
+  frames(1, 0.1);
+  await until(() => log.uploads === 1, 'caught first preview');
+  assert.equal(log.samples, 45*320);
+  frames(30, 0.1);
+  assert.equal(log.uploads, 1);
+  assert.ok(!a.$('.msg-user'));
   click(a, '#call-end');
 });
 

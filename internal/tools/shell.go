@@ -8,6 +8,7 @@ import (
 
 	"github.com/apv022/raygent/internal/llm"
 	"github.com/apv022/raygent/internal/rules"
+	"github.com/apv022/raygent/internal/runner"
 	"github.com/apv022/raygent/internal/sandbox"
 )
 
@@ -21,6 +22,9 @@ const pwdMarker = "\x1eRAYGENT_PWD="
 type shellTool struct{ cfg Config }
 
 func (t *shellTool) Def() llm.Tool {
+	if _, ok := t.cfg.Sandbox.(*runner.Projects); ok {
+		return projectShellDef()
+	}
 	return llm.Tool{
 		Name:        "shell",
 		Description: "Run a command with /bin/sh in a fresh sandbox. The working directory carries over; nothing else does.",
@@ -33,11 +37,33 @@ func (t *shellTool) Def() llm.Tool {
 
 func (t *shellTool) Prepare(s *Session, args string) (*Prepared, error) {
 	var a struct {
+		File *struct {
+			fileRequest
+			Replacement *string `json:"new"`
+			Rect        []int   `json:"region"`
+		} `json:"file"`
 		Command string `json:"command"`
 		Timeout int    `json:"timeout"`
 	}
 	if err := decode(args, &a); err != nil {
 		return nil, err
+	}
+	if a.File != nil {
+		if _, ok := t.cfg.Sandbox.(*runner.Projects); !ok || a.Command != "" || a.Timeout != 0 {
+			return nil, errors.New("file requires dedicated project shell without command or timeout")
+		}
+		if a.File.Replacement != nil {
+			a.File.New = *a.File.Replacement
+		} else if a.File.Action == "preview" {
+			return nil, errors.New("preview requires explicit new text, empty string deletes the match")
+		}
+		if a.File.Rect != nil {
+			if len(a.File.Rect) != 4 || a.File.Rect[2] <= 0 || a.File.Rect[3] <= 0 {
+				return nil, errors.New("region needs x,y,width,height")
+			}
+			copy(a.File.Region[:], a.File.Rect)
+		}
+		return t.file(s, a.File.fileRequest)
 	}
 	if strings.TrimSpace(a.Command) == "" {
 		return nil, errors.New("command is empty")

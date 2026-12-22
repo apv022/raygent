@@ -100,6 +100,7 @@ export class CallAudio {
     this.onFrame = this.cb = this.preview = this.interrupt = this.onResume = null;
     this.finishing = false;
     this.candidate = false;
+    this.previewed = false;
     this.pre = [];
     this.frames = null;
     this.quiet = this.loud = 0;
@@ -118,7 +119,8 @@ export class CallAudio {
       this.pre.push(f);
       if (this.pre.length > 18) this.pre.shift();
       // Allow brief dips between syllables without accepting isolated clicks.
-      this.window.push(rms > this.trigger);
+      // A sustained fan above the absolute trigger is still background noise.
+      this.window.push(voiced && rms > this.trigger);
       if (this.window.length > 10) this.window.shift();
       if (this.window.filter(Boolean).length >= 8) this.interrupt(this.pre);
       return;
@@ -148,17 +150,24 @@ export class CallAudio {
     this.frames.push(f);
     // A lone loud frame in a pause is a noise burst, not speech resuming.
     if (!voiced) this.quiet++;
-    else if (this.wasVoiced) this.quiet = 0;
+    else if (this.wasVoiced) {
+      // A confirmed continuation makes a speculative tail decode obsolete.
+      if (this.quiet >= 16) this.onResume?.();
+      this.quiet = 0;
+    }
     this.wasVoiced = voiced;
     // Give longer instructions room for a pause. Start decoding during the
     // silence, but invalidate that snapshot even for soft trailing sounds.
     const n = this.frames.length;
     if (rms > Math.max(0.004, 2 * Math.min(floor, 0.02))) this.candidate = false;
     if (this.quiet < (n - this.quiet >= 75 ? 48 : 32) && n < (this.maxFrames || 775)) {
-      const tail = this.quiet === 16 && n - this.quiet >= 13;
-      // Readable partials: the first at 0.8 s, then every second (every 3 s
-      // after 10 s). The host drops a preview while one is running.
-      if (this.preview && (tail || (voiced && n >= 40 && (n - 40) % (n < 500 ? 50 : 150) === 0))) {
+      const tail = !voiced && this.quiet === 16 && n - this.quiet >= 13;
+      // If frame 40 lands between syllables, use the next voiced frame
+      // within 300 ms. Try once and keep the later one/three-second cadence.
+      const first = !this.previewed && n >= 40 && n < 55;
+      const later = n > 40 && (n - 40) % (n < 500 ? 50 : 150) === 0;
+      if (this.preview && (tail || (voiced && (first || later)))) {
+        this.previewed = true;
         this.candidate = this.preview(wav(this.frames, this.native ? 16000 : this.ctx.sampleRate), tail) && tail;
       }
       return;

@@ -105,7 +105,21 @@ try:
                 raise AssertionError(output[-3000:].decode(errors="replace")) from exc
             raise
     os.write(master, b"/exit\r")
-    assert p.wait(timeout=8) == 0
+    # Each keystroke can redraw the screen. Keep draining the PTY so a
+    # full output buffer cannot block the TUI before it handles Enter.
+    deadline = time.monotonic() + 8
+    while p.poll() is None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not select.select([master], [], [], remaining)[0]:
+            break
+        try:
+            if not os.read(master, 65536):
+                break
+        except OSError as exc:
+            if exc.errno != errno.EIO:
+                raise
+            break
+    assert p.wait(timeout=max(0, deadline - time.monotonic())) == 0
 finally:
     if p.poll() is None:
         p.kill()

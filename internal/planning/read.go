@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/apv022/sol/sdk/go/sol"
@@ -14,7 +13,7 @@ var denied = errors.New("a planning read was not authorized or returned invalid 
 
 // Read never invokes a model or an owner CLI. Only currently advertised,
 // approval-free read actions may run with the app's existing Sol identity.
-func Read(ctx context.Context, api sol.API, day time.Time, allow func(string) bool) (Counts, error) {
+func Read(ctx context.Context, api sol.API, day time.Time, weekly bool, allow func(string) bool) (Counts, error) {
 	var counts Counts
 	specs, e := api.Actions(ctx, "")
 	if e != nil {
@@ -62,6 +61,11 @@ func Read(ctx context.Context, api sol.API, day time.Time, allow func(string) bo
 		return Counts{}, denied
 	}
 	today := day.Format(time.DateOnly)
+	days := 1
+	if weekly {
+		days = 7
+	}
+	end := time.Date(day.Year(), day.Month(), day.Day()+days, 0, 0, 0, 0, time.UTC).Format(time.DateOnly)
 	for _, t := range *tasks.Tasks {
 		if t.Done {
 			continue
@@ -69,15 +73,15 @@ func Read(ctx context.Context, api sol.API, day time.Time, allow func(string) bo
 		if _, e := time.Parse(time.DateOnly, t.Due); e != nil {
 			return Counts{}, denied
 		}
-		switch strings.Compare(t.Due, today) {
-		case -1:
+		switch {
+		case t.Due < today:
 			counts.Overdue++
-		case 0:
+		case t.Due < end:
 			counts.Due++
 		}
 	}
 	var agenda struct{ Occurrences *[]struct{} }
-	args := map[string]string{"from": today, "to": day.AddDate(0, 0, 1).Format(time.DateOnly), "zone": day.Location().String()}
+	args := map[string]string{"from": today, "to": end, "zone": day.Location().String()}
 	if e := read("calendar.agenda", args, &agenda); e != nil {
 		return Counts{}, e
 	}

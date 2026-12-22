@@ -17,7 +17,7 @@ import (
 type coderTask struct{ a *Agent }
 
 func (c coderTask) Def() llm.Tool {
-	return llm.Tool{Name: "coder_task", Description: "Propose one background Coder task with name and brief. Owner reviews and selects a project in Chat before it runs. List/status/result report only this Chat's session and execution status. Cancel needs confirmation.",
+	return llm.Tool{Name: "coder_task", Description: "Propose one background Coder task with name and brief. Owner reviews and selects a project in Chat before it runs. List/status show this Chat's linked session. Result adds recent tool counts only, never proof of tests or release. Cancel needs confirmation.",
 		Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","enum":["propose","list","status","result","cancel"]},"name":{"type":"string"},"brief":{"type":"string"}},"required":["action"]}`)}
 }
 
@@ -43,7 +43,14 @@ func (c coderTask) Prepare(s *tools.Session, args string) (*tools.Prepared, erro
 		}
 	case "list", "status", "result":
 		p.Run = func(context.Context) tools.Result {
-			if child := c.a.linkedCoder(parent); child != nil {
+			if in.Action == "result" {
+				c.a.mu.Lock()
+				child := c.a.linked[parent]
+				c.a.mu.Unlock()
+				if child != nil {
+					return tools.Result{Output: child.executionSummary()}
+				}
+			} else if child := c.a.linkedCoder(parent); child != nil {
 				b, _ := json.Marshal(map[string]any{"session": child.ID, "status": child.CoderStatus})
 				return tools.Result{Output: string(b)}
 			}
@@ -77,4 +84,35 @@ func (c coderTask) Prepare(s *tools.Session, args string) (*tools.Prepared, erro
 		return nil, errors.New("unknown Coder action")
 	}
 	return p, nil
+}
+
+// Snapshot a bounded tail under the same lock as the lifecycle. Never
+// classify tests using untrusted commands, output suffixes or model prose.
+func (s *session) executionSummary() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	status := s.info.CoderStatus
+	if s.info.State == StateConfirming {
+		status = "confirming"
+	}
+	var results, failed, denied int
+	var prompt int64
+	for i := len(s.events) - 1; i >= max(0, len(s.events)-1024); i-- {
+		e := s.events[i]
+		if e.Type == EvUser {
+			prompt = e.Seq
+			break
+		}
+		switch e.Type {
+		case EvToolDenied:
+			denied++
+		case EvToolResult:
+			results++
+			if e.Result == nil || e.Result.IsError || e.Result.Interrupted {
+				failed++
+			}
+		}
+	}
+	b, _ := json.Marshal(map[string]any{"session": s.info.ID, "status": status, "prompt_seq": prompt, "partial": prompt == 0, "tool_results": results, "errors_or_interruptions": failed, "denials": denied, "scope": "latest prompt, up to 1024 events. Tests and release unverified."})
+	return string(b)
 }

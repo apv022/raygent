@@ -67,6 +67,14 @@ func TestScopedCoderReceipt(t *testing.T) {
 	a = build()
 	defer a.Close()
 	for _, parent := range []SessionID{chat.ID, other.ID} {
+		p, e := (coderTask{a}).Prepare(&tools.Session{ID: string(parent)}, `{"action":"result"}`)
+		if e != nil {
+			t.Fatal(e)
+		}
+		got := p.Run(ctx).Output
+		if strings.Contains(got, "private") || strings.Contains(got, string(id)) != (parent == chat.ID) || strings.Contains(got, `"partial":false`) != (parent == chat.ID) {
+			t.Fatal(got)
+		}
 		if err := a.Prompt(ctx, parent, "status"); err != nil {
 			t.Fatal(err)
 		}
@@ -130,5 +138,23 @@ func TestDispatchKeepsOwnerContextInChat(t *testing.T) {
 	}
 	if !strings.Contains(string(child), "Respect project checks") || !strings.Contains(string(child), "approved-brief") {
 		t.Fatal("missing owner instructions or brief")
+	}
+}
+
+func TestBoundedExecutionSummary(t *testing.T) {
+	s := session{events: []Event{
+		{Type: EvToolDenied}, {Type: EvUser, Seq: 2}, {Type: EvToolDenied},
+		{Type: EvToolResult, Result: &ToolResult{Output: "private", IsError: true}},
+		{Type: EvToolResult, Result: &ToolResult{Interrupted: true}},
+	}}
+	got := s.executionSummary()
+	for _, want := range []string{`"denials":1`, `"errors_or_interruptions":2`, `"partial":false`, `"prompt_seq":2`} {
+		if !strings.Contains(got, want) || strings.Contains(got, "private") {
+			t.Fatal(got)
+		}
+	}
+	s.events = append(s.events, make([]Event, 1024)...)
+	if got = s.executionSummary(); !strings.Contains(got, `"partial":true`) || !strings.Contains(got, `"tool_results":0`) {
+		t.Fatal(got)
 	}
 }

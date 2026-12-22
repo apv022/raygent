@@ -8,9 +8,11 @@ Cancel, Escape, Android Back, leaving the foreground or switching chats discards
 
 ## What a call does
 
+See [local call timing, implementation comparisons and the paired Chromium test](VOICE-CALLS.md).
+
 A call uses the selected runner's bundled speech engines. Audio goes to that runner for recognition. The final text sent to Chat can reach its configured model provider. Live previews are display-only. The final decode uses a short fixed vocabulary and the sanitized agent display name. It can correct spacing in names such as Sol Drive, but never replaces ordinary words such as “salt drive” based on sound alone. Review consequential requests in the transcript.
 
-In the browser, previews can begin after 40 captured 20 ms frames and repeat roughly once a second for a short turn. A busy preview is dropped. The host makes a bounded wait for a final or a spoken reply. A speculative decode can start during a pause. Resumed speech invalidates the pending result. Only the completed turn goes to Chat. If the final transcription request fails in transit or the service is temporarily unavailable, the browser can retry recognition once with the same audio. Changing the selected runner invalidates the binding. Muting or ending cancels a pending retry. An uncertain Chat submission is never replayed by this retry.
+In the browser, previews can begin after 40 captured 20 ms frames and repeat roughly once a second for a short turn. A busy preview is dropped. The host makes a bounded wait for a final or a spoken reply. A speculative decode can start during a pause. Confirmed resumed speech cancels the obsolete decode and keeps both clauses in the recording. Late results are discarded. Only the completed turn goes to Chat. If the final transcription request fails in transit or the service is temporarily unavailable, the browser can retry recognition once with the same audio. Changing the selected runner invalidates the binding. Muting or ending cancels a pending retry. An uncertain Chat submission is never replayed by this retry.
 
 The Android foreground service has its own [call lifecycle](../android/VOICE-LIFECYCLE.md). It waits for a reply before recording more speech. It never retries a failed turn. Browser interruption requires echo cancellation. Brief noise is ignored and speech that triggers an interruption stays in the recording. No voice feature changes Chat or Coder permissions.
 

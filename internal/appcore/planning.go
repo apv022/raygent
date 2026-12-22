@@ -46,7 +46,7 @@ func (h *hotCore) localDaily(ctx context.Context, q planning.Request) (planning.
 	if e != nil || q.Device != "" && q.Device != me.Device.ID {
 		return planning.State{}, planning.ErrUnavailable
 	}
-	if q.Op == "create" && h.planningRunner(ctx, me.Person.ID, me.Device.ID) == nil {
+	if (q.Op == "create" || q.Op == "create-weekly" || q.Op == "retry") && h.planningRunner(ctx, me.Person.ID, me.Device.ID) == nil {
 		return planning.State{}, planning.ErrUnavailable
 	}
 	return h.planner.Change(me.Person.ID, me.Device.ID, q, time.Now())
@@ -64,12 +64,12 @@ func (h *hotCore) planningRunner(ctx context.Context, owner, device string) *cli
 	}
 	return h.built
 }
-func (h *hotCore) planningCheck(ctx context.Context, owner, device string, day time.Time) (planning.Counts, error) {
+func (h *hotCore) planningCheck(ctx context.Context, owner, device string, day time.Time, weekly bool) (planning.Counts, error) {
 	b := h.planningRunner(ctx, owner, device)
 	if b == nil {
 		return planning.Counts{}, planning.ErrUnavailable
 	}
-	return planning.Read(ctx, h.sol.API(), day, func(name string) bool {
+	return planning.Read(ctx, h.sol.API(), day, weekly, func(name string) bool {
 		return h.planningRunner(ctx, owner, device) == b && b.Rules.Decide(rules.Call{Tool: "sol", Cmd: []string{"do", name}}, rules.Session{Origin: "schedule", Node: b.Agent.Node()}).Action == rules.Allow
 	})
 }

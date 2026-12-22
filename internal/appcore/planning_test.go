@@ -29,7 +29,9 @@ import (
 	"github.com/apv022/sol/sdk/go/sol/memsol"
 )
 
-func TestPairedDaily(t *testing.T) {
+func TestPairedDaily(t *testing.T)       { testPairedPlanning(t, false) }
+func TestPairedWeeklyRetry(t *testing.T) { testPairedPlanning(t, true) }
+func testPairedPlanning(t *testing.T, weekly bool) {
 	t.Setenv("RAYGENT_SOLDRIVE", "off")
 	t.Setenv("RAYGENT_CLIENT_ONLY", "")
 	t.Setenv("HOME", t.TempDir())
@@ -76,7 +78,11 @@ func TestPairedDaily(t *testing.T) {
 		me.Install(m, a)
 	}
 	install("tasks", "list", map[string]any{"tasks": []any{map[string]string{"due": due.Format(time.DateOnly), "title": "private-fixture"}}})
-	install("calendar", "agenda", map[string]any{"occurrences": []any{}})
+	agenda := map[string]any{"occurrences": []any{}}
+	if weekly {
+		delete(agenda, "occurrences")
+	}
+	install("calendar", "agenda", agenda)
 	dir := filepath.Join(hp.StateDir, "daily-planning")
 	seed, e := planning.Open(dir, nil, nil)
 	if e != nil {
@@ -86,7 +92,11 @@ func TestPairedDaily(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	_, e = seed.Change(me.ID, host.ID, planning.Request{Op: "create", At: due.Format("15:04"), Zone: zone, Revision: s.Revision, Notify: true}, due.Add(-2*time.Minute))
+	create := planning.Request{Op: "create", At: due.Format("15:04"), Zone: zone, Revision: s.Revision, Notify: true}
+	if weekly {
+		create.Op, create.Weekday = "create-weekly", due.Weekday().String()
+	}
+	_, e = seed.Change(me.ID, host.ID, create, due.Add(-2*time.Minute))
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -130,32 +140,48 @@ func TestPairedDaily(t *testing.T) {
 	post(planning.Request{Op: "status"}, "", 409)
 	for deadline := time.Now().Add(3 * time.Second); ; {
 		s = post(q, "", 200)
-		if s.Notice == "acknowledged" || time.Now().After(deadline) {
+		if s.CanRetry || s.Notice == "acknowledged" || time.Now().After(deadline) {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if s.Status != "completed" || s.Counts.Due != 1 || s.Notice != "acknowledged" || len(seen) != 0 {
-		t.Fatal(s, len(seen))
-	}
-	if inbox := me.Inbox(); len(inbox) != 1 || inbox[0].Title != "Raygent planning check finished" || inbox[0].Body != "" {
-		t.Fatal("expected one generic notice")
-	}
-	if _, e = client.Start(ctx, core.NewSession{Mode: core.ModeChat, Origin: core.OriginClient, Prompt: "planning"}); e != nil {
-		t.Fatal(e)
-	}
-	select {
-	case msg := <-seen:
-		if !strings.Contains(msg, "Planning snapshot") || strings.Contains(msg, "private-fixture") {
-			t.Fatal("unsafe or missing brief")
+	if weekly {
+		if !s.CanRetry || s.Status != "failed" || len(me.Inbox()) != 0 || len(seen) != 0 {
+			t.Fatal(s)
 		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("missing Chat request")
+		retry := planning.Request{Device: host.ID, Op: "retry", Revision: s.Revision, Occurrence: s.Last}
+		post(retry, "agent", 403)
+		if os.Getenv("RAYGENT_TEST_PLANNING_BROWSER") != "1" {
+			queued := post(retry, "", 200)
+			post(retry, "", 409)
+			if queued.Status != "queued" || !queued.Retried || !queued.Next.Equal(s.Next) {
+				t.Fatal(queued)
+			}
+			post(planning.Request{Device: host.ID, Op: "cancel", Revision: queued.Revision}, "", 200)
+		}
+	} else {
+		if s.Status != "completed" || s.Counts.Due != 1 || s.Notice != "acknowledged" || len(seen) != 0 {
+			t.Fatal(s, len(seen))
+		}
+		if inbox := me.Inbox(); len(inbox) != 1 || inbox[0].Title != "Raygent planning check finished" || inbox[0].Body != "" {
+			t.Fatal("expected one generic notice")
+		}
+		if _, e = client.Start(ctx, core.NewSession{Mode: core.ModeChat, Origin: core.OriginClient, Prompt: "planning"}); e != nil {
+			t.Fatal(e)
+		}
+		select {
+		case msg := <-seen:
+			if !strings.Contains(msg, "Planning snapshot") || strings.Contains(msg, "private-fixture") {
+				t.Fatal("unsafe or missing brief")
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("missing Chat request")
+		}
+		q.Op, q.Revision = "cancel", s.Revision
+		post(q, "helper", 403)
+		post(q, "", 200)
+		post(q, "", 409)
 	}
-	q.Op, q.Revision = "cancel", s.Revision
-	post(q, "helper", 403)
-	post(q, "", 200)
-	post(q, "", 409)
 	if os.Getenv("RAYGENT_TEST_PLANNING_BROWSER") == "1" {
 		manifest, e := sol.ParseManifest(raygent.ManifestJSON)
 		if e != nil {
@@ -176,10 +202,16 @@ func TestPairedDaily(t *testing.T) {
 		}))
 		defer server.Close()
 		cmd := exec.CommandContext(ctx, "python3", "../../scripts/planning-browser.py", server.URL)
+		if weekly {
+			cmd.Args = append(cmd.Args, "retry")
+		}
 		if b, e := cmd.CombinedOutput(); e != nil {
 			t.Fatalf("browser %v %s", e, b)
 		} else {
 			t.Log(string(b))
+			if got := post(planning.Request{Op: "status", Device: host.ID}, "", 200); got.Enabled || got.Status != "cancelled" {
+				t.Fatal(got)
+			}
 		}
 	}
 }
