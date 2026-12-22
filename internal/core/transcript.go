@@ -67,3 +67,16 @@ func (a *Agent) transcriptLocked(s *session, limit int) string {
 	}
 	return strings.TrimSpace(t)
 }
+
+// A transcript containing private recall or proposed corrections must not
+// silently feed a second copy (or rejected/forgotten fact) to the learner.
+func (s *session) hasPrivateContextLocked() bool {
+	for _, m := range s.history {
+		for _, call := range m.ToolCalls {
+			if call.Name == "memory" {
+				return true
+			}
+		}
+	}
+	return false
+}

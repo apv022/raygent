@@ -94,6 +94,27 @@ func (w *worker) generate(text string) []byte {
 		return nil
 	}
 	b := make([]byte, 44+samples*2)
+	if _, err := io.ReadFull(w.output, b[44:]); err != nil {
+		return nil
+	}
+	return kokoroWAV(b)
+}
+
+// kokoroWAV receives 44 reserved bytes followed by 24 kHz mono PCM16.
+// The pinned voice starts with roughly 200 ms of digital silence. Keep
+// 20 ms of lead-in and every nonzero sample. Slide the header forward
+// instead of copying the audio. Leave unusually long silent runs alone.
+func kokoroWAV(b []byte) []byte {
+	const lead = 24000 * 20 / 1000
+	const scan = 24000 * 220 / 1000
+	le := binary.LittleEndian
+	for i := 0; i < min(scan, (len(b)-44)/2); i++ {
+		if le.Uint16(b[44+i*2:]) != 0 {
+			b = b[2*max(0, i-lead):]
+			break
+		}
+	}
+	samples := uint32((len(b) - 44) / 2)
 	copy(b, "RIFF")
 	le.PutUint32(b[4:], 36+samples*2)
 	copy(b[8:], "WAVEfmt ")
@@ -106,9 +127,6 @@ func (w *worker) generate(text string) []byte {
 	le.PutUint16(b[34:], 16)
 	copy(b[36:], "data")
 	le.PutUint32(b[40:], samples*2)
-	if _, err := io.ReadFull(w.output, b[44:]); err != nil {
-		return nil
-	}
 	return b
 }
 

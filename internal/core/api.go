@@ -64,8 +64,10 @@ const (
 
 // SessionInfo is a session as listed.
 type SessionInfo struct {
-	ProjectNetwork  string `json:"project_network,omitempty"`
-	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+	ChatParent      SessionID `json:"chat_parent,omitempty"`
+	CoderStatus     string    `json:"coder_status,omitempty"`
+	ProjectNetwork  string    `json:"project_network,omitempty"`
+	ReasoningEffort string    `json:"reasoning_effort,omitempty"`
 
 	ModelOverride string    `json:"model_override,omitempty"`
 	StreamEpoch   string    `json:"stream_epoch,omitempty"`
@@ -116,6 +118,7 @@ const (
 	EvModelStart   EventType = "model_start"   // Text: main model requested for the in-flight call
 	EvUsage        EventType = "usage"         // Usage for one model call
 	EvError        EventType = "error"         // Text
+	EvCoder        EventType = "coder_status"  // live Chat notice; durable status is on the linked session
 	EvDone         EventType = "done"          // the task finished; Text: final answer
 	EvCompacted    EventType = "compacted"     // history was compacted
 	EvSessionTitle EventType = "session_title" // Text: new title
@@ -215,11 +218,12 @@ type UsageInfo struct {
 
 // NewSession describes a session to start.
 type NewSession struct {
-	RequestID     string `json:"request_id,omitempty"`
-	Project       string `json:"project,omitempty"`
-	ProjectDevice string `json:"project_device,omitempty"`
-	Prompt        string `json:"prompt"`
-	Origin        Origin `json:"origin"`
+	Dispatch      *Dispatch `json:"dispatch,omitempty"`
+	RequestID     string    `json:"request_id,omitempty"`
+	Project       string    `json:"project,omitempty"`
+	ProjectDevice string    `json:"project_device,omitempty"`
+	Prompt        string    `json:"prompt"`
+	Origin        Origin    `json:"origin"`
 	// Mode is chat or coder; empty is coder (see ParseMode).
 	Mode Mode `json:"mode,omitempty"`
 	// Grants turn on separately scoped tools for this conversation (see SessionInfo.Grants).

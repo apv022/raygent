@@ -1,0 +1,6 @@
+deploy	Before you change any code in Raygent check the latest build on the server and tell me which tests failed and whether the browser still opens the correct folder.
+shopping	Please look at my shopping list and add a bag of coffee and a dozen eggs and a loaf of bread and remind me to bring my own bags tomorrow.
+changes	Open the folder in SolDrive with the notes from last week and compare the two versions of the document and explain what changed in the introduction.
+projects	Find the issue about the connection between Ares and Thoth and tell me when it was last updated and who is working on the Android version.
+sync	Can you check whether Sol is online and tell me how many files are still waiting to sync before I close the lid on my laptop and leave the office?
+build	Check the status of the latest pull request on GitHub and read me the first comment about the changes to the microphone settings on the phone.

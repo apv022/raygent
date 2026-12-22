@@ -2,6 +2,7 @@ package learn
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -14,6 +15,16 @@ type Index struct {
 
 func (l *Learner) Index() Index {
 	_, mem := l.List()
+	// Preserve both always-on subjects even when newer notes fill the Anchor budget.
+	slices.SortStableFunc(mem, func(a, b Memory) int {
+		rank := func(m Memory) int {
+			if m.Name == "identity" || m.Name == "preferences" {
+				return 0
+			}
+			return 1
+		}
+		return rank(a) - rank(b)
+	})
 	var idx Index
 	left := 32 << 10
 	for _, m := range mem {

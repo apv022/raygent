@@ -25,6 +25,7 @@ import (
 	"github.com/apv022/raygent/internal/artifact"
 	"github.com/apv022/raygent/internal/core"
 	"github.com/apv022/raygent/internal/learn"
+	"github.com/apv022/raygent/internal/planning"
 	"github.com/apv022/raygent/internal/runner"
 	"github.com/apv022/raygent/internal/tools"
 	"github.com/apv022/raygent/internal/voice"
@@ -46,6 +47,7 @@ var errNoArchive = errors.New("the agent on that device can't archive chats yet 
 const Path = "/_raygent/remote"
 
 type request struct {
+	Daily      *planning.Request     `json:"daily,omitempty"`
 	Deletion   *core.DeleteOptions   `json:"deletion,omitempty"`
 	Folder     *runner.FolderRequest `json:"folder,omitempty"`
 	Kokoro     *KokoroRequest        `json:"kokoro_setup,omitempty"`
@@ -211,6 +213,17 @@ func serveConn(ctx context.Context, c core.Core, conn net.Conn, caller sol.Calle
 		writeLine(conn, answer{R: data})
 		return
 	}
+	// Never downgrade a Chat dispatch to an ordinary project start on old peers.
+	if req.M == "chat-coder-start" || (req.New != nil && req.New.Dispatch != nil) {
+		h, ok := c.(interface {
+			AllowModel(context.Context, sol.Caller, string) bool
+		})
+		if req.M != "chat-coder-start" || !ok || req.New == nil || req.New.Dispatch == nil || !h.AllowModel(ctx, caller, req.New.ProjectDevice) {
+			writeLine(conn, answer{E: "unverified Chat dispatch runner or caller"})
+			return
+		}
+		req.M = "project-start"
+	}
 	if req.M == "project-folder" {
 		h, ok := c.(interface {
 			ReceiveFolder(context.Context, sol.Caller, runner.FolderRequest) (runner.FolderResult, error)
@@ -225,6 +238,23 @@ func serveConn(ctx context.Context, c core.Core, conn net.Conn, caller sol.Calle
 			return
 		}
 		data, _ := json.Marshal(result)
+		writeLine(conn, answer{R: data})
+		return
+	}
+	if req.M == "daily-planning" {
+		h, ok := c.(interface {
+			ReceiveDaily(context.Context, sol.Caller, planning.Request) (planning.State, error)
+		})
+		if !ok || req.Daily == nil || req.Daily.Device == "" {
+			writeLine(conn, answer{E: "planning unavailable"})
+			return
+		}
+		out, e := h.ReceiveDaily(ctx, caller, *req.Daily)
+		if e != nil {
+			writeLine(conn, answer{E: "planning unavailable or changed"})
+			return
+		}
+		data, _ := json.Marshal(out)
 		writeLine(conn, answer{R: data})
 		return
 	}
@@ -440,7 +470,7 @@ func NewClient(dial DialFunc, node string) *Client { return &Client{dial: dial, 
 
 func (c *Client) call(ctx context.Context, q request, out any) error {
 	timeout := 30 * time.Second
-	if q.M == "project-start" {
+	if q.M == "project-start" || q.M == "chat-coder-start" {
 		timeout = 6 * time.Minute
 	}
 	if q.M == "voice" || q.M == "kokoro" {
@@ -521,6 +551,9 @@ func (c *Client) Start(ctx context.Context, s core.NewSession) (info core.Sessio
 	method := "start"
 	if s.Project != "" {
 		method = "project-start"
+		if s.Dispatch != nil {
+			method = "chat-coder-start"
+		}
 	}
 	if err = c.call(ctx, request{M: method, New: &s}, &info); err != nil {
 		return info, err
@@ -779,5 +812,10 @@ func (c *Client) ChatControl(ctx context.Context, id core.SessionID, op, name st
 
 func (c *Client) ProjectFolder(ctx context.Context, q runner.FolderRequest) (out runner.FolderResult, err error) {
 	err = c.call(ctx, request{M: "project-folder", Folder: &q}, &out)
+	return
+}
+
+func (c *Client) Daily(ctx context.Context, q planning.Request) (out planning.State, err error) {
+	err = c.call(ctx, request{M: "daily-planning", Daily: &q}, &out)
 	return
 }

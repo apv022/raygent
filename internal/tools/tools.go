@@ -51,6 +51,8 @@ func errorf(format string, a ...any) Result {
 
 // Prepared is a parsed call: what the rules decide on, and how to run it.
 type Prepared struct {
+	// ConfirmOnce requires explicit one-time approval even with full access.
+	ConfirmOnce string
 	// Rule is the call as the rules engine sees it.
 	Rule rules.Call
 	// Run performs the call. It must honour ctx cancellation.
@@ -74,14 +76,18 @@ type Tool interface {
 // Session is the per-session state tools see. It is safe for concurrent use,
 // because parallel tool calls of one session share it.
 type Session struct {
+	// CanRecall filters memory search hits through the session's file rules.
+	CanRecall func(path string) bool
 	// ID is the session's id, used to label sandbox connections and delegations.
 	ID string
 	// Tainted reports the session's current taint, for delegate.
 	Tainted func() bool
 
-	mu        sync.Mutex
-	shellDir  string
-	untrusted atomic.Bool // a call of this session brings in untrusted content
+	mu          sync.Mutex
+	shellDir    string
+	lastProject string
+	tested      fixture
+	untrusted   atomic.Bool // a call of this session brings in untrusted content
 }
 
 // ShellDir returns the shell working directory remembered for the session.

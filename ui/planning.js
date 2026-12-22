@@ -1,0 +1,55 @@
+import {html, render} from '/sol.js';
+
+// Only the owner page reaches this endpoint. Pin all requests to the runner
+// shown when Settings opened and require its current revision for edits.
+export function planningPanel(panel, settings) {
+  const device = settings.host || '';
+  const runner = device ? settings.host_name || device : 'this device';
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  async function request(op, data = {}) {
+    panel.setAttribute('aria-busy', 'true');
+    for (const b of panel.querySelectorAll('button')) b.disabled = true;
+    try {
+      const res = await fetch('/api/daily-planning', {method:'POST', redirect:'error', cache:'no-store',
+        headers:{'Content-Type':'application/json', 'X-Raygent-Settings':'access'},
+        body:JSON.stringify({device, op, ...data})});
+      if (!res.ok) throw new Error();
+      const s = await res.json();
+      if (!panel.isConnected) return;
+      const local = t => new Date(t).toLocaleString(undefined, {timeZone:s.Zone, dateStyle:'medium', timeStyle:'short'});
+      render(panel, html`<h2>Daily planning</h2>
+        <p class="why">Runs on ${runner} while Raygent is open. Reads Sol Tasks and Calendar. New Chats can use today's counts alongside remembered goals. Creates no tasks or events.</p>
+        ${s.Enabled ? html`<p>Every day at ${s.At} · ${s.Zone}</p>
+          <p role="status">Next · ${local(s.Next)}</p>
+          ${s.Status !== 'scheduled' ? html`<p>Last · ${local(s.Last)} · ${s.Status}</p>` : ''}
+          ${s.Status === 'completed' ? html`<p>${s.Counts.Due} due · ${s.Counts.Overdue} overdue · ${s.Counts.Events} calendar occurrences</p>` : ''}
+          <p class="why">Sol notice · ${s.Notify ? s.Notice || 'enabled' : 'off'}</p>
+          <button type="button" class="mini" data-stop-daily>Cancel daily check</button>`
+        : html`<form class="coder-form" autocomplete="off">
+          ${s.Status === 'cancelled' ? html`<p role="status">Daily check cancelled.</p>` : ''}
+          <label class="cf-field">Daily time<input name="at" type="time" required value="08:00"></label>
+          <label class="cf-field">Time zone<input name="zone" required maxlength="80" value="${zone}" placeholder="America/Denver"></label>
+          <label><input type="checkbox" name="notify"> Send a generic Sol notice using this runner’s task notification settings</label>
+          <div><button type="submit" class="mini mini-go">Schedule daily check</button></div>
+        </form>`}
+        <button type="button" class="mini" data-refresh-daily>Refresh</button>`);
+      const form = panel.querySelector('form');
+      if (form) form.onsubmit = e => {
+        e.preventDefault();
+        e.stopPropagation();
+        const input = new FormData(form);
+        request('create', {revision:s.Revision, at:input.get('at'), zone:input.get('zone').trim(), notify:input.has('notify')});
+      };
+      const cancel = panel.querySelector('[data-stop-daily]');
+      if (cancel) cancel.onclick = () => request('cancel', {revision:s.Revision});
+    } catch {
+      render(panel, html`<h2>Daily planning</h2><p role="alert">Could not confirm the schedule on ${runner}. Check the runner and IANA time zone, then refresh.</p>
+        <button type="button" class="mini" data-refresh-daily>Refresh</button>`);
+    } finally {
+      panel.removeAttribute('aria-busy');
+      const refresh = panel.querySelector('[data-refresh-daily]');
+      if (refresh) refresh.onclick = () => request('status');
+    }
+  }
+  request('status');
+}

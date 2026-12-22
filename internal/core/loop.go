@@ -35,6 +35,9 @@ func (a *Agent) startTaskLocked(s *session, prompts []followUp) {
 	}
 	a.applyPendingLocked(s) // tools approved during the last task start with this one
 	s.task = t
+	if s.info.ChatParent != "" {
+		s.info.CoderStatus = "running"
+	}
 	s.lastAnswer, s.lastErr = "", nil
 	s.setStateLocked(StateRunning)
 	a.wg.Add(1)
@@ -136,9 +139,13 @@ func (a *Agent) checkLimits(t *task) error {
 // streaming text to clients, and appends the reply to the history.
 func (a *Agent) callModel(ctx context.Context, s *session, t *task, m Model) (llm.Message, error) {
 	t.iterations++
+	var receipt string
+	if s.info.Mode == ModeChat {
+		receipt = a.coderReceipt(s.info.ID)
+	}
 	s.mu.Lock()
 	msgs := make([]llm.Message, 0, len(s.history)+1)
-	msgs = append(msgs, llm.Message{Role: llm.RoleSystem, Content: s.system})
+	msgs = append(msgs, llm.Message{Role: llm.RoleSystem, Content: s.system + receipt})
 	msgs = append(msgs, trimView(s.system, s.history)...)
 	s.tmu.RLock()
 	defs := s.defs
@@ -185,6 +192,10 @@ func (a *Agent) callModel(ctx context.Context, s *session, t *task, m Model) (ll
 	msg.Role = llm.RoleAssistant
 	calls := make([]ToolCallInfo, len(msg.ToolCalls))
 	for i, c := range msg.ToolCalls {
+		if c.Name == "run" {
+			c.Arguments = s.tsess.ResolveRunProject(c.Arguments)
+			msg.ToolCalls[i].Arguments = c.Arguments
+		}
 		if c.ID == "" {
 			// Some servers omit ids; the history needs one to pair results.
 			msg.ToolCalls[i].ID = "call_" + randomHex(6)
@@ -334,6 +345,9 @@ func (a *Agent) runCall(ctx context.Context, s *session, t *task, c llm.ToolCall
 	if chat && a.access != nil {
 		mode, gen = a.accessMode()
 		d, fromAccess = stricter(d, accessDecision(mode, c.Name, prep.Effect))
+	}
+	if prep.ConfirmOnce != "" && d.Action != rules.Deny {
+		d.Action, d.Reason, fromAccess = rules.Confirm, prep.ConfirmOnce, true
 	}
 	di := &DecisionInfo{Action: string(d.Action), Rules: d.Rules, Reason: a.red.String(d.Reason)}
 	key := c.Name + "\x00" + c.Arguments
@@ -555,6 +569,16 @@ func (a *Agent) execute(ctx context.Context, s *session, t *task, info ToolCallI
 // finishTask records the end of a task and starts the next one if follow-ups
 // arrived after the model's last reply.
 func (a *Agent) finishTask(s *session, t *task, answer string, err error) {
+	if s.info.ChatParent != "" {
+		// The call context may be cancelled. Stop the verified box independently
+		// before reporting a terminal outcome, including for detached commands.
+		stopCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		projects, ok := a.toolCfg.Sandbox.(approvedProjects)
+		if !ok || projects.StopTask(stopCtx, string(s.info.ID), s.info.Project) != nil {
+			err = errors.New("Coder container stop unconfirmed. Check the original runner before resuming")
+		}
+		cancel()
+	}
 	if errors.Is(err, context.Canceled) {
 		err = ErrCanceled
 	}
@@ -587,11 +611,14 @@ func (a *Agent) finishTask(s *session, t *task, answer string, err error) {
 	if err != nil {
 		rec.Error = a.red.String(err.Error())
 		s.lastAnswer, s.lastErr = "", err
-		a.logEntry(s, entry{Type: entError, Text: err.Error()})
+		cancelled := errors.Is(err, ErrCanceled)
+		s.coderFinished(false, cancelled)
+		a.logEntry(s, entry{Type: entError, Text: err.Error(), Cancelled: cancelled})
 		s.emitLocked(Event{Type: EvError, Text: a.red.String(err.Error())})
 		s.setStateLocked(StateFailed)
 	} else {
 		s.lastAnswer, s.lastErr = answer, nil
+		s.coderFinished(true, false)
 		a.logEntry(s, entry{Type: entDone, Text: answer, Usage: total})
 		s.emitLocked(Event{Type: EvDone, Text: a.red.String(answer), Usage: total})
 		s.setStateLocked(StateIdle)
@@ -606,7 +633,7 @@ func (a *Agent) finishTask(s *session, t *task, answer string, err error) {
 			go a.notify("done", string(s.info.ID), randomHex(16), took)
 		}
 	}
-	if a.after != nil && a.ctx.Err() == nil {
+	if a.after != nil && s.info.ChatParent == "" && a.ctx.Err() == nil && !s.hasPrivateContextLocked() {
 		td := TaskDone{Session: s.info.ID, Origin: s.info.Origin, Tainted: s.info.Tainted, Failed: err != nil,
 			Transcript: a.transcriptLocked(s, transcriptLimit)}
 		a.wg.Add(1)
@@ -627,7 +654,15 @@ func (a *Agent) finishTask(s *session, t *task, answer string, err error) {
 		s.queue = nil
 		a.startTaskLocked(s, next)
 	}
+	parent, status := s.info.ChatParent, s.info.CoderStatus
 	s.mu.Unlock()
+	// A live notice does not enqueue a model turn or copy the child transcript.
+	// Reconnecting clients also have the durable status in their session list.
+	if parent != "" && status != "running" {
+		if p, e := a.owned(parent); e == nil {
+			p.emit(Event{Type: EvCoder, Text: "Coder · " + status})
+		}
+	}
 	if err := a.metrics.record(rec); err != nil {
 		a.log.Error("metrics write failed", "err", err)
 	}

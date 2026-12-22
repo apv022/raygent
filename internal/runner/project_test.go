@@ -5,10 +5,10 @@ package runner
 import (
 	"context"
 	"encoding/json"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/apv022/raygent/internal/sandbox"
@@ -38,12 +38,11 @@ func TestProjectPaths(t *testing.T) {
 	if err := os.Mkdir(project+"/sub", 0700); err != nil {
 		t.Fatal(err)
 	}
-	listener, err := net.Listen("unix", project+"/sub/s")
-	if err != nil {
+	// Only the socket inode matters to the mount guard. No listener is needed.
+	if err := syscall.Mknod(project+"/sub/s", syscall.S_IFSOCK|0600, 0); err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
-	if _, err = p.Bind(t.Context(), "socket", project); err == nil || !strings.Contains(err.Error(), "socket") {
+	if _, err := p.Bind(t.Context(), "socket", project); err == nil || !strings.Contains(err.Error(), "socket") {
 		t.Fatalf("socket check: %v", err)
 	}
 	if err := os.WriteFile(project+"/.env", []byte("synthetic"), 0600); err != nil {

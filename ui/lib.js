@@ -228,6 +228,9 @@ export class Timeline {
     this.lastSeq = e.seq;
     const last = this.items[this.items.length - 1];
     switch (e.type) {
+      case 'coder_status':
+        this._push({kind:'notice', text:e.text});
+        break;
       case 'queued':
         this._push({kind:'notice', request:e.request_id, pending:e.text, text:'Queued for next step · ' + e.text});
         break;

@@ -78,7 +78,7 @@ func stages(voiceDir string, clips []clip, n int) error {
 		if err := os.WriteFile(in, b, 0600); err != nil {
 			return err
 		}
-		model := voice.SpeechModel(voiceDir, true, q)
+		model := voice.SpeechModel(voiceDir, true, q, 4)
 		args := append(voice.WhisperArgs(model, q, 4), "-f", in)
 		args = append(args[:len(args):len(args)], "-otxt", "-of", filepath.Join(dir, "o"))
 		var stderr bytes.Buffer
@@ -177,7 +177,7 @@ func peakMemory(voiceDir string, clips []clip) error {
 		name    string
 		wav     []byte
 		preview bool
-	}{{"preview, Tiny, greedy, 4.3 s", short, true}, {"final, Base, beam 5 + prompt, 4.3 s", short, false}, {"final, Tiny (over 8 s), beam 5 + prompt, long", long, false}} {
+	}{{"preview, Tiny, greedy, 4.3 s", short, true}, {"final, Base, beam 5 + prompt, 4.3 s", short, false}, {"final, automatic model, beam 5 + prompt, long", long, false}} {
 		if c.wav == nil {
 			continue
 		}
@@ -190,7 +190,7 @@ func peakMemory(voiceDir string, clips []clip) error {
 			return err
 		}
 		q := voice.Request{Op: "transcribe", WAV: c.wav, Preview: c.preview}
-		args := append([]string{"-f", "%M", "-o", filepath.Join(dir, "rss"), whisper}, voice.WhisperArgs(voice.SpeechModel(voiceDir, true, q), q, 4)...)
+		args := append([]string{"-f", "%M", "-o", filepath.Join(dir, "rss"), whisper}, voice.WhisperArgs(voice.SpeechModel(voiceDir, true, q, 4), q, 4)...)
 		args = append(args, "-f", in, "-otxt", "-of", filepath.Join(dir, "o"))
 		if b, err := exec.Command(timer, args...).CombinedOutput(); err != nil {
 			return fmt.Errorf("time: %v %s", err, b)

@@ -178,6 +178,7 @@ type Agent struct {
 	wg         sync.WaitGroup // running tasks
 	mu         sync.Mutex
 	sessions   map[SessionID]*session
+	linked     map[SessionID]*session // Chat to its retained Coder, guarded by mu
 	starting   map[string]chan struct{}
 
 	access       *ChatAccess
@@ -239,6 +240,7 @@ func New(o Options) (*Agent, error) {
 		arts:       o.Artifacts,
 		limits:     resolveLimits(o.Limits, o.Config),
 		sessions:   map[SessionID]*session{},
+		linked:     map[SessionID]*session{},
 		access:     o.Access,
 		accessID:   randomHex(16),
 	}
@@ -252,6 +254,7 @@ func New(o Options) (*Agent, error) {
 		a.now = time.Now
 	}
 	tc := o.Tools
+	tc.Web.Redactor = a.red
 	tc.AgentDir, tc.StateDir, tc.Sandbox, tc.Delegate = dir, state, o.Sandbox, o.Delegate
 	tc.Fetch.DenyHosts = append(append([]string(nil), tc.Fetch.DenyHosts...), modelHosts(o.Config)...)
 	a.tools = tools.NewSet(tc)
@@ -366,6 +369,13 @@ func (a *Agent) Start(ctx context.Context, ns NewSession) (SessionInfo, error) {
 		}
 		defer release()
 	}
+	if ns.Dispatch != nil {
+		release, e := a.admitDispatch(ns)
+		if e != nil {
+			return SessionInfo{}, e
+		}
+		defer release()
+	}
 	s, err := a.newSession(ctx, ns)
 	if err != nil {
 		return SessionInfo{}, err
@@ -374,9 +384,12 @@ func (a *Agent) Start(ctx context.Context, ns NewSession) (SessionInfo, error) {
 		a.recordBaseline(s.info.ID) // before the task can touch anything
 	}
 	a.mu.Lock()
-	a.sessions[s.info.ID] = s
-	a.mu.Unlock()
 	s.mu.Lock()
+	a.sessions[s.info.ID] = s
+	if s.info.ChatParent != "" {
+		a.linked[s.info.ChatParent] = s
+	}
+	a.mu.Unlock()
 	a.startTaskLocked(s, []followUp{{text: ns.Prompt}})
 	info := s.info
 	s.mu.Unlock()
@@ -611,6 +624,11 @@ func (a *Agent) Delete(ctx context.Context, id SessionID) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	s.dispatchMu.Lock()
+	defer s.dispatchMu.Unlock()
+	if child := a.linkedCoder(id); child != nil {
+		return errors.New("delete the linked Coder task first")
+	}
 	o := Deletion(ctx)
 	s.mu.Lock()
 	t := s.task
@@ -655,6 +673,9 @@ func (a *Agent) Delete(ctx context.Context, id SessionID) error {
 	removed = true
 	a.mu.Lock()
 	delete(a.sessions, id)
+	if a.linked[s.info.ChatParent] == s {
+		delete(a.linked, s.info.ChatParent)
+	}
 	a.mu.Unlock()
 	s.mu.Lock()
 	for sub := range s.subs {

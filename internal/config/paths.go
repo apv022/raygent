@@ -111,6 +111,23 @@ func ResolvePaths(p Paths) (Paths, error) {
 			return p, err
 		}
 	}
+	// A broad override would scatter synced skills and policy at the drive
+	// root or directly in the owner's home. Preserve existing files in place.
+	home, _ := os.UserHomeDir()
+	for _, root := range []string{home, SolDrive(), filepath.Join(home, "SolDrive")} {
+		if root == "" {
+			continue
+		}
+		info, err := os.Stat(root)
+		if err != nil {
+			continue
+		}
+		for _, dir := range []string{p.AgentDir, p.StateDir} {
+			if fi, e := os.Stat(dir); e == nil && os.SameFile(info, fi) {
+				return p, errors.New("choose a dedicated Raygent folder for agent and state data, outside the home or SolDrive root. Inspect existing files before changing paths")
+			}
+		}
+	}
 	return p, nil
 }
 

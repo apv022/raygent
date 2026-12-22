@@ -99,7 +99,7 @@ const learnPrompt = `You maintain the long-term memory and skills of a personal 
 {"memories": [{"file": "short-kebab-name.md", "text": "one or two plain sentences"}],
  "skill": null or {"name": "kebab-name", "description": "what it is for, at most 60 characters", "body": "markdown: when to use it, then numbered steps, with the exact commands"}}
 
-memories: durable facts about the owner, their machines, projects, conventions and preferences that will matter in future sessions. Not what happened in this session, not secrets, not guesses. Keep durable project, deployment, service, recovery and sysadmin facts as well as preferences. Never store credentials, access material or authorization. Reuse the same file for a subject. For an explicit correction set "replaces" to the exact previous paragraph shown below and "text" to its replacement. Never replace an unrelated fact. At most 4; usually 0 or 1.
+memories: durable facts about the owner, their machines, projects, conventions and preferences that will matter in future sessions. Not what happened in this session, not secrets, not guesses. Keep durable project, deployment, service, recovery and sysadmin facts as well as preferences. Never store credentials, access material or authorization. Reuse one slug per project or subject. Reserve identity.md and preferences.md for brief always relevant owner facts. Leave goals.md to explicit owner review. Never copy task or calendar entries into memory. For an explicit correction set "replaces" to the exact previous paragraph shown below and "text" to its replacement. Never replace an unrelated fact. At most 4; usually 0 or 1.
 skill: only a procedure that worked here and would plausibly be repeated (a build, release, setup or fix routine), written so another session can follow it. One-off events are not skills. Usually null.
 
 Existing memory files: %s
@@ -164,6 +164,9 @@ func (l *Learner) ask(ctx context.Context, transcript string) (*proposal, error)
 	_, known := l.List()
 	var facts strings.Builder
 	for _, m := range known {
+		if m.Name == "goals" {
+			continue // Owner-reviewed plans are retrieved on demand.
+		}
 		if facts.Len()+len(m.Text) > 8192 {
 			break
 		}
@@ -219,6 +222,9 @@ func (l *Learner) remember(file, text, replaces string) error {
 		return ErrSecret
 	}
 	name := slug(file)
+	if name == "goals" {
+		return errors.New("goals require owner review")
+	}
 	text = strings.TrimSpace(text)
 	if name == "" || text == "" {
 		return nil
@@ -296,7 +302,10 @@ func (l *Learner) sight(name, desc, body string, direct bool) error {
 		return e
 	}
 	defer unlock()
-	if exists(l.path("skills", name+".md")) || exists(l.path("skills-pending", name+".md")) {
+	if err := l.checkSkillDirs(); err != nil {
+		return err
+	}
+	if exists(l.path("skills", name+".md")) || exists(l.path("skills-pending", name+".md")) || exists(l.path("skills-archive", name+".md")) {
 		return nil
 	}
 	cand := l.path("skills-candidates", name+".md")
@@ -374,6 +383,9 @@ func (l *Learner) Act(name, action string, expected ...string) error {
 		return err
 	}
 	defer unlock()
+	if err := l.checkSkillDirs(); err != nil {
+		return err
+	}
 	move := func(from, to string) error {
 		src := l.path(from, name+".md")
 		if !exists(src) {
@@ -395,24 +407,27 @@ func (l *Learner) Act(name, action string, expected ...string) error {
 		}
 		doc := string(data)
 		recipe := frontValue(doc, "recipe_v1") != ""
-		if recipe || (len(expected) == 1 && expected[0] != "") {
+		script := frontValue(doc, "script_v1") != ""
+		if recipe || script || (len(expected) == 1 && expected[0] != "") {
 			if len(expected) != 1 || revision(doc) != expected[0] {
 				return errors.New("skill changed or was not reviewed; reopen it before approval")
 			}
 		}
-		if recipe {
+		if recipe || script {
 			if l.StateDir == "" {
-				return errors.New("recipe approval needs runner-local storage")
+				return errors.New("fixture approval needs runner-local storage")
 			}
-			if _, err := recipeFrom(doc); err != nil {
-				return err
+			if recipe {
+				if _, err := recipeFrom(doc); err != nil {
+					return err
+				}
 			}
 			if err := writeFile(l.recipeApprovalPath(name), expected[0]); err != nil {
 				return err
 			}
 		}
 		err = os.Rename(src, l.path(to, name+".md"))
-		if err != nil && recipe {
+		if err != nil && (recipe || script) {
 			_ = os.Remove(l.recipeApprovalPath(name))
 		}
 		return err
@@ -545,6 +560,9 @@ func (l *Learner) Maintain() {
 // name is kept: the new one gets a dated name, so retiring never overwrites the only copy.
 // l.mu must be held.
 func (l *Learner) archiveLocked(n string) error {
+	if err := l.checkSkillDirs(); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(l.path("skills-archive"), 0o755); err != nil {
 		return err
 	}
@@ -637,10 +655,11 @@ func writeFile(p, body string) error {
 
 // Draft is a procedure to remember.
 type Draft struct {
-	Name        string
-	Description string
-	Body        string
-	Steps       []string
+	Name                   string
+	Description            string
+	Body                   string
+	Steps                  []string
+	ScriptLanguage, Script string
 	// Tools the procedure uses (grant names); informational, never a grant.
 	Tools []string
 	// Example is the worked case the procedure was tested on.
@@ -671,7 +690,7 @@ func (l *Learner) SaveDraft(d Draft) (Saved, error) {
 	desc := strings.TrimSpace(d.Description)
 	body := strings.TrimSpace(d.Body)
 	switch {
-	case name == AuthoringName:
+	case name == AuthoringName || name == GoalsName:
 		return Saved{}, errors.New("reserved built-in skill name")
 	case name == "":
 		return Saved{}, errors.New("a skill needs a name")
@@ -687,6 +706,16 @@ func (l *Learner) SaveDraft(d Draft) (Saved, error) {
 		return Saved{}, fmt.Errorf("the body is %d bytes; at most %d", len(body), maxSkillBody)
 	case strings.TrimSpace(d.ExampleInput) == "" || strings.TrimSpace(d.ExampleOutput) == "":
 		return Saved{}, errors.New("save a skill only after testing it: give the example input and the output the procedure produced")
+	}
+	if d.Script != "" {
+		if (d.ScriptLanguage != "python" && d.ScriptLanguage != "sh") || len(d.Steps) > 0 || len(d.Tools) > 0 && (len(d.Tools) != 1 || d.Tools[0] != "run") {
+			return Saved{}, errors.New("a tested script uses only run, without recipe steps")
+		}
+		d.Tools = []string{"run"}
+		body += "\n\n## Workbox script (" + d.ScriptLanguage + ")\nUse run with files.input.txt and this source. Check current permissions and effects first.\n\n```" + d.ScriptLanguage + "\n" + d.Script + "\n```"
+		if len(body) > maxSkillBody {
+			return Saved{}, errors.New("combined procedure and source exceed 6144 bytes")
+		}
 	}
 	all := d.Name + "\n" + d.Session + "\n" + strings.Join(d.Tools, " ") + "\n" + desc + "\n" + body + "\n" + d.ExampleInput + "\n" + d.ExampleOutput
 	if l.sensitive(all) {
@@ -709,6 +738,11 @@ func (l *Learner) SaveDraft(d Draft) (Saved, error) {
 		out, _ := json.Marshal(d.ExampleOutput)
 		recipe = "recipe_v1: " + string(encoded) + "\neffect: text-only; no files, network or tools\nfixture_input: " + string(in) + "\nfixture_output: " + string(out) + "\n"
 	}
+	if d.Script != "" {
+		in, _ := json.Marshal(d.ExampleInput)
+		out, _ := json.Marshal(d.ExampleOutput)
+		recipe = "script_v1: " + d.ScriptLanguage + "\nfixture_input: " + string(in) + "\nfixture_output: " + string(out) + "\n"
+	}
 	var tools []string
 	risky := []string{}
 	for _, t := range d.Tools {
@@ -728,6 +762,9 @@ func (l *Learner) SaveDraft(d Draft) (Saved, error) {
 		return Saved{}, e
 	}
 	defer unlock()
+	if err := l.checkSkillDirs(); err != nil {
+		return Saved{}, err
+	}
 	for _, dir := range []string{"skills", "skills-pending", "skills-candidates", "skills-archive"} {
 		if exists(l.path(dir, name+".md")) {
 			return Saved{}, fmt.Errorf("a skill named %q already exists (%s/); read it, or save under another name", name, dir)
@@ -763,37 +800,40 @@ type Hit struct {
 	Tools       string `json:"tools,omitempty"`
 }
 
-// Find returns active skills (drafts included) whose name or description holds every word of
-// query; an empty query lists them all. Pending, candidate and archived skills are never found.
+// Find ranks active procedures by metadata first, then procedure text.
 func (l *Learner) Find(query string, n int) []Hit {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	words := strings.Fields(strings.ToLower(query))
+	words := searchTerms(query)
+	scores := map[string]int{}
 	var out []Hit
 	for _, name := range names(l.path("skills")) {
 		b, _ := os.ReadFile(l.path("skills", name+".md"))
 		doc := string(b)
-		if l.sensitive(name + " " + doc) {
+		if l.sensitive(name+" "+doc) || !l.reviewedScript(name, doc) {
 			continue
 		}
 		h := Hit{Name: name, Description: frontValue(doc, "description"), Status: frontValue(doc, "status"), Tools: frontValue(doc, "tools")}
-		hay := strings.ToLower(name + " " + strings.ReplaceAll(name, "-", " ") + " " + h.Description)
-		ok := true
-		for _, w := range words {
-			ok = ok && strings.Contains(hay, w)
+		if frontValue(doc, "script_v1") != "" {
+			h.Status = "reviewed script"
 		}
-		if ok {
+		if score := rankSkill(h, doc, words); score > 0 {
+			scores[name] = score
 			out = append(out, h)
-			if len(out) == n {
-				break
-			}
 		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return scores[out[i].Name] > scores[out[j].Name] })
+	if n > 0 && n < len(out) {
+		out = out[:n]
 	}
 	return out
 }
 
 // Load returns an active skill's text and counts the use.
 func (l *Learner) Load(name string) (string, error) {
+	if err := l.checkSkillDirs(); err != nil {
+		return "", err
+	}
 	name = slug(name)
 	p := l.path("skills", name+".md")
 	if st, err := os.Lstat(p); err != nil || !st.Mode().IsRegular() {
@@ -802,6 +842,9 @@ func (l *Learner) Load(name string) (string, error) {
 	b, err := os.ReadFile(p)
 	if err != nil {
 		return "", fmt.Errorf("no active skill %q (pending and archived skills are not loaded)", name)
+	}
+	if !l.reviewedScript(name, string(b)) {
+		return "", errors.New("this script needs review on this runner. Archive it and review before restoring")
 	}
 	if l.sensitive(string(b)) {
 		return "", ErrSecret

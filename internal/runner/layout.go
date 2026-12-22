@@ -38,8 +38,7 @@ type Layout struct {
 	Hidden []string
 	// Ensure are paths of ReadOnly, Writable or Hidden folders created before the first mount
 	// when missing, so their protection never depends on whether they exist yet. Every other
-	// protected path is protected when it exists; if one appears later, the Workbox is
-	// recreated (its /work files are untouched) before the next job.
+	// protected path is masked when present. A changed layout needs owner review.
 	Ensure []string
 }
 
@@ -360,8 +359,7 @@ func slicesContain(have, want []string) bool {
 }
 
 // ensureLayoutLocked creates and starts the v2 box (read false) or its read-only view (read
-// true). p.mu held. A box whose protected set changed is recreated when no job of this runner
-// is running in it; its /work and /scratch content is untouched, its packages start fresh.
+// true). p.mu held. Never discard an existing writable layer on a policy change.
 func (p *Podman) ensureLayoutLocked(ctx context.Context, read bool) error {
 	if err := p.statusLocked(ctx); err != nil {
 		return err
@@ -396,22 +394,7 @@ func (p *Podman) ensureLayoutLocked(ctx context.Context, read bool) error {
 		return fmt.Errorf("%w: podman container exists: %s", ErrUnavailable, lastLine(out, err))
 	}
 	if err := p.inspectLayout(ctx, name, read, ms); errors.Is(err, errProtectedChanged) {
-		if p.active.Load() > 0 {
-			return fmt.Errorf("%w: a protected SolDrive folder appeared; the Workbox is recreated once the running jobs end. Retry then", ErrUnavailable)
-		}
-		if out, err := p.podman(ctx, "rm", "-f", "-t", "1", name); err != nil {
-			return fmt.Errorf("%w: recreating the Workbox: %s", ErrUnavailable, lastLine(out, err))
-		}
-		if err := create(); err != nil {
-			return err
-		}
-		if !read {
-			p.note = "The Workbox was recreated because a protected SolDrive folder appeared; files in /work are unchanged, installed packages start fresh."
-			p.ready = false
-		}
-		if err := p.inspectLayout(ctx, name, read, ms); err != nil {
-			return err
-		}
+		return fmt.Errorf("%w: protected mounts changed. Preserved %s and installed packages. Stop jobs, inspect and rename the old container before retrying. A new Workbox starts without those packages", ErrUnavailable, name)
 	} else if err != nil {
 		return err
 	}

@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/apv022/raygent"
 	"github.com/apv022/raygent/internal/cli"
 	"github.com/apv022/raygent/internal/config"
 	"github.com/apv022/raygent/internal/core"
@@ -55,6 +56,7 @@ func projectStart(t *testing.T, legacy bool) {
 	if err := os.WriteFile(home+"/sibling", []byte("private"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	dispatchStarted := make(chan struct{}, 1)
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var q struct {
 			Messages []struct{ Role, Content string }
@@ -64,6 +66,39 @@ func projectStart(t *testing.T, legacy bool) {
 			t.Error(err)
 			return
 		}
+		last := q.Messages[len(q.Messages)-1]
+		if last.Content == "cancel child" || last.Content == "progress" {
+			action := "cancel"
+			if last.Content == "progress" {
+				action = "status"
+			}
+			args, _ := json.Marshal(map[string]string{"action": action})
+			fmt.Fprintf(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"%s","type":"function","function":{"name":"coder_task","arguments":%q}}]},"finish_reason":"tool_calls"}]}`+"\n\ndata: [DONE]\n\n", action, string(args))
+			return
+		}
+		if last.Content == "proposal" {
+			args, _ := json.Marshal(map[string]string{"action": "propose", "name": "Patch fixture", "brief": "Run checks"})
+			fmt.Fprintf(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"propose","type":"function","function":{"name":"coder_task","arguments":%q}}]},"finish_reason":"tool_calls"}]}`+"\n\ndata: [DONE]\n\n", string(args))
+			return
+		}
+		if last.Role == "tool" && !strings.Contains(last.Content, "/work") {
+			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Review the proposed task.\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+			return
+		}
+		if last.Content == "Patch fixture\nRun checks" {
+			if len(q.Tools) != 1 || q.Tools[0].Function.Name != "shell" {
+				t.Errorf("dispatch tools %v", q.Tools)
+			}
+			select {
+			case dispatchStarted <- struct{}{}:
+			default:
+			}
+			select {
+			case <-r.Context().Done():
+			case <-time.After(20 * time.Second):
+			}
+			return
+		}
 		for _, d := range q.Tools {
 			switch d.Function.Name {
 			case "read", "write", "edit", "list", "run", "sol":
@@ -71,7 +106,6 @@ func projectStart(t *testing.T, legacy bool) {
 			}
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		last := q.Messages[len(q.Messages)-1]
 		if last.Role == "user" && (last.Content == "first" || last.Content == "follow") {
 			cmd := "set -e; test \"$(id -u):$(id -g)\" = 0:0; test ! -e ../sibling; test ! -e /var/run/docker.sock; test -z \"$SSH_AUTH_SOCK\"; pwd; "
 			if last.Content == "first" {
@@ -90,12 +124,14 @@ func projectStart(t *testing.T, legacy bool) {
 		fmt.Fprint(w, "data: [DONE]\n\n")
 	}))
 	defer provider.Close()
-	me := memsol.New().AddPerson("owner")
+	networkFixture := memsol.New()
+	me := networkFixture.AddPerson("owner")
 	phone := me.Devices[0]
 	phone.Anchor = false
 	host := me.AddDevice("Lab", true)
 	hp, lp := phonePaths(t), phonePaths(t)
 	hp.Node = "lab"
+	hp.StateDir = hp.AgentDir // node-local fixture, no asynchronous Drive mirroring
 	if err := cli.SetupRole(hp, config.RoleMain, provider.URL+"/v1", "fixture", "synthetic"); err != nil {
 		t.Fatal(err)
 	}
@@ -229,6 +265,35 @@ func projectStart(t *testing.T, legacy bool) {
 		if _, e := os.Stat(project + "/output"); !os.IsNotExist(e) {
 			t.Fatal("ran without Podman")
 		}
+		if os.Getenv("RAYGENT_TEST_DISPATCH_BROWSER") == "1" {
+			simulatedPodman(t, project)
+			manifest, err := sol.ParseManifest(raygent.ManifestJSON)
+			if err != nil {
+				t.Fatal(err)
+			}
+			me.Install(manifest, app.Handler())
+			bridge := http.StripPrefix("/_sol", memsol.NewServer(networkFixture))
+			browser := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasPrefix(r.URL.Path, "/_sol/v1/") {
+					r.Header.Set("Authorization", "Bearer "+api.Token())
+					bridge.ServeHTTP(w, r)
+					return
+				}
+				r.Header.Set("Sol-Person", me.ID)
+				r.Header.Set("Sol-Device", phone.ID)
+				r.Header.Set("Sol-Self", "1")
+				app.Handler().ServeHTTP(w, r)
+			}))
+			defer browser.Close()
+			cmd := exec.CommandContext(ctx, "python3", "../../scripts/dispatch-browser.py", browser.URL, project)
+			if b, e := cmd.CombinedOutput(); e != nil {
+				t.Fatalf("browser: %v %s", e, b)
+			} else {
+				t.Log(string(b))
+			}
+			return
+		}
+		testChatDispatch(t, ctx, client, runner, project, host.ID, settings, dispatchStarted)
 		return
 	}
 	var out struct {

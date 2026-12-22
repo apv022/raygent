@@ -164,7 +164,7 @@ func (p *Projects) typedFolder(ctx context.Context, q FolderRequest, out FolderR
 		if err != nil || id != b.Identity {
 			return FolderResult{}, errors.New("directory changed; check the path again")
 		}
-		out.Path = b.Dir
+		out.Path, out.Identity = b.Dir, b.Identity
 		return out, nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {

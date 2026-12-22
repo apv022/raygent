@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -155,5 +156,66 @@ func TestScratchPruningStaysLocal(t *testing.T) {
 	p.pruneJobs()
 	if _, err := os.Stat(marker); err != nil {
 		t.Fatal("pruned outside runner scratch")
+	}
+}
+
+func TestChangedProtectionPreservesWorkbox(t *testing.T) {
+	for _, read := range []bool{false, true} {
+		p, drive := testLayout(t)
+		if err := p.prepareLayout(); err != nil {
+			t.Fatal(err)
+		}
+		old, err := p.layoutMounts(read)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var mounts []map[string]any
+		for _, m := range old {
+			mounts = append(mounts, map[string]any{"Type": "bind", "Source": m.Source, "Destination": m.Destination, "RW": m.RW})
+		}
+		label := "v2"
+		name := p.name()
+		if read {
+			label = "v2-read"
+			name = p.readName()
+		}
+		inspect, err := json.Marshal([]any{map[string]any{"ImageName": p.image(), "Config": map[string]any{"Labels": map[string]string{"app": "raygent-workbox", "raygent.layout": label}}, "HostConfig": map[string]string{"NetworkMode": "none"}, "Mounts": mounts}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tmp := t.TempDir()
+		p.Bin = filepath.Join(tmp, "podman")
+		t.Setenv("TRACE", tmp+"/calls")
+		t.Setenv("INSPECT", string(inspect))
+		if err := os.WriteFile(p.Bin, []byte(`#!/bin/sh
+echo "$1 $2" >> "$TRACE"
+case "$1 $2" in
+ "info --format") echo true;;
+ "container exists") exit 0;;
+ "container inspect") echo "$INSPECT";;
+ *) exit 1;;
+esac
+`), 0700); err != nil {
+			t.Fatal(err)
+		}
+		p.Layout.Hidden = append(p.Layout.Hidden, "Raygent/rules")
+		for _, dir := range []string{drive, p.Layout.Scratch} {
+			if err := os.WriteFile(filepath.Join(dir, "keep"), []byte("intact"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		err = p.ensureLayoutLocked(t.Context(), read)
+		if err == nil || !strings.Contains(err.Error(), "Preserved "+name) {
+			t.Fatalf("view %s: %v", name, err)
+		}
+		trace, err := os.ReadFile(tmp + "/calls")
+		if err != nil || string(trace) != "info --format\ncontainer exists\ncontainer inspect\n" {
+			t.Fatalf("unexpected Podman actions %q: %v", trace, err)
+		}
+		for _, dir := range []string{drive, p.Layout.Scratch} {
+			if b, err := os.ReadFile(filepath.Join(dir, "keep")); err != nil || string(b) != "intact" {
+				t.Fatal("lost work")
+			}
+		}
 	}
 }

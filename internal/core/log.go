@@ -43,6 +43,7 @@ const (
 
 // entry is one log line. Only the fields of its Type are set.
 type entry struct {
+	Cancelled   bool      `json:"cancelled,omitempty"`
 	RequestID   string    `json:"request_id,omitempty"`
 	Digest      string    `json:"digest,omitempty"`
 	Queued      bool      `json:"queued,omitempty"`

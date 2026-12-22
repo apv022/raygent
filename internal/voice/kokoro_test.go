@@ -1,6 +1,7 @@
 package voice
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -54,7 +55,7 @@ func TestSpeechPack(t *testing.T) {
 		for _, parts := range [][]string{{"The meeting starts at ten."}, {"The meeting starts at ten.", "Your notes are ready for review.", "We can go over the schedule together.", "The room is available until noon."}} {
 			stopWorker()
 			for round := 0; round < 3; round++ {
-				var play, elapsed, start, total, gap float64
+				var play, elapsed, start, total, gap, lead float64
 				for i, text := range parts {
 					before := time.Now()
 					res, e := Local(t.Context(), Request{Engine: engine, Op: "speak", Text: text})
@@ -69,7 +70,8 @@ func TestSpeechPack(t *testing.T) {
 						for j := 44; j+1 < len(b); j += 2 {
 							v := int16(binary.LittleEndian.Uint16(b[j:]))
 							if v > 327 || v < -327 {
-								start = d + float64(j-44)/2/rate
+								lead = float64(j-44) / 2 / rate
+								start = d + lead
 								break
 							}
 						}
@@ -83,7 +85,7 @@ func TestSpeechPack(t *testing.T) {
 					elapsed += d
 					total += duration
 				}
-				t.Logf("%q chunks=%d round=%d onset=%.3f RTF=%.3f gap=%.3f", engine, len(parts), round, start, elapsed/total, gap)
+				t.Logf("%q chunks=%d round=%d onset=%.3f lead=%.3f RTF=%.3f gap=%.3f", engine, len(parts), round, start, lead, elapsed/total, gap)
 			}
 		}
 		for _, cold := range []bool{false, true} {
@@ -152,5 +154,22 @@ done
 	}
 	if _, e := kokoro(t.Context(), "two words"); e != nil {
 		t.Fatal(e)
+	}
+}
+
+func TestKokoroWAVPadding(t *testing.T) {
+	for _, tc := range []struct{ zeros, drop int }{{0, 0}, {240, 0}, {480, 0}, {4800, 4320}, {6000, 0}} {
+		pcm := make([]byte, tc.zeros*2)
+		// A one-bit signal, an internal pause and a negative sample must all survive.
+		pcm = append(pcm, 1, 0, 0, 0, 0, 0, 255, 255)
+		wav := kokoroWAV(append(make([]byte, 44), pcm...))
+		le := binary.LittleEndian
+		if !bytes.Equal(wav[44:], pcm[2*tc.drop:]) {
+			t.Fatalf("changed samples for %d leading samples", tc.zeros)
+		}
+		if string(wav[:4]) != "RIFF" || int(le.Uint32(wav[4:])) != len(wav)-8 ||
+			int(le.Uint32(wav[40:])) != len(wav)-44 || le.Uint32(wav[24:]) != 24000 {
+			t.Fatalf("bad output for %d leading samples", tc.zeros)
+		}
 	}
 }

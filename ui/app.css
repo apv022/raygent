@@ -690,7 +690,7 @@ sol-toast, sol-toast .toast { pointer-events: none; }
 .cf-h { margin: 6px 0 0; font-size: var(--t-small); }
 .cf-field { display: flex; flex-direction: column; gap: 4px; color: var(--ink-2); font-size: var(--t-small); }
 .cf-field[hidden] { display: none; }
-.cf-field input { padding: 9px 12px; border: 1px solid var(--rule); border-radius: 10px; background: var(--card); color: var(--ink); font: inherit; font-family: var(--mono); font-size: .8125rem; }
+.cf-field input, .cf-field textarea { padding: 9px 12px; border: 1px solid var(--rule); border-radius: 10px; background: var(--card); color: var(--ink); font: inherit; font-family: var(--mono); font-size: .8125rem; }
 .cf-preview { max-height: 160px; margin: 0; }
 .cf-preview[hidden], #cf-error[hidden] { display: none; }
 .menu button:disabled { color: var(--ink-3); cursor: default; }

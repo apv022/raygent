@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/apv022/raygent/internal/core"
 	"github.com/apv022/raygent/internal/runner"
@@ -95,4 +96,43 @@ func (a *App) projectFolder(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(out)
+}
+
+// chatCoder is a direct owner gesture, never callable by an inference tool.
+// Construct a fresh, tainted session with no grants, history or attachments.
+func (a *App) chatCoder(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !a.ownerAccess(r) || r.Header.Get("Sol-Self") != "1" {
+		http.Error(w, "Use the paired owner interface.", 403)
+		return
+	}
+	var q struct {
+		core.Dispatch
+		RequestID string  `json:"request_id"`
+		Device    *string `json:"device"`
+		Project   string  `json:"project"`
+		Name      string  `json:"name"`
+		Brief     string  `json:"brief"`
+		Approved  bool    `json:"approved"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32768))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&q) != nil || dec.Decode(new(any)) != io.EOF || !q.Approved || q.Device == nil ||
+		strings.TrimSpace(q.Name) == "" || len(q.Name) > 160 || strings.ContainsAny(q.Name, "\r\n") || strings.TrimSpace(q.Brief) == "" {
+		http.Error(w, "Review and approve a named Coder task.", 400)
+		return
+	}
+	info, err := a.cfg.Core.Start(r.Context(), core.NewSession{RequestID: q.RequestID, Dispatch: &q.Dispatch,
+		Project: q.Project, ProjectDevice: *q.Device, Mode: core.ModeCoder, Origin: core.OriginClient,
+		Prompt: q.Name + "\n" + q.Brief, NoDefaultGrants: true, Tainted: true})
+	if err != nil {
+		http.Error(w, err.Error(), 409)
+		return
+	}
+	if info.ChatParent != q.Chat || info.ID == "" || info.Project != q.Project || info.Mode != core.ModeCoder {
+		http.Error(w, "Unverified admission. Check history before retrying.", 409)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"session": info.ID, "status": info.CoderStatus})
 }

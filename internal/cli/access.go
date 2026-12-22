@@ -76,8 +76,18 @@ func chatWorkbox(p config.Paths, cfg *config.Config) (*runner.Podman, string) {
 			s, _ := filepath.Rel(drive, r)
 			return filepath.ToSlash(s), true
 		}
+		// A read-only brain still discloses policy and unreviewed scripts.
+		hideBrain := func(root string) {
+			for _, entry := range []string{"memory", "rules", "AGENT.md", "config.toml", "skills", "skills-candidates", "skills-pending", "skills-archive", "recipe-approvals"} {
+				l.Hidden = append(l.Hidden, root+"/"+entry)
+			}
+		}
+		hideBrain("Raygent")
 		agent := filepath.Clean(p.AgentDir)
 		if r, ok := rel(agent); ok {
+			if r != "Raygent" {
+				hideBrain(r)
+			}
 			l.ReadOnly = append(l.ReadOnly, r)
 			l.Ensure = append(l.Ensure, r)
 			if ws, ok := rel(filepath.Join(agent, "Workspace")); ok {
@@ -102,7 +112,7 @@ func chatWorkbox(p config.Paths, cfg *config.Config) (*runner.Podman, string) {
 		}
 		if r, ok := rel(state); ok {
 			if state == agent {
-				for _, n := range []string{"sessions", "metrics", "artifacts", "coder-projects", "native-coding", "workbox", "workbox-v2", "workspace"} {
+				for _, n := range []string{"sessions", "metrics", "artifacts", "coder-projects", "native-coding", "daily-planning", "workbox", "workbox-v2", "workspace"} {
 					l.Hidden = append(l.Hidden, r+"/"+n)
 				}
 			} else {

@@ -43,3 +43,22 @@ func TestBrainGoesToSolDrive(t *testing.T) {
 		t.Fatalf("off: %+v", p)
 	}
 }
+
+func TestBroadBrainOverrideRefused(t *testing.T) {
+	home := t.TempDir()
+	drive := home + "/cloud"
+	t.Setenv("HOME", home)
+	t.Setenv("RAYGENT_SOLDRIVE", drive)
+	if err := os.Mkdir(drive, 0700); err != nil {
+		t.Fatal(err)
+	}
+	alias := home + "/linked"
+	if err := os.Symlink(drive, alias); err != nil {
+		t.Skip(err)
+	}
+	for _, d := range []string{home, drive, alias} {
+		if _, err := ResolvePaths(Paths{AgentDir: d, Node: "fixture"}); err == nil {
+			t.Fatal("accepted", d)
+		}
+	}
+}

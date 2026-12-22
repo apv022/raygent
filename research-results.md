@@ -106,3 +106,5 @@ The [TUI replay ring](https://github.com/NousResearch/hermes-agent/blob/4d77da03
 | P2 | Selective extensibility | Import only reviewed notes and skill metadata. Reject symlinks and credentials. Preview changes without executing plugins or inheriting permission rules. Test keyboard completion and interruption in a real terminal. |
 
 Keep the Go backend and browser event model. Borrow explicit request identities, bounded queues, readable procedure metadata and small replay tests. Avoid a second identity system, an always-on consolidation model for every task, global profiles per runner, blanket shell trust and a UI framework migration.
+
+For the expanded [harness comparison and personal runtime roadmap](docs/HARNESS-ROADMAP.md), see the later review against Raygent 62863d0. The baseline above remains historical.

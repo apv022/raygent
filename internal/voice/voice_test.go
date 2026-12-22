@@ -47,22 +47,35 @@ func TestSpeechModel(t *testing.T) {
 	q := Request{Op: "transcribe", WAV: make([]byte, 44+8*32000)}
 	tiny := filepath.Join(dir, "ggml-tiny.en-q5_1.bin")
 	base := filepath.Join(dir, "ggml-base.en-q5_1.bin")
-	if SpeechModel(dir, true, q) != tiny {
+	if SpeechModel(dir, true, q, 2) != tiny {
 		t.Fatal("older package must use Tiny")
 	}
 	if err := os.WriteFile(base, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if SpeechModel(dir, false, q) != tiny || SpeechModel(dir, true, q) != base {
+	if SpeechModel(dir, false, q, 4) != tiny || SpeechModel(dir, true, q, 2) != base {
 		t.Fatal("short command")
 	}
 	q.Preview = true
-	if SpeechModel(dir, true, q) != tiny {
+	if SpeechModel(dir, true, q, 2) != tiny {
 		t.Fatal("preview")
 	}
 	q.Preview = false
 	q.WAV = append(q.WAV, 0, 0)
-	if SpeechModel(dir, true, q) != tiny {
+	if SpeechModel(dir, true, q, 2) != tiny {
 		t.Fatal("long utterance")
+	}
+	q.WAV = testWAV(11)
+	if SpeechModel(dir, true, q, 4) != base || SpeechModel(dir, true, q, 3) != tiny || SpeechModel(dir, false, q, 4) != tiny {
+		t.Fatal("only accelerated finals with a full pool should extend to 11 seconds")
+	}
+	q.Preview = true
+	if SpeechModel(dir, true, q, 4) != tiny {
+		t.Fatal("extended preview")
+	}
+	q.Preview = false
+	q.WAV = append(q.WAV, 0, 0)
+	if SpeechModel(dir, true, q, 4) != tiny {
+		t.Fatal("beyond the measured window")
 	}
 }

@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -68,11 +67,14 @@ func (e Engine) whisper(dir string) (string, bool) {
 	return filepath.Join(dir, "whisper", "whisper-cli"), false
 }
 
-// SpeechModel picks the model file. The bundled Base model is more
-// accurate on short commands; longer clips and live previews use Tiny to
-// keep the single host slot responsive.
-func SpeechModel(dir string, accelerated bool, q Request) string {
-	if accelerated && !q.Preview && len(q.WAV) <= 44+8*32000 && q.Op == "transcribe" {
+// SpeechModel uses Base for short AVX2 finals. Extend its window only
+// with a full decoder pool. Tiny keeps previews and longer turns responsive.
+func SpeechModel(dir string, accelerated bool, q Request, threads int) string {
+	seconds := 8
+	if threads >= 4 {
+		seconds = 11
+	}
+	if accelerated && !q.Preview && len(q.WAV) <= 44+seconds*32000 && q.Op == "transcribe" {
 		base := filepath.Join(dir, "ggml-base.en-q5_1.bin")
 		if st, err := os.Stat(base); err == nil && st.Mode().IsRegular() {
 			return base
@@ -100,17 +102,17 @@ func WhisperArgs(model string, q Request, threads int) []string {
 	return append(args, "--prompt", Prompt(q.Terms))
 }
 
-func (e Engine) transcribe(ctx context.Context, q Request) (Result, error) {
+func (e Engine) transcribe(ctx context.Context, q Request, whisper, model string) (Result, error) {
 	if !ValidWAV(q.WAV) {
 		return Result{}, errors.New("Expected up to 45 seconds of mono 16 kHz PCM WAV.")
 	}
-	dir := e.dir()
-	whisper, fast := e.whisper(dir)
-	model := SpeechModel(dir, fast, q)
-	for _, name := range []string{whisper, model} {
-		if st, err := os.Stat(name); err != nil || !st.Mode().IsRegular() {
-			return Result{}, errMissing
-		}
+	// A muted input can submit an entirely zero-filled recording. Whisper
+	// may loop on it. Never gate quiet speech by an amplitude threshold.
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
+	if digitalSilence(q.WAV[44:]) {
+		return Result{}, nil
 	}
 	release, err := e.acquire(ctx, q.Preview)
 	if err != nil {
@@ -133,11 +135,7 @@ func (e Engine) transcribe(ctx context.Context, q Request) (Result, error) {
 	if err = os.WriteFile(input, q.WAV, 0600); err != nil {
 		return Result{}, err
 	}
-	threads := e.Threads
-	if threads <= 0 {
-		threads = decoderThreads(runtime.GOMAXPROCS(0), loadAverage())
-	}
-	args := append(WhisperArgs(model, q, threads), "-f", input, "-otxt", "-of", out)
+	args := append(WhisperArgs(model, q, e.Threads), "-f", input, "-otxt", "-of", out)
 	cmd := exec.CommandContext(ctx, whisper, args...)
 	cmd.WaitDelay = time.Second
 	start := time.Now()
@@ -164,6 +162,15 @@ func (e Engine) transcribe(ctx context.Context, q Request) (Result, error) {
 		return Result{}, err
 	}
 	return Result{Text: text}, nil
+}
+
+func digitalSilence(pcm []byte) bool {
+	for _, v := range pcm {
+		if v != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // Leave a core for concurrent work and reduce the spinning decoder pool under load.

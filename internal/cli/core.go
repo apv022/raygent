@@ -241,7 +241,7 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 			if anchor.ID != "" {
 				opts.SharedContext = func(ctx context.Context) (string, error) {
 					idx, e := readAnchor(ctx, o.Sol, anchor)
-					return idx.Summary(), e
+					return idx.PromptSummary(), e
 				}
 			}
 		}

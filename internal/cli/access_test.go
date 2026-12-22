@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/apv022/raygent/internal/config"
@@ -45,5 +46,37 @@ func TestDriveConsentIsBoundToDirectory(t *testing.T) {
 	box, _ := chatWorkbox(p, cfg)
 	if box.Network || box.Preview {
 		t.Fatal("Chat inherited networking")
+	}
+}
+
+func TestWorkboxMasksPolicyAndSkillStates(t *testing.T) {
+	base := t.TempDir()
+	drive := base + "/SolDrive"
+	t.Setenv("RAYGENT_SOLDRIVE", drive)
+	p := config.Paths{ConfigDir: base + "/cfg", StateDir: drive + "/Raygent", AgentDir: drive + "/Raygent"}
+	for _, name := range []string{"memory", "rules", "daily-planning", "skills", "skills-pending", "skills-candidates", "skills-archive", "Workspace"} {
+		if err := os.MkdirAll(p.AgentDir+"/"+name, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"AGENT.md", "config.toml"} {
+		if err := os.WriteFile(p.AgentDir+"/"+name, []byte("private"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	box, _ := chatWorkbox(p, &config.Config{})
+	args := strings.Join(box.CreateArgs(), " ")
+	for _, name := range []string{"memory", "rules", "daily-planning", "skills", "skills-pending", "skills-candidates", "skills-archive"} {
+		if !strings.Contains(args, box.Layout.Empty+":/work/Raygent/"+name+":ro") {
+			t.Fatal(args)
+		}
+	}
+	for _, name := range []string{"AGENT.md", "config.toml"} {
+		if !strings.Contains(args, box.Layout.EmptyFile+":/work/Raygent/"+name+":ro") {
+			t.Fatal(args)
+		}
+	}
+	if !strings.Contains(args, ":/work/Raygent/Workspace:rw") || underDir(drive, box.Layout.Scratch) {
+		t.Fatal(args)
 	}
 }

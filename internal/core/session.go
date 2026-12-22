@@ -21,6 +21,7 @@ const subscriberBuffer = 1024
 
 // session is one session's state. mu guards every field below it.
 type session struct {
+	dispatchMu           sync.Mutex
 	effort               *effortChoice // protected by mu
 	deleting             bool
 	startID, startDigest string // immutable once published
@@ -96,6 +97,9 @@ func (s *session) snapshot() SessionInfo {
 	defer s.mu.Unlock()
 	info := s.info
 	info.PendingGrants = s.pending
+	if info.ChatParent != "" && info.State == StateConfirming {
+		info.CoderStatus = "confirming"
+	}
 	return info
 }
 
@@ -253,7 +257,16 @@ func (a *Agent) newSession(ctx context.Context, ns NewSession) (*session, error)
 			if len(grants) != 0 {
 				return nil, errors.New("Chat grants cannot be attached to project containers")
 			}
-			s.info.Project, err = projects.Bind(ctx, string(s.info.ID), ns.Project)
+			if d := ns.Dispatch; d != nil {
+				approved, ok := projects.(approvedProjects)
+				if !ok {
+					return nil, errors.New("runner cannot verify project approval")
+				}
+				s.info.ChatParent = d.Chat
+				s.info.Project, err = approved.BindApproved(ctx, string(s.info.ID), ns.Project, d.Identity, d.Network)
+			} else {
+				s.info.Project, err = projects.Bind(ctx, string(s.info.ID), ns.Project)
+			}
 			if policy, ok := projects.(interface{ NewProjectNetwork() string }); ok {
 				s.info.ProjectNetwork = policy.NewProjectNetwork()
 			}
@@ -265,14 +278,29 @@ func (a *Agent) newSession(ctx context.Context, ns NewSession) (*session, error)
 		}
 	}
 	s.tools = a.toolsFor(mode, grants)
+	if ns.Dispatch != nil {
+		// No delegate, Sol, separate fetch or Chat tools.
+		for _, tool := range s.tools {
+			if tool.Def().Name == "shell" {
+				s.tools = []tools.Tool{tool}
+				break
+			}
+		}
+		if len(s.tools) != 1 || s.tools[0].Def().Name != "shell" {
+			return nil, errors.New("project shell unavailable")
+		}
+	}
 	s.defs = tools.Defs(s.tools)
-	s.system = a.buildSystem(mode, s.tools)
+	s.system = a.buildSystem(mode, s.tools, ns.Dispatch != nil)
+	if brief, ok := ctx.Value(planningKey{}).(string); ok && mode == ModeChat && ns.Origin == OriginClient && ns.Parent == "" {
+		s.system += brief
+	}
 	if s.info.ProjectNetwork == "pasta" {
 		s.system += "\nThis project has outbound internet and curl for public dependencies. No extra network approval is needed. This never authorizes publishing or uploading private data. Tool approvals for changes still apply.\n"
 	} else if s.info.ProjectNetwork == "none" {
 		s.system += "\nThe owner restricted this project container to offline operation. A separate fetch tool does not change that.\n"
 	}
-	s.tsess = a.tools.NewSession(string(s.info.ID), s.tainted)
+	s.initToolSession(a)
 	if s.log, err = openLog(a.state, s.info.ID, a.node, s.term, a.red); err != nil {
 		return nil, err
 	}
@@ -292,6 +320,14 @@ func (a *Agent) newSession(ctx context.Context, ns NewSession) (*session, error)
 	return s, nil
 }
 
+func (s *session) initToolSession(a *Agent) {
+	s.tsess = a.tools.NewSession(string(s.info.ID), s.tainted)
+	s.tsess.CanRecall = func(path string) bool {
+		d := a.decider.Decide(rules.Call{Tool: "read", Path: path}, s.rulesSession())
+		return d.Action == rules.Allow && !d.Taints
+	}
+}
+
 // toolsFor is the part of the node's tools a session may use. Chat gets none of the node's
 // tools (no shell, files, fetch or Sol calls): only the grants the owner turned on for it, each
 // a separately scoped tool. Coder gets the node's tools plus its grants. The loop refuses a call
@@ -300,6 +336,8 @@ func (a *Agent) toolsFor(m Mode, grants []string) []tools.Tool {
 	var out []tools.Tool
 	if m != ModeChat {
 		out = append(out, a.tools.Available()...)
+	} else if _, ok := a.toolCfg.Sandbox.(approvedProjects); ok {
+		out = append(out, coderTask{a})
 	}
 	return append(out, a.tools.ForGrants(grants)...)
 }

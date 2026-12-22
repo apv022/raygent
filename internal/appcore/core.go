@@ -22,6 +22,7 @@ import (
 	"github.com/apv022/raygent/internal/core"
 	"github.com/apv022/raygent/internal/fakecore"
 	"github.com/apv022/raygent/internal/learn"
+	"github.com/apv022/raygent/internal/planning"
 	"github.com/apv022/raygent/internal/remote"
 	"github.com/apv022/raygent/internal/solapp"
 	"github.com/apv022/raygent/internal/sollink"
@@ -35,6 +36,7 @@ import (
 // banner that says so; saving a model (raygent.setup) builds the real agent and swaps it in,
 // with no restart. Sessions live on disk, so the new agent sees the old ones.
 type hotCore struct {
+	planner      *planning.Manager
 	speechPack   kokoroJob
 	voiceClient  *remote.Client
 	voiceBinding string
@@ -64,6 +66,12 @@ func New(_ context.Context, paths config.Paths, link *sollink.Link, extraArgs ..
 	h := &hotCore{paths: paths, args: extraArgs, sol: link}
 	if p, err := config.ResolvePaths(paths); err == nil && p.StateDir != "" {
 		if !clientOnly() {
+			if link != nil {
+				h.planner, err = planning.Open(filepath.Join(p.StateDir, "daily-planning"), h.planningCheck, h.planningNotice)
+				if err != nil {
+					log.Print("daily planning unavailable on this runner")
+				}
+			}
 			h.coding = coding.Open(filepath.Join(p.StateDir, "native-coding"), coding.Native(cli.WorkboxDir(p), func() bool {
 				cfg, e := config.Load(p.ConfigFile())
 				return e == nil && cfg.Runner.Network
@@ -75,6 +83,9 @@ func New(_ context.Context, paths config.Paths, link *sollink.Link, extraArgs ..
 		}
 	}
 	h.Rebuild()
+	if h.planner != nil {
+		h.planner.Start()
+	}
 	return h, h.Status, nil
 }
 
@@ -455,6 +466,9 @@ func (h *hotCore) Reachable(ctx context.Context) error {
 }
 
 func (h *hotCore) Close() error {
+	if h.planner != nil {
+		h.planner.Close()
+	}
 	h.speechPack.close()
 	if h.coding != nil {
 		h.coding.Close()
@@ -477,6 +491,11 @@ func (h *hotCore) Start(ctx context.Context, s core.NewSession) (core.SessionInf
 	target := h.c
 	ready := h.built != nil && h.err == nil
 	h.mu.RUnlock()
+	if s.Dispatch != nil {
+		if s.Mode != core.ModeCoder || s.Project == "" || h.sol == nil || (!local && !h.paired(ctx, s.ProjectDevice)) {
+			return core.SessionInfo{}, errors.New("verify this Chat's Sol runner before dispatch")
+		}
+	}
 	if s.Mode != core.ModeChat && s.Project != "" {
 		if local && !ready {
 			return core.SessionInfo{}, errors.New("configure the selected runner before opening a project")
@@ -495,6 +514,11 @@ func (h *hotCore) Start(ctx context.Context, s core.NewSession) (core.SessionInf
 		}
 	}
 	if local && s.Mode == core.ModeChat {
+		if h.planner.HasBrief() && s.Origin == core.OriginClient && s.Parent == "" {
+			if me, e := h.sol.API().WhoAmI(ctx); e == nil {
+				ctx = core.WithPlanning(ctx, h.planner.Brief(me.Person.ID, me.Device.ID, time.Now()))
+			}
+		}
 		s.Grants = h.defaultChatGrants(ctx) // the host decides, so a phone and a laptop agree
 	}
 	info, err := target.Start(ctx, s)

@@ -92,9 +92,16 @@ func (p *Projects) NewProjectNetwork() string {
 }
 
 func (p *Projects) Bind(ctx context.Context, id, dir string) (string, error) {
+	return p.BindApproved(ctx, id, dir, "", "")
+}
+
+func (p *Projects) BindApproved(ctx context.Context, id, dir, identity, network string) (string, error) {
 	b, err := p.selectDir(dir)
 	if err != nil {
 		return "", err
+	}
+	if identity != "" && (identity != b.Identity || network != p.NewProjectNetwork()) {
+		return "", errors.New("project or network policy changed; review the task again")
 	}
 	if err = checkProjectTree(ctx, b.Dir); err != nil {
 		return "", err
@@ -305,4 +312,21 @@ func checkProjectTree(ctx context.Context, dir string) error {
 		}
 		return nil
 	})
+}
+
+// StopTask ends any background processes left by a dispatched turn. Keep
+// the filesystem for follow-ups. Never stop by name or touch a shared box.
+func (p *Projects) StopTask(ctx context.Context, id, dir string) error {
+	box, err := p.lookup(id)
+	if err != nil || box.WorkDir != dir || !validID(box.containerID) {
+		return errors.New("cannot verify the original project container")
+	}
+	if err = box.Status(ctx); err != nil {
+		return err
+	}
+	if _, err = box.inspectBox(ctx); err != nil {
+		return err
+	}
+	_, err = box.podman(ctx, "stop", "--time", "1", box.containerID)
+	return err
 }

@@ -92,8 +92,6 @@ type Podman struct {
 	mu              sync.Mutex
 	status          error
 	ready           bool
-	active          atomic.Int32 // jobs running now
-	note            string       // told with the next job's result, once
 }
 
 func (p *Podman) bin() string {
@@ -397,21 +395,13 @@ func (p *Podman) Run(ctx context.Context, j Job) (Result, error) {
 	} else {
 		err = p.ensureLocked(ctx)
 	}
-	note := ""
-	if err == nil && !j.ReadOnly {
-		note, p.note = p.note, ""
-	}
 	if err == nil {
 		err = checkAccess(ctx)
-	}
-	if err == nil {
-		p.active.Add(1)
 	}
 	p.mu.Unlock()
 	if err != nil {
 		return Result{}, err
 	}
-	defer p.active.Add(-1)
 	if j.Project != "" {
 		if err := p.makeProject(j.Project); err != nil {
 			return Result{}, err
@@ -455,9 +445,6 @@ func (p *Podman) Run(ctx context.Context, j Job) (Result, error) {
 	}
 	err = cmd.Run()
 	r := Result{Output: string(out), Dir: rel}
-	if note != "" {
-		r.Output = note + "\n" + r.Output
-	}
 	var ee *exec.ExitError
 	switch {
 	case ctx.Err() == context.DeadlineExceeded:

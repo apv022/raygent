@@ -156,6 +156,18 @@
     <button class="mini" id="native-stop" type="button" disabled>Request stop</button></div>
   </form>
 </sol-dialog>
+<sol-dialog id="dispatch-dialog" heading="Run Coder in background">
+  <form id="dispatch-form" class="coder-form" autocomplete="off">
+    <p id="dispatch-runner" class="why"></p>
+    <label class="cf-field">Existing project on this runner<input id="dispatch-project" required spellcheck="false" placeholder="~/code/myproject"></label>
+    <label class="cf-field">Task name<input id="dispatch-name" required maxlength="120"></label>
+    <label class="cf-field">Task instructions<textarea id="dispatch-brief" rows="6" required maxlength="7000"></textarea></label>
+    <p class="why">Review the draft and remove secrets. Only the name and instructions go to Coder. You can keep chatting while it works.</p>
+    <p class="why" id="dispatch-review" role="status"></p>
+    <p class="notice t-err" id="dispatch-error" role="alert" hidden></p>
+    <div class="row-actions del-actions"><button type="button" id="dispatch-close" class="mini">Cancel</button><button type="submit" id="dispatch-submit" class="mini mini-go">Check project</button></div>
+  </form>
+</sol-dialog>
 <sol-dialog id="coder-dialog" heading="New coding task">
   <form id="coder-form" class="coder-form" autocomplete="off">
     <p id="cf-intro" class="why"></p>

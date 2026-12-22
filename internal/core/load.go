@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 
 	"github.com/apv022/raygent/internal/llm"
@@ -46,6 +47,9 @@ func (a *Agent) loadSessions() error {
 		}
 		if s != nil {
 			a.sessions[s.info.ID] = s
+			if s.info.ChatParent != "" && s.info.Owner == a.node && s.info.Mode == ModeCoder && s.info.Project != "" {
+				a.linked[s.info.ChatParent] = s
+			}
 		}
 	}
 	return nil
@@ -88,8 +92,11 @@ func (a *Agent) loadSession(id SessionID) (*session, error) {
 		s.info.Mode = ModeCoder
 	}
 	s.tools = a.toolsNamed(r.toolNames)
+	if _, ok := a.toolCfg.Sandbox.(approvedProjects); ok && s.info.Mode == ModeChat && slices.Contains(r.toolNames, "coder_task") {
+		s.tools = append([]tools.Tool{coderTask{a}}, s.tools...)
+	}
 	s.defs = tools.Defs(s.tools)
-	s.tsess = a.tools.NewSession(string(s.info.ID), s.tainted)
+	s.initToolSession(a)
 	if s.info.Owner == a.node {
 		if s.log, err = openLog(a.state, s.info.ID, a.node, s.term, a.red); err != nil {
 			return nil, err
@@ -176,6 +183,9 @@ func (r *replay) entry(e entry) {
 		}
 		if e.Session != nil {
 			s.info = *e.Session
+			if s.info.ChatParent != "" {
+				s.info.CoderStatus = "interrupted"
+			}
 		}
 		s.system, r.toolNames = e.System, e.Tools
 		return
@@ -229,6 +239,9 @@ func (r *replay) entry(e entry) {
 		}
 		ev.Type, ev.Artifact = EvArtifact, e.Artifact
 	case entUser:
+		if s.info.ChatParent != "" {
+			s.info.CoderStatus = "interrupted"
+		}
 		r.first = ""
 		r.flushOutstanding()
 		s.lastUser = int64(len(s.events)) + 1
@@ -274,9 +287,11 @@ func (r *replay) entry(e entry) {
 		r.compacted(e)
 		ev.Type, ev.Text = EvCompacted, compactedText(e)
 	case entDone:
+		s.coderFinished(true, false)
 		s.lastAnswer, s.lastErr = e.Text, nil
 		ev.Type, ev.Text, ev.Usage = EvDone, e.Text, e.Usage
 	case entError:
+		s.coderFinished(false, e.Cancelled)
 		s.lastErr = fmt.Errorf("%s", e.Text)
 		ev.Type, ev.Text = EvError, e.Text
 	default:

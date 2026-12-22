@@ -36,7 +36,11 @@ func fakePayload(t *testing.T, body string) (Engine, string) {
 	return Engine{Dir: dir, Portable: true, PreviewTimeout: 2 * time.Second, FinalTimeout: 2 * time.Second, SlotWait: 3 * time.Second}, args
 }
 
-func testWAV(seconds float64) []byte { return wavSamples(int(seconds * 16000)) }
+func testWAV(seconds float64) []byte {
+	b := wavSamples(int(seconds * 16000))
+	b[len(b)-2] = 1
+	return b
+}
 
 func wavSamples(n int) []byte {
 	b := make([]byte, 44+2*n)
@@ -266,4 +270,22 @@ func resample16k(t *testing.T, b []byte) []byte {
 		u.PutUint16(out[44+2*(lead+i):], v)
 	}
 	return out
+}
+
+func TestDigitalSilence(t *testing.T) {
+	e, args := fakePayload(t, `echo heard > "$OF.txt"`)
+	q := Request{Op: "transcribe", WAV: wavSamples(48000)}
+	for _, preview := range []bool{true, false} {
+		q.Preview = preview
+		if out, err := e.Voice(context.Background(), q); err != nil || out.Text != "" {
+			t.Fatalf("silence: %+v %v", out, err)
+		}
+		if _, err := os.Stat(args); !os.IsNotExist(err) {
+			t.Fatal("decoder ran on digital silence")
+		}
+	}
+	q.WAV[len(q.WAV)-2] = 1
+	if out, err := e.Voice(context.Background(), q); err != nil || out.Text != "heard" {
+		t.Fatalf("quiet signal skipped: %+v %v", out, err)
+	}
 }

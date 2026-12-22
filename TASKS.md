@@ -2,6 +2,9 @@
 
 ## Local speech
 
+- [x] Extend Base English through 11 s on four-thread AVX2 finals and skip all-zero recordings. On 36 matched synthetic dictations WER fell from 15.1% to 8.8% at a cost of 0.87 s median. Keep the eight-second threshold under load. See [measurements and limitations](docs/VOICE-BENCH.md#longer-english-dictation-on-linux-x86-64).
+- [x] Trim only exact leading zero samples from optional Kokoro playback with a 20 ms margin. Measure startup, prefetch and cancellation alongside Whisper. See [Kokoro timings](docs/VOICE-BENCH.md#kokoro-startup-and-contention).
+- [ ] Test Kokoro on the target runner during real paired audio. Compare one and two synthesis threads with 65 and 110 character chunks. Measure first sound, missed prefetch deadlines, interruption delay and loss of short opening syllables before tuning defaults.
 - [x] Dictate into Chat and Coder drafts with the composer microphone. Preserve the draft, use the selected speech runner and leave sending to the owner. See [VOICE-BENCH.md](docs/VOICE-BENCH.md).
 - [x] Integrate final-only vocabulary, adaptive noise handling, earlier previews and bounded recognition recovery. Check stale runners, muted and ended calls, and replay. See [VOICE-BENCH.md](docs/VOICE-BENCH.md).
 - [ ] Confirm microphone, speaker echo and foreground service behavior on a physical Pixel using the beta build.
@@ -10,7 +13,18 @@
 
 - [x] Choose per-chat or Coder reasoning effort from the selected runner’s advertised model capabilities. Unknown capabilities leave the existing runner configuration alone.
 
+## Background Coder from Chat
+
+- [x] Keep shared memory, personal notes, skill indexes and Sol app listings out of the delegated prompt. Retain owner standing instructions and the reviewed brief.
+- [x] Ask Chat to propose a project task. Open **Review task** or **Run Coder in background…** in the Chat menu, edit the title and brief, check an existing project on the current Sol runner, then approve. The task starts in its own rootless container. Chat remains available during setup and execution. Open Coder from the Chat strip to inspect or stop it.
+- [x] The Chat-only `coder_task` tool proposes, lists, checks status or result, and requests one-time confirmation to cancel. A draft grants nothing. Only the local owner UI can submit `POST /api/chat-coder`. Paired clients use `chat-coder-start` and require an updated runner. Review pins directory identity and network policy. No new model account, Chat grants or separate fetch tool. One retained child per Chat. Delete its history before replacing it or deleting its parent. Request receipts last as long as the session.
+- [x] The child log persists `chat_parent` and reconstructs `coder_status`. Chat gets a live `coder_status` notice and current execution state on subsequent calls. Completion means the turn finished. Check changes and tests in Coder. No verified file or test summary is available from the isolated workspace API. No automatic retry after interruption.
+- [x] Paired memsol, synthetic provider and simulated Podman acceptance runs in `go test -race ./internal/appcore -run TestProjectStartAction`. For browser acceptance, install Python Playwright and run `RAYGENT_TEST_DISPATCH_BROWSER=1 go test -count=1 ./internal/appcore -run TestProjectStartAction -v` with Playwright Chromium or SOL_BROWSER pointing at Chromium. Leave RAYGENT_TEST_CODER_PODMAN unset for these simulations.
+- [ ] Verify on two physical Sol devices with rootless Podman. Exercise a real edit and test, disconnect, cancel during a command, then restart. Hard process death may leave a container running. Reconcile interrupted tasks against verified container IDs before automating recovery. Cross-runner dispatch from a Chat hosted elsewhere is out of scope.
+
 ## Runner permissions
+
+- [x] Preserve existing containers and refuse jobs when protected Chat mounts differ. Review before renaming the old view. New boxes do not inherit installed packages.
 
 - [x] Keep the Chat access picker compact. Review the runner, folder and sharing rules before changes. Move protected paths and revocation into Details.
 - [x] Gate broad Chat access, bind settings and approvals to the selected runner, isolate read-only operations and keep Chat offline.
@@ -66,6 +80,8 @@ Each item below needs a verified path in the Go agent and its relevant clients. 
 
 - [x] Give each spoken start and follow-up its own request ID. The browser does not automatically replay captured audio. Verify the actual paired provider path and reconnect separately.
 - [ ] Anchor transfers remain disconnected from production. The paired memsol proof validates device identity, a separate scope revision, host-only exact approval, status and cancellation. A real scoped Sol API and destination authority are required before phone approval and notifications can be enabled.
+- [x] Add [focused public reads and reusable script review](docs/RESEARCH-SKILLS.md), exact synthetic test receipts, ranked skill search and explicit live Chat project reuse. Keep skill states in the brain and temporary job files in scratch. Test with a synthetic search provider and scripted runner.
+- [ ] Run TestResearchScriptWorkbox and TestWorkboxV2OfflinePodman with cached rootless Podman, and verify review on physical paired devices. Exercise bounded tree, line reads and search, exact replacements, patch and diff with concurrent edit checks, and multimodal inspection as follow-up work.
 - [x] **Make a skill** on the owning runner matches a quoted sample to the last completed Chat Workbox conversion. The offline Workbox independently checks the inferred text recipe on synthetic data before exact-revision review. Chromium at 390×760 exercised approval, fresh input, archive, restore and refusal with a scripted provider, in-memory Sol and rootless Podman on the pinned Python base. Run TestWorkflowWorkbox with RAYGENT_TEST_WORKBOX, RAYGENT_TEST_NAME and RAYGENT_TEST_IMAGE pointing to an isolated test fixture. The full production image and physical clients remain unverified for this flow.
 - [x] Web and terminal share session-only `/model` and local `/compress`. Original events remain available. TestChatControlsContinue covers restart, model isolation and continuation. TestControlsLeaveApprovalPending covers denial. Chromium verified both commands, the no-op case and the smaller model receiving goal and decision context. The handoff uses bounded excerpts and completion receipts. It can miss implicit decisions or intervening details.
 - [x] Test bounded recipe authoring with a scripted model, fixture matching, owner review by revision, fresh-session reuse and archive revocation. Review on the owning runner. Remote shared skill listings remain read-only.
@@ -84,7 +100,11 @@ Each item below needs a verified path in the Go agent and its relevant clients. 
 ### P2. Additional capabilities with explicit authority
 
 - [ ] Add inspectable plans, bounded child tasks and independent background job control. Verify child cancellation, limits, scoped outputs, no inherited authority and no duplicate completion.
-- [ ] Add scheduled agent work and delivery through approved Sol facilities. Exercise downtime, retry, time zones and duplicate prevention separately from Calendar events.
+- [x] **Daily planning** in Settings schedules one recurring read-only check per configured Linux or macOS runner. Select its time and IANA zone, optionally enable a generic Sol notice, then schedule. Refresh to see the next run, latest outcome and counts. Cancel before replacing it. Changing the viewing device’s runner does not migrate or cancel the schedule on the original device.
+- [x] While Raygent is running, check every 30 seconds. Persist the claim before work. Catch up within four hours on the same civil day, otherwise mark missed. Skip a spring gap and use the first occurrence of a repeated minute. Allow one retry for unavailable reads inside 25 seconds. A crash leaves a claimed occurrence interrupted. An unconfirmed inbox send is never retried.
+- [x] Only read `tasks.list` (scheduled) and `calendar.agenda` under runner rules. Save counts in node-local state. New owner Chats can use that day’s brief alongside existing memory. No titles, raw event text, automatic model calls, Task or Calendar writes, shell jobs or new delivery permissions. Cancellation removes the current brief, but cannot retract an in-flight notice or erase prior Chats.
+- [x] Exercise restart, claim, DST, notification and cancellation with `go test -race ./internal/planning ./internal/appcore -run 'Test(Zone|RestartAndClaims|CrashAndCancellation|ScopedReads|PairedDaily|Unavailable)' `. For the paired browser fixture use Python Playwright and `RAYGENT_TEST_PLANNING_BROWSER=1 go test -count=1 ./internal/appcore -run TestPairedDaily -v` with SOL_BROWSER pointing to Chromium.
+- [ ] Verify the schedule and opt-in notice across physical Sol devices. Other job types, general cron expressions and waking a closed app remain out of scope.
 - [ ] Evaluate optional typed MCP and extension adapters, guarded hooks, channel pairing and authenticated external clients. Start with a read-only fixture. Verify capability negotiation, actor and conversation isolation, revocation, replay and bounded artifacts before enabling writes.
 - [ ] Extend provider discovery, model availability, role routing and diagnostics. Verify approved fallback policy, credential isolation, cancellation, usage visibility and cold-start errors without switching runners.
 - [ ] Evaluate bounded web research, isolated browser interaction, media inputs, previews and explicit artifact export. Check local versus hosted processing, injection resistance, provenance, private inputs, overwrite protection and deletion.
@@ -1250,7 +1270,7 @@ Use the app's trusted Sol link, not keys supplied to a model or mounted inside i
   mock (web grants are decided like fetch; the hard floor keeps them off the model's host).
   Prints PASS/FAIL/BLOCKED; `KEEP=1` leaves the servers up. Verified 2026-12-13: 12 PASS,
   1 BLOCKED (the run grant: no Podman here, fails clearly), 0 FAIL.
-- **Schedules: FINDING, no scheduler exists.** The spec (section 4, `agent/schedules/*.toml`)
+- **Historical scheduling finding before Daily planning.** The spec (section 4, `agent/schedules/*.toml`)
   and `origin = "schedule"` in the rules exist, and `agent/schedules/` is created and protected,
   but nothing reads it or fires a session (`grep -rn schedul --include=*.go`): the 02:00/03:00/
   08:00 Alfred jobs can't be exercised. Per the brief this was not built. Alfred and Matrix stay
@@ -1375,3 +1395,14 @@ Post-release mock check on 9f5fdb8. The original mock lacked raygent-terminal sc
 
 ## Gitbox
 - [ ] Gitbox (formerly Ritbox) should support standard Git push to an owner-configured remote with one repository-scoped credential. Keep remotes portable and GitHub optional. Never assume Gitbox access, require a plugin, or expose an SSH agent or ambient key to builds. Authorized sysadmin SSH remains a separate capability.
+
+## Personal runtime research
+
+- The roadmap is a research snapshot. Hold the optional Git graph outside this candidate. Prefer existing memory for goals and milestones, Sol Tasks for actionable commitments and Calendar for scheduled events.
+
+- [x] Compare pinned harness implementations and map the next slices in [the roadmap](docs/HARNESS-ROADMAP.md). Speech, private planning and background Coder acceptance gates remain independent implementation work.
+
+## Owner planning
+
+- [x] Keep owner identity and preferences short, retrieve other subjects on demand and plan with the built-in owner-goals skill using existing Sol records. See [Owner goals](docs/OWNER-GOALS.md) for scope and synthetic acceptance.
+- [ ] Verify with an owner on paired devices, including a stale synced note and a task with an uncertain receipt.

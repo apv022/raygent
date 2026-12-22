@@ -20,7 +20,7 @@ The owner settings endpoint uses the runner's current revision. It changes when 
 
 * Rootless Podman mounts the selected root at `/work`. The Chat container and separate read-only view are offline even when Coder has internet. Preview publishing is disabled here. The read view uses a stock image and read-only mounts. A command outside the narrow read list is a change.
 * Raygent's brain and Shared are mounted read-only. Raygent/Workspace remains writable in the change view. Sol state, vault directories and recognized private paths are masked. Symbols such as .env and .ssh are recognized by name. Keep other credentials outside the selected tree. Metadata checks cannot identify every secret or prevent all concurrent host edits.
-* Jobs, caches and home stay on the runner. Work files persist on disk. Installed tools survive stop and start of the same container. Replacing a container, including after changes to protected mounts, can reset its installed software. The old v1 container stays separate.
+* Jobs, caches and home stay on the runner. Work files persist on disk. Installed tools survive stop and start of the same container. Changed masks block the affected view and preserve the old container. See [reviewing protected mounts](RESEARCH-SKILLS.md#where-files-go) before starting a fresh view. The old v1 container stays separate.
 * Reads of public sites and searches use explicit web tools outside the box and require confirmation. Full Access grants no host sudo, no publishing permission and no internet connection inside Chat. Offline installs can use local packages.
 
 ## Coder

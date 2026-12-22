@@ -12,6 +12,7 @@ import {
 import { dictation } from '/dictation.js';
 import { CallAudio } from '/voice-audio.js';
 import { ReadAloud } from '/read-aloud.js';
+import { planningPanel } from '/planning.js';
 import '/access.js'; // Chat access: runner, /work mount and access level (docs/CHAT-ACCESS.md)
 
 const $ = (id) => document.getElementById(id);
@@ -25,6 +26,7 @@ const reader = new ReadAloud(async (text, signal) => (await voiceFetch('speak', 
 })).arrayBuffer(), voiceParts);
 reader.onchange = () => renderTimeline();
 
+const startingCoders = new Set();
 const state = {
   sessions: [],
   sessionsErr: null,
@@ -198,6 +200,7 @@ function showMenu(anchor, id) {
   const items = [{ act: 'rename', icon: 'edit', label: 'Rename' }];
   if (here && state.arts.length) items.push({ act: 'artifacts', icon: 'grid', label: state.arts.length === 1 ? '1 artifact…' : `${state.arts.length} artifacts…` });
   if (here && coder) items.push({ act: 'changes', icon: 'tag', label: 'Review changes' });
+  if (here && !coder && !archived && !startingCoders.has(id) && !linkedCoder(id)) items.push({act:'dispatch', icon:'device', label:'Run Coder in background…'});
   if (here && !coder) items.push({ act: 'continue-coder', icon: 'device', label: 'Continue in Coder…' });
   if (here && !coder && !archived && !running && state.tl.lastSeq > 0) items.push({ act: 'skill', icon: 'bolt', label: 'Make a skill' });
   items.push({ act: archived ? 'unarchive' : 'archive', icon: 'folder', label: archived ? 'Move back to recent' : 'Archive' });
@@ -214,6 +217,7 @@ function menuAct(act, ctx, arg) {
     case 'artifacts': showArtsMenu(menuAnchor || $who); break;
     case 'art': openCanvas(arg); break;
     case 'changes': openChanges(); break;
+    case 'dispatch': reviewCoder(id); break;
     case 'continue-coder': openCoderDialog({ from: id }); break;
     case 'skill': makeSkill(); break;
     case 'drive': openDrive(); break;
@@ -552,14 +556,35 @@ function current() {
 // curMode is the open session's workspace, or the one a new session will start in.
 function curMode() { const i = info(); return state.cur && i ? modeOf(i) : state.mode; }
 
-const RUN_LABEL = { running: 'Working', confirming: 'Waiting for you', idle: 'Ready', failed: 'Last task failed' };
+const RUN_LABEL = { cancelled: 'Cancelled', interrupted: 'Interrupted', completed: 'Completed', running: 'Working', confirming: 'Waiting for you', idle: 'Ready', failed: 'Last task failed' };
 
 // The Coder strip: one quiet line that says where work happens and what the agent may do,
 // before and during a task: device, folder, branch and changes, permission, run state. A
 // waiting approval shows here too, so it is never out of sight.
 function renderCoderBar(c, mode) {
   const bar = $('coder-bar');
-  if (mode !== 'coder') { bar.hidden = true; return; }
+  if (mode !== 'coder') {
+    const child = linkedCoder(state.cur);
+    if (!child && startingCoders.has(state.cur)) {
+      bar.hidden = false;
+      render(bar, html`<span role="status">Preparing Coder on this runner…</span>`);
+      return;
+    }
+    const proposal = state.cur && !child && !state.libChat && coderProposal();
+    bar.hidden = !child && !proposal;
+    if (proposal) {
+      render(bar, html`<span class="cb-item">Coder draft · ${proposal.name}</span>
+        <button type="button" class="mini" data-review-coder>Review task</button>`);
+      bar.querySelector('[data-review-coder]').onclick = () => reviewCoder(state.cur);
+    }
+    if (child) {
+      const status = child.coder_status === 'confirming' ? 'Waiting for approval' : child.coder_status;
+      render(bar, html`<span class="cb-item" role="status">Coder · ${status} · ${child.title}</span>
+        <button type="button" class="mini" data-open-child>Open Coder</button>`);
+      bar.querySelector('[data-open-child]').onclick = () => open(child.id);
+    }
+    return;
+  }
   const s = state.status || {}, st = state.settings;
   const i = info();
   const device = i?.owner || (st?.host ? st.host_name || 'another device' : s.node || 'this device');
@@ -571,7 +596,7 @@ function renderCoderBar(c, mode) {
     ${folder ? html`<span class="cb-item cb-dir" title="Starting folder"><sol-icon name="folder"></sol-icon><code>${folder}</code></span>` : 'Folder unverified'}
     ${branchChip()}
     ${perm ? html`<span class="cb-item cb-access" title="Only the chosen project is mounted"><sol-icon name="folder"></sol-icon>${perm}</span>` : ''}
-    ${state.cur ? html`<span class="cb-item cb-state st-${c.state}" role="status">${RUN_LABEL[c.state] || c.state}</span>` : html`<span class="cb-item cb-state">Nothing runs until you send</span>`}`);
+    ${state.cur ? html`<span class="cb-item cb-state st-${c.state}" role="status">${RUN_LABEL[i?.coder_status || c.state] || c.state}</span>` : html`<span class="cb-item cb-state">Nothing runs until you send</span>`}`);
 }
 
 function renderHead() {
@@ -2833,6 +2858,7 @@ function renderSettings() {
   const rf = st.rules.find((r) => r.name === sel);
   render($('settings-body'), html`
     ${runnerPanel(st, s)}
+    ${st.sol && (!st.client_only || st.host) ? html`<section class="sec" data-daily>Checking daily planning…</section>` : ""}
     <section class="sec">
       <h2>Speaking voice</h2>
       <select class="select" data-speech aria-label="Speaking voice">
@@ -2992,6 +3018,8 @@ function speechSetup(picker, note, controls) {
 }
 
 function afterSettingsRender() {
+  const daily = $('settings-body').querySelector('[data-daily]');
+  if (daily) planningPanel(daily, state.settings);
   const picker = $('settings-body').querySelector('[data-speech]');
   if (picker) {
     const note = $('settings-body').querySelector('[data-speech-note]');
@@ -3337,6 +3365,94 @@ async function makeSkill() {
 }
 
 // ---------- the Coder handoff ----------
+// Owner-only handoff. A model reply supplies editable plain text only.
+function linkedCoder(id) {
+  return id && state.sessions.find(s => s.chat_parent === id && s.mode === 'coder');
+}
+function coderProposal() {
+  for (let i = state.tl.items.length - 1; i >= 0; i--) {
+    const item = state.tl.items[i];
+    if (item.kind === 'user') break;
+    if (item.kind !== 'tool' || item.call.tool !== 'coder_task' || item.status !== 'ok') continue;
+    try {
+      const q = JSON.parse(item.call.arguments);
+      if (q.action === 'propose' && typeof q.name === 'string' && typeof q.brief === 'string') return q;
+    } catch { /* redaction may leave an unreadable draft */ }
+  }
+  return null;
+}
+let dispatch;
+async function reviewCoder(chat) {
+  if (!state.settings) await loadSettings(false);
+  if (!state.settings || chat !== state.cur) return;
+  const device = state.settings.host || '';
+  if (state.settings.client_only && !device) return fail(new Error('Select a runner in Settings.'));
+  const reply = turns(state.tl.items).at(-1)?.parts.filter(p => p.kind === 'assistant').map(p => p.text).join('\n').trim() || '';
+  const [name, ...lines] = reply.split('\n');
+  dispatch = {chat, device};
+  $('dispatch-runner').textContent = 'Chat runner · ' + (device ? (state.settings.host_name || device) : 'This device');
+  const proposal = coderProposal();
+  $('dispatch-name').value = proposal?.name || name.slice(0, 120);
+  $('dispatch-brief').value = proposal?.brief || (lines.join('\n').trim() || reply).slice(0, 7000);
+  $('dispatch-project').value = '';
+  resetDispatch();
+  $('dispatch-dialog').show();
+}
+function resetDispatch() {
+  dispatch.checked = null;
+  $('dispatch-review').textContent = '';
+  $('dispatch-error').hidden = true;
+  $('dispatch-submit').textContent = 'Check project';
+}
+$('dispatch-close').onclick = () => $('dispatch-dialog').close();
+$('dispatch-form').oninput = resetDispatch;
+$('dispatch-form').onsubmit = async e => {
+  e.preventDefault();
+  const d = dispatch, button = $('dispatch-submit');
+  if (!d || button.disabled) return;
+  const path = $('dispatch-project').value.trim();
+  const name = $('dispatch-name').value.trim(), brief = $('dispatch-brief').value.trim();
+  button.disabled = true;
+  $('dispatch-error').hidden = true;
+  try {
+    if (!name || !brief || !path) throw new Error('Enter a project, name and instructions.');
+    if (state.cur !== d.chat || d.device !== (state.settings?.host || '')) throw new Error('Runner or Chat changed. Reopen this dialog.');
+    if (!d.checked) {
+      const checked = await folderRequest({device:d.device, path});
+      if (d !== dispatch || path !== $('dispatch-project').value.trim()) return;
+      if (!checked.path || checked.missing || !checked.identity || !['none','pasta'].includes(checked.network))
+        throw new Error('Choose an existing project on an updated runner.');
+      d.checked = checked;
+      $('dispatch-review').textContent = checked.path + ' mounts read/write at /work in a dedicated container. ' +
+        (checked.network === 'pasta' ? 'Internet enabled. Code can send data.' : 'Offline.');
+      button.textContent = 'Approve and start';
+      return;
+    }
+    const {identity, network, path:project} = d.checked;
+    const task = {chat:d.chat, device:d.device, identity, network, project, name, brief, approved:true};
+    startingCoders.add(d.chat);
+    $('dispatch-dialog').close();
+    renderHead();
+    const out = await admitSend('coder.' + d.chat, JSON.stringify(task),
+      request_id => folderRequest({...task, request_id}, '/api/chat-coder'));
+    startingCoders.delete(d.chat);
+    if (d.chat === state.cur && !linkedCoder(d.chat)) {
+      render($('coder-bar'), html`<span role="status">Coder · ${out.status} · ${out.session}</span>`);
+      $('coder-bar').hidden = false;
+    }
+  } catch (err) {
+    if (startingCoders.delete(d.chat)) {
+      renderHead();
+      fail(new Error('Coder start unconfirmed. Check history before retrying. ' + err.message));
+      return;
+    }
+    if (dispatch !== d) return;
+    resetDispatch();
+    $('dispatch-error').textContent = err.message;
+    $('dispatch-error').hidden = false;
+  } finally { button.disabled = false; }
+};
+
 // New coding task and Continue in Coder open the same dialog: it says what carries over (for a
 // chat, its title and last exchange as text; nothing else), asks for the device and folder,
 // and calls raygent.coder_prepare, which starts nothing. Then a separate, empty Coder task
@@ -3430,8 +3546,8 @@ function closeNewFolder() {
   $('cf-name').value = '';
   $('cf-error').hidden = true;
 }
-async function folderRequest(data) {
-  const res = await fetch('/api/project-folder', { method: 'POST', redirect: 'error', cache: 'no-store',
+async function folderRequest(data, path = '/api/project-folder') {
+  const res = await fetch(path, { method: 'POST', redirect: 'error', cache: 'no-store',
     headers: { 'Content-Type': 'application/json', 'X-Raygent-Settings': 'access' }, body: JSON.stringify(data) });
   if (!res.ok) throw new Error((await res.text()).trim() || 'Runner unavailable');
   return res.json();

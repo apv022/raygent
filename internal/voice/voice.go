@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -69,7 +70,10 @@ func Local(ctx context.Context, q Request) (Result, error) {
 func (e Engine) Voice(ctx context.Context, q Request) (Result, error) {
 	dir := e.dir()
 	whisper, fast := e.whisper(dir)
-	model := SpeechModel(dir, fast, q)
+	if q.Op == "transcribe" && e.Threads <= 0 {
+		e.Threads = decoderThreads(runtime.GOMAXPROCS(0), loadAverage())
+	}
+	model := SpeechModel(dir, fast, q, e.Threads)
 	piper := filepath.Join(dir, "piper", "piper")
 	voiceModel := filepath.Join(dir, "voice.onnx")
 	for _, name := range []string{whisper, model, piper, voiceModel, voiceModel + ".json"} {
@@ -91,7 +95,7 @@ func (e Engine) Voice(ctx context.Context, q Request) (Result, error) {
 	}
 	switch q.Op {
 	case "transcribe":
-		return e.transcribe(ctx, q)
+		return e.transcribe(ctx, q, whisper, model)
 	case "speak":
 		text := strings.TrimSpace(q.Text)
 		if text == "" || len(text) > MaxText || !utf8.ValidString(text) {
