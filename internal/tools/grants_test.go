@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -80,5 +81,26 @@ func TestWebReadReportsFailuresAccurately(t *testing.T) {
 	p, _ = tl.Prepare(nil, fmt.Sprintf(`{"url":%q}`, ok.URL))
 	if r := p.Run(context.Background()); r.IsError || !strings.Contains(r.Output, "fine page") || !r.Taints {
 		t.Fatalf("ok: %+v", r)
+	}
+}
+
+func TestLookupReview(t *testing.T) {
+	cfg := WebConfig{AllowLocal: []string{"private.example", "local.example"}}
+	for _, raw := range []string{"https://localhost", "https://local.example", "https://office.lan", "https://docs.example:9443", "https://example.org/?key=123", "https://127.0.0.1", "https://[::1]", "https://example.org/logout", "https://example.org/a%40b"} {
+		u, err := url.Parse(raw)
+		if err != nil || cfg.publicLookup(u, "") {
+			t.Errorf("unreviewed %s", raw)
+		}
+	}
+	u, _ := url.Parse("https://search.example/search")
+	for _, q := range []string{"mail me@example.org", "127.0.0.1", "/work/notes", "555-333-1234", "abc%40example.com", "private records"} {
+		if cfg.publicLookup(u, q) {
+			t.Errorf("unreviewed %q", q)
+		}
+	}
+	for _, ip := range []string{"127.0.0.1", "169.254.169.254", "10.0.0.1", "100.100.100.200", "::ffff:192.168.0.1", "fd00::1", "64:ff9b::7f00:1", "::1"} {
+		if publicAddress(net.ParseIP(ip)) {
+			t.Errorf("public: %s", ip)
+		}
 	}
 }

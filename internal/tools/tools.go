@@ -51,6 +51,8 @@ func errorf(format string, a ...any) Result {
 
 // Prepared is a parsed call: what the rules decide on, and how to run it.
 type Prepared struct {
+	// PublicLookup qualifies an external web GET for Chat's read policy only.
+	PublicLookup bool
 	// ConfirmOnce requires explicit one-time approval even with full access.
 	ConfirmOnce string
 	// Rule is the call as the rules engine sees it.

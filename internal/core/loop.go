@@ -344,7 +344,11 @@ func (a *Agent) runCall(ctx context.Context, s *session, t *task, c llm.ToolCall
 	}
 	if chat && a.access != nil {
 		mode, gen = a.accessMode()
-		d, fromAccess = stricter(d, accessDecision(mode, c.Name, prep.Effect))
+		effect := prep.Effect
+		if !project && prep.PublicLookup && (c.Name == tools.GrantWebSearch || c.Name == tools.GrantWebRead) {
+			effect = tools.EffectRead
+		}
+		d, fromAccess = stricter(d, accessDecision(mode, c.Name, effect))
 	}
 	if prep.ConfirmOnce != "" && d.Action != rules.Deny {
 		d.Action, d.Reason, fromAccess = rules.Confirm, prep.ConfirmOnce, true

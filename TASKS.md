@@ -1,5 +1,10 @@
 # TASKS.md
 
+## Canvas links and public web access
+
+- [x] Route public document links through the Android browser bridge and show links outside sandboxed HTML. Cover phone Canvas taps, unsafe links and repeated public Chat lookups with restrictive policy cases. See [research](docs/RESEARCH-SKILLS.md).
+- [ ] Verify external navigation on a physical Android device.
+
 ## Local speech
 
 - [x] Recover missed call previews, cancel superseded decodes on continued speech and check the noise floor during interruption. Add [matched replay and paired Chromium measurements](docs/VOICE-CALLS.md).

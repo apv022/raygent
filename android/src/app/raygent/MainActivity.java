@@ -380,7 +380,11 @@ public class MainActivity extends Activity implements Backend.Listener {
 
         @JavascriptInterface public void openLink(String url) {
             Uri u = Uri.parse(url);
-            if (!"https".equals(u.getScheme()) || u.getHost() == null || u.getUserInfo() != null) return;
+            if (!("https".equals(u.getScheme()) || "http".equals(u.getScheme()))) return;
+            String host = u.getHost();
+            if (host == null || u.getUserInfo() != null || url.indexOf('\\') >= 0 ||
+                    !host.matches("(?:[a-z0-9-]+\\.)+[a-z][a-z0-9-]*\\.?") ||
+                    host.matches(".*\\.(?:localhost|local|internal|lan|home|arpa|onion)\\.?")) return;
             runOnUiThread(() -> {
                 try { startActivity(new Intent(Intent.ACTION_VIEW, u).addCategory(Intent.CATEGORY_BROWSABLE)); }
                 catch (ActivityNotFoundException e) { android.widget.Toast.makeText(MainActivity.this, "No browser installed", 0).show(); }

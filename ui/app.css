@@ -723,7 +723,7 @@ sol-toast, sol-toast .toast { pointer-events: none; }
 .ctab-b { min-height: 36px; padding: 0 4px 0 10px; border: 0; background: none; color: inherit; font: inherit; font-size: var(--t-small); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 140px; }
 .ctab-x { width: 28px; min-height: 36px; border: 0; background: none; color: inherit; cursor: pointer; border-radius: 6px; }
 .ctab-x:hover { background: color-mix(in srgb, var(--ink) 10%, transparent); }
-.canvas-links { padding: 4px 16px; border-bottom: 1px solid var(--rule); font-size: var(--t-small); flex: none; }
+.canvas-links { max-height: 30vh; overflow: auto; padding: 4px 16px; border-bottom: 1px solid var(--rule); font-size: var(--t-small); flex: none; }
 .canvas-links[hidden] { display: none; }
 .canvas-links summary { cursor: pointer; min-height: 32px; display: flex; align-items: center; }
 .link-list { margin: 4px 0; padding-left: 18px; overflow-wrap: anywhere; }

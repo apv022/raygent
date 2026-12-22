@@ -273,13 +273,13 @@ test('continuing a library chat quotes it as context and is bounded', () => {
   assert.ok(libraryPrompt(big, 'z').length < 13500);
 });
 
-test('only plain https links of an artifact are offered, once each', () => {
+test('only public HTTP(S) links of an artifact are offered, once each', () => {
   const page = `<a href="https://example.org/docs?a=1&amp;b=2">d</a> <a href='https://example.org/docs?a=1&b=2'>same</a>
     <a href="javascript:alert(1)">x</a> <a href="http://plain.example">http</a> <a href="https://user:pw@evil.example/">cred</a>
     <a href="/relative">r</a> <a href="data:text/html,hi">d</a> <a href="https://b.example/">b</a>`;
   const l = webLinks(page, 'html');
-  assert.deepEqual(l.map((x) => x.href), ['https://example.org/docs?a=1&b=2', 'https://b.example/']);
-  assert.deepEqual(webLinks('see [docs](https://example.org/x) and [no](javascript:1) [p](http://a.b)', 'markdown').map((x) => x.host), ['example.org']);
+  assert.deepEqual(l.map((x) => x.href), ['https://example.org/docs?a=1&b=2', 'http://plain.example/', 'https://b.example/']);
+  assert.deepEqual(webLinks('see [docs](https://example.org/x) and [no](javascript:1) [p](http://a.b)', 'markdown').map((x) => x.host), ['example.org', 'a.b']);
   assert.equal(webLinks('', 'html').length, 0);
   assert.equal(webLinks(Array.from({ length: 40 }, (_, i) => `<a href="https://h${i}.example/">x</a>`).join(''), 'html').length, 12);
 });
@@ -371,4 +371,11 @@ test('echo-cancelled playback ignores the room floor and retains interruption fr
   feed(1, .1);
   assert.equal(trigger.length, 18);
   assert.equal(trigger.filter(frame => frame[0] > .08).length, 8);
+});
+
+test('public links exclude local names, numeric hosts, credentials and executable URLs', () => {
+  for (const url of ['http://localhost/', 'https://x.local.', 'https://a.internal', 'https://127.1', 'http://2130706433', 'http://[::1]', 'https://me@example.org', 'https://example.org/?access_token=private', 'data:text/html,x', 'javascript:alert(1)']) {
+    assert.ok(!markdown('[bad](' + url + ')').includes('<a '), url);
+    assert.equal(webLinks('<a href="' + url + '">bad</a>', 'html').length, 0);
+  }
 });

@@ -24,6 +24,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"slices"
@@ -253,7 +254,7 @@ func newWebClient(cfg WebConfig) *http.Client {
 	for _, h := range cfg.AllowLocal {
 		allow[strings.ToLower(h)] = true
 	}
-	control := func(_, address string, _ syscall.RawConn) error {
+	control := func(local bool, address string) error {
 		host, _, err := net.SplitHostPort(address)
 		if err != nil {
 			return err
@@ -265,7 +266,7 @@ func newWebClient(cfg WebConfig) *http.Client {
 		if ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() {
 			return fmt.Errorf("refused: %s is a link-local or special address", host)
 		}
-		if (ip.IsLoopback() || ip.IsPrivate()) && !allow[ip.String()] {
+		if !publicAddress(ip) && !(local && allow[ip.String()] && (ip.IsLoopback() || ip.IsPrivate())) {
 			return fmt.Errorf("refused: %s is a local or private address, not the public web", host)
 		}
 		return nil
@@ -273,12 +274,67 @@ func newWebClient(cfg WebConfig) *http.Client {
 	return &http.Client{
 		Timeout: 30 * time.Second,
 		Transport: &http.Transport{
-			Proxy:               nil,
-			DialContext:         (&net.Dialer{Timeout: 10 * time.Second, Control: control}).DialContext,
+			Proxy: nil,
+			DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+				// Bind an exception to the requested name, never to another
+				// public name which happens to resolve to an allowed IP.
+				name, _, err := net.SplitHostPort(address)
+				if err != nil {
+					return nil, err
+				}
+				local := allow[strings.ToLower(strings.TrimSuffix(name, "."))]
+				dialer := net.Dialer{Timeout: 10 * time.Second, Control: func(_, addr string, _ syscall.RawConn) error {
+					return control(local, addr)
+				}}
+				return dialer.DialContext(ctx, network, address)
+			},
 			TLSHandshakeTimeout: 10 * time.Second,
 		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
+}
+
+var nonPublic = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("192.0.0.0/24"), netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("240.0.0.0/4"), netip.MustParsePrefix("2002::/16"),
+	netip.MustParsePrefix("2001::/32"),
+}
+
+func publicAddress(ip net.IP) bool {
+	a, ok := netip.AddrFromSlice(ip)
+	if !ok {
+		return false
+	}
+	a = a.Unmap()
+	if !a.IsGlobalUnicast() || a.IsPrivate() || (a.Is6() && a.As16()[0]&0xe0 != 0x20) {
+		return false
+	}
+	for _, p := range nonPublic {
+		if p.Contains(a) {
+			return false
+		}
+	}
+	return true
+}
+
+var publicName = regexp.MustCompile(`^(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*$`)
+var localName = regexp.MustCompile(`\.(?:localhost|local|internal|lan|home|arpa|onion)$`)
+var reviewLookup = regexp.MustCompile(`(?i)@|[\\\x00-\x1f]|[a-z0-9_-]{32,}|\b(?:password|secret|token|sessionid|private|soldrive|localhost|internal|authorization|signature|unsubscribe|delete|logout|reset)\b|/(?:work|home|users|etc|scratch)/|\b(?:\d{1,3}\.){3}\d{1,3}\b|\d(?:[ ().+-]*\d){8,}`)
+
+// Only simple public HTTPS lookups qualify. DNS answers are checked at dial time too.
+// Keep custom endpoints, signed URLs and potentially personal terms under review.
+func (cfg WebConfig) publicLookup(u *url.URL, query string) bool {
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if u.Scheme != "https" || u.Port() != "" && u.Port() != "443" || !publicName.MatchString(host) || localName.MatchString(host) || u.RawQuery != "" || u.RawPath != "" || cfg.sensitive(u.String()) {
+		return false
+	}
+	for _, h := range cfg.AllowLocal {
+		if strings.EqualFold(h, host) {
+			return false
+		}
+	}
+	return !strings.ContainsAny(query, "%=") && !reviewLookup.MatchString(host+u.Path+" "+query)
 }
 
 // checkWebURL validates a URL for the web grants and builds its rules call (a fetch).
@@ -355,11 +411,11 @@ func (t *webSearchTool) Prepare(_ *Session, args string) (*Prepared, error) {
 		return &Prepared{Effect: EffectRead, Rule: rules.Call{Tool: "fetch", Host: "search.invalid", Scheme: "https", Method: "GET"},
 			Run: func(context.Context) Result { return errorf("%v", websearch.ErrNoProvider) }}, nil
 	}
-	_, call, err := checkWebURL(t.cfg, p.Endpoint().String())
+	u, call, err := checkWebURL(t.cfg, p.Endpoint().String())
 	if err != nil {
 		return nil, fmt.Errorf("search provider: %w", err)
 	}
-	return &Prepared{Effect: EffectExternal, Rule: call, Run: func(ctx context.Context) Result {
+	return &Prepared{Effect: EffectExternal, PublicLookup: t.cfg.publicLookup(u, a.Query), Rule: call, Run: func(ctx context.Context) Result {
 		res, err := p.Search(ctx, a.Query, a.Limit)
 		if err != nil {
 			return Result{Output: "web search (" + p.Name() + "): " + reachError(p.Endpoint(), err), IsError: true}
@@ -408,7 +464,7 @@ func (t *webReadTool) Prepare(_ *Session, args string) (*Prepared, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Prepared{Effect: EffectExternal, Rule: call, Run: func(ctx context.Context) Result { return t.read(ctx, u, a.Focus) }}, nil
+	return &Prepared{Effect: EffectExternal, PublicLookup: t.cfg.publicLookup(u, ""), Rule: call, Run: func(ctx context.Context) Result { return t.read(ctx, u, a.Focus) }}, nil
 }
 
 func (t *webReadTool) read(ctx context.Context, u *url.URL, focus string) Result {

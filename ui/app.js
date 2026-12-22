@@ -7,7 +7,7 @@ import {
   Timeline, markdown, listTime, clock, fmtMillis, usageLine, prettyArgs, callSummary,
   answerLabel, sendsOnKey, modeOf, artifactFileName, speakable, speechParts, agentName, agentIcon, spokenPrompt, unspoken, runnerLabel, turnLabel, turnModel, clampPane, artifactSegments,
   diffLines, changeGroups, taskChangeCount, statusWord, handoff, fileBlock, splitAttachments, fileSize, patchOf,
-  Catalogs, pickerOptions, normBase, libraryTimeline, libraryPrompt, webLinks,
+  Catalogs, pickerOptions, normBase, libraryTimeline, libraryPrompt, webLinks, publicLink,
 } from '/lib.js';
 import { dictation } from '/dictation.js';
 import { CallAudio } from '/voice-audio.js';
@@ -923,12 +923,13 @@ $timeline.addEventListener('error', (e) => {
   if (e.target.matches?.('img.reply-image')) e.target.replaceWith('Image unavailable · ' + e.target.alt);
 }, true);
 
-// WebView does not open target=_blank. Use the same external browser bridge as Canvas.
-$timeline.addEventListener('click', (e) => {
-  const a = e.target.closest('.md a');
+// WebView does not open target=_blank. Handle Chat and the separate Canvas pane.
+document.addEventListener('click', (e) => {
+  const a = e.target.closest('.md a, #canvas-links a[data-ext]');
   if (!a || !globalThis.RaygentAndroid?.openLink) return;
   e.preventDefault();
-  if (a.protocol === 'https:' && a.hostname && !a.username && !a.password) RaygentAndroid.openLink(a.href);
+  const url = publicLink(a.href);
+  if (url) RaygentAndroid.openLink(url.href);
 });
 
 document.addEventListener('click', async (e) => {
@@ -1155,25 +1156,19 @@ function renderCanvas() {
   }
 }
 
-// "Open externally": the https links the artifact contains, as ordinary links the person clicks
+// "Open externally": the web links the artifact contains, as ordinary links the person clicks
 // here (a user gesture in the app, not something the preview does: its sandbox has no pop-ups
 // and no navigation). They open in the browser with no opener and no referrer. On Android the
-// app opens the system browser itself, only for https URLs.
+// app opens the system browser itself, only for public web links.
 function renderLinks(c) {
   const el = $('canvas-links');
   const links = webLinks(c.content, c.meta.kind);
   el.hidden = !links.length;
   if (!links.length) { render(el, html``); return; }
-  render(el, html`<details><summary>Links in this ${c.meta.kind === 'html' ? 'page' : 'document'} (${links.length})</summary>
+  render(el, html`<details ${c.meta.kind === 'html' ? raw('open') : ''}><summary>Links in this ${c.meta.kind === 'html' ? 'page' : 'document'} (${links.length})</summary>
     <ul class="link-list">${links.map((l) => html`<li><a href="${l.href}" target="_blank" rel="noopener noreferrer nofollow external" referrerpolicy="no-referrer" data-ext>${l.label}</a></li>`)}</ul>
     <p class="why">Opens in your browser, outside Raygent.</p></details>`);
 }
-$('canvas-links').addEventListener('click', (e) => {
-  const a = e.target.closest('a[data-ext]');
-  if (!a || !ANDROID) return;
-  e.preventDefault();
-  RaygentAndroid.openLink(a.href);
-});
 $('canvas-browser').addEventListener('click', () => {
   const c = state.canvas;
   if (!c || c.changes || c.meta.kind !== 'html' || !ANDROID) return;

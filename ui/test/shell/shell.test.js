@@ -2160,3 +2160,53 @@ for (const width of [360, 1440]) test(`${width}: reasoning effort only offers cu
   await until(() => a.$('[data-model="main"]'), 'catalog loaded');
   assert.ok(!a.$('#effort-picker'), 'no guessed effort for unknown model');
 });
+
+test('phone Canvas opens public document links externally without forwarding app data', async () => {
+  const a = await app(390, 820), opened = [];
+  await waveChat(a);
+  const original = a.w.fetch;
+  a.w.fetch = async (url, opts) => {
+    const req = typeof opts?.body === 'string' ? JSON.parse(opts.body) : {};
+    if (req.action !== 'raygent.artifact') return original(url, opts);
+    return Response.json({rev:1, artifact:{kind:'markdown', title:'Sources', rev:1, revs:[{n:1}]},
+      content:'[Docs](https://example.org/a?x=1&y=2#part) https://example.org/b?q=123&lang=en. http://example.org/c. [bad](javascript:alert(1)) https://127.0.0.1/private'});
+  };
+  a.w.RaygentAndroid = {openLink: url => opened.push(url)};
+  for (let visit = 0; visit < 2; visit++) {
+    click(a, '[data-art-open]');
+    await until(() => !a.$('#canvas').hidden && a.$('.art-md a'), 'rendered document');
+    for (const link of a.d.querySelectorAll('.art-md a')) {
+      assert.equal(link.target, '_blank');
+      assert.equal(link.referrerPolicy, 'no-referrer');
+      assert.ok(link.relList.contains('noopener'));
+      const tap = new a.w.MouseEvent('click', {bubbles:true, cancelable:true});
+      assert.ok(!link.dispatchEvent(tap), 'Canvas tap handed to browser bridge');
+      assert.deepEqual(opened.splice(0), [link.href]);
+      assert.ok(!a.$('#canvas').hidden && link.isConnected);
+    }
+    assert.deepEqual(Array.from(a.d.querySelectorAll('.art-md a'), x => x.href),
+      ['https://example.org/a?x=1&y=2#part', 'https://example.org/b?q=123&lang=en', 'http://example.org/c']);
+    click(a, '#canvas-close');
+  }
+});
+
+test('HTML Canvas exposes links outside the isolated preview', async () => {
+  const a = await app(1440, 900);
+  await waveChat(a);
+  const original = a.w.fetch;
+  a.w.fetch = async (url, opts) => {
+    const req = typeof opts?.body === 'string' ? JSON.parse(opts.body) : {};
+    if (req.action !== 'raygent.artifact') return original(url, opts);
+    return Response.json({rev:1, artifact:{kind:'html', title:'Sources', rev:1, revs:[{n:1}]},
+      content:'<a href="http://example.org/docs">docs</a><a href="javascript:alert(1)">bad</a>'});
+  };
+  click(a, '[data-art-open]');
+  await until(() => a.$('.art-frame'), 'HTML preview');
+  assert.equal(a.$('.art-frame').getAttribute('sandbox'), 'allow-scripts');
+  assert.ok(a.$('#canvas-links details').open);
+  assert.equal(a.d.querySelectorAll('#canvas-links a').length, 1);
+  const link = a.$('#canvas-links a');
+  assert.equal(link.href, 'http://example.org/docs');
+  assert.equal(link.target, '_blank');
+  assert.equal(link.referrerPolicy, 'no-referrer');
+});

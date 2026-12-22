@@ -151,7 +151,7 @@ function choices(a, restore) {
 }
 
 const provider = 'Applies to all chats on this runner. File contents used by Chat can reach your model provider.';
-const sharing = 'Publishing, sharing and sending data still require approval.';
+const sharing = 'Public web searches and page reads run unless set to Ask Every Time or restricted by rules. Publishing and sharing still need approval.';
 const pending = 'Switching cancels pending approvals.';
 const jobs = pending + ' Reducing or revoking access asks the runner to stop running Workbox jobs. Completed changes remain.';
 

@@ -161,11 +161,26 @@ function smallPNG(src) {
   return w > 0 && h > 0 && w <= 2048 && h <= 2048 && w * h <= 2097152;
 }
 
+// Parse once using browser URL semantics (including normalization of numeric IPs).
+// Offer public DNS names only. A link is never fetched by the renderer.
+export function publicLink(raw) {
+  if (!/^https?:\/\/[^/\\]/i.test(raw) || /[\\\x00-\x20]/.test(raw)) return null;
+  let u;
+  try { u = new URL(raw); } catch { return null; }
+  const host = u.hostname.replace(/\.$/, '');
+  if (u.username || u.password || !/^(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*$/.test(host) ||
+      /(?:^|\.)(?:localhost|local|internal|lan|home|arpa|onion)$/.test(host)) return null;
+  for (const key of u.searchParams.keys()) {
+    if (/^(?:(?:access|refresh)[_-]?)?token$|^(?:api[_-]?key|password|authorization|signature|secret|sessionid)$/i.test(key)) return null;
+  }
+  return u;
+}
+
 function inlineMarkdown(s, previews) {
   return s.split(/(`[^`\n]+`)/).map((part, k) => {
     if (k % 2 === 1) return '<code>' + esc(part.slice(1, -1)) + '</code>';
     // Support a balanced pair in a source URL, e.g. a Wikipedia article.
-    const links = /(!?)\[([^\[\]\n]*)\]\(((?:[^()\s]|\([^()\s]*\))+)\)|(?<![\w/])https:\/\/[^\s<>"'`]+/gi;
+    const links = /(!?)\[([^\[\]\n]*)\]\(((?:[^()\s]|\([^()\s]*\))+)\)|(?<![\w/])https?:\/\/[^\s<>"'`]+/gi;
     let out = '', from = 0;
     for (const m of part.matchAll(links)) {
       out += emphasis(part.slice(from, m.index));
@@ -182,11 +197,8 @@ function inlineMarkdown(s, previews) {
         continue;
       }
       const label = image ? 'Image unavailable inline · ' + (m[2] || 'Open image') : m[2] || dest;
-      let url;
-      if (/^https?:\/\/[^/\\]/i.test(dest) && !/[\\\x00-\x20]/.test(dest)) {
-        try { url = new URL(dest); } catch {}
-      }
-      if (!url || !url.hostname || url.username || url.password) {
+      const url = publicLink(dest);
+      if (!url) {
         out += image ? esc('Image unavailable · ' + (m[2] || 'No preview')) : esc(m[3] ? m[0] : dest);
         continue;
       }
@@ -691,21 +703,20 @@ export function libraryPrompt(messages, text, maxChars = 12000) {
 }
 
 /**
- * webLinks lists the https links an artifact itself contains (href attributes of an HTML page,
- * [text](url) of a document), for the "Open externally" list. Only plain https URLs with a host
- * and no credentials; at most max; each once. Nothing from the page runs or navigates: these are
- * links the person clicks in the app, which opens them in the browser with no opener.
+ * Collect public links for the external list. Reuse Markdown rendering so code,
+ * escaped destinations, punctuation and balanced parentheses agree with the document.
  */
 export function webLinks(text, kind, max = 12) {
   const found = [];
-  const re = kind === 'html' ? /\bhref\s*=\s*["']([^"']+)["']/gi : /\]\((https:\/\/[^)\s]+)\)/g;
-  let m;
-  while ((m = re.exec(text || '')) && found.length < max * 4) found.push(m[1].replace(/&amp;/g, '&'));
+  const source = kind === 'html' ? text : markdown(text);
+  for (const m of (source || '').matchAll(/<a\b[^>]*?\shref\s*=\s*["']([^"']+)["']/gi)) {
+    found.push(m[1].replace(/&#39;/g, "'").replace(/&amp;/g, '&'));
+    if (found.length >= max * 4) break;
+  }
   const out = [], seen = new Set();
   for (const raw of found) {
-    let u;
-    try { u = new URL(raw); } catch { continue; }
-    if (u.protocol !== 'https:' || !u.hostname || u.username || u.password) continue;
+    const u = publicLink(raw);
+    if (!u) continue;
     const href = u.href;
     if (seen.has(href)) continue;
     seen.add(href);
