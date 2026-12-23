@@ -4,6 +4,7 @@
 <a href="https://github.com/apv022/raygent/releases/latest"><img src="https://img.shields.io/github/v/release/apv022/raygent?include_prereleases&sort=semver&color=2b59f3" alt="release"></a>
 <a href="https://github.com/apv022/raygent/actions/workflows/ci.yml"><img src="https://github.com/apv022/raygent/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
 <img src="https://img.shields.io/badge/deps-stdlib%20%2B%202-18212c" alt="dependencies">
+<a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-2b59f3" alt="License: AGPL-3.0"></a>
 </p>
 
 Raygent is a self-hosted personal assistant for Sol. Ask it to summarize a document, make a
@@ -240,3 +241,9 @@ Native permission denials are surfaced for review in the native tool. No permiss
 bypass flags. Native usage remains on that account. No analytics or telemetry backend.
 Session checkpoints live in the host's private state directory, outside the synced
 brain. Treat output as sensitive. Only the most recent 32 KiB per session are shown.
+
+## License
+
+Raygent is open source under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0).
+The fonts keep their own [SIL Open Font License](ui/fonts), and the speech components that ship
+beside Raygent keep [theirs](docs/VOICE-NOTICES.md).
