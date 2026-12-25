@@ -7,13 +7,94 @@
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-2b59f3" alt="License: AGPL-3.0"></a>
 </p>
 
-Raygent is a self-hosted personal assistant for Sol. Ask it to summarize a document, make a
-study guide, turn a plan into tasks, or build an interactive Canvas. It can use your Sol apps
-with the permissions you grant, and remember useful context and reusable skills. Start in Chat.
-Coding is optional: use Raygent for small scripts or edits, or delegate larger jobs to Codex or
-Claude Code.
+Raygent is a self-hosted personal AI assistant for [Sol](https://github.com/apv022/sol).
+Chat from a computer or paired phone, run work on a runner you choose, and keep reusable
+skills and memory in files you control. Ask it to summarize a document, make a study guide,
+turn a plan into tasks, or build an interactive Canvas using the Sol apps you authorize.
+The model is separate: configure an OpenAI-compatible provider (including a suitable local
+endpoint), or use a supported ChatGPT plan sign-in on the runner. Raygent does not bundle an
+inference model or a provider subscription.
 
 <p align="center"><img src="docs/img/session-light.png" alt="A task in Raygent: each step on a beam, a refused write, and a confirmation" width="100%"></p>
+
+## Get started
+
+**Linux and macOS:** install and start [Sol](https://github.com/apv022/sol#install), make sure
+`sol` is on your PATH, and have `curl` and `sha256sum` (or `shasum`) available. Download and
+review the installer in its own directory, then run it:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/apv022/raygent/master/install.sh -o raygent-install.sh
+less raygent-install.sh
+sh raygent-install.sh
+```
+
+The installer trusts the project's GitHub release and checksum list, checks the download,
+and registers Raygent with Sol when the daemon is reachable. No source checkout, build,
+sudo, or project folder is needed. If only the binary was installed, start Sol, put `sol`
+on PATH, and rerun the installer. Open **Raygent** in the Sol sidebar.
+
+1. Open Settings, choose **Run tasks on**, and select the execution host where the app is installed.
+2. In Settings or the runner's **Configure model** view, configure the Main model and its provider
+   credentials on that host. Keep provider secrets out of SolDrive and Git. If the endpoint is
+   local, its address must be reachable from that runner, not just from the client phone.
+3. Open Chat and send a small non-sensitive prompt. No project is needed. Check the model and
+   runner shown in the conversation before sending real files or tasks.
+4. For file work, open the access picker and select **Ask Before Changes** after reviewing the root.
+   File access starts off for SolDrive. Review the exact arguments of any approval. See
+   [Chat access and Coder projects](docs/CHAT-ACCESS.md).
+
+### Choose the right work surface
+
+| Surface | Choose it for | Boundary |
+|---|---|---|
+| **Chat** | Documents, planning, ordinary questions, small scripts | Shared offline Workbox on a supported runner; file access and Sol app grants stay explicit. |
+| **Coder** | Editing or testing an existing project | Dedicated rootless Podman container and one selected project; outbound internet depends on that runner's policy. |
+| **Coding sessions** | A task using native Codex or Claude Code | Optional native CLI runners enabled and configured by the owner; separate account and usage. |
+
+Regular Chat does not require a folder or Git repository. Coder needs a project selected on the
+execution host. Rootless Podman and configured images are required for container-based tools.
+A host that lacks the required isolation cannot be treated as a sandbox.
+
+Raygent hosts the assistant on your own runner, but the configured model provider can receive
+chat messages, tool results and file content included in a request. Review the provider's
+privacy and billing terms, keep secrets out of the prompt, and use a local endpoint if you need
+inference to stay on your own hardware. Permissions and tool isolation do not replace provider
+trust or an independent security review.
+
+**Android:** install `raygent.apk` from the [latest release](https://github.com/apv022/raygent/releases/latest),
+connect it to Sol, and select a paired laptop or Anchor running Raygent. The phone is a client for
+that runner's work; configure its model on the execution host. An unreachable selected runner
+must be brought online rather than assumed to have moved your session to the phone.
+
+**Try the UI without a model account:** on a development checkout, run `make dev`. It starts a
+scripted demo instead of making provider calls. It is not the installed personal assistant.
+
+### Using an existing ChatGPT plan on a runner
+
+On a Sol manager, open **Settings → Run tasks on**, select your runner and
+open **Configure model**. Check the runner name, sign-in store and account.
+Choose a listed model and select **Use ChatGPT for Main**. Only Main changes.
+**Restore previous Main** returns to the earlier runner override or shared
+configuration when available. A failed plan request never switches to API billing.
+
+Both devices need the updated app. The runner checks Sol administrator status.
+For a new sign-in, use `raygent chatgpt login` as the runner's OS user, with
+the browser callback on that computer. The official flow uses a loopback
+callback tied to that sign-in. Settings neither forwards the callback nor
+copies credentials. An existing Sol app sign-in takes priority. When absent,
+the app can reuse a private CLI sign-in under the same user's default XDG
+config directory. Explicit config paths remain separate.
+
+### Optional English speech
+
+Piper is the default. On a Sol manager, select your Linux x64 runner
+under **Settings → Run tasks on**. In **Speaking voice**, choose
+**Install Kokoro** and check the computer name before confirming the
+optional download. Settings shows progress and reconnects if you reopen
+it. Once verified, select Kokoro from the voice list. Select Piper to
+switch back at any time. Both devices need the updated release.
+See [speech notices and storage](docs/VOICE-NOTICES.md).
 
 ## Raygent on a headless server
 
@@ -62,56 +143,9 @@ app is stopped, start it in Sol instead of creating a second history.
 
 ## Update the standalone CLI
 
-On versions with this command, run `raygent update --check` to check the latest stable build without replacing anything, then `raygent update` to replace only the personal executable in `~/.local/bin`. The CLI verifies the publisher signature on the checksum list before trusting the raw CLI. Keep RAYGENT_BIN_DIR set if you used a custom installer directory. For an installed Raygent Sol bundle use `sol update --app raygent` on a Sol version that supports it.
+On versions with this command, run `raygent update --check` to check the latest stable build without replacing anything, then `raygent update` to replace only the personal executable in `~/.local/bin`. The CLI verifies the publisher signature on the checksum list before trusting the raw CLI. Keep RAYGENT_BIN_DIR set if you used a custom installer directory. For an installed Raygent Sol bundle, run `sol update --app raygent --check` then `sol update --app raygent` on a Sol version that supports it. Don't replace the standalone binary to update the managed Sol app.
 
 The previous executable stays beside it as `raygent.previous`. Restart running CLI sessions deliberately. This leaves Sol app data, other devices and running services alone. Source and package installs should use their original build or package manager. Older versions need the verified distribution path for the first upgrade.
-
-## Get started
-
-**Linux and macOS:** Start Sol, make sure `sol` is on your PATH, then run:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/apv022/raygent/master/install.sh | sh
-```
-
-The installer downloads Raygent and automatically registers it with Sol. Open **Raygent**
-in the Sol sidebar and start a Chat. No source checkout, build, or project folder is
-needed. If the installer only installs the binary because it can't find a running Sol,
-start Sol, make sure `sol` is on your PATH, and rerun the command.
-
-Regular Chat does not require a folder or Git repository. On a supported host, sandboxed
-tools use Raygent's own `SolDrive/Raygent/Workspace`; choose a project only when the job
-needs one.
-
-**Android:** Install `raygent.apk` from the [latest release](https://github.com/apv022/raygent/releases/latest),
-connect it to Sol, and use a paired laptop or anchor running Raygent. Configure your model on the
-execution host. Raygent supports OpenAI-compatible endpoints, including local models.
-
-### Using an existing ChatGPT plan on a runner
-
-On a Sol manager, open **Settings → Run tasks on**, select your runner and
-open **Configure model**. Check the runner name, sign-in store and account.
-Choose a listed model and select **Use ChatGPT for Main**. Only Main changes.
-**Restore previous Main** returns to the earlier runner override or shared
-configuration when available. A failed plan request never switches to API billing.
-
-Both devices need the updated app. The runner checks Sol administrator status.
-For a new sign-in, use `raygent chatgpt login` as the runner's OS user, with
-the browser callback on that computer. The official flow uses a loopback
-callback tied to that sign-in. Settings neither forwards the callback nor
-copies credentials. An existing Sol app sign-in takes priority. When absent,
-the app can reuse a private CLI sign-in under the same user's default XDG
-config directory. Explicit config paths remain separate.
-
-### Optional English speech
-
-Piper is the default. On a Sol manager, select your Linux x64 runner
-under **Settings → Run tasks on**. In **Speaking voice**, choose
-**Install Kokoro** and check the computer name before confirming the
-optional download. Settings shows progress and reconnects if you reopen
-it. Once verified, select Kokoro from the voice list. Select Piper to
-switch back at any time. Both devices need the updated release.
-See [speech notices and storage](docs/VOICE-NOTICES.md).
 
 ## What it does
 
@@ -123,7 +157,7 @@ See [speech notices and storage](docs/VOICE-NOTICES.md).
 | **Skills** | A procedure seen twice becomes a draft skill; approve it and it's in the next session's index. **Make a skill** matches a completed Workbox text conversion and tests a draft on synthetic data for review. Skills unused for 30 days are archived unless pinned. |
 | **Terminal UI** | `raygent` opens a full-screen UI: the conversation, a bordered input, and a status line with model, context and cost. Esc stops, Ctrl+P switches sessions, `/skill`, `/memory`, `/help`. |
 | **Settings** | Model, optional background model, and tool permissions in the web UI. Project selection is for scoped work, not a first-run step. |
-| **Rules** | Open by default. Add deny or ask rules by tool, command, path or host if you want them; the agent can never read its own key or rewrite its own rules. |
+| **Rules and access** | The runner's rules, scoped tool grants and selected Chat access level apply together; the stricter decision wins. Change or revoke access in the composer. See [permissions and boundaries](docs/CHAT-ACCESS.md). |
 | **Small context** | A stable prompt prefix for provider caching, outputs capped with the full text saved, and old turns compacted into a summary. |
 
 <p align="center">
@@ -163,7 +197,10 @@ rules and memory.
 
 ## Configuration
 
-Everything lives in plain files you can read and edit:
+In a standalone configuration, files can live under the local directories shown below. On a Sol-managed
+installation, the shared brain (memory, skills, rules and model settings) lives in `~/SolDrive/Raygent`;
+execution state and provider secrets remain on the runner. Confirm the active configuration before
+editing any files by hand:
 
 ```
 agent/                      ~/.local/share/raygent/agent
@@ -210,10 +247,13 @@ JavaScript with no build step. Fonts: Instrument Sans and Martian Mono (SIL OFL)
 
 Raygent is a Sol-native agent. With [Sol](https://github.com/apv022/sol):
 
-- **One brain on every device.** Memory, skills, rules and settings live in `~/SolDrive/Raygent`
+- **One shared brain.** Memory, skills, rules and model settings live in `~/SolDrive/Raygent`
   and sync. Keep provider credentials on the execution host, not in the synced workspace.
-- **Your Sol apps are its tools.** Messages, files, notes, tasks, calendar, passwords: the agent
-  finds the action and calls it. In auto mode it acts as you; otherwise Sol asks in your inbox.
+  A runner's live session, private execution state and tool availability are not automatically
+  moved to another host.
+- **Your Sol apps are its tools.** The action list on the runner determines which app operations
+  are available. Raygent's rules and the Sol grants/approvals can restrict them; a model can't
+  substitute its own approval.
 - **It tells you.** A task that needs you, fails, or finishes after a while lands in your Sol inbox.
 - **The phone drives the desktop.** Connect the app to Sol, pick "Run tasks on: desktop", and your
   phone shows the desktop's sessions while the desktop does the work.
@@ -241,6 +281,15 @@ Native permission denials are surfaced for review in the native tool. No permiss
 bypass flags. Native usage remains on that account. No analytics or telemetry backend.
 Session checkpoints live in the host's private state directory, outside the synced
 brain. Treat output as sensitive. Only the most recent 32 KiB per session are shown.
+
+## Status and verification
+
+Start with `make check`, `make browser-test` and `make terminal-smoke` for a development checkout.
+The scripted demo and automated browser tests do not verify your real model account, host
+configuration, paired phone microphone or speaker. For paired execution, confirm the selected
+runner, reopen the same session on the phone and web UI, and test a disposable read followed by
+an explicitly approved change. For speech, see [benchmarks and limits](docs/VOICE-BENCH.md).
+For the container and access checks see [Chat access](docs/CHAT-ACCESS.md#verification).
 
 ## License
 
