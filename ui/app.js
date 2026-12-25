@@ -1694,8 +1694,17 @@ function listen(echo = '') {
       return decode(wav);
     }
   }
+  function resetDecode() {
+    req.abort();
+    req = voice.request = new AbortController();
+    pending = null;
+    busy = false;
+  }
   function preview(wav, tail) {
-    if (busy) return false;
+    if (voice.request !== req || (busy && !tail)) return false;
+    // A pause offers a full-quality decode while endpointing continues.
+    // Free the runner's single slot even if its display preview is slow.
+    if (busy) resetDecode();
     busy = true;
     const at = req;
     pending = decode(wav, !tail).catch(() => null).then(out => {
@@ -1713,12 +1722,7 @@ function listen(echo = '') {
     if (voice.request !== req) return;
     // A display-only partial (or obsolete tail) cannot satisfy this final.
     // Cancel it immediately rather than waiting for its decoder timeout.
-    if (!reuse && busy) {
-      req.abort();
-      req = voice.request = new AbortController();
-      pending = null;
-      busy = false;
-    }
+    if (!reuse && busy) resetDecode();
     const at = req;
     const current = () => voice.request === at;
     voice.phase = 'transcribing';
@@ -1756,10 +1760,7 @@ function listen(echo = '') {
     }
   }, preview, () => {
     if (voice.request !== req) return;
-    req.abort();
-    req = voice.request = new AbortController();
-    pending = null;
-    busy = false;
+    resetDecode();
     voice.phase = 'listening';
     renderCall();
   });

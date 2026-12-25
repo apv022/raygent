@@ -12,7 +12,7 @@ See [local call timing, implementation comparisons and the paired Chromium test]
 
 A call uses the selected runner's bundled speech engines. Audio goes to that runner for recognition. The final text sent to Chat can reach its configured model provider. Live previews are display-only. The final decode uses a short fixed vocabulary and the sanitized agent display name. It can correct spacing in names such as Sol Drive, but never replaces ordinary words such as “salt drive” based on sound alone. Review consequential requests in the transcript.
 
-In the browser, previews can begin after 40 captured 20 ms frames and repeat roughly once a second for a short turn. A busy preview is dropped. The host makes a bounded wait for a final or a spoken reply. A speculative decode can start during a pause. Confirmed resumed speech cancels the obsolete decode and keeps both clauses in the recording. Late results are discarded. Only the completed turn goes to Chat. If the final transcription request fails in transit or the service is temporarily unavailable, the browser can retry recognition once with the same audio. Changing the selected runner invalidates the binding. Muting or ending cancels a pending retry. An uncertain Chat submission is never replayed by this retry.
+In the browser, previews can begin after 40 captured 20 ms frames and repeat roughly once a second for a short turn. A busy preview is dropped. The host makes a bounded wait for a final or a spoken reply. At 320 ms of quiet, a speculative full decode can replace a running preview. The browser still waits for 640 ms of quiet on short turns or 960 ms on longer ones before accepting the result. Confirmed resumed speech cancels the obsolete decode and keeps both clauses in the recording. Late results are discarded. Only the completed turn goes to Chat. If the final transcription request fails in transit or the service is temporarily unavailable, the browser can retry recognition once with the same audio. Changing the selected runner invalidates the binding. Muting or ending cancels a pending retry. An uncertain Chat submission is never replayed by this retry.
 
 The Android foreground service has its own [call lifecycle](../android/VOICE-LIFECYCLE.md). It waits for a reply before recording more speech. It never retries a failed turn. Browser interruption requires echo cancellation. Brief noise is ignored and speech that triggers an interruption stays in the recording. No voice feature changes Chat or Coder permissions.
 
@@ -82,3 +82,31 @@ The [speech pack benchmark](VOICE-NOTICES.md#optional-english-kokoro-voice) meas
 | Kokoro trimmed | 3.90 / 2.00–2.14 | 3.98 / 2.28–2.49 | 0, 0, 0 | 13 / 37 |
 
 System load varied. One loaded cold four-chunk onset still took 6.52 s after trimming. A separate baseline probe started a real runner transcription immediately before synthesis. Piper waited on the shared slot and first signal took 1.10 s versus 0.60 s alone. Warm Kokoro used its own slot and first signal took 2.09 s, but the next 83-character chunk took 4.62 s, exceeding the preceding audio duration by 2.29 s. Silence trimming reduces the time available for prefetch. These trials cannot establish a reduction in computation or speaker dropouts. Check end-to-end playback on the actual runner before adjusting lookahead or thread counts.
+
+## Choosing a runner profile
+
+Leave the eight-logical-CPU Anchor on automatic selection for everyday use, particularly for names, dates and corrections. The decoder uses at most four threads and reduces that count under load. Start with automatic selection on a laptop too. To test a latency tradeoff on that laptop, set `RAYGENT_STT=tiny` in the **runner process** environment and restarting Raygent. This keeps acceleration when available and uses the bundled Tiny English model for every final, including dictation and paired phone calls. Unset the variable or set it to `auto` to return to automatic selection. Unknown values also select automatic mode. A missing Base model or unavailable acceleration falls back to Tiny. No client can specify an executable, send a model path or redirect audio. No extra model or service is needed.
+
+The browser replaces provisional text from successive audio snapshots. Only the final can start a Chat turn. The [Android foreground service](../android/VOICE-LIFECYCLE.md) still waits for one second of quiet and sends one complete recording to the selected Anchor. It has no live preview. Test a new Chat on a paired phone separately from a browser call.
+
+Use the executable, payload and fresh work directory from [Reproduce](#reproduce). These commands compare the same inputs with four decoder threads on hosts with at least four visible CPUs. The stage run uses the runner's normal load adjustments for HTTP and paired calls.
+
+```sh
+"$work/bench" -voice "$work/voice" -out "$work/pause" -limit 6 -conds clean,pink15 \
+  -candidates before-pause,tiny-live,proposed-live
+"$work/bench" -voice "$work/voice" -out "$work/pause" -limit 6 -conds clean -stages 3
+```
+
+The simulator cancels obsolete results on its capture clock. It runs the actual decoder to completion for measurement, so CPU totals include discarded work and wall estimates omit cancellation and transport overhead. With a deterministic six-second preview, a one-second final and two seconds of speech, the regression test reduces post-speech delay from 1.96 to 1.32 seconds. The saving depends on a preview blocking the pause.
+
+### Synthetic pause comparison
+
+Linux x86-64 cloud VM with five visible CPUs, four CPUs of quota and four decoder threads. The verified v0.3.27 Linux payload supplied Piper and whisper.cpp. Each profile used the same six commands in clean and 15 dB pink noise. The table shows seconds from speech onset to first displayed text and from speech end to final text. Each profile ran once in sequence. Host load, decoder variability and the short corpus limit the comparison.
+
+| Profile | First partial p50 / p90 | Final p50 / p90 | Word error | Names |
+|---|---|---|---|---|
+| Automatic, busy preview blocks pause | 1.46 / 2.03 | 4.35 / 5.10 | 1.9% | 12/12 |
+| Tiny only, pause takes priority | 1.28 / 1.70 | 2.13 / 12.20 | 10.6% | 10/12 |
+| Automatic, pause takes priority | 1.33 / 1.69 | 2.58 / 3.67 | 1.9% | 12/12 |
+
+All profiles reached every endpoint, retained 93% of the second request's words in three interruption probes and emitted no words on three non-speech controls. Tiny misheard Raypass in noise and took over twelve seconds twice. Check these cases before enabling it. On three clean commands the automatic profile took a median 1.91 s through loopback HTTP and 2.06 s through in-memory paired Sol. Model loading took 134 ms with a warm file cache, compared with 1.69 s total process wall time. Keeping this decoder resident alone would leave most processing time intact. No real microphone, network, phone or eight-thread Anchor was measured.

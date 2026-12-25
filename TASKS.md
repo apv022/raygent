@@ -2,6 +2,9 @@
 
 ## Daily-assistant reliability
 
+- [x] Give the browser's 320 ms speculative transcription priority over a stalled display preview. Keep both endpoint thresholds, invalidate resumed turns, and compare bundled automatic and Tiny-only recognition with the [offline benchmark](docs/VOICE-BENCH.md#choosing-a-runner-profile).
+- [x] Register the local chat mirror before returning from rebuild and join its workers on shutdown. A terminal history test caught a late export recreating the chat directory during cleanup.
+
 - [x] Keep a paired `Wait` within its caller's lifetime rather than applying the ordinary 30-second RPC limit; bound connection setup and make observer cancellation release the stream without cancelling the underlying task. Close ended event connections and stop on malformed frames instead of silently skipping them.
 - [x] Terminal follows the same session from its last sequence after disconnect, retries with bounded backoff, resets history on a changed stream epoch (or a legacy runner with no epoch), fences old queued events, and retains unsent drafts. Hide stale/uncertain approvals while disconnected. Regression fixtures cover dropped streams, epoch replay, duplicate events, and cancellation.
 - [x] Cancel an obsolete partial transcription immediately at the final speech endpoint. Keep valid speculative-tail reuse. Pin call and read-aloud speech chunks to the selected runner; stop on runner change rather than redirecting reply text. Browser/HTTP fixtures cover a stalled partial and binding continuity.

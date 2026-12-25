@@ -64,6 +64,7 @@ type candidate struct {
 	Every    int // then every this many frames while under 10 s
 	Later    int // and every this many after 10 s
 	MaxFrame int
+	Preempt  bool // a pause replaces a running preview
 	Adaptive bool // endpoint against a tracked noise floor, not only a fixed level
 }
 
@@ -438,6 +439,7 @@ func buildClips(voiceDir, work string, corpus []utterance, conds []string, scott
 type event struct {
 	at      float64
 	preview bool // display-only (greedy) decode
+	resume  bool // renewed speech cancels the previous request
 	tail    bool // speculative final in the 320 ms quiet tail
 	final   bool
 	frames  int
@@ -478,6 +480,9 @@ func endpoint(c candidate, pcm []float64) (events []event, ended bool) {
 		}
 		frames = append(frames, f)
 		if voiced && (!c.Adaptive || wasVoiced) {
+			if quiet >= 16 && c.Grace > 0 {
+				events = append(events, event{at: at, resume: true, frames: len(frames)})
+			}
 			quiet = 0
 		} else if !voiced {
 			quiet++
@@ -580,6 +585,7 @@ func simulate(c candidate, cl clip) outcome {
 	}
 	busyUntil := 0.0
 	var tailText string
+	var tailInFlight bool
 	tailOK := false
 	run := func(pcm []float64, preview bool) decoded {
 		d := c.Decode(pcm, preview)
@@ -594,10 +600,24 @@ func simulate(c candidate, cl clip) outcome {
 		}
 		return d
 	}
+	// Publish only snapshots completed before the next cancellation or endpoint.
+	var pending string
 	for _, e := range events {
+		if pending != "" && busyUntil <= e.at {
+			o.Partials = append(o.Partials, pending)
+			if o.FirstPartialAt < 0 {
+				o.FirstPartialAt = busyUntil - cl.On
+				o.FirstPartial = pending
+			}
+			pending = ""
+		}
+		if e.resume {
+			pending, tailOK, busyUntil = "", false, e.at
+			continue
+		}
 		pcm := snap(e)
 		if !e.final {
-			if e.at < busyUntil { // the browser drops a preview while one is running
+			if e.at < busyUntil && !(e.tail && c.Preempt) {
 				if e.tail {
 					tailOK = false
 				}
@@ -606,13 +626,8 @@ func simulate(c candidate, cl clip) outcome {
 			d := run(pcm, e.preview)
 			busyUntil = e.at + d.M.Wall.Seconds()
 			text := strings.TrimSpace(d.Text)
-			if text != "" {
-				o.Partials = append(o.Partials, text)
-				if o.FirstPartialAt < 0 {
-					o.FirstPartialAt = busyUntil - cl.On
-					o.FirstPartial = text
-				}
-			}
+			pending = text
+			tailInFlight = e.tail
 			if e.tail {
 				tailText, tailOK = text, d.Err == nil
 			} else {
@@ -620,7 +635,10 @@ func simulate(c candidate, cl clip) outcome {
 			}
 			continue
 		}
-		at := math.Max(e.at, busyUntil) // the final waits for the pending preview
+		at := e.at // an obsolete partial is cancelled at the endpoint
+		if e.reuse && tailInFlight {
+			at = math.Max(at, busyUntil)
+		}
 		if e.reuse && tailOK && tailText != "" {
 			o.Final = tailText
 		} else {
@@ -805,15 +823,15 @@ func candidates(voiceDir string) []candidate {
 	legacy := func(args []string, preview bool, _ int) []string {
 		return append(withoutPrompt(args), "-nt")
 	}
-	engine := func(threads int) func([]float64, bool) decoded {
+	engine := func(threads int, tiny bool) func([]float64, bool) decoded {
 		return func(pcm []float64, preview bool) decoded {
 			var m voice.Measurement
-			e := voice.Engine{Dir: voiceDir, Threads: threads, Measure: func(x voice.Measurement) { m = x }}
+			e := voice.Engine{Dir: voiceDir, Threads: threads, TinyOnly: tiny, Measure: func(x voice.Measurement) { m = x }}
 			out, err := e.Voice(context.Background(), voice.Request{Op: "transcribe", WAV: toWAV(pcm), Preview: preview})
 			return decoded{Text: out.Text, M: m, Err: err}
 		}
 	}
-	prod := engine(threads)
+	prod := engine(threads, false)
 	old := candidate{First: 75, Every: 100, Later: 250, MaxFrame: 2225}
 	with := func(c candidate, name, note string, d func([]float64, bool) decoded) candidate {
 		c.Name, c.Note, c.Decode = name, note, d
@@ -822,6 +840,8 @@ func candidates(voiceDir string) []candidate {
 	fast := candidate{First: 40, Every: 50, Later: 150, MaxFrame: 2225, Adaptive: true}
 	prior := fast
 	fast.Grace = 14
+	beforePause := fast
+	fast.Preempt = true
 	return []candidate{
 		with(prior, "prior-live", "integrated voice before the first-preview grace window", prod),
 		with(old, "v0.3.16", "shipped: -nt, no prompt, previews at 1.5 s then every 2 s", raw(legacy, legacyClean, false)),
@@ -833,6 +853,8 @@ func candidates(voiceDir string) []candidate {
 			return a
 		}, voice.Clean, false)),
 		with(old, "proposed", "timestamps, prompt on finals, Clean(); shipped endpointing and preview cadence", prod),
+		with(beforePause, "before-pause", "busy preview blocks speculation until endpoint", prod),
+		with(fast, "tiny-live", "Tiny finals with the accelerated binary when available", engine(threads, true)),
 		with(fast, "proposed-live", "proposed + noise-floor endpointing + previews at 0.8 s then every 1 s (ui change)", prod),
 		with(fast, "beam2", "Two beams on finals", raw(func(a []string, p bool, n int) []string {
 			if !p {
@@ -844,7 +866,7 @@ func candidates(voiceDir string) []candidate {
 			return a
 		}, voice.Clean, false)),
 		with(fast, "live-tiny-only", "proposed-live on a host without AVX2 (Tiny finals; this machine's AVX2 build)", raw(func(a []string, p bool, n int) []string { return a }, voice.Clean, true)),
-		with(fast, "live-1-thread", "proposed-live with one decoder thread, a stand-in for a slower host", engine(1)),
+		with(fast, "live-1-thread", "proposed-live with one decoder thread, a stand-in for a slower host", engine(1, false)),
 	}
 }
 

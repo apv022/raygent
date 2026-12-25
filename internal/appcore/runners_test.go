@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/apv022/raygent/internal/chatlib"
@@ -185,7 +186,9 @@ func TestLocalChatsAreMirroredIntoTheLibrary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.startLibrary(fc)
+	h.mu.Lock()
+	h.startLibraryLocked(fc)
+	h.mu.Unlock()
 	defer h.stopLibrary()
 	info, err := h.Start(context.Background(), core.NewSession{Prompt: "after the library", Mode: core.ModeChat, Origin: core.OriginClient})
 	if err != nil {
@@ -550,4 +553,29 @@ func TestDesktopPicksAnchorAndPreservesLocalChoice(t *testing.T) {
 	if s := cli.LoadSettings(p); !s.Local || s.Host != "" {
 		t.Fatal("lost local choice")
 	}
+}
+
+// Simulate a worker finishing a disk write after cancellation.
+func TestLibraryShutdownJoinsWorkers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		l := &library{ctx: ctx, stop: cancel, follow: make(map[core.SessionID]bool)}
+		h := &hotCore{lib: l}
+		finish := make(chan struct{})
+		l.workers.Go(func() { <-ctx.Done(); <-finish })
+		stopped := make(chan struct{})
+		go func() { h.stopLibrary(); close(stopped) }()
+		synctest.Wait()
+		select {
+		case <-stopped:
+			t.Fatal("returned before the writer finished")
+		default:
+		}
+		l.watch(ctx, nil, "late")
+		if len(l.follow) != 0 {
+			t.Fatal("registered a watcher after shutdown")
+		}
+		close(finish)
+		<-stopped
+	})
 }

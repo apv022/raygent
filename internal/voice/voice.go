@@ -63,7 +63,12 @@ var errMissing = errors.New("Local speech tools aren’t installed on the execut
 
 // Local serves a voice request with the speech payload beside the executable.
 func Local(ctx context.Context, q Request) (Result, error) {
-	return Engine{}.Voice(ctx, q)
+	return localEngine().Voice(ctx, q)
+}
+
+// Only the execution host selects the model. Unknown settings use automatic selection.
+func localEngine() Engine {
+	return Engine{TinyOnly: os.Getenv("RAYGENT_STT") == "tiny"}
 }
 
 // Voice implements Service for this host.
@@ -73,7 +78,7 @@ func (e Engine) Voice(ctx context.Context, q Request) (Result, error) {
 	if q.Op == "transcribe" && e.Threads <= 0 {
 		e.Threads = decoderThreads(runtime.GOMAXPROCS(0), loadAverage())
 	}
-	model := SpeechModel(dir, fast, q, e.Threads)
+	model := SpeechModel(dir, fast && !e.TinyOnly, q, e.Threads)
 	piper := filepath.Join(dir, "piper", "piper")
 	voiceModel := filepath.Join(dir, "voice.onnx")
 	for _, name := range []string{whisper, model, piper, voiceModel, voiceModel + ".json"} {

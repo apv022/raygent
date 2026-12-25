@@ -289,3 +289,13 @@ func TestDigitalSilence(t *testing.T) {
 		t.Fatalf("quiet signal skipped: %+v %v", out, err)
 	}
 }
+
+func TestLocalSTTSelection(t *testing.T) {
+	for _, mode := range []string{"tiny", "auto", "", "unknown"} {
+		t.Setenv("RAYGENT_STT", mode)
+		e := localEngine()
+		if e.TinyOnly != (mode == "tiny") || e.Portable {
+			t.Fatalf("unexpected STT selection for %q", mode)
+		}
+	}
+}

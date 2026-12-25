@@ -18,6 +18,7 @@ import (
 // request. See docs/VOICE-BENCH.md for the synthetic measurement procedure.
 type Engine struct {
 	Dir      string // the payload directory, normally beside the executable
+	TinyOnly bool   // keep the accelerated binary but skip Base even on short finals
 	Portable bool   // ignore whisper-avx2 and the Base model
 	Threads  int    // 0: decoderThreads()
 

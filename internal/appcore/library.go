@@ -23,11 +23,12 @@ var deviceName = regexp.MustCompile(`[^A-Za-z0-9_.-]+`)
 // brain folder, see internal/chatlib). It only writes transcript text; the original session
 // logs are never touched or moved, and reading the library never runs anything.
 type library struct {
-	lib    *chatlib.Lib
-	mu     sync.Mutex
-	follow map[core.SessionID]bool
-	stop   context.CancelFunc
-	ctx    context.Context
+	lib     *chatlib.Lib
+	mu      sync.Mutex
+	workers sync.WaitGroup
+	follow  map[core.SessionID]bool
+	stop    context.CancelFunc
+	ctx     context.Context
 }
 
 // chatsRoot is where the library lives: inside the synced brain, never in node-local state.
@@ -40,10 +41,10 @@ func (h *hotCore) chatsRoot() string {
 	return filepath.Join(p.AgentDir, "Chats")
 }
 
-// startLibrary begins mirroring the active (local) agent's sessions: the ones that exist now are
-// copied once, and each session is followed so a new reply is written when it finishes.
-func (h *hotCore) startLibrary(c core.Core) {
-	h.stopLibrary()
+// startLibraryLocked publishes the library before Rebuild releases h.mu so a
+// later Close cannot miss its workers. Copy existing sessions and follow
+// each one so a new reply is written when it finishes.
+func (h *hotCore) startLibraryLocked(c core.Core) {
 	root := h.chatsRoot()
 	if root == "" {
 		return
@@ -56,10 +57,8 @@ func (h *hotCore) startLibrary(c core.Core) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	l := &library{lib: lib, follow: map[core.SessionID]bool{}, stop: cancel, ctx: ctx}
-	h.mu.Lock()
 	h.lib = l
-	h.mu.Unlock()
-	go func() {
+	l.workers.Go(func() {
 		list, err := c.Sessions(ctx)
 		if err != nil {
 			return
@@ -67,7 +66,7 @@ func (h *hotCore) startLibrary(c core.Core) {
 		for _, info := range list {
 			l.watch(ctx, c, info.ID)
 		}
-	}()
+	})
 }
 
 func (h *hotCore) stopLibrary() {
@@ -76,7 +75,12 @@ func (h *hotCore) stopLibrary() {
 	h.lib = nil
 	h.mu.Unlock()
 	if l != nil {
+		// Serialize cancellation with watch registration, including callers
+		// that took a reference just before we detached the library.
+		l.mu.Lock()
 		l.stop()
+		l.mu.Unlock()
+		l.workers.Wait()
 	}
 }
 
@@ -84,13 +88,13 @@ func (h *hotCore) stopLibrary() {
 // turn element completes (a prompt, a finished reply, an error, an artifact). Event driven.
 func (l *library) watch(ctx context.Context, c core.Core, id core.SessionID) {
 	l.mu.Lock()
-	if l.follow[id] {
+	if l.ctx.Err() != nil || l.follow[id] {
 		l.mu.Unlock()
 		return
 	}
 	l.follow[id] = true
-	l.mu.Unlock()
-	go func() {
+	defer l.mu.Unlock()
+	l.workers.Go(func() {
 		ch, err := c.Events(ctx, id, 0)
 		if err != nil {
 			return
@@ -108,7 +112,7 @@ func (l *library) watch(ctx context.Context, c core.Core, id core.SessionID) {
 				}
 			}
 		}
-	}()
+	})
 }
 
 // mirrored is called after a session starts or gets a prompt on the local agent.

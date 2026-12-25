@@ -1252,7 +1252,7 @@ test('live partials start early, a dropped final is retried once, and the turn i
   click(a, '#call-end');
 });
 
-test('endpoint aborts an obsolete stalled partial instead of waiting for the preview timeout', async () => {
+test('pause preempts a stalled partial and reuses the bound final only at the endpoint', async () => {
   const a = await app(390, 850);
   const log = stubAudio(a, {binding:'pinned-runner'});
   const original = a.w.fetch;
@@ -1271,9 +1271,12 @@ test('endpoint aborts an obsolete stalled partial instead of waiting for the pre
   await until(() => log.enabled, 'listening');
   for (let i=0; i<90; i++) log.frame(0.1);
   assert.ok(stale && !stale.aborted, 'visual partial in flight');
-  for (let i=0; i<55; i++) log.frame(0);
+  for (let i=0; i<16; i++) log.frame(0);
+  assert.ok(stale.aborted, 'preempt at 320 ms');
+  await until(() => finals === 1, 'full decode during quiet tail');
+  assert.ok(!a.$('.msg-user'), 'no submission during pause');
+  for (let i=0; i<39; i++) log.frame(0);
   await until(() => a.$('.msg-user'), 'final without waiting for partial');
-  assert.ok(stale.aborted);
   assert.equal(finals, 1);
   release();
   await sleep(50);

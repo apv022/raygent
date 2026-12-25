@@ -110,3 +110,29 @@ func TestPreviewPairs(t *testing.T) {
 	t.Logf("%d earlier requests, median advance %s s", len(advances), quantile(advances, .5))
 	report(os.Stdout, rows, dir)
 }
+
+func TestBusyPreviewAtPause(t *testing.T) {
+	pcm := silence(3)
+	for i := 0; i < rate*2; i++ {
+		pcm[i] = .1
+	}
+	cl := clip{PCM: pcm, Ref: "complete", Off: 2, Cond: "clean"}
+	for _, preempt := range []bool{true, false} {
+		finals := 0
+		c := candidate{Preempt: preempt, First: 40, Every: 50, Later: 150, MaxFrame: 2225, Decode: func(_ []float64, preview bool) decoded {
+			if preview {
+				return decoded{Text: "obsolete", M: voice.Measurement{Wall: 6 * time.Second}}
+			}
+			finals++
+			return decoded{Text: "complete", M: voice.Measurement{Wall: time.Second}}
+		}}
+		got := simulate(c, cl)
+		want := 1.96
+		if preempt {
+			want = 1.32
+		}
+		if finals != 1 || got.Final != "complete" || len(got.Partials) != 0 || got.FinalAfterEnd < want-.001 || got.FinalAfterEnd > want+.001 {
+			t.Fatalf("preempt %t, finals %d: %+v", preempt, finals, got)
+		}
+	}
+}

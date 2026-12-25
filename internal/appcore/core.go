@@ -199,7 +199,7 @@ func (h *hotCore) Rebuild() error {
 		_ = h.built.Agent.Close()
 	}
 	h.c, h.built, h.err = b.Agent, b, nil
-	go h.startLibrary(b.Agent)
+	h.startLibraryLocked(b.Agent)
 	return nil
 }
 
