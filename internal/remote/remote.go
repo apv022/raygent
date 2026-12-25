@@ -476,36 +476,57 @@ func (c *Client) call(ctx context.Context, q request, out any) error {
 	if q.M == "voice" || q.M == "kokoro" {
 		timeout = 60 * time.Second
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	if q.M == "wait" {
-		cancel = func() {}
+	// Wait observes a running task, which may outlast an ordinary RPC.
+	// Bound its dial and request write, not the task itself. Only the caller
+	// decides how long to wait, and closing this observer does not cancel work.
+	if q.M != "wait" {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
 	}
-	conn, err := c.dial(ctx)
+	dialCtx, finishDial := context.WithTimeout(ctx, timeout)
+	conn, err := c.dial(dialCtx)
+	finishDial()
 	if err != nil {
 		return hostErr(c.node, err)
 	}
 	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
 	if dl, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(dl)
 	}
+	if q.M == "wait" {
+		dl := time.Now().Add(timeout)
+		if end, ok := ctx.Deadline(); ok && end.Before(dl) {
+			dl = end
+		}
+		_ = conn.SetWriteDeadline(dl)
+	}
 	if err := writeLine(conn, q); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if q.M == "voice" || q.M == "kokoro" {
 			return &HostError{Kind: KindUnavailable, Node: c.node, Err: fmt.Errorf("voice connection interrupted: %w", err)}
 		}
 		return err
+	}
+	if q.M == "wait" {
+		_ = conn.SetWriteDeadline(time.Time{})
 	}
 	var reader io.Reader = conn
 	if q.M == "shared-index" || q.M == PlanCapability || q.M == KokoroSetup {
 		reader = io.LimitReader(conn, 512<<10)
 	}
 	if q.M == "voice" || q.M == "kokoro" {
-		stop := context.AfterFunc(ctx, func() { conn.Close() })
-		defer stop()
 		reader = io.LimitReader(conn, 23<<20)
 	}
 	line, err := bufio.NewReader(reader).ReadBytes('\n')
 	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return &HostError{Kind: KindUnavailable, Node: c.node, Err: fmt.Errorf("it did not answer: %w", err)}
 	}
 	var a answer
@@ -641,27 +662,31 @@ func (c *Client) Delete(ctx context.Context, id core.SessionID) error {
 
 // Events streams the session's events from the host until ctx ends.
 func (c *Client) Events(ctx context.Context, id core.SessionID, after int64) (<-chan core.Event, error) {
-	conn, err := c.dial(ctx)
+	dialCtx, finishDial := context.WithTimeout(ctx, 30*time.Second)
+	conn, err := c.dial(dialCtx)
+	finishDial()
 	if err != nil {
 		return nil, hostErr(c.node, err)
 	}
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	_ = conn.SetWriteDeadline(time.Now().Add(30 * time.Second))
 	if err := writeLine(conn, request{M: "events", ID: id, After: after}); err != nil {
+		stop()
 		conn.Close()
 		return nil, err
 	}
+	_ = conn.SetWriteDeadline(time.Time{})
 	ch := make(chan core.Event, 64)
 	go func() {
-		<-ctx.Done()
-		conn.Close()
-	}()
-	go func() {
 		defer close(ch)
+		defer conn.Close()
+		defer stop()
 		sc := bufio.NewScanner(conn)
 		sc.Buffer(make([]byte, 64<<10), 8<<20)
 		for sc.Scan() {
 			var e core.Event
-			if json.Unmarshal(sc.Bytes(), &e) != nil || e.Seq == 0 {
-				continue // an error line, or noise
+			if json.Unmarshal(sc.Bytes(), &e) != nil || e.Seq <= 0 || e.Session != id {
+				return // reconnect from last good cursor, never silently skip a bad event
 			}
 			select {
 			case ch <- e:

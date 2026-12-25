@@ -58,7 +58,7 @@ func Run(ctx context.Context, c core.Core, o Options) error {
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	t := &ui{c: c, o: o, out: out, keys: make(chan key, 64), evs: make(chan core.Event, 256), msgs: make(chan string, 8), defaultModel: o.Model, models: make(chan controlReply, 1), ctx: ctx}
+	t := &ui{c: c, o: o, out: out, keys: make(chan key, 64), evs: make(chan streamUpdate, 256), msgs: make(chan string, 8), defaultModel: o.Model, models: make(chan controlReply, 1), ctx: ctx}
 	t.resize()
 	go t.readKeys(in)
 	winch := make(chan os.Signal, 1)
@@ -81,10 +81,8 @@ func Run(ctx context.Context, c core.Core, o Options) error {
 			if t.key(k) {
 				return nil
 			}
-		case e := <-t.evs:
-			if e.Session == t.cur {
-				t.apply(e)
-			}
+		case u := <-t.evs:
+			t.applyStream(u)
 		case m := <-t.msgs:
 			t.blocks = append(t.blocks, &block{kind: bNotice, text: m})
 			t.picker = t.picker && !t.pickModels
@@ -125,10 +123,8 @@ func Run(ctx context.Context, c core.Core, o Options) error {
 		// Apply whatever else is already queued before drawing once.
 		for drained := false; !drained; {
 			select {
-			case e := <-t.evs:
-				if e.Session == t.cur {
-					t.apply(e)
-				}
+			case u := <-t.evs:
+				t.applyStream(u)
 			default:
 				drained = true
 			}
@@ -168,25 +164,27 @@ type ui struct {
 	out          io.Writer
 	ctx          context.Context
 	keys         chan key
-	evs          chan core.Event
+	evs          chan streamUpdate
 	msgs         chan string // results of background commands
 	defaultModel string
 	models       chan controlReply
 
 	w, h int
 
-	cur      core.SessionID
-	follow   context.CancelFunc
-	blocks   []*block
-	tools    map[string]*block
-	state    core.State
-	tainted  bool
-	title    string
-	ctxTok   int // last prompt size: what the model is holding
-	inTok    int
-	outTok   int
-	cost     float64
-	costKnow bool
+	cur          core.SessionID
+	follow       context.CancelFunc
+	followGen    uint64
+	streamStatus string
+	blocks       []*block
+	tools        map[string]*block
+	state        core.State
+	tainted      bool
+	title        string
+	ctxTok       int // last prompt size: what the model is holding
+	inTok        int
+	outTok       int
+	cost         float64
+	costKnow     bool
 
 	input  []rune
 	cursor int
@@ -218,40 +216,55 @@ func (t *ui) resize() {
 	t.w, t.h = w, h
 }
 
+// clearTranscript resets only event-derived state, not an unsent draft.
+func (t *ui) clearTranscript() {
+	t.blocks, t.tools = nil, map[string]*block{}
+	if t.defaultModel != "" {
+		t.o.Model = t.defaultModel
+	}
+	t.state, t.tainted, t.scroll, t.title = core.StateIdle, false, 0, ""
+	t.ctxTok, t.inTok, t.outTok, t.cost, t.costKnow = 0, 0, 0, 0, true
+}
+
 func (t *ui) reset(id core.SessionID) {
 	if t.follow != nil {
 		t.follow()
 	}
-	t.cur, t.blocks, t.tools = id, nil, map[string]*block{}
-	if t.defaultModel != "" {
-		t.o.Model = t.defaultModel
-	}
-	if id != "" {
-		if info, err := t.c.Session(t.ctx, id); err == nil && info.ModelOverride != "" {
-			t.o.Model = info.ModelOverride
-		}
-	}
-	t.state, t.tainted, t.scroll, t.title = core.StateIdle, false, 0, ""
-	t.ctxTok, t.inTok, t.outTok, t.cost, t.costKnow = 0, 0, 0, 0, true
+	t.followGen++
+	t.cur = id
+	t.clearTranscript()
+	t.streamStatus = ""
 	if id == "" {
 		return
 	}
+	t.streamStatus = "Connecting to runner…"
 	ctx, cancel := context.WithCancel(t.ctx)
 	t.follow = cancel
-	ch, err := t.c.Events(ctx, id, 0)
-	if err != nil {
-		t.say(err.Error())
+	go followSession(ctx, t.c, id, t.followGen, t.evs, 250*time.Millisecond)
+}
+
+func (t *ui) applyStream(u streamUpdate) {
+	// A cancelled subscription can have queued events, even for the same ID.
+	if u.gen != t.followGen || u.id != t.cur {
 		return
 	}
-	go func() {
-		for e := range ch {
-			select {
-			case t.evs <- e:
-			case <-ctx.Done():
-				return
-			}
+	if u.info != nil {
+		if u.reset {
+			t.clearTranscript()
 		}
-	}()
+		t.state, t.title = u.info.State, u.info.Title
+		if t.defaultModel != "" {
+			t.o.Model = t.defaultModel
+		}
+		if u.info.ModelOverride != "" {
+			t.o.Model = u.info.ModelOverride
+		}
+	}
+	if u.event != nil {
+		t.apply(*u.event)
+	} else {
+		t.streamStatus = u.status
+	}
 }
 
 func (t *ui) apply(e core.Event) {
@@ -360,6 +373,12 @@ func (t *ui) send(text string) {
 			return
 		}
 		t.reset(info.ID)
+		return
+	}
+	if t.streamStatus != "" {
+		t.input = []rune(text)
+		t.cursor = len(t.input)
+		t.say("Wait for the runner to reconnect. Your draft was kept.")
 		return
 	}
 	if err := t.c.Prompt(t.ctx, t.cur, text); err != nil {
@@ -794,6 +813,9 @@ func (t *ui) insert(s string) {
 }
 
 func (t *ui) pending() *block {
+	if t.streamStatus != "" || t.state != core.StateConfirming {
+		return nil
+	}
 	for i := len(t.blocks) - 1; i >= 0; i-- {
 		if b := t.blocks[i]; b.kind == bConfirm && b.status == "pending" {
 			return b

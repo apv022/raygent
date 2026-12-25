@@ -23,6 +23,7 @@ func (a *App) handleVoice(w http.ResponseWriter, r *http.Request) {
 			bad(403, "Only same-origin voice calls are allowed.")
 			return
 		}
+		q.Binding = r.Header.Get("X-Raygent-Voice-Binding")
 		switch q.Op {
 		case "transcribe":
 			if media != "audio/wav" {
@@ -34,7 +35,6 @@ func (a *App) handleVoice(w http.ResponseWriter, r *http.Request) {
 				bad(400, "Expected up to 45 seconds of mono 16 kHz PCM WAV.")
 				return
 			}
-			q.Binding = r.Header.Get("X-Raygent-Voice-Binding")
 			q.WAV = b
 			q.Preview = r.Header.Get("X-Raygent-Preview") == "1"
 			if !q.Preview {

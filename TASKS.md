@@ -1,5 +1,13 @@
 # TASKS.md
 
+## Daily-assistant reliability
+
+- [x] Keep a paired `Wait` within its caller's lifetime rather than applying the ordinary 30-second RPC limit; bound connection setup and make observer cancellation release the stream without cancelling the underlying task. Close ended event connections and stop on malformed frames instead of silently skipping them.
+- [x] Terminal follows the same session from its last sequence after disconnect, retries with bounded backoff, resets history on a changed stream epoch (or a legacy runner with no epoch), fences old queued events, and retains unsent drafts. Hide stale/uncertain approvals while disconnected. Regression fixtures cover dropped streams, epoch replay, duplicate events, and cancellation.
+- [x] Cancel an obsolete partial transcription immediately at the final speech endpoint. Keep valid speculative-tail reuse. Pin call and read-aloud speech chunks to the selected runner; stop on runner change rather than redirecting reply text. Browser/HTTP fixtures cover a stalled partial and binding continuity.
+- [ ] Verify a real Android background turn whose model answer takes over 30 seconds, the laptop's physical mic with an intentionally slow preview, and reconnect the existing headless terminal after disconnecting its runner. Confirm that only one spoken turn and no extra model request are sent. These changes do not alter the native speech engines, project isolation or release/update policy.
+- [x] Clarify first-run model and runner setup, Chat vs Coder vs native sessions, access/provider boundaries, checked updates and scripted demo/verification limits in README.
+
 ## Canvas links and public web access
 
 - [x] Route public document links through the Android browser bridge and show links outside sandboxed HTML. Cover phone Canvas taps, unsafe links and repeated public Chat lookups with restrictive policy cases. See [research](docs/RESEARCH-SKILLS.md).

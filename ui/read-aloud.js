@@ -4,9 +4,10 @@
 import { speechParts } from '/lib.js';
 
 export class ReadAloud {
-  constructor(fetchSpeech, split = speechParts) {
+  constructor(fetchSpeech, split = speechParts, prepare = async () => '') {
     this.split = split;
-    this.fetchSpeech = fetchSpeech; // (text, signal) => Promise<ArrayBuffer of WAV>
+    this.prepare = prepare;
+    this.fetchSpeech = fetchSpeech; // (text, signal, binding) => Promise<ArrayBuffer of WAV>
     this.key = null;
     this.onchange = null;
   }
@@ -25,12 +26,14 @@ export class ReadAloud {
     this.key = key;
     this.onchange?.();
     try {
+      const binding = await this.prepare(req.signal);
+      if (this.request !== req) return;
       const parts = this.split(text);
       // Fetch the next part while this one plays, so long replies have no gap between parts.
-      let next = parts.length ? this.fetchSpeech(parts[0], req.signal) : null;
+      let next = parts.length ? this.fetchSpeech(parts[0], req.signal, binding) : null;
       for (let i = 0; i < parts.length && this.request === req; i++) {
         const bytes = await next;
-        next = i + 1 < parts.length ? this.fetchSpeech(parts[i + 1], req.signal) : null;
+        next = i + 1 < parts.length ? this.fetchSpeech(parts[i + 1], req.signal, binding) : null;
         next?.catch(() => {});
         if (this.request !== req) return;
         await this.playWav(bytes, req);

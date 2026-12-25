@@ -781,7 +781,7 @@ function stubAudio(a, { binding = 'local', seconds = 45, ready = true, deny = fa
       log.samples = wav.getUint32(40, true) / 2;
       return Promise.resolve(new Response(JSON.stringify({text:'Build a wave simulator for the voice test'})));
     }
-    if (path === '/api/voice/speak') { log.spoke = true; return Promise.resolve(new Response(new Uint8Array(44))); }
+    if (path === '/api/voice/speak') { log.spoke = true; log.speechBinding = opts.headers['X-Raygent-Voice-Binding']; return Promise.resolve(new Response(new Uint8Array(44))); }
     if (typeof opts?.body === 'string') {
       const req = JSON.parse(opts.body);
       if (['raygent.start','raygent.prompt'].includes(req.action)) (log.turns ||= []).push(req.args.request_id);
@@ -988,6 +988,7 @@ for (const width of [390, 1440]) test(`${width}: microphone to chat to speaker, 
   for (let i = 0; i < 33; i++) log.frame(0);
   await until(() => log.played === 1, 'reply audio');
   assert.equal(log.uploads, 1);
+  assert.equal(log.speechBinding, 'local', 'reply uses the same runner as capture');
   assert.ok(!log.enabled, 'no microphone input during playback');
   assert.equal(a.$('#call-phase').textContent, 'Raygent is speaking'); // the default agent name
   const said = await until(() => a.$('.msg-user'), 'spoken prompt rendered');
@@ -1251,6 +1252,37 @@ test('live partials start early, a dropped final is retried once, and the turn i
   click(a, '#call-end');
 });
 
+test('endpoint aborts an obsolete stalled partial instead of waiting for the preview timeout', async () => {
+  const a = await app(390, 850);
+  const log = stubAudio(a, {binding:'pinned-runner'});
+  const original = a.w.fetch;
+  let stale, release, finals = 0;
+  a.w.fetch = (path, opts) => {
+    if (path !== '/api/voice/transcribe') return original(path, opts);
+    assert.equal(opts.headers['X-Raygent-Voice-Binding'], 'pinned-runner');
+    if (opts.headers['X-Raygent-Preview'] === '1') {
+      stale = opts.signal;
+      return new Promise(resolve => { release = () => resolve(Response.json({text:'obsolete'})); });
+    }
+    finals++;
+    return Promise.resolve(Response.json({text:'The complete spoken instruction'}));
+  };
+  click(a, '#voice');
+  await until(() => log.enabled, 'listening');
+  for (let i=0; i<90; i++) log.frame(0.1);
+  assert.ok(stale && !stale.aborted, 'visual partial in flight');
+  for (let i=0; i<55; i++) log.frame(0);
+  await until(() => a.$('.msg-user'), 'final without waiting for partial');
+  assert.ok(stale.aborted);
+  assert.equal(finals, 1);
+  release();
+  await sleep(50);
+  assert.equal(a.d.querySelectorAll('.msg-user').length, 1);
+  assert.ok(a.$('.msg-user').textContent.includes('complete spoken instruction'));
+  assert.ok(!a.$('#call-heard').textContent.includes('obsolete'));
+  click(a, '#call-end');
+});
+
 test('a final that fails twice mutes the call and sends nothing', async () => {
   const a = await app(390, 850);
   const log = stubAudio(a);
@@ -1351,6 +1383,7 @@ test('390: a reply reads aloud with its speaker button, outside any call, and st
   click(a, '[data-read]');
   await until(() => played.length === 1 && played[0].playing, 'reply audio playing');
   assert.equal(log.opened, 0, 'no microphone');
+  assert.equal(log.speechBinding, 'local', 'read-aloud pins the runner for all chunks');
   a.d.dispatchEvent(new a.w.Event('visibilitychange'));
   assert.equal(a.$('[data-read]').getAttribute('aria-pressed'), 'true', 'still playing after a tab switch');
   click(a, '[data-read]');

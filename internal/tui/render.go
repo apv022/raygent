@@ -206,6 +206,8 @@ func (t *ui) statusLine(w int) string {
 	r := muted + "/models  ctrl+p sessions  ctrl+n new  /help" + reset
 	if t.flash != "" {
 		r = gold + t.flash + reset
+	} else if t.streamStatus != "" {
+		r = gold + t.streamStatus + reset
 	} else if t.running() {
 		r = accent + spinner[t.spin%len(spinner)] + " working" + reset + muted + "   esc stop" + reset
 	} else if strings.HasPrefix(string(t.input), "/") {

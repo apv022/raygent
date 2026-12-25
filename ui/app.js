@@ -21,9 +21,13 @@ const $who = $('who'), $text = $('text'), $cancel = $('cancel'), $notes = $('not
 
 // ---------- reading a reply aloud ----------
 // The speaker button under a reply reads it with the host's selected voice, outside any call.
-const reader = new ReadAloud(async (text, signal) => (await voiceFetch('speak', {
-  method: 'POST', body: JSON.stringify({ text }), headers: { 'Content-Type': 'application/json' }, signal,
-})).arrayBuffer(), voiceParts);
+const reader = new ReadAloud(async (text, signal, binding) => (await voiceFetch('speak', {
+  method: 'POST', body: JSON.stringify({ text }), headers: { 'Content-Type': 'application/json', 'X-Raygent-Voice-Binding': binding }, signal,
+})).arrayBuffer(), voiceParts, async signal => {
+  const status = await (await voiceFetch('status', { signal })).json();
+  if (!status.ready || !status.binding) throw new Error(status.error || 'Update Raygent on this device before reading aloud.');
+  return status.binding;
+});
 reader.onchange = () => renderTimeline();
 
 const startingCoders = new Set();
@@ -1707,6 +1711,14 @@ function listen(echo = '') {
   }
   voice.audio.capture(async (wav, reuse) => {
     if (voice.request !== req) return;
+    // A display-only partial (or obsolete tail) cannot satisfy this final.
+    // Cancel it immediately rather than waiting for its decoder timeout.
+    if (!reuse && busy) {
+      req.abort();
+      req = voice.request = new AbortController();
+      pending = null;
+      busy = false;
+    }
     const at = req;
     const current = () => voice.request === at;
     voice.phase = 'transcribing';
@@ -1788,7 +1800,7 @@ async function speak(text, lead = false) {
     const parts = voiceParts(text);
     const fetchPart = (part) => voiceFetch('speak', {
       method: 'POST', body: JSON.stringify({text: part}),
-      headers: { 'Content-Type': 'application/json' }, signal: req.signal,
+      headers: { 'Content-Type': 'application/json', 'X-Raygent-Voice-Binding': voice.binding }, signal: req.signal,
     }).then((r) => r.arrayBuffer());
     // Synthesize the next part while this one plays.
     let next = parts.length ? fetchPart(parts[0]) : null;
@@ -1813,7 +1825,10 @@ async function speak(text, lead = false) {
       if (voice.request === req) await audio.play(bytes);
     }
   } catch (err) {
-    if (voice.request === req) voice.note = 'Could not play the reply: ' + err.message;
+    if (voice.request === req && err?.status === 409) {
+      endCall();
+      fail(err);
+    } else if (voice.request === req) voice.note = 'Could not play the reply: ' + err.message;
   } finally {
     if (voice.request === req) {
       voice.finishLead = null;
@@ -3081,6 +3096,7 @@ $('settings-body').addEventListener('change', async (e) => {
         return;
       }
       keepDraft();
+      reader.stop();
       if (voice.on) endCall();
       state.settings = await call('raygent.save_settings', { host: { id: t.value, name: opt?.dataset.name || '' } });
       toast(state.settings.host ? `Runner selected · ${state.settings.host_name}` : state.settings.client_only ? 'Checking paired computers…' : 'Using this device.');

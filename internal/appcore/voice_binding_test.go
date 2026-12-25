@@ -21,7 +21,9 @@ func TestVoiceRetryCannotSwitchRunner(t *testing.T) {
 	original := h.voiceBinding
 	// Even two devices with the same display name have distinct clients.
 	h.c = remote.NewClient(dial, "desk")
-	if _, err := h.Voice(t.Context(), voice.Request{Op: "transcribe", Binding: original, WAV: []byte("fixture")}); !errors.Is(err, voice.ErrRunnerChanged) || calls != 1 {
-		t.Fatalf("rerouted audio: %v %d", err, calls)
+	for _, req := range []voice.Request{{Op: "transcribe", Binding: original, WAV: []byte("fixture")}, {Op: "speak", Binding: original, Text: "private reply"}} {
+		if _, err := h.Voice(t.Context(), req); !errors.Is(err, voice.ErrRunnerChanged) || calls != 1 {
+			t.Fatalf("rerouted speech %s: %v %d", req.Op, err, calls)
+		}
 	}
 }

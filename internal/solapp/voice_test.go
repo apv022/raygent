@@ -32,6 +32,7 @@ func TestVoiceHTTP(t *testing.T) {
 		}
 		r.Header.Set("Content-Type", media)
 		r.Header.Set("Sec-Fetch-Site", site)
+		r.Header.Set("X-Raygent-Voice-Binding", "runner-fixture")
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
 		return w
@@ -50,7 +51,7 @@ func TestVoiceHTTP(t *testing.T) {
 		t.Fatalf("cross-site: %d", w.Code)
 	}
 	w = request(http.MethodPost, "speak", "application/json", "same-origin", raw, true)
-	if w.Code != 200 || c.seen.Text != "play this" || w.Header().Get("Content-Type") != "audio/wav" {
+	if w.Code != 200 || c.seen.Text != "play this" || c.seen.Binding != "runner-fixture" || w.Header().Get("Content-Type") != "audio/wav" {
 		t.Fatalf("speak: %d %s", w.Code, w.Body)
 	}
 	w = request(http.MethodPost, "speak", "application/json", "same-origin", []byte(`{"text":"hello","engine":"kokoro"}`), true)
