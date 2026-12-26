@@ -170,7 +170,8 @@ type Config struct {
 	// Delegate starts child sessions; nil means no delegate tool.
 	Delegate DelegateFunc
 
-	// Sol is the owner's Sol, for the sol_actions and sol_call tools; nil leaves them out.
+	// Sol is the owner's Sol. With a whole connection (SolApps) it gives sol_find and sol_do;
+	// nil leaves Sol out.
 	Sol SolActions
 
 	// Web configures the web_search and web_read grants.
@@ -203,6 +204,7 @@ type Set struct {
 	cfg    Config
 	tools  []Tool
 	grants map[string][]Tool
+	legacy []Tool // no longer offered; sessions that were offered them keep them
 }
 
 // NewSet builds the tool set for cfg.
@@ -233,7 +235,10 @@ func NewSet(cfg Config) *Set {
 		s.tools = append(s.tools, newFetchTool(cfg.Fetch))
 	}
 	if cfg.Sol != nil {
-		s.tools = append(s.tools, &solActionsTool{cfg: cfg}, &solCallTool{cfg: cfg})
+		s.legacy = []Tool{&solActionsTool{cfg: cfg}, &solCallTool{cfg: cfg}}
+	}
+	if cfg.solApps() != nil {
+		s.tools = append(s.tools, &solFindTool{cfg: cfg}, &solDoTool{cfg: cfg})
 	}
 	if cfg.Delegate != nil {
 		s.tools = append(s.tools, &delegateTool{fn: cfg.Delegate})

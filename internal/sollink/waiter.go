@@ -166,5 +166,5 @@ func settled(it sol.InboxItem) (outcome, bool) {
 	case "denied":
 		return outcome{err: ErrDenied}, true
 	}
-	return outcome{err: fmt.Errorf("the approval %s", it.Answer)}, true
+	return outcome{err: sol.Errorf("forbidden", "the approval "+it.Answer+" before the owner answered; nothing was run")}, true
 }

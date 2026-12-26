@@ -539,6 +539,9 @@ func runSolDo(ctx context.Context, action string, args json.RawMessage, person s
 			return nil, sol.Errorf(code, text)
 		}
 	}
+	if ee != nil && ee.ExitCode() == 2 && !strings.HasPrefix(msg, "sol do: no action ") {
+		return nil, sol.Errorf("bad_request", strings.TrimPrefix(msg, "sol do: ")) // refused before it was sent
+	}
 	return nil, errors.New(msg)
 }
 
