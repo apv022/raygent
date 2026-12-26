@@ -29,7 +29,7 @@ const (
 	fixtureAddr = "127.77.0.1:38457"
 	fixtureKey  = "synthetic-fixture-key"
 	rootMark    = "@LAB@"
-	ruleText    = "[[rule]]\nname = \"no-farewell-file\"\ntool = \"write\"\nmatch = { path = [\"**/farewell.txt\"] }\naction = \"deny\"\nreason = \"The owner said so.\"\n"
+	ruleText    = "[[rule]]\nname = \"no-farewell-file\"\ntool = \"write\"\nmatch = { path = [\"/**/farewell.txt\"] }\naction = \"deny\"\nreason = \"The owner said so.\"\n"
 )
 
 // Expected is what the runner showed before the upgrade.
@@ -243,11 +243,15 @@ func WriteFixture(ctx context.Context, out string) error {
 	return writeAll(out, map[string]string{"expected.json": string(j) + "\n"})
 }
 
-// move serves the mock at a fixed address.
+// move serves the mock at a fixed address, once other scenarios have left it.
 func (m *Mock) move(addr string) error {
 	m.offline()
 	m.URL = "http://" + addr
-	return m.online()
+	err := m.online()
+	for end := time.Now().Add(30 * time.Second); err != nil && time.Now().Before(end); err = m.online() {
+		time.Sleep(50 * time.Millisecond)
+	}
+	return err
 }
 
 // openMaster puts the fixture in place of the lab's folders and starts the app on it.

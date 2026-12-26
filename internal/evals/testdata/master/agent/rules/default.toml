@@ -1,0 +1,19 @@
+# Raygent ruleset: open. The agent may do anything except what the hard floors forbid
+# (reading its API key, rewriting its own rules, skills or config). Run Raygent in its
+# container (scripts/raygent-box.sh) when the machine matters.
+#
+# To tighten it, add deny or confirm rules: the most restrictive matching rule wins
+# (deny > confirm > allow). Check with `raygent rules check`; ask why with
+# `raygent rules explain`, or use Settings > Rules in the web UI.
+
+[[rule]]
+name   = "open"
+tool   = ["shell", "read", "write", "edit", "fetch", "sol", "delegate", "hand", "egress"]
+action = "allow"
+
+[[rule]]
+name   = "no-sol-reset"
+tool   = "sol"
+match  = { cmd = ["reset"] }
+action = "deny"
+reason = "Resetting Sol wipes this node's identity; do it yourself if you mean it."
