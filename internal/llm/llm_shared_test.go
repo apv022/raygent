@@ -308,3 +308,12 @@ func TestContextWindow(t *testing.T) {
 		t.Fatal("plan windows")
 	}
 }
+
+func TestLocalHost(t *testing.T) {
+	for host, want := range map[string]bool{"127.0.0.1": true, "::1": true, "192.168.1.4": true, "100.101.102.103": true, "box.tail1.ts.net": true,
+		"homeserver": true, "api.openai.com": false, "8.8.8.8": false, "100.63.0.1": false} {
+		if LocalHost(host) != want {
+			t.Errorf("%s: %v", host, !want)
+		}
+	}
+}

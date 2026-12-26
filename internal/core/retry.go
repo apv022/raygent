@@ -20,9 +20,13 @@ import (
 
 const (
 	maxCallRetries = 9 // about four minutes of trying before a pause
-	modelSilence   = 10 * time.Minute
 	maxAutoResumes = 6 // tries to pick up a task paused by an outage
 )
+
+// modelSilence is the longest a call may show no life at all. The clients have shorter limits of
+// their own, which know whether the model is on slow hardware at home (llm.Call); this one is
+// for a client that hangs without noticing, so it must stay above all of theirs.
+var modelSilence = 45 * time.Minute
 
 // errOutage means the provider could not be reached for a while; errQuota that the plan or
 // balance is used up. Both pause.
@@ -76,10 +80,11 @@ func (a *Agent) streamCall(ctx context.Context, s *session, m Model, req llm.Req
 		s.emit(Event{Type: EvModelStart, Text: a.red.String(m.Name)})
 		cctx, stop := context.WithCancelCause(ctx)
 		silent := time.AfterFunc(modelSilence, func() {
-			stop(&llm.Error{Kind: llm.ErrRetry, Err: errors.New("the model sent nothing for ten minutes")})
+			stop(&llm.Error{Kind: llm.ErrRetry, Err: fmt.Errorf("the model sent nothing for %s", modelSilence)})
 		})
-		resp, err := m.Client.Stream(cctx, req, func(e llm.Event) {
-			silent.Reset(modelSilence)
+		alive := func() { silent.Reset(modelSilence) }
+		resp, err := m.Client.Stream(llm.WithAlive(cctx, alive), req, func(e llm.Event) {
+			alive()
 			onEvent(e)
 		})
 		silent.Stop()

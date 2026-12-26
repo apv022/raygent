@@ -221,6 +221,14 @@ func (s *scripted) Stream(_ context.Context, r llm.Request, _ func(llm.Event)) (
 	return &llm.Response{}, nil
 }
 
+func TestOnOwnNetwork(t *testing.T) {
+	for base, want := range map[string]bool{"http://100.101.1.2:11434/v1": true, "http://homeserver:8080/v1": true, "https://api.example.com/v1": false, "": false} {
+		if onOwnNetwork(config.ModelConfig{BaseURL: base}) != want {
+			t.Errorf("%q: %v", base, !want)
+		}
+	}
+}
+
 func TestFallbackOnlyWhileTheProviderIsDown(t *testing.T) {
 	down := &llm.Error{Kind: llm.ErrRetry, Status: 503, Err: errors.New("down")}
 	main, spare := &scripted{err: down}, &scripted{}
@@ -250,6 +258,17 @@ func TestFallbackOnlyWhileTheProviderIsDown(t *testing.T) {
 	}
 	if len(spare.models) != 2 || learned != 9000 {
 		t.Fatal(spare.models, learned)
+	}
+
+	// A fallback that cannot answer does not end the work while the main model is only away.
+	spare.err = &llm.Error{Kind: llm.ErrAuth, Err: errors.New("wrong key")}
+	c.until, main.err = time.Now().Add(time.Minute), down
+	if _, err := send(); err != down {
+		t.Fatal(err)
+	}
+	c.until, main.err = time.Now().Add(time.Minute), nil
+	if _, err := send(); err != nil {
+		t.Fatal(err)
 	}
 
 	p := testPaths(t)

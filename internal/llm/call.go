@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -141,12 +142,17 @@ func (c *Call) once(parent context.Context, emit func(Event)) (*Response, []byte
 	idle := c.Idle
 	if idle == 0 {
 		idle = DefaultIdle
-		if localHost(r.URL.Hostname()) {
+		if LocalHost(r.URL.Hostname()) {
 			idle = localIdle
 		}
 	}
 	timer := time.AfterFunc(idle, func() { cancel(ErrIdle) })
 	defer timer.Stop()
+	alive, _ := parent.Value(aliveKey{}).(func())
+	if alive == nil {
+		alive = func() {}
+	}
+	alive()
 	fail := func(err error) error {
 		var e *Error
 		switch {
@@ -175,7 +181,7 @@ func (c *Call) once(parent context.Context, emit func(Event)) (*Response, []byte
 		}
 		return nil, body, e
 	}
-	out, err := c.Read(&liveReader{r: resp.Body, timer: timer, idle: idle}, emit)
+	out, err := c.Read(&liveReader{r: resp.Body, timer: timer, idle: idle, alive: alive}, emit)
 	if err != nil {
 		if errors.Is(err, ErrTruncated) {
 			err = &Error{Kind: ErrRetry, Err: err}
@@ -190,14 +196,25 @@ type liveReader struct {
 	r     io.Reader
 	timer *time.Timer
 	idle  time.Duration
+	alive func()
 }
 
 func (l *liveReader) Read(p []byte) (int, error) {
 	n, err := l.r.Read(p)
 	if n > 0 {
 		l.timer.Reset(l.idle)
+		l.alive()
 	}
 	return n, err
+}
+
+type aliveKey struct{}
+
+// WithAlive has every Call under ctx call f when an attempt starts and whenever bytes arrive. The
+// events alone do not show life: a model that writes a long file into a tool call, or a server
+// that only sends pings while it reads the prompt, causes none for a long time.
+func WithAlive(ctx context.Context, f func()) context.Context {
+	return context.WithValue(ctx, aliveKey{}, f)
 }
 
 // Backoff is the wait before attempt+1: 1, 2, 4... seconds up to 30, give or take a fifth, and
@@ -220,10 +237,15 @@ func SleepContext(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// localHost reports whether host is this machine or a private network's.
-func localHost(host string) bool {
-	if ip := net.ParseIP(host); ip != nil {
-		return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()
+// tailnet is the range Tailscale and other carriers of private networks give out.
+var tailnet = netip.MustParsePrefix("100.64.0.0/10")
+
+// LocalHost reports whether host is this machine or a private network's: a model there is the
+// owner's own, often on slow hardware.
+func LocalHost(host string) bool {
+	if ip, err := netip.ParseAddr(host); err == nil {
+		ip = ip.Unmap()
+		return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || tailnet.Contains(ip)
 	}
 	host = strings.ToLower(host)
 	return host == "localhost" || !strings.Contains(host, ".") || strings.HasSuffix(host, ".local") ||

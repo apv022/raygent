@@ -4,16 +4,21 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/apv022/raygent/internal/config"
 	"github.com/apv022/raygent/internal/llm"
+	"github.com/apv022/raygent/internal/llm/openai"
 	"github.com/apv022/raygent/internal/rules"
 	"github.com/apv022/raygent/internal/sandbox"
 )
@@ -703,5 +708,39 @@ func TestLookingAgainIsNoProgress(t *testing.T) {
 	}
 	if left := len(sc.steps); left < 30 {
 		t.Fatalf("%d replies used", 40-left)
+	}
+}
+
+// A model that writes a long file into a tool call sends bytes but no events, for longer than the
+// loop would wait for a model that says nothing. It must be left to finish.
+func TestALongQuietAnswerIsNotCutOff(t *testing.T) {
+	old := modelSilence
+	modelSilence = 300 * time.Millisecond
+	defer func() { modelSilence = old }()
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) > 1 {
+			io.WriteString(w, `data: {"choices":[{"delta":{"content":"written"},"finish_reason":"stop"}]}`+"\n\n")
+			return
+		}
+		io.WriteString(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"write","arguments":"{\"path\":\"f\",\"content\":\""}}]}}]}`+"\n\n")
+		for range 15 {
+			io.WriteString(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"x"}}]}}]}`+"\n\n")
+			w.(http.Flusher).Flush()
+			time.Sleep(50 * time.Millisecond)
+		}
+		io.WriteString(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"}"}}]},"finish_reason":"tool_calls"}]}`+"\n\n")
+	}))
+	defer srv.Close()
+	a, err := New(Options{Node: "desk", AgentDir: t.TempDir(), Decider: decider(allowAll),
+		Models: func(string) (Model, error) {
+			return Model{Client: &openai.Client{BaseURL: srv.URL}, Name: "m"}, nil
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	if _, out, err := run(t, a, "write f"); err != nil || out != "written" || calls.Load() != 2 {
+		t.Fatal(out, err, calls.Load())
 	}
 }

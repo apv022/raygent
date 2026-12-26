@@ -453,6 +453,11 @@ func (a *Agent) callModel(ctx context.Context, s *session, t *task, m Model) (_ 
 	s.awaiting = nil
 	s.mu.Unlock()
 	a.recordUsage(s, t, config.RoleMain, cmp.Or(resp.Model, m.Name), resp.Usage, time.Since(start), first)
+	if resp.Usage != nil {
+		s.mu.Lock()
+		s.lastInput = resp.Usage.Input // belongs to lastEstimate above
+		s.mu.Unlock()
+	}
 	msg := resp.Message
 	msg.Role = llm.RoleAssistant
 	if resp.FinishReason == llm.FinishLength && len(msg.ToolCalls) > 0 {
@@ -555,9 +560,6 @@ func (a *Agent) recordUsage(s *session, t *task, role, model string, u *llm.Usag
 		}
 		t.cost += cost
 		t.costUnknown = t.costUnknown || !priced
-	}
-	if role == config.RoleMain {
-		s.lastInput = u.Input
 	}
 	a.logEntry(s, entry{Type: entUsage, Usage: info, Role: role})
 	s.emitLocked(Event{Type: EvUsage, Usage: info})

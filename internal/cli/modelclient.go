@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -88,7 +87,7 @@ func askWindows(ctx context.Context, c llm.Client, mc config.ModelConfig, key, m
 		}
 	}
 	u, err := url.Parse(mc.BaseURL)
-	if err != nil || mc.Native() || !localServer(u.Hostname()) {
+	if err != nil || mc.Native() || !onOwnNetwork(mc) {
 		return out
 	}
 	root := u.Scheme + "://" + u.Host
@@ -138,9 +137,10 @@ func askWindows(ctx context.Context, c llm.Client, mc config.ModelConfig, key, m
 	return out
 }
 
-func localServer(host string) bool {
-	ip := net.ParseIP(host)
-	return host == "localhost" || ip != nil && (ip.IsLoopback() || ip.IsPrivate())
+// onOwnNetwork reports whether mc's model runs on the owner's own machines.
+func onOwnNetwork(mc config.ModelConfig) bool {
+	u, err := url.Parse(mc.BaseURL)
+	return err == nil && u.Host != "" && llm.LocalHost(u.Hostname())
 }
 
 // roleClient is a role's client with what this process adds: it learns the window an overflow
@@ -210,16 +210,22 @@ func (c *roleClient) Stream(ctx context.Context, req llm.Request, onEvent func(l
 		c.log.Warn("the main model's provider is down; using the configured fallback", "model", mc.Model, "err", err)
 		emit(llm.Event{Kind: llm.EventRetry, Text: fmt.Sprintf("%s is not answering. %s, the configured fallback, continues.", req.Model, mc.Model)})
 	}
-	req.Model, req.ReasoningEffort = mc.Model, ""
-	if mc.MaxTokens > 0 {
-		req.MaxTokens = mc.MaxTokens
-	}
-	resp, ferr := fc.Stream(ctx, req, emit)
+	spare := req
+	spare.Model, spare.ReasoningEffort, spare.MaxTokens = mc.Model, "", mc.MaxTokens
+	resp, ferr := fc.Stream(ctx, spare, emit)
 	if ferr != nil {
-		if err == nil {
-			err = ferr
+		if err != nil {
+			return nil, err
 		}
-		return nil, err
+		// The fallback cannot take this conversation: its key, its window, the request. That says
+		// nothing about the main model, which may be back by now.
+		c.mu.Lock()
+		c.until = time.Time{}
+		c.mu.Unlock()
+		if llm.KindOf(ferr) == llm.ErrRetry || output || ctx.Err() != nil {
+			return nil, ferr
+		}
+		return c.Client.Stream(ctx, req, onEvent)
 	}
 	resp.Model = mc.Model
 	return resp, nil

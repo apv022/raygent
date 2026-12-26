@@ -61,6 +61,8 @@ type Model struct {
 	// Window is ContextWindow for another model of the same endpoint (a chat's own choice);
 	// nil or 0 means unknown.
 	Window func(model string) int
+	// Local is set for a model on the owner's own network, which may be slow.
+	Local bool
 }
 
 // ModelFunc returns the model for a role (config.RoleMain, RoleCheap, RoleCompaction).
@@ -221,6 +223,8 @@ var (
 	errTimeLimit   = fmt.Errorf("%w: task wall-clock time", ErrLimit)
 	errClosed      = errors.New("agent closed")
 	errEmptyPrompt = errors.New("prompt is empty")
+	// errScheduledTurn refuses a message while a schedule has the chat.
+	errScheduledTurn = errors.New("scheduled turn in progress. Stop it or wait before sending")
 )
 
 // New creates an Agent and loads the sessions already on disk.
@@ -475,7 +479,7 @@ func (a *Agent) Prompt(ctx context.Context, id SessionID, text string) error {
 		return err
 	}
 	if s.task != nil && s.task.job != nil {
-		return errors.New("scheduled turn in progress. Stop it or wait before sending")
+		return errScheduledTurn
 	}
 	f := followUp{zone: Zone(ctx), id: RequestID(ctx), text: text, queued: s.task != nil}
 	if f.queued && f.id == "" {

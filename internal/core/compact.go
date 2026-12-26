@@ -117,6 +117,7 @@ const (
 
 	keepRecentTokens = 20_000
 	summaryTimeout   = 3 * time.Minute
+	localSummary     = 30 * time.Minute // on the owner's own hardware reading the text alone can take minutes
 	summaryRetry     = 10 * time.Minute // after a failed summary call, use the engine's record alone
 )
 
@@ -295,7 +296,11 @@ func (a *Agent) summarize(ctx context.Context, s *session, t *task, dropped []ll
 		return ""
 	}
 	limit := min(a.contextWindow(m)*4/2, 480_000) // half the window, in bytes
-	text, err := a.sideCall(ctx, s, t, m, config.RoleCompaction, summaryPrompt, "Transcript of the older part of the conversation:\n\n"+flatten(dropped, limit), 8000, summaryTimeout)
+	wait := summaryTimeout
+	if m.Local {
+		wait = localSummary
+	}
+	text, err := a.sideCall(ctx, s, t, m, config.RoleCompaction, summaryPrompt, "Transcript of the older part of the conversation:\n\n"+flatten(dropped, limit), 8000, wait)
 	if err != nil || strings.TrimSpace(text) == "" {
 		if ctx.Err() == nil {
 			a.log.Warn("no summary from the compaction model; keeping the recorded facts", "err", err)

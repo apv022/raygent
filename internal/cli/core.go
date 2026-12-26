@@ -188,7 +188,7 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 				sizes.ask(scope, func(ctx context.Context) map[string]int { return askWindows(ctx, c, mc, key, model) })
 			}
 		}
-		m := core.Model{Client: rc, Name: mc.Model, MaxTokens: mc.MaxTokens, EffortScope: scope, Window: window}
+		m := core.Model{Local: onOwnNetwork(mc), Client: rc, Name: mc.Model, MaxTokens: mc.MaxTokens, EffortScope: scope, Window: window}
 		cache[role] = m
 		m.ContextWindow = window(m.Name)
 		return m, nil
