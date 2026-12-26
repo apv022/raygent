@@ -1,168 +1,128 @@
-# Schedules and local hooks
+# Schedules
 
-## Ask in the conversation
+Reminders and automations live in a conversation. You say what you want, Raygent sets it up with its **schedule** tool, and the result arrives in the same chat.
 
-In your existing Chat or dedicated Coder task, try this single prompt.
+* "Remind me at 5 to call Sam."
+* "Every weekday at 8 check the backup log. Tell me only if something is wrong."
+* "Watch the price on that page and tell me when it changes."
+* "When that build ends, run the tests."
+* "Every 15 minutes until the export is there, then load it."
+* "What is scheduled?" "Move the morning check to 9." "Pause it until I say so." "Delete the build reminder."
 
-> Start the long scrape in the background. Set up a one-time completion hook first, save its log and exit status, and end this turn once it starts. When it finishes, verify the result and report counts and any failures here. Leave everything for my review. Do not submit anything.
+## Two kinds
 
-If the process is already running, say **“Watch the existing process using its
-status file. Don't restart it. Report here once it finishes or fails.”** An
-existing process needs an observable completion condition. A log that merely
-stops growing cannot establish success.
+| Kind | What happens | Cost |
+| --- | --- | --- |
+| reminder | Your words appear in the chat at the time | None, no model is called |
+| work | Raygent does the task in the chat, with that chat's tools and access level | One ordinary turn |
 
-Other examples
+## What can start one
 
-* “Remind me in 20 minutes to check the build.”
-* “At 7 am Vancouver time every weekday for the next five runs, summarize this project's changes here.”
-* “Every 15 minutes, up to eight times, check with the shell whether the export is ready. Stay quiet until it is, then report here once and stop.”
-* “List this chat's schedules.” “Move the morning summary to 8 am for five runs.” “Pause the export check.” “Delete the build reminder.”
+| Trigger | Example | Notes |
+| --- | --- | --- |
+| `at`, `in` | `tomorrow at 9`, `20 minutes` | Once |
+| `every` | `15 minutes`, `weekday at 8`, `month on the 1st at 9` | At most once a minute |
+| `cron` | `30 7 * * 1-5` | Five fields |
+| `when` | `test -f export.csv` | A shell command, checked until it exits 0. Then once |
+| `when_changed` | `curl -s example.com/price` | A shell command. Each time its output differs from the last look. The first look only saves the output |
+| `when_ask` | `the parcel has arrived` | The model checks and stays quiet until it is true. Then once |
+| `on` | `process:ID`, `task:CHAT`, `file:PATH`, `sol:answer`, `sol:person`, `event:NAME` | Something happened. `process` and `task` happen once. `sol:answer`: you answered one of Raygent's requests in the Sol inbox. `sol:person`: a contact changed |
 
-Raygent offers the model the native **follow_up** tool on an eligible owner
-turn. One ordinary approval authorizes the exact proposed job, even on Full
-Access. Review the trigger, runner, instructions and total starts. A paired
-administrator can approve remotely. No ID copying, Raychat, system cron or
-Settings setup is needed. Shell calls still follow that conversation's current
-policy. Declining activation leaves the job unarmed.
+Commands are checked every 5 minutes unless `check_every` says otherwise. They run in the chat's own box, need no model and have 50 seconds. A finished background command starts its schedule at once, with the exit code and the end of its output.
 
-Timers count from activation. Repeat and conditional runs accept intervals of
-at least one minute or five-field cron in an IANA zone. Each in-chat authorization
-covers 1–24 total starts, default one. Updating a schedule authorizes a fresh
-total. Scheduled turns cannot create, edit or extend jobs. During a condition
-check the model can end the check with **wait_for_next_check**. This records
-the check without an unread alert. A final answer, error or exhausted limit
-ends the watch. Even a quiet check can spend credits. For long processes,
-prefer the single completion signal.
+Options: `quiet` (a run with nothing to report leaves no message), `until`, `runs` (total), `per_day` (default 288 starts), `tokens_per_day` (default 4,000,000 model tokens), `zone`.
 
-### How a background command reports
+A run can leave a note for the next one, such as the values it saw. That is how "only if it changed" also works for things that need judgement.
 
-The completion tool returns a random, one-use signal name valid for 48 hours.
-The agent uses the normal shell to run a detached command, redirect its streams
-and create the empty success or failure file only at exit. Coder uses the
-selected project mount at /work. Chat uses its runner-local /scratch mount
-and needs the run grant. The scheduler only checks the two exact names for a
-zero-byte regular file. It never opens the file, follows a signal symlink,
-runs the command on the host or exposes a host socket. The signal is untrusted.
-Anyone with write access and the signal name can trigger this one preapproved
-turn. Verify the actual log and exit status before claiming success.
-A synthetic signal digest identifies this completion, not an application pass.
-Use the producing command's own recorded ID for any exact pass lookup.
+## Permission
 
-The signal can outlive the original turn and a runner app restart. Keep the
-workbox running. Rebooting, resetting it or revoking access can stop the
-underlying process. Pausing or deleting a hook prevents future delivery but
-does not kill an independent process. Empty signal files can be removed after
-delivery. Delivery is deduplicated. A crash during an already claimed turn
-requires review and may prevent a reply. See recovery below.
+Setting a reminder, pausing, cancelling and deleting do not ask, except in Ask Every Time. Work that will use tools asks once in Ask Before Changes, with a summary of when and what. Full Access does not ask. Asking for a schedule grants nothing else: each run uses the chat's access level of that moment. Narrow it and the runs are narrower too.
 
-## Optional owner controls and external producers
+Nobody waits for an answer during a run. A step that needs you is skipped, the rest is done, and the question stays in the chat ([Chat access](CHAT-ACCESS.md)). A scheduled run cannot make or change schedules. On a paired device only an administrator can approve one.
 
-Open the existing Chat or dedicated Coder task on the intended Sol runner.
-In **Settings → Schedules & hooks**, check the title and runner. Enter fixed
-instructions, an IANA time zone, a daily starts limit and exactly one trigger.
-Save disabled. Check the model, runner, project, prompt and budget before
-selecting **Enable paid or local runs**. That one action authorizes
-the fixed instructions to run with the conversation's current permissions.
-Upgrade both ends first. Schedules enabled under v0.3.30 pause once on
-upgrade for review. Pending work is cleared and prior event receipts stay
-recorded. Check the log before deciding whether to start a missed task. A remote controller must be a paired
-Sol administrator. A switched runner never takes over the job. Return to
-the original runner to pause it. Pause stops outstanding work and prevents
-future runs. Cancel affects only pending or active work. To edit, pause first.
-Refresh status for the next occurrence and up to 20 lifecycle entries.
+## Time zones
 
-* For a morning report use `0 7 * * *` and your own zone. Five numeric
-  fields represent minute, hour, day, month and weekday (Sunday 0).
-  Lists, ranges, wildcards and steps are supported. Local clock changes
-  can skip or repeat an hour. Each real occurrence counts toward the cap.
-  Alternatively use an elapsed interval such as `6h` or a future RFC3339
-  instant with an explicit offset.
-* For a hook leave the time blank and enter an exact event name such as
-  `pass_complete`. On that runner use its installed Raygent launcher under
-  the Sol app's OS account. The app must be running. There is no public HTTP listener. This CLI route is separate from in-chat completion. The private terminal socket checks
-  both ends' OS identity. Use the matching app version.
+A schedule keeps the zone you were in when you made it, also while you travel. "Every day at 8" stays at 8 when the clocks change. A time that is skipped in spring runs right after the gap. One that comes twice in autumn runs the first time. An interval such as `6h` counts real hours.
 
-```sh
-raygent jobs list
-# Replace SCHEDULE_ID with the ID displayed in Settings.
-echo '{"event":{"id":"trial-1","kind":"pass_complete","data":{"new":"4","failures":"1"}}}' |
-  raygent jobs dry SCHEDULE_ID
+## Restarts, limits and failures
+
+* Schedules run inside the Raygent app on the runner. State is saved before anything starts, so one due time never starts twice.
+* After downtime the newest missed run happens once, says that it is late and how many it stands for. A late reminder says when it was due.
+* A run that was cut off by a restart gets one second attempt, which looks at what the first one did. If that is cut off too, the chat says so.
+* A busy chat makes a run wait. Runs that pile up meanwhile become one.
+* At most three runs work at the same time. A run that would start while the last one still goes is skipped.
+* A day's starts and tokens are limited per schedule. When a limit is reached the chat says so once, and it goes on the next day. A run that uses up the tokens stops with a note of where it is.
+* After a failure a repeating schedule rests for 1, 5, 15, then 30 minutes. After 5 failures in a row it pauses and says why.
+* A deleted or archived chat pauses its schedules.
+* The runner keeps 200 schedules and 50 runs of each. Finished ones make room for new ones.
+
+Set a spending limit with your provider as well. Token counts are what the provider reports.
+
+## For interfaces: the owner API
+
+`core.Automator` has one method, `Automations(ctx, jobs.Action) (jobs.Automations, error)`. The app, a paired device, the terminal and Sol all end there. The types are in `internal/jobs/automation.go`.
+
+| Way in | How |
+| --- | --- |
+| Web UI | `POST /api/automations` with a `jobs.Action`, returns `jobs.Automations`. Same headers as the other settings calls. Errors are 409 with a plain sentence |
+| Paired device | method `automations` in `internal/remote`, client `(*remote.Client).Automations`. Administrators only |
+| Sol, reading | action `raygent.schedules` `{id?, session?}`. With an id, its history |
+| Sol, changing | action `raygent.schedule` `{op, id}` with `pause`, `resume`, `run`, `cancel` or `delete` |
+| Terminal | `raygent schedules`, `raygent schedules history\|pause\|resume\|run\|cancel\|delete ID`, `--json` for all fields |
+
+Request:
+
+```json
+{"op": "list", "session": "", "device": ""}
+{"op": "create", "session": "CHAT", "spec": {"kind": "reminder", "text": "Water the plants", "every": "day at 7:00", "zone": "Europe/Berlin"}}
+{"op": "update", "id": "ab12", "spec": {"every": "day at 8:00"}}
+{"op": "pause", "id": "ab12"}
+{"op": "history", "id": "ab12", "limit": 20}
 ```
 
-Dry checks the binding and event without storing a receipt, running a model
-or changing the schedule. To deliver after enabling, replace `dry` with
-`emit`. An accepted event can spend credits. Give each actual pass one
-stable ID and retry with that same ID only. Duplicate is success. Retry
-busy or unavailable deliveries with bounded backoff. Use a trusted worker
-and absolute launcher path outside the writable project. A producer running
-under the owner's OS identity is trusted host code. Never mount a socket,
-runner configuration or hook credentials in a project container.
+`op` is `list`, `create`, `update`, `pause`, `resume`, `run`, `cancel`, `delete` or `history`. `run` starts it now as well, `cancel` stops the run in progress and keeps the schedule. `list` without `session` covers all chats. `spec` takes the triggers and options above plus `title`, exactly one trigger on create, and on update only what changes. `device` is empty for the runner in use.
 
-Input is at most 8192 bytes. Event IDs use 1–128 ASCII letters, digits,
-period, underscore, colon or hyphen. Raygent stores their digests. The
-model receives `event_sha256` (lowercase SHA-256 hex of the complete ID)
-and a `counts` object as explicitly untrusted data. Use random opaque IDs.
-An application can look up that digest locally for exact event membership.
-Never substitute the newest event if a match is missing. Supply up to twelve
-decimal strings (0–1000000000) under count, total, ok, failed, failures,
-errors, new, updated, closed, filtered, duplicates, skipped, pending,
-completed or warnings. No free text, command, prompt or target is accepted
-from event data. Other envelope metadata is discarded.
+Answer:
 
-## What runs
+```json
+{"id": "ab12", "note": "Scheduled.", "automations": [{
+  "id": "ab12", "title": "Water the plants", "session": "CHAT", "session_title": "Home", "node": "desk", "mode": "chat",
+  "kind": "reminder", "text": "Water the plants",
+  "trigger": {"type": "cron", "label": "every day at 07:00", "cron": "0 7 * * *", "zone": "Europe/Berlin"},
+  "state": "active", "next": "2027-01-05T07:00:00+01:00", "starts": 3, "today": 1, "per_day": 288, "tokens": 0, "tokens_per_day": 4000000,
+  "last": {"id": "ab12/...", "status": "done", "due": "...", "started": "...", "ended": "..."}}],
+ "runs": []}
+```
 
-The same conversation receives a scheduled notice, an assistant answer
-and a per-browser unread indicator. Enable existing Inbox notifications
-for generic completion, failure or approval alerts. Delivery depends on
-Sol connectivity. No alternate identity or user message is created.
-Model requests can include conversation history and tool outputs. Choose
-a local model for private work or authorize that disclosure to your provider.
-Keep secrets out of prompts.
+* `state`: `active`, `running`, `waiting` (due, the chat is busy), `paused`, `done`. `reason` says why it is paused or done, empty for your own pause.
+* `trigger.type`: `at`, `every`, `cron`, `when`, `when_ask`, `when_changed`, `process`, `task`, `file`, `sol`, `event`, `completion` (from older versions). Show `label`.
+* Run `status`: `claimed`, `running`, `done`, `quiet`, `failed`, `cancelled`, `interrupted`, `skipped`. `why` explains it, `missed` counts older runs it stands for, `tokens` what it used.
+* In the chat a run opens with the event `scheduled` and ends with `schedule_notice`. A reminder is `scheduled`, `text`, `done`, `schedule_notice`. During a running task it is a `notice` with kind `schedule`. Quiet runs have no `schedule_notice`.
 
-The runner starts the usual conversation turn. Chat uses its existing
-Workbox and grants. Dedicated Coder uses the same project, shell, access
-level and network as a manual turn. Changing those permissions affects
-scheduled work too. Enabling a schedule grants no additional tool or host
-access. Explicit schedule restrictions still apply. A new turn starts with
-fresh per-task approvals. If a command normally needs approval, it waits
-and can time out. The owner can revoke access or pause the job.
+## For the engine: saying that something happened
 
-A hook reports as soon as the turn finishes. For a separate morning recap
-use a second daily schedule asking for the previous results. Instructions
-such as “draft only” guide the model. They cannot prevent a tool already
-authorized by the owner from making changes.
+`(*core.Agent).Happened(chat, what, key, at, data)` tells the schedules of a chat, or of all with an empty id. `what` is `process:ID`, `task:CHAT`, `event:NAME` or `sol:WHAT`, and `key` names the one occurrence. Do not hold a session lock. `core.Notifier.Notify` with kind `process` and the process id as `Source` calls it by itself. If a schedule waited for that process, it takes the turn and the notice goes in front of it, so there is one turn and not two. The end of any chat's task calls it too, and `internal/appcore` passes on Sol's own events while a schedule waits for them. Sol tells an app about its own inbox items and about contacts only. For news in another app, such as a new message, use `every` or `when_ask` and let Raygent look with its Sol tools.
 
-## Recovery and limits
+## Outside producers
 
-Keep the runner app running. A stopped machine cannot wake itself. Missed
-runs are eligible within half a period (2 minutes to 2 hours, 2 hours for
-a one-off or event). Older occurrences are collapsed. Enabling starts a new
-clock. Clocks advance and leases are synced before dispatch. An interrupted
-claim disables that schedule for review. No model call is retried after
-dispatch. Busy chats have up to six admission attempts. One scheduled run
-can be active per runner. Accepted events wait five seconds and a hook
-admits at most one pending pass, with at least one minute between starts.
-The runner keeps at most 32 jobs and 4096 event IDs per hook. Replace a
-full hook with a new ID and point the producer at it for future events.
+A program under your own OS account on the runner can set off a schedule with `on: event:NAME`.
 
-Node-local state lives in schedules/jobs.json under the private state
-directory. It is intentionally separate from editable, synchronized brain
-files. The owner chooses 1–24 starts per UTC day per job. Each run has at
-most six model requests, 4096 requested output tokens per response, a
-48000-token usage and context check and a ten-minute model inactivity
-timer. Runner limits still apply. Token estimates and provider reporting
-are not a billing guarantee. Set provider-side spend limits as well.
+```sh
+raygent schedules
+echo '{"event":{"id":"trial-1","kind":"pass_complete","data":{"new":"4","failures":"1"}}}' |
+  raygent jobs dry ID
+```
+
+`dry` checks the event and runs nothing. `emit` delivers it. Give each real event one stable id. "duplicate" is success, retry "busy" later with the same id. There is no public listener.
+
+Input is at most 8192 bytes. Ids use up to 128 letters, digits, `.`, `_`, `:` or `-`. `data` holds up to twelve counts under count, total, ok, failed, failures, errors, new, updated, closed, filtered, duplicates, skipped, pending, completed or warnings. Anything else is refused or dropped, so a producer cannot send words to the model. The model gets the SHA-256 of the id and the counts, marked as untrusted.
+
+## Files from older versions
+
+State is in `schedules/jobs.json` in the runner's private state folder, not in the synced brain. Jobs of the earlier `follow_up` tool and of **Settings → Schedules & hooks** load as they are and keep their history, limits and one-time completion signals. That settings panel still uses `POST /api/schedules` with `jobs.Request`. Schedules enabled before v0.3.31 pause once for review.
 
 ## Which clock is used?
 
-Raygent takes the instant from the runner and the time zone from your browser
-or phone. The terminal uses TZ or the local zoneinfo link. Each conversation
-remembers the last valid zone across restarts. A schedule uses its own saved
-zone even while you travel. Without a known zone the clock is labelled UTC.
-Ask “What time is it in Moscow?” for a local conversion. No time service is
-needed. Ordinary model usage still applies.
+The time comes from the runner, the zone from your browser, phone or terminal. A conversation remembers the last zone. Without one the runner's own zone counts. "What time is it in Moscow?" needs no web request.
 
-For Sol Tasks, Raygent converts structured due values of yesterday, today
-and tomorrow to calendar dates in the turn's zone. It asks the model to
-supply structured fields if a quick entry could use the Sol host's date.
-Existing tasks are unchanged.
+For Sol Tasks, Raygent turns due values of yesterday, today and tomorrow into dates in the turn's zone.

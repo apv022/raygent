@@ -35,3 +35,29 @@ func jobRequest(ctx context.Context, c any, caller sol.Caller, local bool, q *jo
 	b, _ := json.Marshal(out)
 	return answer{R: b}
 }
+
+// Automations asks the runner about the schedules of all its chats, or changes one.
+func (c *Client) Automations(ctx context.Context, a jobs.Action) (jobs.Automations, error) {
+	var v jobs.Automations
+	err := c.call(ctx, request{M: "automations", Automation: &a}, &v)
+	return v, err
+}
+
+func automationRequest(ctx context.Context, c any, caller sol.Caller, local bool, a *jobs.Action) answer {
+	var out jobs.Automations
+	err := jobs.ErrUnavailable
+	if h, ok := c.(interface {
+		LocalAutomations(context.Context, jobs.Action) (jobs.Automations, error)
+	}); ok && local && a != nil {
+		out, err = h.LocalAutomations(ctx, *a)
+	} else if h, ok := c.(interface {
+		ReceiveAutomations(context.Context, sol.Caller, jobs.Action) (jobs.Automations, error)
+	}); ok && !local && a != nil && a.Device != "" {
+		out, err = h.ReceiveAutomations(ctx, caller, *a)
+	}
+	if err != nil {
+		return answer{E: err.Error()}
+	}
+	b, _ := json.Marshal(out)
+	return answer{R: b}
+}

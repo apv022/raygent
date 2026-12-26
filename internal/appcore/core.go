@@ -95,6 +95,7 @@ func New(_ context.Context, paths config.Paths, link *sollink.Link, extraArgs ..
 		ctx, stop := context.WithCancel(context.Background())
 		h.stopJobs = stop
 		go h.jobs.Serve(ctx, jobHost{h})
+		go h.solEvents(ctx, 5*time.Second)
 	}
 	if h.planner != nil {
 		h.planner.Start()
@@ -199,7 +200,7 @@ func (h *hotCore) Rebuild() error {
 	h.mu.Unlock()
 	o := cli.CoreOptions{ProjectOnly: true, Paths: h.paths, Log: os.Stderr, Sol: h.sol, Artifacts: h.arts}
 	if h.jobs != nil {
-		o.FollowUps = &core.FollowUps{Manager: h.jobs, Host: jobHost{h}}
+		o.Schedules = &core.Schedules{Manager: h.jobs, Host: jobHost{h}}
 	}
 	o.ParseFlags(h.args)
 	b, err := cli.BuildCore(o)

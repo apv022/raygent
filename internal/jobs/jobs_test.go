@@ -6,28 +6,70 @@ import (
 	"time"
 )
 
+// fake is an app with chats that never call a model.
 type fake struct {
-	n    int
-	busy bool
-	done chan string
+	n          int // agent runs started
+	busy, gone bool
+	err        error
+	refuse     bool // the chat has seen every run ID
+	done       chan Result
+	starts     []Start
+	messages   []Message
+	probe      Probe
+	probes     int
+	end        EndState
+	stamp      string
+	cancelled  int
 }
 
 func (f *fake) Inspect(id, p string) (Target, error) {
 	return Target{Owner: "a", Device: "b", Session: id}, nil
 }
-func (f *fake) Start(t Target, p, data, zone string) (Run, error) {
-	if f.busy {
-		return Run{}, ErrBusy
+func (f *fake) problem() error {
+	switch {
+	case f.gone:
+		return ErrGone
+	case f.busy:
+		return ErrBusy
+	}
+	return f.err
+}
+func (f *fake) StartRun(_ Target, st Start) (Run, error) {
+	if e := f.problem(); e != nil {
+		return Run{}, e
+	}
+	if f.refuse {
+		f.refuse = false
+		return Run{}, ErrDuplicate
 	}
 	f.n++
-	f.done = make(chan string, 1)
-	return Run{Done: f.done, Cancel: func() {
+	f.starts = append(f.starts, st)
+	done := make(chan Result, 1)
+	f.done = done
+	return Run{Done: done, Cancel: func() {
+		f.cancelled++
 		select {
-		case f.done <- "cancelled":
+		case done <- Result{Status: Cancelled}:
 		default:
 		}
 	}}, nil
 }
+func (f *fake) Deliver(_ Target, m Message) error {
+	if e := f.problem(); e != nil {
+		return e
+	}
+	f.messages = append(f.messages, m)
+	return nil
+}
+func (f *fake) Probe(Target, string) (<-chan Probe, error) {
+	f.probes++
+	c := make(chan Probe, 1)
+	c <- f.probe
+	return c, nil
+}
+func (f *fake) Ended(Target, string) (EndState, error)   { return f.end, nil }
+func (f *fake) FileStamp(Target, string) (string, error) { return f.stamp, nil }
+
 func TestDurable(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Date(2026, 3, 7, 12, 0, 0, 0, time.UTC)
@@ -86,9 +128,18 @@ func TestDurable(t *testing.T) {
 	m.Tick(now.Add(2*time.Minute), f)
 	restart()
 	defer m.Close()
+	// The run was cut off after it began. It gets one more attempt that knows about the first.
 	m.Tick(now.Add(time.Hour), f)
-	if f.n != 1 || change(q).Status != "duplicate" || change(Request{Op: "list"}).Jobs[0].Enabled {
-		t.Fatal("ambiguous run replayed")
+	if f.n != 2 || !f.starts[1].Again || f.starts[1].Data != f.starts[0].Data || change(q).Status != "duplicate" {
+		t.Fatal("cut off run", f.n, f.starts)
+	}
+	restart()
+	m.Tick(now.Add(2*time.Hour), f)
+	if f.n != 2 || len(f.messages) != 1 || !strings.Contains(f.messages[0].Text, "restarted") {
+		t.Fatal("a second cut must be told, not tried again", f.n, f.messages)
+	}
+	if j := change(Request{Op: "list"}).Jobs[0]; !j.Enabled || j.Runs[0].Status != runInterrupted || j.Used != 1 {
+		t.Fatal("a restart in the middle of a run disabled the schedule", j)
 	}
 }
 func TestClock(t *testing.T) {

@@ -95,7 +95,7 @@ function paint() {
   if (!chip) return;
   const a = state.access;
   chip.classList.toggle('access-warn', a ? !a.available : !!state.error);
-  chip.lastChild.textContent = a ? SHORT[a.mode] || a.label : state.error ? 'Access unavailable' : 'Access';
+  chip.lastChild.textContent = a ? (a.available ? SHORT[a.mode] || a.label : 'Files unavailable') : state.error ? 'Access unavailable' : 'Access';
   const name = task || a?.draft ? 'Coder' : 'Chat';
   chip.title = a ? `${name} access on ${a.node}: ${a.label}. /work is ${a.root || 'not set'}.` : name + ' access: ' + (state.error || 'the selected runner can’t be reached');
   chip.setAttribute('aria-label', chip.title);

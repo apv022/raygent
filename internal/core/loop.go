@@ -181,7 +181,7 @@ func (a *Agent) runTask(ctx context.Context, s *session, t *task, prompts []foll
 			} else {
 				invalidShellRounds = 0
 			}
-			if t.job != nil && t.job.waiting {
+			if t.job != nil && t.job.nothing {
 				return "", nil
 			}
 			a.drainQueue(s)
@@ -258,6 +258,7 @@ func (a *Agent) addUser(s *session, text, zone string) {
 	}
 	s.ownerTurnLocked(text)
 	a.answerOfferLocked(s, text)
+	s.flushRemindersLocked()
 	s.history = append(s.history, llm.Message{Role: llm.RoleUser, Content: text})
 	a.logEntry(s, entry{Type: entUser, Text: text, Zone: s.zone})
 	s.emitLocked(Event{Type: EvUser, Text: a.red.String(text)})
@@ -284,6 +285,10 @@ func (a *Agent) checkLimits(s *session, t *task) error {
 	used := t.tokens
 	s.mu.Unlock()
 	switch {
+	case t.job != nil && t.job.check && (t.iterations >= 12 || used >= 200_000):
+		return fmt.Errorf("%w: looking at one condition took too much work", ErrLimit)
+	case t.job != nil && t.job.maxTokens > 0 && used >= t.job.maxTokens:
+		return fmt.Errorf("%w: this schedule's %d tokens for today", ErrLimit, t.job.maxTokens)
 	case t.iterations >= a.limits.MaxIterations:
 		return fmt.Errorf("%w: %d model calls in one task", ErrLimit, a.limits.MaxIterations)
 	case used >= a.limits.MaxTaskTokens:
@@ -496,7 +501,7 @@ func (s *session) turnDefsLocked(t *task) []llm.Tool {
 	if s.hasClock(t) {
 		defs = append(defs, clockTool{s.a.now}.Def())
 	}
-	if extra := s.followUpToolLocked(t); extra != nil {
+	if extra := s.scheduleToolLocked(t); extra != nil {
 		defs = append(defs, extra.Def())
 	}
 	if extra := s.offerToolLocked(t); extra != nil {
@@ -590,8 +595,8 @@ func (a *Agent) runCalls(ctx context.Context, s *session, t *task, calls []llm.T
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if c.Name == "wait_for_next_check" && len(calls) != 1 {
-				out[i] = "Call wait_for_next_check alone after evaluating tool results."
+			if c.Name == "schedule_done" && len(calls) != 1 {
+				out[i] = "Call " + c.Name + " alone after evaluating tool results."
 				return
 			}
 			out[i] = a.runCall(ctx, s, t, c, &invalid[i])
@@ -827,6 +832,10 @@ func (a *Agent) finishTask(s *session, t *task, answer string, err error) {
 
 	s.mu.Lock()
 	s.task = nil
+	if t.job != nil && err != nil && !stopped {
+		// Its instructions were never part of the conversation. Whoever goes on needs them.
+		a.runnerSaysLocked(s, "This scheduled run did not finish ("+a.red.String(oneLine(err.Error(), 300))+"). Its instructions, in case the owner wants to go on with it:\n"+t.job.text, "a scheduled run stopped early")
+	}
 	// Wake any confirmation still waiting (the context is done by now anyway).
 	for id := range t.pending {
 		delete(t.pending, id)
@@ -847,7 +856,7 @@ func (a *Agent) finishTask(s *session, t *task, answer string, err error) {
 		a.logEntry(s, entry{Type: entDone, Text: answer, Usage: total, Outcome: OutcomePaused, Reason: err.Error()})
 		s.emitLocked(Event{Type: EvDone, Text: a.red.String(answer), Usage: total, Outcome: OutcomePaused})
 		s.setStateLocked(StatePaused)
-		if errors.Is(err, errOutage) {
+		if errors.Is(err, errOutage) && (t.job == nil || !t.job.repeats) { // else the next run comes by itself
 			a.resumeLater(s)
 		}
 	case err != nil:
@@ -870,14 +879,14 @@ func (a *Agent) finishTask(s *session, t *task, answer string, err error) {
 	if s.plan != nil {
 		a.showPlanLocked(s)
 	}
-	silent := t.job != nil && t.job.waiting && err == nil
+	silent := t.job != nil && t.job.nothing && err == nil
 	if t.job != nil && !silent {
 		s.info.ScheduleNotice = t.job.id
 		a.logEntry(s, entry{Type: "schedule_notice", RequestID: t.job.id})
 		s.emitLocked(Event{Type: "schedule_notice", RequestID: t.job.id})
 	}
 	if t.job != nil {
-		t.job.result <- t.jobStatus(err)
+		t.job.result <- t.jobStatus(err, stopped || a.ctx.Err() != nil && errors.Is(err, ErrCanceled))
 	}
 	close(t.done)
 	if !silent && a.notify != nil && !errors.Is(err, ErrCanceled) {
@@ -918,7 +927,11 @@ func (a *Agent) finishTask(s *session, t *task, answer string, err error) {
 		a.startTaskLocked(s, []followUp{{notice: &n}})
 	}
 	parent, status := s.info.ChatParent, s.info.CoderStatus
+	ended := s.task == nil && !paused && !stopped && !silent
 	s.mu.Unlock()
+	if ended {
+		a.Happened("", "task:"+string(s.info.ID), rec.Time.Format(time.RFC3339Nano), rec.Time, map[string]any{"task": s.info.ID, "state": taskState(err), "last_output": answer})
+	}
 	// A live notice does not enqueue a model turn or copy the child transcript.
 	// Reconnecting clients also have the durable status in their session list.
 	if parent != "" && status != "running" {

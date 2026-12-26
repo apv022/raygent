@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/apv022/raygent/internal/jobs"
 	"github.com/apv022/raygent/internal/workspace"
 )
 
@@ -257,6 +258,12 @@ type Notifier interface {
 // is an ordinary Prompt.
 type Interrupter interface {
 	Interrupt(ctx context.Context, id SessionID, text string) error
+}
+
+// Automator lists and controls the schedules of all chats on a runner, for the owner's own
+// interfaces. The model uses the schedule tool instead. See docs/SCHEDULES.md.
+type Automator interface {
+	Automations(ctx context.Context, a jobs.Action) (jobs.Automations, error)
 }
 
 // Resumer continues paused work without a new prompt from the owner.

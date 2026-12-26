@@ -11,11 +11,11 @@ var playbooks = []playbook{
 	{GoalsName, "Plan the day from owner goals, Sol tasks and calendar", "", GoalsGuide},
 	{"reminders", "Set reminders, schedules, tasks and events that really fire", "remind reminder reminders schedule scheduled recurring every timer alarm todo event",
 		`Reminders, schedules, tasks and events
-1. Pick the home. Something to do: tasks.add, with a due date if there is one. Something at a time with a place or people: calendar.add. "Remind me at", "every morning", "check until", "tell me when the build is done": follow_up in this chat.
+1. Pick the home. Something to do: tasks.add, with a due date if there is one. Something at a time with a place or people: calendar.add. "Remind me at", "every morning", "check until", "tell me when the build is done": the schedule tool, in this chat.
 2. Resolve the date in the conversation's zone and write it out: weekday, date, time. "Friday" is the next one. Ask only when two readings are likely and the wrong one would hurt.
-3. Look for the same thing first (tasks.search, calendar.search, follow_up list). Update it instead of adding a second.
+3. Look for the same thing first (tasks.search, calendar.search, schedule list). Update it instead of adding a second.
 4. Do it, read the receipt, compare its date with what was asked, and say it in one line: "Set for Tuesday 5 January, 09:00." If the receipt is unclear, look it up before any retry.
-5. For recurring work write the follow_up prompt so it stands alone: what to do, where, what to report, when to stay quiet. Say how to stop it.`},
+5. For recurring work write the schedule text so it stands alone: what to do, where, what to report, when to stay quiet. Say how to stop it.`},
 	{"weekly-goals", "Review seven days against owner goals", "week weekly goals milestones",
 		`Weekly goals review
 1. Take today in the owner's zone. Read memory subject goals. Priorities that are missing or in dispute are unknown: say so once.

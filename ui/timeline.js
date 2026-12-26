@@ -43,6 +43,8 @@ export function turns(items) {
     if (it.kind === 'call') { t.calls.push(it); continue; }
     if (it.kind === 'usage') { t.usage = it; continue; }
     if (it.kind === 'outcome') { t.outcome = it; continue; }
+    // The plan strip and the offer itself show what these did.
+    if (it.kind === 'tool' && ['plan', 'offer'].includes(it.call?.tool) && ['ok', 'running'].includes(it.status)) continue;
     if (it.kind === 'tool') t.tools++;
     const last = t.parts[t.parts.length - 1];
     if (it.kind === 'tool' || (it.kind === 'notice' && it.tone === 'warn')) {

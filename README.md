@@ -318,4 +318,4 @@ beside Raygent keep [theirs](docs/VOICE-NOTICES.md).
 
 ## Schedules and hooks
 
-[Schedule a reply in an existing conversation](docs/SCHEDULES.md) or test a local event without calling the model. Jobs start disabled.
+Say "remind me at 5" or "every weekday at 8 check the backups" in any chat. [Schedules](docs/SCHEDULES.md) also wait for a command, a file, a finished build or an answer in the Sol inbox, and the answer arrives in the same chat. `raygent schedules` lists them.

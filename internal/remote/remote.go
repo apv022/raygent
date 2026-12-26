@@ -50,6 +50,7 @@ const Path = "/_raygent/remote"
 type request struct {
 	Zone       string                `json:"zone,omitempty"`
 	Jobs       *jobs.Request         `json:"jobs,omitempty"`
+	Automation *jobs.Action          `json:"automation,omitempty"`
 	Daily      *planning.Request     `json:"daily,omitempty"`
 	Deletion   *core.DeleteOptions   `json:"deletion,omitempty"`
 	Folder     *runner.FolderRequest `json:"folder,omitempty"`
@@ -145,9 +146,13 @@ func serveConn(ctx context.Context, c core.Core, conn net.Conn, caller sol.Calle
 			return
 		}
 	}
-	if req.M == "jobs" {
+	if req.M == "jobs" || req.M == "automations" {
 		if len(line) > 16384 {
 			writeLine(conn, answer{E: "request too large"})
+			return
+		}
+		if req.M == "automations" {
+			writeLine(conn, automationRequest(ctx, c, caller, local, req.Automation))
 			return
 		}
 		writeLine(conn, jobRequest(ctx, c, caller, local, req.Jobs))

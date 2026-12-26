@@ -34,6 +34,8 @@ var ErrNotFound = errors.New("session not found")
 
 // Options tune the fake.
 type Options struct {
+	// Dir keeps the demo's schedules; empty leaves them out.
+	Dir string
 	// Delay is the pause between streamed pieces of a task; zero means no pause.
 	Delay time.Duration
 	// Seed adds a few finished sessions to the list (for the dev UI).
@@ -55,8 +57,7 @@ type Core struct {
 	next     int
 	sessions map[core.SessionID]*session
 	procs    int
-	jobs     []jobs.Job
-	jobN     int
+	jobs     *jobs.Manager // nil without Options.Dir
 }
 
 type session struct {
@@ -78,6 +79,9 @@ type session struct {
 // New returns a scripted core for the named node.
 func New(node string, o Options) *Core {
 	c := &Core{node: node, delay: o.Delay, clock: time.Now, arts: o.Artifacts, sessions: map[core.SessionID]*session{}}
+	if o.Dir != "" {
+		c.jobs, _ = jobs.Open(o.Dir)
+	}
 	if o.Seed {
 		c.seed()
 	}

@@ -67,7 +67,7 @@ func (s *session) turnZone(t *task) string {
 }
 
 func (s *session) hasClock(t *task) bool {
-	return s.info.ChatParent == "" && (s.turnZone(t) != "" || s.info.Mode == ModeChat && s.a.followUps != nil)
+	return s.info.ChatParent == "" && (s.turnZone(t) != "" || s.info.Mode == ModeChat && s.a.schedules != nil)
 }
 
 type clockTool struct{ now func() time.Time }

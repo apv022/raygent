@@ -12,8 +12,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"regexp"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -30,16 +28,12 @@ import (
 
 // Start at the ordinary runner entry point, including the streamed model tool
 // calls, the same approval UI events, and a new turn after the first Wait.
-func TestNativeFollowUp(t *testing.T) {
-	for _, scenario := range []string{"timer", "check", "denied", "shellcheck", "background", "coin"} {
+func TestScheduleTool(t *testing.T) {
+	for _, scenario := range []string{"reminder", "timer", "check", "denied", "shellcheck"} {
 		t.Run(scenario, func(t *testing.T) {
-			background := scenario == "background" || scenario == "coin"
-			project := background || scenario == "shellcheck"
+			project := scenario == "shellcheck"
 			if project && os.Getenv("RAYGENT_TEST_CODER_PODMAN") != "1" {
 				t.Skip("optional offline Podman")
-			}
-			if scenario == "coin" && os.Getenv("RAYGENT_TEST_COIN_BIN") == "" {
-				t.Skip("optional test binary")
 			}
 			t.Setenv("RAYGENT_SOLDRIVE", "off")
 			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
@@ -67,7 +61,7 @@ func TestNativeFollowUp(t *testing.T) {
 				reply := func(s string) { fmt.Fprintf(w, `data: {"type":"response.output_text.delta","delta":%q}`+"\n\n", s) }
 				if bytes.Contains(q.Input, []byte("Active owner schedule")) {
 					n := wakes.Add(1)
-					if bytes.Contains(q.Tools, []byte(`"follow_up"`)) {
+					if bytes.Contains(q.Tools, []byte(`"name":"schedule"`)) {
 						t.Error("recursive authority")
 					}
 					if scenario == "shellcheck" && (n == 1 || n == 3) {
@@ -76,13 +70,10 @@ func TestNativeFollowUp(t *testing.T) {
 						if !bytes.Contains(q.Input, []byte("still-waiting")) {
 							t.Error("missing pending result")
 						}
-						call("wait_for_next_check", map[string]any{})
+						call("schedule_done", map[string]string{"result": "nothing"})
 					} else if scenario == "check" && n == 1 {
-						call("wait_for_next_check", map[string]any{})
+						call("schedule_done", map[string]string{"result": "nothing"})
 					} else {
-						if background && !strings.Contains(q.Instructions, `"failed":0`) {
-							t.Error("bad exit status")
-						}
 						if scenario == "shellcheck" && !bytes.Contains(q.Input, []byte("condition-met")) {
 							t.Error("missing success result")
 						}
@@ -91,35 +82,18 @@ func TestNativeFollowUp(t *testing.T) {
 				} else {
 					switch turns.Add(1) {
 					case 1:
-						if !bytes.Contains(q.Tools, []byte(`"follow_up"`)) {
+						if !bytes.Contains(q.Tools, []byte(`"name":"schedule"`)) {
 							t.Error("missing tool")
 						}
-						args := map[string]any{"action": "create", "prompt": "Report the result here", "trigger": "timer", "when": "1m"}
-						if scenario == "check" || scenario == "shellcheck" {
-							args["trigger"] = "check"
-							args["runs"] = 3
+						args := map[string]any{"action": "create", "kind": "work", "text": "Report the result here", "in": "1 minute"}
+						switch scenario {
+						case "reminder":
+							args["kind"] = "reminder"
+						case "check", "shellcheck":
+							delete(args, "in")
+							args["when_ask"], args["check_every"], args["runs"] = "the result is ready", "1 minute", 3
 						}
-						if background {
-							args["trigger"] = "completion"
-							delete(args, "when")
-						}
-						call("follow_up", args)
-					case 2:
-						if background {
-							base := regexp.MustCompile(`/work/\.raygent-done-[a-zA-Z0-9]+`).FindString(string(q.Input))
-							if base == "" {
-								t.Error("missing signal")
-								reply("error")
-								break
-							}
-							cmd := "sleep 2 && echo ready > result"
-							if scenario == "coin" {
-								cmd = "sleep 2 && ./coin scrape -sites imports && ./coin events -kind scrape_complete -json > result"
-							}
-							call("shell", map[string]string{"command": "nohup sh -c 'if " + cmd + "; then touch " + base + ".ok; else touch " + base + ".failed; fi' </dev/null >log 2>&1 & echo $!"})
-						} else {
-							reply("first turn")
-						}
+						call("schedule", args)
 					default:
 						reply("first turn")
 					}
@@ -155,21 +129,6 @@ func TestNativeFollowUp(t *testing.T) {
 			ns := core.NewSession{Mode: core.ModeChat, Origin: core.OriginClient, Prompt: "Set up the requested follow-up in this chat"}
 			if project {
 				ns.Mode, ns.ProjectDevice, ns.Project, ns.ProjectAccess = core.ModeCoder, host.ID, t.TempDir(), core.AccessFull
-				if scenario == "coin" {
-					b, e := os.ReadFile(os.Getenv("RAYGENT_TEST_COIN_BIN"))
-					if e != nil {
-						t.Fatal(e)
-					}
-					if e = os.Mkdir(filepath.Join(ns.Project, "config"), 0700); e != nil {
-						t.Fatal(e)
-					}
-					if e = os.WriteFile(filepath.Join(ns.Project, "config/coin.json"), []byte(`{"worker":{"pass_events":true}}`), 0600); e != nil {
-						t.Fatal(e)
-					}
-					if e = os.WriteFile(filepath.Join(ns.Project, "coin"), b, 0700); e != nil {
-						t.Fatal(e)
-					}
-				}
 			}
 			var client core.Core = h
 			var other *remote.Client
@@ -197,11 +156,14 @@ func TestNativeFollowUp(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			approvals := 0
+			approvals, want := 0, 1
+			if scenario == "reminder" || scenario == "shellcheck" {
+				want = 0 // a note, and Full Access
+			}
 			for ev := range ch {
 				if ev.Type == core.EvConfirm {
 					approvals++
-					if ev.Confirm.Call.Tool != "follow_up" {
+					if ev.Confirm.Call.Tool != "schedule" {
 						t.Fatalf("unexpected approval %s", ev.Confirm.Call.Tool)
 					}
 					answer := core.AnswerOnce
@@ -219,15 +181,15 @@ func TestNativeFollowUp(t *testing.T) {
 					break
 				}
 			}
-			if got, e := client.Wait(ctx, s.ID); e != nil || got != "first turn" || approvals != 1 {
+			if got, e := client.Wait(ctx, s.ID); e != nil || got != "first turn" || approvals != want {
 				t.Fatalf("initial %q %v approvals %d", got, e, approvals)
 			}
-			view := func() []jobs.Job {
-				v, e := h.Jobs(ctx, jobs.Request{Op: "list", Session: string(s.ID)})
+			view := func() []jobs.Automation {
+				out, e := h.Automations(ctx, jobs.Action{Op: "list", Session: string(s.ID)})
 				if e != nil {
 					t.Fatal(e)
 				}
-				return v.Jobs
+				return out.Automations
 			}
 			if scenario == "denied" {
 				if len(view()) != 0 {
@@ -235,42 +197,10 @@ func TestNativeFollowUp(t *testing.T) {
 				}
 				return
 			}
-			if len(view()) != 1 || !view()[0].Enabled {
+			if len(view()) != 1 || view()[0].State != "active" {
 				t.Fatal("not armed", view())
 			}
-			if background {
-				path := filepath.Join(ns.Project, "result")
-				if _, e := os.Stat(path); !os.IsNotExist(e) {
-					t.Fatal("shell waited for producer")
-				}
-				if scenario == "coin" {
-					if e = h.Close(); e != nil {
-						t.Fatal(e)
-					}
-					h, _, e = New(ctx, paths, link)
-					if e != nil {
-						t.Fatal(e)
-					}
-					h.stopJobs()
-				}
-				deadline := time.Now().Add(10 * time.Second)
-				for {
-					files, _ := filepath.Glob(filepath.Join(ns.Project, ".raygent-done-*.ok"))
-					if len(files) > 0 {
-						break
-					}
-					if time.Now().After(deadline) {
-						log, _ := os.ReadFile(filepath.Join(ns.Project, "log"))
-						t.Fatalf("missing completion %.300s", log)
-					}
-					time.Sleep(100 * time.Millisecond)
-				}
-				b, e := os.ReadFile(path)
-				if e != nil || scenario == "coin" && !bytes.Contains(b, []byte("scrape_complete")) {
-					t.Fatal("producer failed", e)
-				}
-			}
-			now := time.Now().Add(time.Minute)
+			now := time.Now().Add(time.Minute + time.Second)
 			tick := func() { h.jobs.Tick(now, jobHost{h}) }
 			tick()
 			if scenario == "check" || scenario == "shellcheck" {
@@ -289,23 +219,57 @@ func TestNativeFollowUp(t *testing.T) {
 				now = now.Add(time.Minute)
 				tick()
 			}
-			if got, e := h.Wait(ctx, s.ID); e != nil || got != "proactive result" {
+			result := "proactive result"
+			if scenario == "reminder" {
+				result = "Reminder: Report the result here"
+			}
+			if got, e := h.Wait(ctx, s.ID); e != nil || got != result {
 				t.Fatal(got, e)
 			}
 			now = now.Add(2 * time.Minute)
 			tick()
 			tick()
 			info, _ := h.Session(ctx, s.ID)
-			want := 1
+			want = 1
 			if scenario == "check" || scenario == "shellcheck" {
 				want = 2
 			}
 			calls := want
+			if scenario == "reminder" {
+				calls = 0
+			}
 			if scenario == "shellcheck" {
 				calls = 4
 			}
-			if info.ScheduleNotice == "" || int(wakes.Load()) != calls || view()[0].Enabled || view()[0].Starts != want {
+			if info.ScheduleNotice == "" || int(wakes.Load()) != calls || view()[0].State != "done" || view()[0].Starts != want {
 				t.Fatal("missing or repeated follow-up", wakes.Load(), view())
+			}
+			if scenario != "reminder" {
+				return
+			}
+			// An answer in the Sol inbox sets off a schedule that waits for one.
+			if _, e := h.Automations(ctx, jobs.Action{Op: "create", Session: string(s.ID), Spec: &jobs.Spec{Kind: "reminder", Text: "You answered", On: "sol:answer"}}); e != nil {
+				t.Fatal(e)
+			}
+			sub, stop := context.WithCancel(ctx)
+			defer stop()
+			go h.solEvents(sub, 5*time.Millisecond)
+			time.Sleep(100 * time.Millisecond)
+			post, e := h.sol.API().PostInbox(ctx, sol.InboxPost{Title: "Share the file?", Kind: "approval", Action: &sol.ActionCall{Action: "raygent.start", Args: json.RawMessage(`{}`)}})
+			if e != nil {
+				t.Fatal(e)
+			}
+			if e = me.Answer(post.ID, false); e != nil {
+				t.Fatal(e)
+			}
+			for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+				h.jobs.Tick(time.Now(), jobHost{h})
+				if got, _ := h.Wait(ctx, s.ID); got == "Reminder: You answered" {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the answer set nothing off", view())
+				}
 			}
 		})
 	}

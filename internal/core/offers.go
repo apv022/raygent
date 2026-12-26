@@ -94,8 +94,8 @@ func (a *Agent) butlerSettings() ButlerSettings {
 var offerTargets = map[string][]string{
 	"task":     {"tasks", "sol_call"},
 	"event":    {"calendar", "sol_call"},
-	"reminder": {"follow_up", "tasks", "sol_call"},
-	"schedule": {"follow_up"},
+	"reminder": {"schedule", "tasks", "sol_call"},
+	"schedule": {"schedule"},
 	"memory":   {"memory"},
 	"skill":    {"skill_save", keepSkill},
 }
@@ -118,7 +118,7 @@ func checkOfferCall(kind, tool, args string) error {
 	}
 	want := map[string][]string{
 		"tasks": {"add", "tasks.add"}, "calendar": {"add", "calendar.add"},
-		"follow_up": {"create"}, "memory": {"remember"},
+		"schedule": {"create"}, "memory": {"remember"},
 	}[tool]
 	if tool == "sol_call" {
 		want = map[string][]string{"event": {"calendar.add"}}[kind]
@@ -209,7 +209,7 @@ func (offerTool) Def() llm.Tool {
  "kind":{"type":"string","enum":["task","event","reminder","schedule","memory","skill"]},
  "topic":{"type":"string","description":"2 to 5 words, e.g. dentist appointment"},
  "text":{"type":"string","description":"One short question to the owner, with the date or time"},
- "tool":{"type":"string","description":"tasks, calendar, follow_up, memory, skill_save or sol_call"},
+ "tool":{"type":"string","description":"tasks, calendar, schedule, memory, skill_save or sol_call"},
  "args":{"type":"object","description":"Its exact arguments, absolute dates"}
  },"required":["kind","topic","text","tool","args"]}`)}
 }

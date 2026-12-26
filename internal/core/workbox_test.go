@@ -1,6 +1,7 @@
 package core
 
 import (
+	"crypto/rand"
 	"fmt"
 	"os"
 	"os/exec"
@@ -8,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/apv022/raygent/internal/jobs"
 	"github.com/apv022/raygent/internal/llm"
 	"github.com/apv022/raygent/internal/runner"
 	"github.com/apv022/raygent/internal/sandbox"
@@ -148,13 +150,13 @@ func TestScheduledChatPodman(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	job, e := a.StartSchedule(target, "repeat", "", "")
+	job, e := a.StartSchedule(target, jobs.Start{RunID: rand.Text(), Prompt: "repeat"})
 	if e != nil {
 		t.Fatal(e)
 	}
 	select {
 	case status := <-job.Done:
-		if status != "completed" || len(sc.reqs) != 5 || !strings.Contains(lastTool(sc.reqs[4]), "manual\nscheduled") {
+		if status.Status != jobs.Completed || len(sc.reqs) != 5 || !strings.Contains(lastTool(sc.reqs[4]), "manual\nscheduled") {
 			t.Fatal(status, lastTool(sc.reqs[1]), lastTool(sc.reqs[len(sc.reqs)-1]))
 		}
 	case <-time.After(40 * time.Second):

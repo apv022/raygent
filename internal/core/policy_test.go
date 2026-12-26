@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/apv022/raygent/internal/jobs"
 	"github.com/apv022/raygent/internal/llm"
 	"github.com/apv022/raygent/internal/redact"
 	"github.com/apv022/raygent/internal/rules"
@@ -33,7 +34,9 @@ func TestPolicyTable(t *testing.T) {
 		{"reviewed change", policyInput{Rule: yes, Effect: tools.EffectChange, Review: "sure?"}, "??a?"},
 		{"reviewed read", policyInput{Rule: yes, Effect: tools.EffectRead, Review: "sure?"}, "??a?"},
 		{"bookkeeping", policyInput{Rule: yes, NoRule: true, Effect: tools.EffectRead}, "aaaa"},
-		{"skill or schedule", policyInput{Rule: yes, NoRule: true, Effect: tools.EffectChange}, "?aaa"},
+		{"skill", policyInput{Rule: yes, NoRule: true, Effect: tools.EffectChange}, "?aaa"},
+		{"reminder", policyInput{Rule: yes, NoRule: true, Effect: tools.EffectNotes}, "?aaa"},
+		{"scheduled work", policyInput{Rule: yes, NoRule: true, Effect: tools.EffectChange, Review: "set up?"}, "??a?"},
 		{"rule denies", policyInput{Rule: rules.Decision{Action: rules.Deny}, Effect: tools.EffectRead}, "xxxx"},
 		{"rule denies, approved", policyInput{Rule: rules.Decision{Action: rules.Deny}, Approved: true}, "xxxx"},
 		{"rule asks", policyInput{Rule: rules.Decision{Action: rules.Confirm}, Effect: tools.EffectRead}, "????"},
@@ -164,11 +167,11 @@ func onSurface(t *testing.T, mode Mode, project bool, zone string, job bool, lev
 			t.Fatal(err)
 		}
 		s, _ := a.owned(info.ID)
-		j := &scheduled{text: "scheduled", id: "run", result: make(chan string, 1)}
+		j := &scheduled{text: "scheduled", id: "run", result: make(chan jobs.Result, 1)}
 		s.mu.Lock()
 		a.startTaskLocked(s, []followUp{{job: j}})
 		s.mu.Unlock()
-		if got := <-j.result; got != "completed" {
+		if got := <-j.result; got.Status != jobs.Completed {
 			t.Fatal(got)
 		}
 		now, _ := a.Session(ctx, info.ID)
@@ -214,11 +217,11 @@ func TestOwnerAnswersASkippedStep(t *testing.T) {
 		}
 		info, _ := e.drive(t, "hello", "")
 		s, _ := e.a.owned(info.ID)
-		j := &scheduled{text: "invite bob", id: "run", result: make(chan string, 1)}
+		j := &scheduled{text: "invite bob", id: "run", result: make(chan jobs.Result, 1)}
 		s.mu.Lock()
 		e.a.startTaskLocked(s, []followUp{{job: j}})
 		s.mu.Unlock()
-		if got := <-j.result; got != "completed" || len(e.sol.calls) != 0 {
+		if got := <-j.result; got.Status != jobs.Completed || len(e.sol.calls) != 0 {
 			t.Fatal(got, e.sol.calls)
 		}
 		got, err := e.a.Session(ctx, info.ID)

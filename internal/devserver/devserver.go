@@ -81,7 +81,7 @@ func New(ctx context.Context, o Options) (*Server, error) {
 		os.RemoveAll(dir)
 		return nil, err
 	}
-	fc := devCore{fakecore.New("laptop", fakecore.Options{Delay: o.Delay, Seed: true, Showcase: o.Showcase, Artifacts: arts}), set}
+	fc := devCore{fakecore.New("laptop", fakecore.Options{Delay: o.Delay, Seed: true, Showcase: o.Showcase, Artifacts: arts, Dir: filepath.Join(dir, "jobs")}), set}
 	app := solapp.New(c, solapp.Config{Core: fc, Artifacts: artifact.Local{Store: arts}, Logf: o.Logf, Library: devLibrary{}, Settings: set, Setup: set.Setup, Learning: brain,
 		Status: func(context.Context) solapp.Status {
 			note := o.Note

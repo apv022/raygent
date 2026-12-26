@@ -464,7 +464,9 @@ func (c *Core) showcase() {
 	add("ask", "Send the photo backup to Sam", core.ModeChat, 12*time.Minute)
 	add("build", "Get the build green", core.ModeCoder, 4*time.Minute)
 	add("batch", "Check all 622 library records and fix the broken ones", core.ModeChat, 18*time.Minute)
-	c.seedJobs(o.info.ID)
+	if c.jobs != nil {
+		c.seedJobs(o.info.ID)
+	}
 }
 
 // Resume implements core.Resumer: paused work goes on.
