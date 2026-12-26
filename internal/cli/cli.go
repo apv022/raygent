@@ -266,7 +266,17 @@ func (l *loaded) client(role string) (*openai.Client, config.ModelConfig, error)
 	if err != nil {
 		return nil, m, err
 	}
+	key, err := l.key(role, m)
+	if err != nil {
+		return nil, m, err
+	}
+	return &openai.Client{BaseURL: m.BaseURL, APIKey: key, StreamUsage: m.WantsStreamUsage(), ReasoningEffort: m.ReasoningEffort}, m, nil
+}
+
+// key is the credential role's model calls use.
+func (l *loaded) key(role string, m config.ModelConfig) (string, error) {
 	var key string
+	var err error
 	switch {
 	case VaultReference(m.Key):
 		// Synced, encrypted: the key lives in Raypass. A local key of the same role wins,
@@ -276,15 +286,15 @@ func (l *loaded) client(role string) (*openai.Client, config.ModelConfig, error)
 			break
 		}
 		if key, err = RaypassKey(context.Background(), strings.SplitN(m.Key, ":", 2)[1]); err != nil {
-			return nil, m, err
+			return "", err
 		}
 		l.red.Add(key)
 	case m.Key != "":
 		if key, err = l.secrets.Key(m.Key); err != nil {
-			return nil, m, err
+			return "", err
 		}
 	}
-	return &openai.Client{BaseURL: m.BaseURL, APIKey: key, StreamUsage: m.WantsStreamUsage(), ReasoningEffort: m.ReasoningEffort}, m, nil
+	return key, nil
 }
 
 func cmdAsk(ctx context.Context, g globals, args []string, env Env) error {

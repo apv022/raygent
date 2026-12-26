@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -76,6 +77,9 @@ func (a *Agent) runTask(ctx context.Context, s *session, t *task, prompts []foll
 		}
 		if selected != "" {
 			m.Name = selected
+			if m.Window != nil {
+				m.ContextWindow = m.Window(selected)
+			}
 		}
 		if effort != nil && effort.Model == m.Name && effort.Scope == m.EffortScope && m.allowsEffort(m.Name, effort.Value) {
 			m.ReasoningEffort = effort.Value
@@ -222,6 +226,8 @@ func (a *Agent) callModel(ctx context.Context, s *session, t *task, m Model) (ll
 			s.emit(Event{Type: EvText, Text: a.red.String(e.Text)})
 		case llm.EventReasoning:
 			s.emit(Event{Type: EvReasoning, Text: a.red.String(e.Text)})
+		case llm.EventRetry:
+			s.emit(Event{Type: EvRetry, Text: a.red.String(e.Text)})
 		}
 	})
 	if err != nil {
@@ -245,7 +251,7 @@ func (a *Agent) callModel(ctx context.Context, s *session, t *task, m Model) (ll
 	}
 	s.awaiting = nil
 	s.mu.Unlock()
-	a.recordUsage(s, t, config.RoleMain, m.Name, resp.Usage, time.Since(start), first)
+	a.recordUsage(s, t, config.RoleMain, cmp.Or(resp.Model, m.Name), resp.Usage, time.Since(start), first)
 	msg := resp.Message
 	msg.Role = llm.RoleAssistant
 	calls := make([]ToolCallInfo, len(msg.ToolCalls))
