@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -301,7 +302,7 @@ func (a *Agent) newSession(ctx context.Context, ns NewSession) (*session, error)
 		}
 	}
 	s.defs = tools.Defs(s.tools)
-	s.system = a.buildSystem(mode, s.tools, ns.Dispatch != nil)
+	s.system = a.buildSystem(WithEnvProject(a.ctx, s.info.Project), mode, s.tools, ns.Dispatch != nil)
 	if brief, ok := ctx.Value(planningKey{}).(string); ok && mode == ModeChat && ns.Origin == OriginClient && ns.Parent == "" {
 		s.system += brief
 	}
@@ -366,7 +367,13 @@ func (a *Agent) toolsFor(m Mode, grants []string) []tools.Tool {
 	} else if _, ok := a.toolCfg.Sandbox.(approvedProjects); ok {
 		out = append(out, coderTask{a})
 	}
-	return append(out, a.tools.ForGrants(grants)...)
+	for _, t := range a.tools.ForGrants(grants) { // a grant may name what Coder has anyway
+		name := t.Def().Name
+		if !slices.ContainsFunc(out, func(o tools.Tool) bool { return o.Def().Name == name }) {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // title is the first line of the prompt, shortened.

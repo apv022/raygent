@@ -267,15 +267,16 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 	}
 	if o.Sol != nil {
 		link := o.Sol
-		// Auto mode: Sol actions run as the owner through `sol do` (no inbox approval), where
-		// this device has the sol command. Otherwise Sol asks the owner for each change.
+		// Auto mode: routine edits run as the owner through `sol do` where this device has the sol
+		// command. An agent key the owner made does the same within its scopes, in any mode.
+		// Everything else is asked about by Sol (sollink.Route).
 		link.Direct = o.Auto && sollink.HasSolCommand()
 		opts.Tools.Sol = link
-		opts.SolIndex = func(ctx context.Context) string {
-			ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		go func() { // look around now, so the first chat does not wait
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			return link.Index(ctx)
-		}
+			link.Env(ctx)
+		}()
 		opts.Notify = func(kind, chat, event string, duration time.Duration) {
 			st := LoadSettings(o.Paths)
 			if !st.Notify || (kind == "done" && duration <= 45*time.Second && st.NotifyDevice == "") {

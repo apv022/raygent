@@ -2,6 +2,7 @@ package core
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -32,7 +33,7 @@ const VoiceTag = "(Spoken on a voice call.)"
 const voiceRule = "- A message that ends with the line " + VoiceTag + " was spoken, and your reply will be read aloud: answer in one to three short spoken sentences, with no Markdown, lists, code or links. Put anything longer in an artifact or a file and say in a sentence where it is.\n"
 
 // buildSystem returns the system message for a new session of mode m offered ts.
-func (a *Agent) buildSystem(m Mode, ts []tools.Tool, dispatched bool) string {
+func (a *Agent) buildSystem(ctx context.Context, m Mode, ts []tools.Tool, dispatched bool) string {
 	if m == ModeChat {
 		return a.chatSystem(ts)
 	}
@@ -60,6 +61,9 @@ func (a *Agent) buildSystem(m Mode, ts []tools.Tool, dispatched bool) string {
 - Prefer one shell command that does several steps over many small calls. Ask for independent calls in one reply so they run in parallel.
 `)
 	b.WriteString(voiceRule)
+	if !dispatched {
+		b.WriteString("\n" + a.environmentPrompt(ctx, m, ts) + "\n")
+	}
 	if a.arts != nil {
 		b.WriteString(artifactRules)
 	}
@@ -145,6 +149,7 @@ func (a *Agent) chatSystem(ts []tools.Tool) string {
 - Write clear Markdown: short paragraphs, lists and tables where they help, fenced code with a language.
 `)
 	b.WriteString(voiceRule)
+	b.WriteString("\n" + a.environmentPrompt(a.ctx, ModeChat, ts) + "\n")
 	if a.arts != nil {
 		b.WriteString(artifactRules)
 	}

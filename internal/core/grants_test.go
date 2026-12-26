@@ -452,7 +452,7 @@ func TestRequestSizeReport(t *testing.T) {
 		defs, _ := json.Marshal(r.Tools)
 		sys := len(r.Messages[0].Content)
 		t.Logf("%-20s system %5d B + tools %5d B = ~%d tokens before history", name, sys, len(defs), (sys+len(defs))/4)
-		if sys+len(defs) > 8_000 {
+		if sys+len(defs) > 10_000 {
 			t.Errorf("%s: %d bytes of fixed prefix", name, sys+len(defs))
 		}
 	}

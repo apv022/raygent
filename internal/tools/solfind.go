@@ -52,18 +52,19 @@ type solFindTool struct{ cfg Config }
 func (t *solFindTool) Def() llm.Tool {
 	return llm.Tool{
 		Name: "sol_find",
-		Description: "Find what the owner's Sol offers: apps and their actions, devices, people, shared services, folders. " +
-			"query: everyday words, best matches first with their input schemas. app: every action of one app. action: one action in full. " +
-			"Nothing: an overview. check: what Raygent can and cannot see in Sol, and why. Then run actions with sol_do.",
+		Description: "Find what the owner's Sol offers: actions of any app, devices, people, services, folders. " +
+			"Give query (everyday words), app (all its actions), action (its schema) or nothing (overview).",
 		Parameters: schema(map[string]any{
-			"query":  str("Words, e.g. \"add a reminder\" or \"laptop\""),
-			"app":    str("An app id, e.g. files"),
-			"action": str("A full action name, e.g. files.move"),
-			"offset": integer("Continue a list from here"),
-			"check":  map[string]any{"type": "boolean", "description": "Look again now and report what is missing and why"},
+			"query":  str("e.g. add a reminder"),
+			"app":    str("App id"),
+			"action": str("Full name"),
+			"offset": bare("integer"),
+			"check":  map[string]any{"type": "boolean", "description": "Look again: what is missing and why"},
 		}),
 	}
 }
+
+func bare(typ string) map[string]any { return map[string]any{"type": typ} }
 
 func (t *solFindTool) Prepare(_ *Session, args string) (*Prepared, error) {
 	var a struct {

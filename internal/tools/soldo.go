@@ -34,21 +34,20 @@ type solDoTool struct{ cfg Config }
 func (t *solDoTool) Def() llm.Tool {
 	return llm.Tool{
 		Name: "sol_do",
-		Description: "Run an action of the owner's Sol apps by name (find it with sol_find). Arguments are checked before anything runs. " +
-			"For many calls of one action give items, a list of argument objects: all of them run, and the answer counts done, failed and not run, with a request id that continues an interrupted batch without repeating finished items. " +
-			"For large answers use fields, offset and limit.",
+		Description: "Run a Sol app action found with sol_find. For many calls of one action pass items: all run, " +
+			"and the answer counts done, failed and not run, with a request id that continues without repeating.",
 		Parameters: schema(map[string]any{
-			"action":  str("Full action name, e.g. tasks.add"),
-			"args":    map[string]any{"type": "object", "description": "Arguments, as the input schema says. With items: shared by all of them"},
-			"items":   map[string]any{"type": "array", "items": map[string]any{"type": "object"}, "description": "Argument objects, one call each (up to 2000)"},
-			"person":  str("A contact's name or id, to call their app instead of the owner's"),
-			"fields":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Show only these fields of each row"},
-			"offset":  integer("Skip this many rows of the answer"),
-			"limit":   integer("Show at most this many rows"),
-			"dry_run": map[string]any{"type": "boolean", "description": "Ask the app what it would do"},
-			"request": str("Continue a batch, or collect an answer the owner approved later"),
-			"retry":   map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "With request: item numbers to run again after checking them"},
-			"again":   map[string]any{"type": "boolean", "description": "Run a batch again that this chat already finished"},
+			"action":  str("Full name, e.g. tasks.add"),
+			"args":    map[string]any{"type": "object", "description": "As its schema says; with items, shared by all"},
+			"items":   map[string]any{"type": "array", "items": bare("object"), "description": "One args object per call, up to 2000"},
+			"person":  str("Contact whose app to call instead"),
+			"fields":  map[string]any{"type": "array", "items": bare("string"), "description": "Show only these fields of rows"},
+			"offset":  bare("integer"),
+			"limit":   bare("integer"),
+			"dry_run": bare("boolean"),
+			"request": str("Continue a batch or collect an approved answer"),
+			"retry":   map[string]any{"type": "array", "items": bare("integer"), "description": "Item numbers to run again"},
+			"again":   map[string]any{"type": "boolean", "description": "Repeat a finished batch"},
 		}),
 	}
 }
