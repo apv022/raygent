@@ -31,6 +31,7 @@ func (p *procCore) StopProcess(_ context.Context, id core.SessionID, process str
 
 func TestProcessActions(t *testing.T) {
 	e := newEnv(t)
+	e.app.cfg.Core = struct{ core.Core }{e.core} // the methods of Core and nothing more
 	if code, body := e.do(t, "POST", "/_sol/actions/raygent.processes", `{"session":"s"}`, self); code == 200 || !strings.Contains(body, "can't show running commands") {
 		t.Fatalf("a core without them: %d %s", code, body)
 	}
@@ -54,5 +55,35 @@ func TestProcessActions(t *testing.T) {
 	}
 	if code, _ := e.do(t, "POST", "/_sol/actions/raygent.process_stop", `{"session":"s","id":"p-1"}`, map[string]string{"Sol-Person": "stranger", "Sol-Device": "x"}); code == 200 {
 		t.Error("a stranger stopped a command")
+	}
+}
+
+// Typing into a command is the owner's, from the page, and never an agent's.
+func TestProcessInput(t *testing.T) {
+	e := newEnv(t)
+	head := func(agent string) map[string]string {
+		h := map[string]string{"Content-Type": "application/json", "Sec-Fetch-Site": "same-origin", "X-Raygent-Settings": "access", "Sol-Self": "1", "Sol-Person": e.p.ID, "Sol-Device": e.p.Devices[0].ID}
+		if agent != "" {
+			h["Sol-Agent"] = agent
+		}
+		return h
+	}
+	post := func(body, agent string) int {
+		code, _ := e.do(t, "POST", "/api/process-input", body, head(agent))
+		return code
+	}
+	ok := `{"session":"s","id":"p1","input":"x"}`
+	if c := post(ok, "assistant"); c != 403 {
+		t.Fatalf("an agent typed: %d", c)
+	}
+	if c := post(`{"session":"s"}`, ""); c != 400 {
+		t.Fatalf("no process named: %d", c)
+	}
+	if c := post(ok, ""); c != 409 {
+		t.Fatalf("a process that is not there: %d", c)
+	}
+	e.app.cfg.Core = struct{ core.Core }{e.core}
+	if c := post(ok, ""); c != 501 {
+		t.Fatalf("a core without the control: %d", c)
 	}
 }
