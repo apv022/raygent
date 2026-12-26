@@ -61,8 +61,9 @@ func (c *androidVoiceControl) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 		c.mu.Lock()
 		if p := c.phone; p != nil && p.id == id && p.ctx.Err() == nil {
 			data["audio"] = true
-			data["busy"] = p.busy
-			data["chat"] = p.chat
+			chat, waiting := p.talk.status()
+			data["busy"] = p.busy || waiting
+			data["chat"] = chat
 		}
 		c.mu.Unlock()
 		write(data)

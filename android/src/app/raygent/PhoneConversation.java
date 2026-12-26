@@ -5,8 +5,9 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 
-// Half duplex. Buffer only a short onset and one bounded utterance. Never
-// submit an unfinished utterance when capture stops or the time limit hits.
+// The microphone is open whenever Raygent is not speaking, also while it works, so the owner
+// can add to the task or stop it. Buffer only a short onset and one bounded utterance. One that
+// reaches the limit is sent and the rest follows as the next. Never submit one cut off by End.
 final class PhoneConversation {
     static final int FRAME = 640; // 20 ms of mono signed 16 kHz PCM
     private final ByteArrayOutputStream speech = new ByteArrayOutputStream();
@@ -20,8 +21,16 @@ final class PhoneConversation {
     private long binMin = Long.MAX_VALUE;
     private volatile boolean ended;
     private volatile String phase = "Connecting";
+    private volatile PhoneLink link;
+    int maxSeconds = 15;
 
-    String phase() { return ended ? "Ended" : phase; }
+    private final java.util.concurrent.atomic.AtomicInteger sending = new java.util.concurrent.atomic.AtomicInteger();
+
+    String phase() {
+        PhoneLink l = link;
+        if (ended || !phase.isEmpty() || l == null) return ended ? "Ended" : phase;
+        return sending.get() > 0 ? "Recognizing" : l.phase;
+    }
     void stop() { ended = true; }
     boolean active() { return !ended; }
 
@@ -33,28 +42,52 @@ final class PhoneConversation {
     }
 
     void run(Audio audio, PhoneLink link) throws Exception {
+        this.link = link;
+        maxSeconds = link.maxSeconds;
         byte[] frame = new byte[FRAME];
-        while (!ended) {
-            phase = "Listening";
-            audio.listen();
-            byte[] wav = null;
-            try {
-                while (!ended && wav == null) {
-                    audio.read(frame);
-                    // Let the room's echo of the reply die away before listening.
-                    if (skip > 0) { skip--; continue; }
-                    wav = accept(frame);
+        // Utterances go out in order on their own thread. A failed one ends the call: whether it
+        // arrived is unknown, and it is never sent again.
+        java.util.concurrent.LinkedBlockingQueue<byte[]> out = new java.util.concurrent.LinkedBlockingQueue<>();
+        java.util.concurrent.atomic.AtomicReference<Exception> failed = new java.util.concurrent.atomic.AtomicReference<>();
+        Thread sender = new Thread(() -> {
+            try { while (!ended) { link.turn(out.take()); sending.decrementAndGet(); } }
+            catch (InterruptedException stop) { /* the call is over */ }
+            catch (Exception e) { failed.set(e); }
+        }, "Raygent words");
+        sender.start();
+        phase = "";
+        boolean open = false;
+        try {
+            while (!ended) {
+                if (failed.get() != null) throw failed.get();
+                // Let the owner finish a sentence before the next piece of speech plays.
+                byte[] words = speech.size() == 0 ? link.speech() : null;
+                if (words != null) {
+                    if (open) { audio.pause(); open = false; }
+                    phase = "Speaking";
+                    audio.play(words);
+                    phase = "";
+                    forget();
+                    skip = 8; // 160 ms, until the room's echo of the voice has died away
+                    continue;
                 }
-            } finally { audio.pause(); }
-            if (ended) break;
-            phase = "Waiting for reply";
-            byte[] reply = link.turn(wav);
-            if (!ended && reply.length > 0) {
-                phase = "Speaking";
-                audio.play(reply);
-                skip = 8; // 160 ms
+                if (!open) { audio.listen(); open = true; }
+                audio.read(frame);
+                if (skip > 0) { skip--; continue; }
+                byte[] wav = ended ? null : accept(frame);
+                if (wav != null) { sending.incrementAndGet(); out.add(wav); }
             }
+        } finally {
+            sender.interrupt();
+            if (open) audio.pause();
         }
+    }
+
+    private void forget() {
+        speech.reset();
+        for (byte[] old : onset) java.util.Arrays.fill(old, (byte)0);
+        voiced = quiet = pos = 0;
+        wasLoud = false;
     }
 
     byte[] accept(byte[] frame) {
@@ -80,8 +113,7 @@ final class PhoneConversation {
         if (!loud) quiet++;
         else if (wasLoud) quiet = 0;
         wasLoud = loud;
-        if (speech.size() > 15 * 32000) throw new IllegalStateException("utterance too long");
-        if (quiet < 50) return null;
+        if (quiet < 50 && speech.size() + FRAME <= maxSeconds * 32000) return null;
         int n = speech.size();
         ByteBuffer b = ByteBuffer.allocate(44 + n).order(ByteOrder.LITTLE_ENDIAN);
         b.put("RIFF".getBytes(StandardCharsets.US_ASCII)).putInt(n+36)
@@ -89,10 +121,7 @@ final class PhoneConversation {
             .putShort((short)1).putShort((short)1).putInt(16000).putInt(32000)
             .putShort((short)2).putShort((short)16)
             .put("data".getBytes(StandardCharsets.US_ASCII)).putInt(n).put(speech.toByteArray());
-        speech.reset();
-        for (byte[] old : onset) java.util.Arrays.fill(old, (byte)0);
-        voiced = quiet = pos = 0;
-        wasLoud = false;
+        forget();
         return b.array();
     }
 
