@@ -76,10 +76,12 @@ func (a *Agent) runCall(ctx context.Context, s *session, t *task, c llm.ToolCall
 		Folder: prep.Folder || prep.Rule.Tool == "shell" || projectBox && prep.NoRule == "" && fileRule(prep.Rule.Tool) && c.Name != "memory",
 		Secret: a.leaksSecret(c, prep, effect)}
 	scope := tools.ApprovalScope(c.Name, c.Arguments, prep, effect)
+	chat := s.info.Mode == ModeChat
 	var gate accessGate
 	for {
 		gate = s.gate(t)
 		in.Mode = gate.mode
+		in.FirstLook = chat && in.Folder && a.unchosenDrive()
 		s.mu.Lock()
 		in.Approved = !in.Secret && d.Action != rules.Deny && s.approvedLocked(t, gate.mode, scope)
 		s.mu.Unlock()

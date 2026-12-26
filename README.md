@@ -40,8 +40,8 @@ on PATH, and rerun the installer. Open **Raygent** in the Sol sidebar.
    local, its address must be reachable from that runner, not just from the client phone.
 3. Open Chat and send a small non-sensitive prompt. No project is needed. Check the model and
    runner shown in the conversation before sending real files or tasks.
-4. For file work, open the access picker and select **Ask Before Changes** after reviewing the root.
-   File access starts off for SolDrive. Review the exact arguments of any approval. See
+4. Every chat has a shell. Chat starts at **Ask Before Changes**, and a SolDrive also asks before
+   it is read until you choose a level with the access button. See
    [Chat access and Coder projects](docs/CHAT-ACCESS.md).
 
 ### OpenAI API keys and reasoning
@@ -64,7 +64,7 @@ ChatGPT plan sign-in and native coding sessions are separate.
 
 | Surface | Choose it for | Boundary |
 |---|---|---|
-| **Chat** | Documents, planning, ordinary questions, small scripts | Shared offline Workbox on a supported runner; file access and Sol app grants stay explicit. |
+| **Chat** | Documents, planning, ordinary questions, small scripts | Shared offline Workbox on a supported runner; the access level decides what asks. |
 | **Coder** | Editing or testing an existing project | Dedicated rootless Podman container and one selected project; outbound internet depends on that runner's policy. |
 | **Coding sessions** | A task using native Codex or Claude Code | Optional native CLI runners enabled and configured by the owner; separate account and usage. |
 

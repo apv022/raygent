@@ -272,7 +272,7 @@ func (c devCore) ChatAccess(ctx context.Context) (core.AccessState, error) {
 		ReadOnly: []string{"Raygent", "Shared", ".solignore"}, Hidden: []string{".sol", "Raypass"},
 		Container: "raygent-workbox-v2", Available: true}
 	if m == "" {
-		st.Mode, st.Default = core.AccessOff, true
+		st.Mode, st.Default = core.DefaultAccess, true
 	}
 	st.Label = core.AccessLabels[st.Mode]
 	return st, nil

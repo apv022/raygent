@@ -227,7 +227,7 @@ func TestChatAccessPodman(t *testing.T) {
 
 	// The panel's facts, read from the phone.
 	st, err := client.ChatAccess(ctx)
-	if err != nil || st.Mode != core.AccessOff || !st.Default || st.Root != drive || st.RootKind != "soldrive" || st.Container != "raygent-workbox-v2" || !st.Available {
+	if err != nil || st.Mode != core.DefaultAccess || !st.Default || st.Root != drive || st.RootKind != "soldrive" || st.Container != "raygent-workbox-v2" || !st.Available {
 		t.Fatalf("panel: %+v %v", st, err)
 	}
 	t.Logf("panel: %+v", st)
@@ -235,8 +235,8 @@ func TestChatAccessPodman(t *testing.T) {
 	// 1. Typed and spoken: count the actual top-level folders, a read with no prompt.
 	count := "find /work -mindepth 1 -maxdepth 1 -type d ! -name '.*' | wc -l"
 	plan("How many folders are in my SolDrive?", one(sh(count)))
-	if answer, asks := turn("How many folders are in my SolDrive?", "", nil); asks != 0 || !strings.Contains(answer, "revoked") {
-		t.Fatalf("before opt-in: %s", answer)
+	if answer, asks := turn("How many folders are in my SolDrive?", core.AnswerDeny, nil); asks != 1 || strings.Contains(answer, "RESULT: 8") {
+		t.Fatalf("before a choice: %d asks, %s", asks, answer)
 	}
 	set("changes")
 	for _, prompt := range []string{"How many folders are in my SolDrive?", "How many folders are in my SolDrive?\n\n" + core.VoiceTag} {

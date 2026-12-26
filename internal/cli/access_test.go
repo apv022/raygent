@@ -18,7 +18,7 @@ func TestDriveConsentIsBoundToDirectory(t *testing.T) {
 	}
 	t.Setenv("RAYGENT_SOLDRIVE", drive)
 	p := config.Paths{ConfigDir: base + "/config", StateDir: base + "/state", AgentDir: drive + "/Raygent"}
-	if m, _, err := LoadAccess(p); err != nil || m != core.AccessOff {
+	if m, _, err := LoadAccess(p); err != nil || m != core.DefaultAccess {
 		t.Fatal(m, err)
 	}
 	if err := SaveAccess(p, core.AccessFull); err != nil {

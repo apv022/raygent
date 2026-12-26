@@ -15,7 +15,7 @@ There are three levels, and they mean the same everywhere: Chat, Coder, voice, a
 | Push, publish, upload, invite, message someone, act on another machine | Ask | Ask | Ask |
 | Send something that looks like a password or key | Ask | Ask | Ask |
 
-* Ask Before Changes is the default for a local workbox folder. A SolDrive starts with file access off until you choose a level. A Coder task without a choice has Full Access to its own project.
+* Ask Before Changes is the default for Chat, on a SolDrive too, so every chat has its shell from the start. Until you choose a level there, reading files on a SolDrive asks as well. Choosing one stops that. A choice you made before stays, also when you revoked access. A Coder task without a choice has Full Access to its own project.
 * A question names the kind of call. You can answer **once**, for **this task**, for good (**always**) or **no**. An "always" counts in that place, at that level and wider ones, for that kind of call only. A question about a possible secret can only be answered once.
 * Your own rules come first. A rule that denies is final at every level, and a rule that asks also asks at Full Access.
 * A command that cannot be recognised as a read counts as a change.

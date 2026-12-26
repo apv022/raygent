@@ -157,13 +157,13 @@ function choices(a, restore) {
     const button = el('button', {
       type: 'button', class: 'access-level', 'aria-pressed': String(selected),
       'data-access': level.mode, disabled: unavailable,
-      onclick: () => selected ? dialog.close() : review(a, level),
+      onclick: () => selected && !a.default ? dialog.close() : review(a, level),
     }, el('span', { text: level.label }), el('span', { class: 'access-mark', 'aria-hidden': 'true' }));
     group.append(button);
     if (level.mode === (restore || a.mode)) focus = button;
   }
   const detailsButton = action('access-details', 'Details', () => details(a));
-  const status = a.mode === 'off' ? (a.project ? 'Shell off' : 'Files off') + ' · Choose a level to continue.' : 'Sharing still needs approval.';
+  const status = a.mode === 'off' ? (a.project ? 'Shell off' : 'Files off') + ' · Choose a level to continue.' : a.default && a.root_kind === 'soldrive' ? 'Reading your SolDrive asks until you choose a level.' : 'Sharing still needs approval.';
   render([el('div', { class: 'access-summary' }, context(a), detailsButton),
     unavailable ? note('Workbox unavailable. ' + (a.reason || 'Check the runner.'), 'alert') : null,
     a.project ? scope(a) : null, group, note(unavailable ? a.label : status)], restore === 'details' || unavailable ? detailsButton : focus || group.firstChild);

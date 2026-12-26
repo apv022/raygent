@@ -180,10 +180,7 @@ func loadAccess(p config.Paths) (core.AccessMode, bool, string, error) {
 	b, err := os.ReadFile(f)
 	rev := fmt.Sprintf("%x", sha256.Sum256(append([]byte(scope+"\x00"), b...)))
 	if errors.Is(err, os.ErrNotExist) {
-		if strings.HasPrefix(scope, "local:") {
-			return core.DefaultAccess, false, rev, nil
-		}
-		return core.AccessOff, false, rev, nil
+		return core.DefaultAccess, false, rev, nil // every Chat has its shell from the start
 	}
 	if err != nil {
 		return core.AccessOff, false, rev, err
@@ -250,6 +247,7 @@ func chatAccess(p config.Paths, box *runner.Podman, kind string, previews *previ
 		return nil
 	}
 	return &core.ChatAccess{
+		Drive: kind == "soldrive",
 		Load: func() (core.AccessMode, bool, string, error) {
 			if err := verify(); err != nil {
 				return core.AccessOff, false, "", err

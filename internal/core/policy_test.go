@@ -27,6 +27,7 @@ func TestPolicyTable(t *testing.T) {
 		want string
 	}{
 		{"shell read", policyInput{Rule: yes, Folder: true, Effect: tools.EffectRead}, "?aax"},
+		{"first look into a SolDrive", policyInput{Rule: yes, Folder: true, FirstLook: true, Effect: tools.EffectRead}, "??ax"},
 		{"shell change", policyInput{Rule: yes, Folder: true, Effect: tools.EffectChange}, "??ax"},
 		{"push", policyInput{Rule: yes, Folder: true, Effect: tools.EffectExternal}, "???x"},
 		{"own app read", policyInput{Rule: yes, Effect: tools.EffectRead}, "?aaa"},

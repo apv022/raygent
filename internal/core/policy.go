@@ -15,6 +15,8 @@ type policyInput struct {
 	Mode AccessMode
 	// Folder is set for calls that act through the workbox or project folder.
 	Folder bool
+	// FirstLook is set for folder calls on a SolDrive whose owner has not chosen a level yet.
+	FirstLook bool
 	Effect tools.Effect
 	// NoRule marks the engine's own bookkeeping (skills, the clock, plans, schedules).
 	NoRule bool
@@ -94,6 +96,9 @@ func decidePolicy(in policyInput) policyResult {
 			return ask(reason("this reads"))
 		}
 		return ask(reason("this may change files or state"))
+	}
+	if in.FirstLook {
+		return ask(reason("this is your SolDrive. Choose a level with the access button and reads stop asking"))
 	}
 	if in.Effect == tools.EffectRead && in.Review == "" {
 		return allow(label + ": this only reads")

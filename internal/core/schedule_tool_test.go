@@ -362,6 +362,12 @@ func TestTaskEndStartsASchedule(t *testing.T) {
 	if _, err := e.m.Do(jobs.Action{Op: "create", Session: string(watcher.ID), Spec: &spec}, "me", "here", e.host, time.Now()); err != nil {
 		t.Fatal(err)
 	}
+	for range 500 { // the worker is in its model call
+		if e.requests() == 3 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	e.m.Tick(time.Now(), e.host)
 	if e.requests() != 3 {
 		t.Fatal("early", e.requests())

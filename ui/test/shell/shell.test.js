@@ -2051,7 +2051,7 @@ test('a slow attachment stays with its original conversation', async () => {
 for (const width of [320, 360, 390, 1440]) test(`${width}: compact Chat access, review, re-open and revoke`, async () => {
   const a = await app(width, 740);
   const chip = a.$('#access-chip');
-  await until(() => chip.textContent === 'Files off', 'the access chip');
+  await until(() => chip.textContent === 'Ask before changes', 'the access chip');
   reachable(a, '#access-chip');
   const dialog = a.$('#access-dialog dialog');
   const body = a.$('#access-body');
@@ -2085,25 +2085,26 @@ for (const width of [320, 360, 390, 1440]) test(`${width}: compact Chat access, 
   async function saved(label) {
     await until(() => !dialog.open && chip.textContent === label && a.d.activeElement === chip, label);
   }
-  await open('');
+  await open('changes');
+  assert.ok(body.textContent.includes('asks until you choose'));
   assert.ok(dialog.offsetHeight < 370, 'compact picker');
   click(a, '#access-details');
   assert.ok(body.textContent.includes('Raygent/Workspace stays writable') && body.textContent.includes('.sol'));
-  assert.ok(!a.$('#access-revoke') || a.$('#access-revoke').textContent === 'Retry revocation');
+  assert.ok(a.$('#access-revoke'));
   fits();
   click(a, '#access-back');
   assert.equal(a.d.activeElement.id, 'access-details');
   click(a, '[data-access=changes]');
   assert.equal(a.$('#access-root').textContent, '/home/runner/SolDrive');
   assert.ok(body.textContent.includes('model provider') && body.textContent.includes('sharing'));
-  assert.equal(chip.textContent, 'Files off');
+  assert.equal(chip.textContent, 'Ask before changes');
   fits();
   click(a, '#access-cancel');
   assert.equal(a.d.activeElement.dataset.access, 'changes');
   assert.ok(a.w.raygentBack());
-  await saved('Files off');
+  await saved('Ask before changes');
   if (width === 320) a.d.documentElement.style.fontSize = '160%';
-  for (const [mode, next, label] of [['', 'changes', 'Ask before changes'], ['changes', 'full', 'Full access'], ['full', 'ask', 'Ask every time'], ['ask', 'changes', 'Ask before changes']]) {
+  for (const [mode, next, label] of [['changes', 'changes', 'Ask before changes'], ['changes', 'full', 'Full access'], ['full', 'ask', 'Ask every time'], ['ask', 'changes', 'Ask before changes']]) {
     await open(mode);
     click(a, '[data-access=' + next + ']');
     assert.ok(body.textContent.includes('model provider') && body.textContent.includes('sharing'));
@@ -2154,7 +2155,7 @@ for (const width of [320, 360, 390, 1440]) test(`${width}: compact Chat access, 
 test('Chat access rejects stale confirmation and reports failed updates without replaying them', async () => {
   const a = await app(360, 740);
   const chip = a.$('#access-chip');
-  await until(() => chip.textContent === 'Files off', 'access ready');
+  await until(() => chip.textContent === 'Ask before changes', 'access ready');
   const original = a.w.fetch.bind(a.w);
   let posts = 0;
   a.w.fetch = async (url, opts) => {
@@ -2177,14 +2178,14 @@ test('Chat access rejects stale confirmation and reports failed updates without 
   assert.ok(!a.$('[data-access]'));
   click(a, '#access-retry');
   await until(() => a.$('[data-access=full]'), 're-read runner');
-  assert.equal(chip.textContent, 'Files off');
+  assert.equal(chip.textContent, 'Ask before changes');
   assert.equal(posts, 1);
   a.$('#access-dialog').close();
 });
 
 test('320: an unavailable Workbox can still be revoked and an unconfirmed stop retried', async () => {
   const a = await app(320, 640);
-  await until(() => a.$('#access-chip')?.textContent === 'Files off', 'access ready');
+  await until(() => a.$('#access-chip')?.textContent === 'Ask before changes', 'access ready');
   const original = a.w.fetch.bind(a.w);
   const runner = { mode: 'changes', node: 'studio', revision: 'before', label: 'Ask Before Changes',
     root: '/' + 'very-long-project-name'.repeat(8), available: false, reason: 'Container unavailable' };
@@ -2218,7 +2219,7 @@ test('320: an unavailable Workbox can still be revoked and an unconfirmed stop r
 
 test('360: an unreachable runner is shown as such, never replaced by this device', async () => {
   const a = await app(360, 740);
-  await until(() => a.$('#access-chip')?.textContent === 'Files off', 'the access chip');
+  await until(() => a.$('#access-chip')?.textContent === 'Ask before changes', 'the access chip');
   const original = a.w.fetch.bind(a.w);
   a.w.fetch = async (url, opts) => {
     if (String(url).includes('/api/chat-access')) return new Response('the agent on Studio is not reachable now; nothing runs on this device', {status: 503});

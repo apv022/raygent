@@ -87,6 +87,9 @@ type AccessState struct {
 type ChatAccess struct {
 	// Load reads the stored level; chosen is false when the owner never chose one.
 	Load func() (m AccessMode, chosen bool, revision string, err error)
+	// Drive is set when the Workbox folder is the owner's SolDrive. Until the owner chose a level
+	// there, reading it asks too.
+	Drive bool
 	// Save stores a level on the runner.
 	Save func(AccessMode) error
 	// Describe fills in the runner facts of the panel (root, protected paths, container).
@@ -121,6 +124,16 @@ func (a *Agent) accessMode() (AccessMode, string) {
 	defer a.accessMu.Unlock()
 	st := a.accessLocked()
 	return st.Mode, st.Revision
+}
+
+// unchosenDrive reports a SolDrive whose owner has not chosen a level yet.
+func (a *Agent) unchosenDrive() bool {
+	if a.access == nil || !a.access.Drive {
+		return false
+	}
+	a.accessMu.Lock()
+	defer a.accessMu.Unlock()
+	return a.accessLocked().Default
 }
 
 func (a *Agent) accessLocked() AccessState {
