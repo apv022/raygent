@@ -123,9 +123,15 @@ func (a *Agent) processChanged(i proc.Info) {
 	if err != nil {
 		return
 	}
-	p := a.processInfo(i, true)
+	tail := a.processInfo(i, true).Tail
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// Two changes may arrive the wrong way round, so what holds is the state now.
+	if pr, err := a.procs.Get(i.Session, i.ID); err == nil {
+		i = pr.Info()
+	}
+	p := a.processInfo(i, false)
+	p.Tail = tail
 	at := slices.IndexFunc(s.info.Processes, func(x ProcessInfo) bool { return x.ID == i.ID })
 	list := slices.Clone(s.info.Processes) // snapshots share the old one
 	switch {
@@ -135,6 +141,8 @@ func (a *Agent) processChanged(i proc.Info) {
 		list[at] = p
 	case at >= 0:
 		list = slices.Delete(list, at, at+1)
+	default:
+		return // its end is told already
 	}
 	s.info.Processes = list
 	s.emitLocked(Event{Type: EvProcess, Process: &p})
@@ -181,6 +189,9 @@ func (a *Agent) stopProcesses(ctx context.Context, id SessionID, why string) err
 	ctx, stop := context.WithTimeout(ctx, 10*time.Second)
 	defer stop()
 	_, err := a.procs.StopSession(ctx, string(id), why)
+	for _, i := range a.procs.List(string(id), false) {
+		a.processChanged(i) // who asked for the stop sees the list without them
+	}
 	return err
 }
 
