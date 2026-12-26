@@ -254,9 +254,11 @@ var boxHelper = sync.OnceValues(func() (proc.HelperFile, error) {
 	if runtime.GOOS == "linux" && static(self) {
 		return proc.Helper(self)
 	}
-	beside := filepath.Join(filepath.Dir(self), "raygent-box")
-	if static(beside) {
-		return proc.Helper(beside)
+	// Beside it from `make package`, with the voice engines in a release.
+	for _, p := range []string{"raygent-box", "voice/raygent-box"} {
+		if p = filepath.Join(filepath.Dir(self), p); static(p) {
+			return proc.Helper(p)
+		}
 	}
 	return proc.HelperFile{}, fmt.Errorf("%w: this Raygent cannot run inside the container. Install the released package, build it with CGO_ENABLED=0, or put a static Linux build beside it as raygent-box", ErrUnavailable)
 })
