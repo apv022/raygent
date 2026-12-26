@@ -254,6 +254,13 @@ func (q *Quirks) Refuse(endpoint, field string) {
 	q.m[endpoint+"\x00"+field] = true
 }
 
+// Allow forgets a refusal that turned out to have another cause.
+func (q *Quirks) Allow(endpoint, field string) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	delete(q.m, endpoint+"\x00"+field)
+}
+
 // Mentions reports whether a refusal of the request's shape (400 or 422) names one of words.
 func (e *Error) Mentions(body []byte, words ...string) bool {
 	if e.Status != http.StatusBadRequest && e.Status != http.StatusUnprocessableEntity {
