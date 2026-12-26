@@ -12,6 +12,7 @@ async function send(q) {
   } catch { throw new ScheduleError('The runner can’t be reached.'); }
   if (!res.ok) {
     const text = (await res.text().catch(() => '')).trim();
+    if (/^schedule unavailable/.test(text)) throw new ScheduleError('This runner keeps no schedules. They need Raygent connected to Sol there.');
     throw new ScheduleError(text && text.length < 300 ? text[0].toUpperCase() + text.slice(1) : 'Schedules are not available on this runner.');
   }
   return res.json();

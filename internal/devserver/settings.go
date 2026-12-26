@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -201,6 +202,9 @@ func (s *settings) Explain(context.Context, string) (string, error) {
 }
 
 func (s *settings) ListModels(ctx context.Context, role, baseURL, key string) ([]string, error) {
+	if u, err := url.Parse(baseURL); baseURL != "" && (err != nil || u.Hostname() != "127.0.0.1") {
+		return nil, errors.New("the demo reaches only its own providers") // no network here
+	}
 	return cli.ListModelsFor(ctx, s.paths, role, baseURL, key)
 }
 
