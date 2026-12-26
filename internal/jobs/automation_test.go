@@ -591,3 +591,18 @@ func TestAFullDiskIsNotTheEnd(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+// "In 20 minutes" asked twice, some seconds apart, is one reminder.
+func TestSameReminderAskedTwice(t *testing.T) {
+	b := newBench(t, "2026-12-26T23:00:00Z")
+	s := &Spec{Kind: "reminder", Text: "Check the oven", In: "20 minutes", Zone: "UTC"}
+	first := b.do("create", "", s)
+	b.now = b.now.Add(40 * time.Second)
+	if out, err := b.try("create", "", s); err != nil || out.ID != first.ID {
+		t.Fatal(out, err)
+	}
+	b.now = b.now.Add(5 * time.Minute)
+	if later := b.do("create", "", s); later.ID == first.ID {
+		t.Fatal("a later one was swallowed")
+	}
+}

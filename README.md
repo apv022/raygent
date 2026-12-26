@@ -316,7 +316,7 @@ For the container and access checks see [Chat access](docs/CHAT-ACCESS.md#verifi
 
 Raygent is open source under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0).
 The fonts keep their own [SIL Open Font License](ui/fonts), and the speech components that ship
-beside Raygent keep [theirs](docs/VOICE-NOTICES.md).
+beside Raygent keep [theirs](docs/VOICE-NOTICES.md). [NOTICE.md](NOTICE.md) names the projects it learned from.
 
 ## Schedules and hooks
 

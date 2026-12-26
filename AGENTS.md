@@ -33,17 +33,12 @@ make apk           # Raygent's separately installed, Sol-connected Android APK
 5. **Keys in Raypass,** encrypted and on every device. Never logged.
 6. Releases: Raygent publishes its own tested APK and desktop builds; coordinate releases with Sol when needed. Raygent must not be bundled, vendored or pinned into Sol releases. Preserve historical downloads and prove discovery, pairing and data continuity for the transition. CI must be green first.
 
-## Status (2026-12-13)
+## Status (2026-12-26)
 
-v0.1.0-beta.5 released 2026-12-07: brain in SolDrive, Sol actions as typed tools, inbox notices,
-APK "Connect to Sol", and "Run tasks on" another device over Sol. On master since: Chat and
-Coder modes enforced in the core, versioned artifacts with a sandboxed canvas preview, and a
-chosen desktop that can't be reached fails clearly instead of running on the phone, and voice
-calls (Android call notification and microphone service; typed on desktop for now), and the
-Coder changes view (branch, the task's changes apart from earlier ones, diffs, handoff), Chat
-edit-and-resend with file pills and keys, and artifacts the agent writes in its replies (saved
-by the core, no tool). The phone→desktop path still needs checking on real paired devices.
-TASKS.md has the order.
+The overhaul of the loop, shell, access, schedules, providers, Sol, UI and voice is on master.
+[docs/OVERHAUL.md](docs/OVERHAUL.md) is the handoff: where each part lives, what was measured and
+what nobody has tested yet. TASKS.md has the open work. Run `make evals` before and after any
+change to the loop, tools or prompts, and compare.
 
 ## Working here (Claude Code, Codex, several agents at once)
 

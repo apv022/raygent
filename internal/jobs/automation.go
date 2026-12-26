@@ -524,7 +524,7 @@ func (m *Manager) Do(a Action, owner, device string, h Runner, now time.Time) (A
 			return out, err
 		}
 		for _, old := range m.records {
-			if old.Enabled && old.Target.same(r.Target) && old.Prompt == r.Prompt && old.When == r.When && old.Zone == r.Zone && old.Kind == r.Kind && old.On == r.On && old.Check == r.Check && old.Reminder == r.Reminder {
+			if old.Enabled && old.Target.same(r.Target) && old.Prompt == r.Prompt && sameTime(old.When, r.When) && old.Zone == r.Zone && old.Kind == r.Kind && old.On == r.On && old.Check == r.Check && old.Reminder == r.Reminder {
 				out.ID, out.Automations, out.Note = old.ID, append(out.Automations, old.automation(now)), "That schedule already exists. Nothing was added."
 				return out, nil
 			}
@@ -665,4 +665,12 @@ func (m *Manager) bind(r *record, session, owner, device string, h Runner) error
 		r.Stamp, r.StampNew = stamp, ""
 	}
 	return nil
+}
+
+// sameTime reports whether two whens mean the same. "In 20 minutes" asked twice within a
+// minute or two gives two instants, but the owner wants one reminder.
+func sameTime(a, b string) bool {
+	x, err := time.Parse(time.RFC3339, a)
+	y, err2 := time.Parse(time.RFC3339, b)
+	return a == b || err == nil && err2 == nil && x.Sub(y).Abs() < 2*time.Minute
 }

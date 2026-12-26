@@ -1,8 +1,20 @@
 # TASKS.md
 
+## After the overhaul (December 26, 2026)
+
+See [docs/OVERHAUL.md](docs/OVERHAUL.md). Done: loop, shell, access levels, schedules, providers, Sol tools, offers, memory, skills, MCP, UI, voice calls, acceptance suite.
+
+- [ ] Use it for a day with a real model and write down where it stops too early, asks too much or wastes calls. Turn each into a scenario in `internal/evals`.
+- [ ] Check on the Pixel: upgrade, one chat on phone and desktop, a reminder arriving, a call with talking over it, gesture navigation with the keyboard open.
+- [ ] Check on the home server: an old chat opens, a background command survives a restart of Raygent, idle CPU on a small machine.
+- [ ] Try the Anthropic and Google adapters with real keys.
+- [ ] Let the owner clear single "always" answers. Now only revoking access clears them.
+- [ ] Let the owner turn on internet for the Chat box (`docs/CHAT-ACCESS.md`). Now only Coder has it.
+- [ ] Interrupting the phone's own call screen while it speaks.
+
 ## Owner schedules and hooks
 
-- [x] Same-chat follow_up tool for timers, cron, bounded conditions, shell completion and lifecycle management. One owner approval and existing session authority. Tested synthetic paired Chat, non-admin rejection, quiet checks, rootless Coder shell, generic background command and synthetic Coin completion over a runner restart. See [examples](docs/SCHEDULES.md).
+- [x] (Replaced by the `schedule` tool.) Same-chat follow_up tool for timers, cron, bounded conditions, shell completion and lifecycle management. One owner approval and existing session authority. Tested synthetic paired Chat, non-admin rejection, quiet checks, rootless Coder shell, generic background command and synthetic Coin completion over a runner restart. See [examples](docs/SCHEDULES.md).
 
 - [x] Deliver owner-enabled schedules and count-only local events to existing runner-bound Chat and dedicated Coder sessions. See [setup and limits](docs/SCHEDULES.md). Tested the paired owner UI route, CLI, restart, same-chat notifications and synthetic delivery.
 - [x] Reuse the session tool loop and grants for timers and hooks, with event digest and counts. Pause legacy schedules for review. The Coder composer uses the same access choices as Chat with a task-local shell policy. See [levels](docs/CHAT-ACCESS.md). Covered paired policy changes, pending revocation, restart, rootless Chat and Coder parity, and an offline synthetic project fixture.
