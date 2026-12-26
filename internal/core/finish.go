@@ -32,13 +32,17 @@ type gate struct {
 	nudges, stalls, intents, cuts, empties, samples int
 
 	askedToAct    bool
+	unrun         string // the tool of a call that was not valid JSON, until another call works
+	askedToResend bool
+	askedToResume bool
+	reviewed      bool
 	askedToVerify int
 	candidate     string // the last real answer, kept in case the replies after a nudge are empty
 	lastKind      string
 }
 
 // progressed is called after a call that worked: the nudge before it did its job.
-func (g *gate) progressed() { g.stalls, g.intents, g.empties, g.cuts = 0, 0, 0, 0 }
+func (g *gate) progressed() { g.stalls, g.intents, g.empties, g.cuts, g.unrun = 0, 0, 0, 0, "" }
 
 var (
 	// A reply that ends by announcing the next step. Only its tail is looked at.
@@ -151,6 +155,10 @@ func (a *Agent) decideFinish(s *session, t *task, text, finish string, cutCalls 
 		g.askedToAct = true
 		return "So far you have only looked. If the owner asked for something to be done, do it now with your tools and check the result. If they only asked a question, or a change needs a decision that is theirs, say so and give your complete final answer again.", "only looked so far"
 	}
+	if g.unrun != "" && !g.askedToResend {
+		g.askedToResend = true
+		return "Your last call (" + g.unrun + ") was malformed and never ran, so the step it was for is not done. Send it again in the right form and go on, or say plainly what is missing.", "the last call never ran"
+	}
 	if g.askedToVerify < 2 && (acted || w.actions > 0) {
 		claims := falseClaim(text)
 		switch {
@@ -160,10 +168,21 @@ func (a *Agent) decideFinish(s *session, t *task, text, finish string, cutCalls 
 		case claims && !w.lastCheckOK && w.lastCheck >= w.lastCode:
 			g.askedToVerify++
 			return fmt.Sprintf("You say a check passes, but the last one failed (%s). Look at the failure, fix it and run the check again before you finish. If it cannot pass, say so plainly.", w.lastCheckCmd), "the last check failed"
+		case w.lastCode > 0 && w.lastCheck > w.lastCode && !w.lastCheckOK && !claimsNot.MatchString(text):
+			g.askedToVerify++
+			return fmt.Sprintf("The last check after your change failed (%s), and your answer does not mention it. Fix the cause and run it again. If it cannot pass, say so plainly.", w.lastCheckCmd), "the last check failed"
 		case w.lastCode > 0 && w.lastCheck < w.lastCode && (claims || w.lastCheck > 0):
 			g.askedToVerify++
 			return "Code changed after the last build or test, so there is no evidence that it works now. Run the narrowest check that covers the change, fix what fails, then give your final answer with the result.", "changes are unverified"
 		}
+	}
+	if t.earlier != "" && !g.askedToResume && wantsAction(t.earlier) {
+		g.askedToResume, g.reviewed = true, true
+		return "The owner's last message came while you were working on this:\n<request>\n" + clipObjective(t.earlier) + "\n</request>\nA new message adds to the work unless it says otherwise. If any of that is still open, go on with it now. If it is finished, or the owner dropped it, give your complete final answer again.", "the work before the last message"
+	}
+	if !g.reviewed && t.job == nil && w.actions > 0 && wantsAction(request) && requestFarBack(s.history) {
+		g.reviewed = true
+		return "Much has happened since the owner asked. Compare the result with the whole request before you end:\n<request>\n" + clipObjective(request) + "\n</request>\nIf any part is not done or not checked, go on with it now. If all of it is, give your complete final answer again.", "a last look at the request"
 	}
 	return "", ""
 }
@@ -174,6 +193,19 @@ var waiting = regexp.MustCompile(`(?i)\b(wait|once|when|until|still running|in t
 // and its end wakes the chat. A server that never ends is no excuse, so the reply must say so.
 func (s *session) waitsLocked(text string) bool {
 	return waiting.MatchString(text) && slices.ContainsFunc(s.info.Processes, func(p ProcessInfo) bool { return p.State == "running" && !p.PTY })
+}
+
+// farBack is how many tokens of work may follow the owner's last message before the engine
+// shows the request again at the end. Models lose sight of what is far back.
+const farBack = 24_000
+
+func requestFarBack(h []llm.Message) bool {
+	for i := len(h) - 1; i >= 0; i-- {
+		if h[i].Role == llm.RoleUser && !fromRunner(h[i]) {
+			return estimateTokens("", h[i+1:]) > farBack
+		}
+	}
+	return true // only the summary of a compaction holds it
 }
 
 // outcomeLocked says how a finished task went, from recorded state. s.mu must be held.

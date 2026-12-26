@@ -134,6 +134,10 @@ func TestSolFindSeesEveryApp(t *testing.T) {
 	r.w.Install(`{"id":"omega","name":"Omega","version":"1","exec":"o","scopes":["actions"],"actions":[{"name":"omega.sing","description":"Sing a song","effect":"write"}]}`)
 	want(t, r.run(find, m{"action": "omega.sing"}).Output+r.run(find, m{"check": true}).Output, "omega")
 	want(t, r.run(find, m{"action": "omega.sing"}).Output, "Sing a song")
+	r.w.Install(`{"id":"kiln","name":"Kiln","version":"1","exec":"k","scopes":["actions"],"actions":[{"name":"kiln.book","description":"Book a firing","effect":"write"}]}`)
+	want(t, r.run(find, m{"query": "kiln"}).Output, "kiln.book")
+	r.w.Install(`{"id":"loom","name":"Loom","version":"1","exec":"l","scopes":["actions"],"actions":[{"name":"loom.weave","description":"Weave","effect":"write"}]}`)
+	want(t, r.run(find, m{"app": "loom"}).Output, "loom.weave")
 }
 
 func TestSolDoReadsAndSortsEffects(t *testing.T) {

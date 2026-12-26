@@ -18,6 +18,7 @@ import (
 )
 
 const (
+	maxRefused  = 6 // refused repetitions in a row, with nothing else tried, pause the task
 	repeatLimit = 3 // consecutive rounds of invalid shell arguments end the task
 	warnRepeats = 3 // the same call with the same result: tell the model
 	stopRepeats = 5 // and from here refuse to run it again until something changes
@@ -274,6 +275,9 @@ func (a *Agent) drainQueue(s *session) {
 	q := s.queue
 	s.awaiting = append(s.awaiting, q...)
 	s.queue = nil
+	if s.task != nil && len(q) > 0 && s.task.earlier == "" {
+		s.task.earlier = s.requestLocked()
+	}
 	s.mu.Unlock()
 	for _, p := range q {
 		a.addUser(s, p.text, p.zone)
@@ -282,13 +286,15 @@ func (a *Agent) drainQueue(s *session) {
 
 func (a *Agent) checkLimits(s *session, t *task) error {
 	s.mu.Lock()
-	used := t.tokens
+	used, refused := t.tokens, t.refused
 	s.mu.Unlock()
 	switch {
 	case t.job != nil && t.job.check && (t.iterations >= 12 || used >= 200_000):
 		return fmt.Errorf("%w: looking at one condition took too much work", ErrLimit)
 	case t.job != nil && t.job.maxTokens > 0 && used >= t.job.maxTokens:
 		return fmt.Errorf("%w: this schedule's %d tokens for today", ErrLimit, t.job.maxTokens)
+	case refused >= maxRefused:
+		return fmt.Errorf("%w: the model asked for the same call again and again, and it changes nothing", ErrLimit)
 	case t.iterations >= a.limits.MaxIterations:
 		return fmt.Errorf("%w: %d model calls in one task", ErrLimit, a.limits.MaxIterations)
 	case used >= a.limits.MaxTaskTokens:
@@ -662,6 +668,7 @@ func (t *task) afterCallLocked(c ToolCallInfo, out string, failed, changed bool)
 func (a *Agent) execute(ctx context.Context, s *session, t *task, info ToolCallInfo, args string, di *DecisionInfo, d rules.Decision, run func(context.Context) tools.Result) string {
 	s.mu.Lock()
 	t.toolCalls++
+	t.refused = 0
 	err := a.writeEntry(s, entry{Type: entStarted, Call: &info, Decision: di})
 	if err == nil {
 		s.emitLocked(Event{Type: EvToolStart, Call: &info, Decision: di})
@@ -709,7 +716,9 @@ func (a *Agent) execute(ctx context.Context, s *session, t *task, info ToolCallI
 		tr.Output = a.red.String(text)
 		if !res.IsError {
 			t.okCalls++
-			t.gate.progressed()
+			if r := t.repeated[callKey(raw.Tool, raw.Arguments)]; r == nil || r.count < 2 {
+				t.gate.progressed() // the same answer again is no progress
+			}
 		}
 	}
 	if res.IsError {

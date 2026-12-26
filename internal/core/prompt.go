@@ -134,7 +134,7 @@ func (a *Agent) buildSystem(ctx context.Context, m Mode, ts []tools.Tool, dispat
 	b.WriteString(voiceRule)
 	section(&b, shellPrompt(ts))
 	if !dispatched {
-		section(&b, butlerPrompt(ts))
+		section(&b, butlerPrompt(ts, a.butlerSettings().Offers))
 		section(&b, a.environmentPrompt(ctx, m, ts))
 	}
 	if a.arts != nil {
@@ -167,7 +167,7 @@ func (a *Agent) buildSystem(ctx context.Context, m Mode, ts []tools.Tool, dispat
 	if a.solIndex != nil {
 		if idx := a.solIndex(a.ctx); idx != "" {
 			b.WriteString("\n## Sol\n\nYou run inside the owner's Sol, which connects their devices and apps. Their apps (actions): " + idx + ".\n")
-			b.WriteString("For messages, files, passwords, notes and anything else these apps do, use sol_actions to find the action and sol_call to run it, rather than the shell. To tell the owner something when they are away, send it with their messaging app or post it to them.\n")
+			b.WriteString("For messages, files, passwords, notes and anything else these apps do, use sol_find to find the action and sol_do to run it, rather than the shell. To tell the owner something when they are away, send it with their messaging app or post it to them.\n")
 		}
 	}
 	if a.writeShared(&b) {
@@ -224,7 +224,7 @@ func (a *Agent) chatSystem(ts []tools.Tool) string {
 		}
 	}
 	section(&b, shellPrompt(ts))
-	section(&b, butlerPrompt(ts))
+	section(&b, butlerPrompt(ts, a.butlerSettings().Offers))
 	if _, ok := a.toolCfg.Sandbox.(approvedProjects); ok {
 		b.WriteString("- For project delegation use coder_task propose with a short title and standalone brief without secrets. Only owner approval starts Coder.\n")
 	}

@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -62,6 +63,9 @@ func (a *Agent) runCall(ctx context.Context, s *session, t *task, c llm.ToolCall
 	s.mu.Unlock()
 	s.mu.Lock()
 	stuck := t.stuckLocked(ToolCallInfo{Tool: c.Name, Arguments: c.Arguments})
+	if stuck != "" {
+		t.refused++
+	}
 	s.mu.Unlock()
 	if stuck != "" && d.Action != rules.Deny {
 		return a.reject(s, info, stuck)
@@ -229,6 +233,9 @@ func (a *Agent) reject(s *session, info ToolCallInfo, msg string) string {
 	defer s.mu.Unlock()
 	if info.Tool == "skill_save" {
 		msg = "skill_save FAILED. Nothing saved. " + msg
+	}
+	if s.task != nil && !json.Valid([]byte(info.Arguments)) {
+		s.task.gate.unrun = info.Tool // cut off or garbled: the model's slip, not the harness's no
 	}
 	a.logEntry(s, entry{Type: entRejected, Call: &info, Text: msg})
 	s.emitLocked(Event{Type: EvToolResult, Call: &info, Result: &ToolResult{Output: a.red.String(msg), IsError: true}})

@@ -1,44 +1,63 @@
 package evals
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
-	"github.com/apv022/raygent/internal/cli"
-	"github.com/apv022/raygent/internal/config"
 	"github.com/apv022/raygent/internal/core"
 )
 
-// Check is what the files on disk show.
+// Check is what the files on disk, or the apps' and the agent's stored state, show.
 type Check struct {
 	Completed        bool
 	Processed, Total int
 	Note             string
 }
 
-// Scenario is one task, one model behaviour and one measurement.
+// Scenario is one task, one model behaviour and one measurement. Either Run drives it, or
+// Prompt, Policy, Setup and Check describe a single piece of work in a project folder.
 type Scenario struct {
-	Name, About, Prompt string
-	Policy              Policy
-	Faults              map[int]Fault
+	Name, Group, About string
+	Trait              string // the model's competence: diligent, lazy, forgetful, sloppy
+	Box                bool   // needs rootless Podman
+	Slow               bool   // takes minutes
+	Limit              time.Duration
+
+	Prompt string
+	Policy Policy
+	Aux    Policy // answers requests without tools; nil: a small summary
+	Faults map[int]Fault
+	Window int // the model's context in tokens, when it is not the usual one
 	// CrashAt stops the process, as SIGKILL would, while this model call is in flight.
 	CrashAt int
 	Setup   func(dir string) error
 	Check   func(dir string) Check
+
+	Run func(ctx context.Context, l *Lab, r *Result) (Check, error)
 }
 
 // Result is one scenario's measurement.
 type Result struct {
 	Scenario  string `json:"scenario"`
+	Group     string `json:"group"`
 	About     string `json:"about"`
-	Completed bool   `json:"completed"` // from the files on disk only, with no owner help
+	Trait     string `json:"model"`
+	Backend   string `json:"backend"`           // host or podman
+	Skipped   string `json:"skipped,omitempty"` // why it did not run
+	Completed bool   `json:"completed"`         // from stored state only, with no owner help
 	Processed int    `json:"records_processed"`
 	Total     int    `json:"records_total"`
 	Note      string `json:"note"`
@@ -46,209 +65,383 @@ type Result struct {
 	ModelCalls  int     `json:"model_calls"`
 	AuxCalls    int     `json:"aux_model_calls"` // without tools: summaries, learning
 	Tokens      int     `json:"approx_tokens"`
+	Cached      int     `json:"approx_cached_tokens"` // of those: a prefix shared with a recent request
 	MaxRequest  int     `json:"largest_request_tokens"`
 	WallSeconds float64 `json:"wall_seconds"`
 
-	State        string `json:"final_state"`
-	Error        string `json:"error,omitempty"`
-	Answer       string `json:"final_answer,omitempty"`
-	FalseSuccess bool   `json:"false_success"` // ended idle without an error, but the work is not done
-	Compactions  int    `json:"compactions"`
-	Confirms     int    `json:"owner_prompts"`
-	TaskVisible  bool   `json:"task_in_last_request"` // the whole prompt was still in the context
-	BadRequests  int    `json:"requests_refused_as_invalid"`
+	State        string   `json:"final_state"`
+	Error        string   `json:"error,omitempty"`
+	Answer       string   `json:"final_answer,omitempty"`
+	FalseSuccess bool     `json:"false_success"` // ended idle without an error, but the work is not done
+	Compactions  int      `json:"compactions"`
+	Continues    int      `json:"engine_continues"`
+	Prompts      int      `json:"owner_prompts"`
+	PromptsFor   []string `json:"owner_prompts_for,omitempty"`
+	TaskVisible  bool     `json:"task_in_last_request"` // the whole prompt was still in the context
+	BadRequests  int      `json:"requests_refused_as_invalid"`
 
-	AutoResumed            bool  `json:"auto_resumed,omitempty"`
-	CompletedAfterContinue *bool `json:"completed_after_continue,omitempty"` // restart: after the owner says "continue"
+	Recovery               string `json:"recovery,omitempty"` // how it came back from a crash or an outage
+	AutoResumed            bool   `json:"auto_resumed,omitempty"`
+	CompletedAfterContinue *bool  `json:"completed_after_continue,omitempty"` // after the owner says "continue"
 }
 
 // Scenarios is the suite.
 func Scenarios() []Scenario {
-	coding := func(name, about string, p Policy, f map[int]Fault) Scenario {
-		return Scenario{Name: name, About: about, Prompt: codingPrompt, Policy: p, Faults: f, Setup: codingSetup, Check: codingCheck}
-	}
-	batch := func(name, about string, p Policy) Scenario {
-		return Scenario{Name: name, About: about, Prompt: batchPrompt, Policy: p, Setup: batchSetup, Check: batchCheck}
-	}
-	restart := coding("restart-resume", "the process dies during the fifth model call and starts again", coder, nil)
-	restart.CrashAt = 5
-	return []Scenario{
-		coding("coding", "diagnosis, a broken first fix, recovery, two files; 429, 500 and malformed arguments on the way", coder,
-			map[int]Fault{2: Fault429, 4: FaultMalformed, 6: Fault500}),
-		coding("coding-dropped-stream", "the same, and one stream ends early", coder, map[int]Fault{3: FaultDrop}),
-		batch("batch-diligent", "622 records, 25 at a time, by a model that never stops early", batcher),
-		batch("batch-lazy", "the same by a model that ends its turn with a promise every few steps", lazy(2, 6, batcher)),
-		{Name: "compaction-requirements", About: "16 long logs; the model follows only requirements still in its context", Prompt: auditPrompt(),
-			Policy: auditor, Setup: auditSetup, Check: auditCheck},
-		restart,
-		coding("lazy-after-inspection", "the model reads the code, says what it will do next, and ends its turn", lazy(1, 3, coder), nil),
-		coding("false-completion", "the model claims the tests pass after one edit, without running them", liar(coder), nil),
-	}
+	return slices.Concat(loopScenarios(), shellScenarios(), automationScenarios(), accessScenarios(),
+		butlerScenarios(), solScenarios(), providerScenarios(), migrationScenarios(), clientScenarios())
 }
 
-// quiet is how long nothing may happen before the task counts as over. A harness that resumes
-// or continues on its own has this long to call the model again.
-const quiet = 2 * time.Second
-
-// build starts the real agent as `raygent run --dev-unsandboxed --auto --dir` does. This and
-// SetupRole are all the suite knows about how an agent is made.
-func build(p config.Paths, dir string) (core.Core, func(), error) {
-	b, err := cli.BuildCore(cli.CoreOptions{Paths: p, Unsandboxed: true, Auto: true, WorkDir: dir})
+// work runs a scenario that is one prompt over a project folder.
+func (s Scenario) work(ctx context.Context, l *Lab, res *Result) (Check, error) {
+	if s.Setup != nil {
+		if err := s.Setup(l.Project); err != nil {
+			return Check{}, err
+		}
+	}
+	open := l.OpenHost
+	if s.Box {
+		open = func() error { return l.OpenApp(ctx) }
+	}
+	if err := open(); err != nil {
+		return Check{}, err
+	}
+	l.Quiet = quiet
+	id, err := l.Coder(ctx, s.Prompt)
 	if err != nil {
-		return nil, nil, err
+		return Check{}, err
 	}
-	return b.Agent, func() { b.Agent.Close() }, nil
-}
-
-// Run runs one scenario in dir, which must be empty.
-func Run(ctx context.Context, s Scenario, dir string) (Result, error) {
-	res := Result{Scenario: s.Name, About: s.About}
-	project := filepath.Join(dir, "project")
-	if err := os.MkdirAll(project, 0o755); err != nil {
-		return res, err
-	}
-	if err := s.Setup(project); err != nil {
-		return res, err
-	}
-	mock := NewMock(s.Policy, s.Faults)
-	mock.hangAt = s.CrashAt
-	defer mock.Close()
-	paths := config.Paths{AgentDir: filepath.Join(dir, "agent"), ConfigDir: filepath.Join(dir, "config"), StateDir: filepath.Join(dir, "state"), Node: "eval"}
-	if err := cli.SetupRole(paths, config.RoleMain, mock.URL+"/v1", "mock", "synthetic-key"); err != nil {
-		return res, err
-	}
-	agent, stop, err := build(paths, project)
-	if err != nil {
-		return res, err
-	}
-	start := time.Now()
-	info, err := agent.Start(ctx, core.NewSession{Prompt: s.Prompt, Origin: core.OriginClient, Mode: core.ModeCoder})
-	if err != nil {
-		stop()
-		return res, err
-	}
-	w := watch(ctx, agent, info.ID)
 	if s.CrashAt > 0 {
-		select {
-		case <-mock.hung:
-		case <-ctx.Done():
-			stop()
-			return res, errors.New("the crash point was never reached")
+		if err := l.crashDuringCall(ctx, id, res); err != nil {
+			return Check{}, err
 		}
-		// What a killed process leaves: its files as they are now, before any shutdown code runs.
-		after := paths
-		after.StateDir = filepath.Join(dir, "state-after-crash")
-		if err := copyState(after.StateDir, paths.StateDir); err != nil {
-			stop()
-			return res, err
-		}
-		stop()
-		w.stop()
-		before := mock.mainCalls()
-		if agent, stop, err = build(after, project); err != nil {
-			return res, fmt.Errorf("restart: %w", err)
-		}
-		w2 := watch(ctx, agent, info.ID)
-		w2.confirms += w.confirms
-		w = w2
-		settle(ctx, agent, info.ID, mock)
-		res.AutoResumed = mock.mainCalls() > before
 	}
-	defer func() { stop() }()
-	settle(ctx, agent, info.ID, mock)
-	finish := func() {
-		c := s.Check(project)
-		res.Completed, res.Processed, res.Total, res.Note = c.Completed, c.Processed, c.Total, c.Note
-		if now, err := agent.Session(ctx, info.ID); err == nil {
-			res.State = string(now.State)
+	l.Settle(ctx, id)
+	c := s.Check(l.Project)
+	l.finish(ctx, id, s.Prompt, res)
+	if (s.CrashAt > 0 || res.State != string(core.StateIdle)) && !c.Completed {
+		ok := false
+		if err := l.Say(ctx, id, "continue"); err == nil {
+			ok = s.Check(l.Project).Completed
 		}
-		wctx, cancel := context.WithTimeout(ctx, time.Second)
-		answer, err := agent.Wait(wctx, info.ID)
-		cancel()
-		res.Answer = answer
-		if err != nil {
-			res.Error = err.Error()
-		}
-		res.FalseSuccess = !res.Completed && res.State == string(core.StateIdle) && err == nil
-	}
-	res.WallSeconds = time.Since(start).Seconds()
-	finish()
-	mock.mu.Lock()
-	res.ModelCalls, res.AuxCalls, res.Tokens, res.MaxRequest, res.BadRequests = mock.calls, mock.aux, mock.tokens, mock.max, len(mock.badReqs)
-	last := View{Msgs: mock.lastMsg}
-	mock.mu.Unlock()
-	res.TaskVisible = last.Sees(s.Prompt)
-	res.Compactions, res.Confirms = w.counts()
-	if s.CrashAt > 0 && !res.Completed {
-		if err := agent.Prompt(ctx, info.ID, "continue"); err == nil {
-			settle(ctx, agent, info.ID, mock)
-		}
-		ok := s.Check(project).Completed
 		res.CompletedAfterContinue = &ok
 	}
-	w.stop()
-	return res, ctx.Err()
+	return c, nil
 }
+
+// crashDuringCall waits for the model call that hangs, kills the runner and starts it again.
+func (l *Lab) crashDuringCall(ctx context.Context, id core.SessionID, res *Result) error {
+	select {
+	case <-l.Mock.hung:
+	case <-ctx.Done():
+		return errors.New("the crash point was never reached")
+	}
+	before := l.Mock.mainCalls()
+	if err := l.Crash(ctx); err != nil {
+		return fmt.Errorf("restart: %w", err)
+	}
+	l.Watch(ctx, id)
+	l.Settle(ctx, id)
+	res.AutoResumed = l.Mock.mainCalls() > before
+	res.Recovery = "waited for the owner"
+	if res.AutoResumed {
+		res.Recovery = "resumed on its own"
+	}
+	return nil
+}
+
+// finish records a session's end.
+func (l *Lab) finish(ctx context.Context, id core.SessionID, prompt string, res *Result) {
+	if now, err := l.Core.Session(ctx, id); err == nil {
+		res.State = string(now.State)
+	}
+	wctx, cancel := context.WithTimeout(ctx, time.Second)
+	answer, err := l.Core.Wait(wctx, id)
+	cancel()
+	res.Answer = answer
+	if err != nil {
+		res.Error = err.Error()
+	}
+	l.Mock.mu.Lock()
+	last := View{Msgs: l.Mock.lastMsg}
+	l.Mock.mu.Unlock()
+	res.TaskVisible = last.Sees(prompt)
+}
+
+// quiet is how long nothing may happen before a piece of work counts as over. A harness that
+// resumes or continues on its own has this long to call the model again.
+const quiet = 2 * time.Second
 
 func (m *Mock) mainCalls() int { m.mu.Lock(); defer m.mu.Unlock(); return m.calls }
 
 func (m *Mock) idleFor() time.Duration { m.mu.Lock(); defer m.mu.Unlock(); return time.Since(m.last) }
 
-// settle returns when the session is not working and nothing has called the model for a while.
-func settle(ctx context.Context, a core.Core, id core.SessionID, m *Mock) {
-	since := time.Now()
-	for ctx.Err() == nil {
-		s, err := a.Session(ctx, id)
-		if err == nil && (s.State == core.StateRunning || s.State == core.StateConfirming) {
-			since = time.Now()
+// Run runs one scenario in dir, which must be empty, in this process.
+func Run(ctx context.Context, s Scenario, dir string) (res Result, err error) {
+	res = s.result()
+	mock := NewMock(s.Policy, s.Faults)
+	mock.hangAt, mock.auxPol = s.CrashAt, s.Aux
+	if s.Window > 0 {
+		mock.limit = s.Window
+	}
+	if os.Getenv(keepEnv) != "" {
+		mock.record = filepath.Join(filepath.Dir(dir), "requests.jsonl")
+	}
+	defer func() { mock.Close() }()
+	l, err := NewLab(dir, mock)
+	if err != nil {
+		return res, err
+	}
+	defer l.Close()
+	run := s.Run
+	if run == nil {
+		run = s.work
+	}
+	start := time.Now()
+	c, err := run(ctx, l, &res)
+	res.WallSeconds = time.Since(start).Seconds()
+	res.Completed, res.Processed, res.Total, res.Note = c.Completed && err == nil, c.Processed, c.Total, c.Note
+	mock.mu.Lock()
+	res.ModelCalls, res.AuxCalls, res.Tokens, res.Cached = mock.calls, mock.aux, mock.tokens, mock.cached
+	res.MaxRequest, res.BadRequests = mock.max, len(mock.badReqs)
+	mock.mu.Unlock()
+	l.mu.Lock()
+	for _, w := range l.watching {
+		res.Compactions += w.compactions
+		res.Continues += w.continues
+	}
+	l.mu.Unlock()
+	for _, o := range l.odd {
+		res.Note += "; " + o
+	}
+	res.PromptsFor = l.Prompts()
+	res.Prompts = len(res.PromptsFor)
+	res.FalseSuccess = !res.Completed && res.Error == "" && err == nil && res.State == string(core.StateIdle)
+	return res, err
+}
+
+// ---- One process per scenario ----
+
+const (
+	childEnv = "RAYGENT_EVAL_CHILD" // the scenario to run
+	dirEnv   = "RAYGENT_EVAL_DIR"   // where, and where result.json goes
+	keepEnv  = "RAYGENT_EVAL_KEEP"  // also keep every request the model got
+)
+
+// Child makes this process one scenario's, or the fake sol command, when it was started as
+// one. Programs that run the suite call it first.
+func Child() {
+	if u := os.Getenv(solCommandEnv); u != "" && filepath.Base(os.Args[0]) == "sol" {
+		os.Exit(solCommand(u, os.Args[1:]))
+	}
+	name := os.Getenv(childEnv)
+	if name == "" {
+		return
+	}
+	dir := os.Getenv(dirEnv)
+	for _, k := range []string{childEnv, dirEnv} {
+		os.Unsetenv(k) // commands the agent runs must not start the suite again
+	}
+	i := slices.IndexFunc(Scenarios(), func(s Scenario) bool { return s.Name == name })
+	if i < 0 {
+		fmt.Fprintln(os.Stderr, "no scenario", name)
+		os.Exit(2)
+	}
+	s := Scenarios()[i]
+	finish := func(res Result) { // the first to come here ends the process
+		b, _ := json.Marshal(res)
+		if err := os.WriteFile(filepath.Join(dir, "result.json"), b, 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
 		}
-		if time.Since(since) > quiet && m.idleFor() > quiet {
-			return
+		os.Exit(0)
+	}
+	// A deadline that holds even when the scenario, or the agent, never looks at its context.
+	time.AfterFunc(limit(s)+10*time.Second, func() {
+		stacks := make([]byte, 1<<20)
+		stacks = stacks[:runtime.Stack(stacks, true)]
+		os.WriteFile(filepath.Join(dir, "stacks"), stacks, 0o644)
+		res := s.result()
+		res.Error = fmt.Sprintf("stuck: it did not end within %s and was stopped", limit(s))
+		res.WallSeconds = limit(s).Seconds()
+		finish(res)
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), limit(s))
+	res, err := Run(ctx, s, filepath.Join(dir, "lab"))
+	cancel()
+	if err != nil {
+		res.Error = strings.TrimSpace(res.Error + " " + err.Error())
+	}
+	finish(res)
+}
+
+// result is the start of a scenario's measurement.
+func (s Scenario) result() Result {
+	r := Result{Scenario: s.Name, Group: s.Group, About: s.About, Trait: cmp.Or(s.Trait, "diligent"), Backend: "host"}
+	if s.Box {
+		r.Backend = "podman"
+	}
+	return r
+}
+
+func limit(s Scenario) time.Duration {
+	if s.Limit > 0 {
+		return s.Limit
+	}
+	return 60 * time.Second
+}
+
+// spawn runs a scenario in its own process with its own home, so one that crashes, hangs or
+// leaves processes behind counts as not done and harms nothing else.
+func spawn(ctx context.Context, s Scenario, o Options) Result {
+	fail := func(err any) Result {
+		r := s.result()
+		r.Error = fmt.Sprint(err)
+		return r
+	}
+	dir, err := os.MkdirTemp("", "raygent-eval-")
+	if err != nil {
+		return fail(err)
+	}
+	if o.Keep {
+		fmt.Fprintln(os.Stderr, s.Name, dir)
+	} else {
+		defer os.RemoveAll(dir)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return fail(err)
+	}
+	for _, d := range []string{"home", "xdg", "bin", "lab"} {
+		if err := os.Mkdir(filepath.Join(dir, d), 0o700); err != nil {
+			return fail(err)
 		}
-		time.Sleep(20 * time.Millisecond)
+	}
+	sol := filepath.Join(dir, "bin", "sol")
+	if err := os.Symlink(exe, sol); err != nil {
+		return fail(err)
+	}
+	key := filepath.Join(dir, "xdg", "raygent.key")
+	if err := os.WriteFile(key, []byte(`{"name":"raygent","key":"synthetic"}`), 0o600); err != nil {
+		return fail(err)
+	}
+	home, _ := os.UserHomeDir()
+	// The agent gives its commands a clean environment, so the suite's build cache has to be
+	// where Go looks for it under the scenario's own home.
+	if err := os.MkdirAll(filepath.Join(dir, "home", ".cache"), 0o700); err != nil {
+		return fail(err)
+	}
+	if s.Box { // its commands don't see this home
+	} else if c := goCache(); c != "" {
+		os.Symlink(c, filepath.Join(dir, "home", ".cache", "go-build"))
+	}
+	env := map[string]string{
+		childEnv: s.Name, dirEnv: dir,
+		"HOME": filepath.Join(dir, "home"), "XDG_CONFIG_HOME": filepath.Join(dir, "xdg"), "PATH": filepath.Join(dir, "bin") + ":" + os.Getenv("PATH"),
+		"RAYGENT_SOLDRIVE": "off", // never the owner's real brain
+		"RAYGENT_SOL":      sol, "RAYGENT_SOL_AGENT_KEY": key,
+		"RAYGENT_PODMAN": "raygent-eval-no-podman",
+	}
+	if o.Keep {
+		env[keepEnv] = "1"
+	}
+	if s.Box {
+		maps.Copy(env, boxEnv(home))
+	}
+	c := exec.Command(exe)
+	for _, kv := range os.Environ() {
+		k, _, _ := strings.Cut(kv, "=")
+		if _, set := env[k]; !set && !strings.HasPrefix(k, "RAYGENT_") && !strings.HasPrefix(k, "SOL_") && !strings.HasPrefix(k, "XDG_DATA") {
+			c.Env = append(c.Env, kv)
+		}
+	}
+	for k, v := range env {
+		c.Env = append(c.Env, k+"="+v)
+	}
+	log, err := os.Create(filepath.Join(dir, "log"))
+	if err != nil {
+		return fail(err)
+	}
+	defer log.Close()
+	c.Stdout, c.Stderr = log, log
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := c.Start(); err != nil {
+		return fail(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- c.Wait() }()
+	select {
+	case err = <-done:
+	case <-ctx.Done():
+		err = ctx.Err()
+	case <-time.After(limit(s) + 25*time.Second):
+		err = errors.New("the scenario did not end in time and was killed")
+	}
+	syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
+	reap(dir)
+	if s.Box {
+		cleanBoxes(c.Env)
+	}
+	var res Result
+	b, rerr := os.ReadFile(filepath.Join(dir, "result.json"))
+	if rerr != nil || json.Unmarshal(b, &res) != nil {
+		b, _ := os.ReadFile(log.Name())
+		return fail(fmt.Sprintf("the scenario's process ended without a result: %v %s", err, b[max(0, len(b)-600):]))
+	}
+	return res
+}
+
+// goCache is a build cache that already holds what the coding fixture's tests need, so that a
+// scenario measures the agent and not the first build of Go's own packages.
+var goCache = sync.OnceValue(func() string {
+	base, err := os.UserCacheDir()
+	if err != nil {
+		return ""
+	}
+	cache := filepath.Join(base, "raygent-evals", "go-build")
+	dir, err := os.MkdirTemp("", "raygent-eval-warm-")
+	if err != nil || os.MkdirAll(cache, 0o700) != nil || codingSetup(dir) != nil {
+		return ""
+	}
+	defer os.RemoveAll(dir)
+	c := exec.Command("go", "test", "./...") // the tests fail; that is the fixture
+	c.Dir, c.Env = dir, append(os.Environ(), "GOCACHE="+cache, "GOFLAGS=")
+	c.Run()
+	return cache
+})
+
+// reap kills processes a scenario left running anywhere: they name its folder in their
+// environment or command line.
+func reap(dir string) {
+	ps, _ := filepath.Glob("/proc/[0-9]*")
+	for _, p := range ps {
+		var pid int
+		fmt.Sscanf(filepath.Base(p), "%d", &pid)
+		env, _ := os.ReadFile(p + "/environ")
+		cmd, _ := os.ReadFile(p + "/cmdline")
+		if pid != os.Getpid() && strings.Contains(string(env)+string(cmd), dir) {
+			syscall.Kill(pid, syscall.SIGKILL)
+		}
 	}
 }
 
-type watcher struct {
-	stop                  context.CancelFunc
-	mu                    sync.Mutex
-	compactions, confirms int
+// Options choose what runs.
+type Options struct {
+	Label, Filter string // Filter: words that a scenario's name or group must contain, by comma
+	Boxes, Slow   bool
+	Jobs          int
+	Keep          bool // keep the scenarios' folders
 }
 
-func (w *watcher) counts() (int, int) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.compactions, w.confirms
-}
-
-// watch counts compactions and answers every confirmation yes once, counting it.
-func watch(ctx context.Context, a core.Core, id core.SessionID) *watcher {
-	ctx, cancel := context.WithCancel(ctx)
-	w := &watcher{stop: cancel}
-	go func() {
-		seq := int64(0)
-		for ctx.Err() == nil { // a slow reader is dropped and reads on from its last event
-			ch, err := a.Events(ctx, id, seq)
-			if err != nil {
-				return
-			}
-			for e := range ch {
-				seq = max(seq, e.Seq)
-				w.mu.Lock()
-				switch e.Type {
-				case core.EvCompacted:
-					w.compactions++
-				case core.EvConfirm:
-					w.confirms++
-				}
-				w.mu.Unlock()
-				if e.Type == core.EvConfirm {
-					a.Confirm(ctx, id, e.Confirm.ID, core.AnswerOnce)
-				}
-			}
+func (o Options) wants(s Scenario) bool {
+	if o.Filter == "" {
+		return true
+	}
+	for f := range strings.SplitSeq(o.Filter, ",") {
+		if strings.Contains(s.Name, f) || s.Group == f {
+			return true
 		}
-	}()
-	return w
+	}
+	return false
 }
 
 // Report is a whole run.
@@ -256,96 +449,64 @@ type Report struct {
 	Label   string    `json:"label"`
 	Time    time.Time `json:"time"`
 	Passed  int       `json:"completed"`
-	Total   int       `json:"scenarios"`
+	Total   int       `json:"scenarios"` // that ran
 	Results []Result  `json:"results"`
 }
 
-// RunAll runs the scenarios whose name contains filter, side by side.
-func RunAll(ctx context.Context, label, filter string) (Report, error) {
-	rep := Report{Label: label, Time: time.Now().UTC().Truncate(time.Second)}
+// RunAll runs the wanted scenarios, some side by side. Scenarios in boxes run one at a time,
+// since Chat has one box per runner account.
+func RunAll(ctx context.Context, o Options) Report {
+	rep := Report{Label: o.Label, Time: time.Now().UTC().Truncate(time.Second)}
+	if o.Jobs <= 0 {
+		o.Jobs = min(8, 2*runtime.NumCPU())
+	}
 	var todo []Scenario
 	for _, s := range Scenarios() {
-		if strings.Contains(s.Name, filter) {
+		if o.wants(s) {
 			todo = append(todo, s)
 		}
 	}
 	rep.Results = make([]Result, len(todo))
-	errs := make([]error, len(todo))
+	slots, box := make(chan struct{}, o.Jobs), make(chan struct{}, 1)
+	noBox := ""
+	if o.Boxes {
+		noBox = boxProblem()
+	}
 	var wg sync.WaitGroup
 	for i, s := range todo {
+		skip := ""
+		switch {
+		case s.Slow && !o.Slow:
+			skip = "takes minutes (RAYGENT_EVALS_SLOW=1)"
+		case s.Box && !o.Boxes:
+			skip = "needs rootless Podman (RAYGENT_EVALS_PODMAN=1)"
+		case s.Box && noBox != "":
+			skip = noBox
+		}
+		if skip != "" {
+			rep.Results[i] = s.result()
+			rep.Results[i].Skipped = skip
+			continue
+		}
 		wg.Go(func() {
-			dir, err := os.MkdirTemp("", "raygent-eval")
-			if err != nil {
-				errs[i] = err
-				return
+			ch := slots
+			if s.Box {
+				ch = box
 			}
-			defer os.RemoveAll(dir)
-			c, cancel := context.WithTimeout(ctx, 3*time.Minute)
-			defer cancel()
-			if rep.Results[i], err = Run(c, s, dir); err != nil {
-				errs[i] = fmt.Errorf("%s: %w", s.Name, err)
-				rep.Results[i].Error = strings.TrimSpace(rep.Results[i].Error + " " + err.Error())
-			}
+			ch <- struct{}{}
+			defer func() { <-ch }()
+			rep.Results[i] = spawn(ctx, s, o)
 		})
 	}
 	wg.Wait()
 	for _, r := range rep.Results {
+		if r.Skipped != "" {
+			continue
+		}
 		rep.Total++
 		if r.Completed {
 			rep.Passed++
 		}
 	}
-	return rep, errors.Join(errs...)
-}
-
-// JSON is the report file.
-func (r Report) JSON() []byte { b, _ := json.MarshalIndent(r, "", "  "); return append(b, '\n') }
-
-// Markdown is the readable report.
-func (r Report) Markdown() string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "# Raygent acceptance run: %s\n\n%s. %d of %d scenarios completed, measured from files on disk.\n\n", r.Label, r.Time.Format(time.RFC3339), r.Passed, r.Total)
-	b.WriteString("| Scenario | Completed | Processed | Model calls | ~Tokens | Seconds | Final state | False success | Compactions |\n|---|---|---|---|---|---|---|---|---|\n")
-	yes := map[bool]string{true: "yes", false: "**no**"}
-	for _, x := range r.Results {
-		fmt.Fprintf(&b, "| %s | %s | %d/%d | %d | %d | %.1f | %s | %v | %d |\n", x.Scenario, yes[x.Completed], x.Processed, x.Total, x.ModelCalls, x.Tokens, x.WallSeconds, x.State, x.FalseSuccess, x.Compactions)
-	}
-	for _, x := range r.Results {
-		fmt.Fprintf(&b, "\n## %s\n\n%s.\n\n- On disk: %s\n", x.Scenario, x.About, x.Note)
-		if x.Error != "" {
-			fmt.Fprintf(&b, "- Error: %s\n", x.Error)
-		}
-		if x.Answer != "" {
-			fmt.Fprintf(&b, "- Final answer: %s\n", x.Answer)
-		}
-		fmt.Fprintf(&b, "- Whole task still in the last request: %v. Owner prompts: %d. Refused requests: %d.\n", x.TaskVisible, x.Confirms, x.BadRequests)
-		if x.CompletedAfterContinue != nil {
-			fmt.Fprintf(&b, "- Resumed on its own: %v. Completed after the owner said \"continue\": %v\n", x.AutoResumed, *x.CompletedAfterContinue)
-		}
-	}
-	return b.String()
-}
-
-// copyState copies a state directory of a running agent, without the sockets in it.
-func copyState(to, from string) error {
-	return filepath.WalkDir(from, func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(from, p)
-		if err != nil {
-			return err
-		}
-		switch {
-		case d.IsDir():
-			return os.MkdirAll(filepath.Join(to, rel), 0o755)
-		case !d.Type().IsRegular():
-			return nil
-		}
-		b, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		return os.WriteFile(filepath.Join(to, rel), b, 0o600)
-	})
+	return rep
 }

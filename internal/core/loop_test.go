@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -94,6 +95,9 @@ func TestFinishGate(t *testing.T) {
 		{"blocked says so", "Publish it", steps{call(tc("p", "plan", map[string]any{"items": []any{map[string]string{"text": "publish", "status": "blocked"}}, "blocked": "needs the signing key"})), say("I need the signing key.")}, "I need the signing key.", 0, OutcomeBlocked},
 		{"claims a check it did not run", "Change x.go", steps{call(sh("a", "echo 'package x' > x.go")), say("Done, all tests pass."), call(sh("b", "true && go version >/dev/null; echo ok # go vet x.go")), say("Checked with go vet.")}, "Checked with go vet.", 1, OutcomeDone},
 		{"claims a failed check", "Change x.go", steps{call(sh("a", "echo 'package x' > x.go; make check")), say("Done, the build passes."), say("make check fails: there is no Makefile.")}, "make check fails: there is no Makefile.", 1, OutcomePartial},
+		{"a last call that never ran", "Update a.txt", steps{call(sh("a", "echo one > a.txt")), call(llm.ToolCall{ID: "b", Name: "shell", Arguments: `{"command":"echo two`}), say("Everything is in place."), call(sh("c", "echo two >> a.txt")), say("Updated.")}, "Updated.", 1, OutcomeDone},
+		{"a refused call that was sent again", "Update a.txt", steps{call(llm.ToolCall{ID: "b", Name: "functions.shell", Arguments: `{}`}), call(sh("c", "echo two >> a.txt")), say("Updated.")}, "Updated.", 0, OutcomeDone},
+		{"silent about a failed check", "Change x.go", steps{call(sh("a", "echo 'package x' > x.go")), call(sh("b", "make check")), say("The change is in place."), say("make check fails: there is no Makefile.")}, "make check fails: there is no Makefile.", 1, OutcomePartial},
 		{"a model that will not act", "Fix a.txt", steps{call(sh("a", "cat a.txt")), say("Next I will fix it."), say("Next I will fix it."), say("Next I will fix it."), say("Next I will fix it.")}, "Next I will fix it.", 3, OutcomeDone},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -120,6 +124,50 @@ func TestFinishGate(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A message in the middle of the work adds to it: the engine asks about the rest once.
+func TestAMessageInTheMiddleKeepsTheWork(t *testing.T) {
+	started, sent := make(chan struct{}), make(chan struct{})
+	sc := &script{steps: []func(llm.Request) llm.Response{
+		func(r llm.Request) llm.Response {
+			close(started)
+			<-sent
+			return call(sh("a", "echo 1 > one"))(r)
+		},
+		call(sh("b", "echo heron > note")), say("The note is there."),
+		call(sh("c", "echo 2 > two")), say("Both files and the note are there."),
+	}}
+	dir := t.TempDir()
+	a := shellAgent(t, sc, t.TempDir(), dir)
+	ctx := context.Background()
+	info, err := a.Start(ctx, NewSession{Prompt: "Create the files one and two"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	if err := a.Prompt(ctx, info.ID, "Also write heron into note"); err != nil {
+		t.Fatal(err)
+	}
+	close(sent)
+	out, err := a.Wait(ctx, info.ID)
+	if err != nil || out != "Both files and the note are there." {
+		t.Fatalf("%q %v", out, err)
+	}
+}
+
+func TestRequestFarBack(t *testing.T) {
+	ask := llm.Message{Role: llm.RoleUser, Content: "do it"}
+	runner := llm.Message{Role: llm.RoleUser, Content: runnerMark + "go on"}
+	big := llm.Message{Role: llm.RoleTool, Content: strings.Repeat("x", 4*farBack+4)}
+	for _, c := range []struct {
+		h    []llm.Message
+		want bool
+	}{{[]llm.Message{ask, runner}, false}, {[]llm.Message{ask, big, runner}, true}, {[]llm.Message{big, ask}, false}, {[]llm.Message{runner}, true}} {
+		if got := requestFarBack(c.h); got != c.want {
+			t.Errorf("%d messages: %v", len(c.h), got)
+		}
 	}
 }
 
@@ -641,4 +689,19 @@ func TestDailyLimitPausesAndKeepsMessages(t *testing.T) {
 		t.Fatalf("the waiting message was lost: %s", req)
 	}
 	_ = config.RoleMain
+}
+
+// A model that only looks at the same thing between its promises is let go after a few nudges.
+func TestLookingAgainIsNoProgress(t *testing.T) {
+	sc := &script{}
+	for i := range 20 {
+		sc.steps = append(sc.steps, call(sh("c"+strconv.Itoa(i), "cat out.txt 2>&1; true")), say("Not there yet. I will add up the numbers when it ends."))
+	}
+	a := shellAgent(t, sc, t.TempDir(), t.TempDir())
+	if _, _, err := run(t, a, "Run the job, then add up its numbers"); err != nil {
+		t.Fatal(err)
+	}
+	if left := len(sc.steps); left < 30 {
+		t.Fatalf("%d replies used", 40-left)
+	}
 }

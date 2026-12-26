@@ -1,0 +1,6 @@
+# Set from Raygent's settings panel.
+coder_host_shell = false
+auto = false
+notify = true
+local_runner = true
+agent_name = "Alfred"

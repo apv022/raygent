@@ -51,10 +51,25 @@ func recentFrom(h []llm.Message, keep int) int {
 		}
 		i--
 	}
+	// What came after the model's last reply it has not read yet, even when a message of the
+	// engine or the owner follows. Shortened now, it would be lost for good.
+	if last := lastReply(h); last < i && estimateTokens("", h[last:]) <= 2*keep {
+		i = last
+	}
 	for i > 0 && i < len(h) && h[i].Role == llm.RoleTool {
 		i--
 	}
 	return i
+}
+
+// lastReply is the index of the model's newest message, or len(h).
+func lastReply(h []llm.Message) int {
+	for i := len(h) - 1; i >= 0; i-- {
+		if h[i].Role == llm.RoleAssistant {
+			return i
+		}
+	}
+	return len(h)
 }
 
 // trimView returns the history with everything before upTo shortened. It never modifies h.

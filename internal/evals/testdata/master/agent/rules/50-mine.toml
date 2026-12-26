@@ -1,0 +1,6 @@
+[[rule]]
+name = "no-farewell-file"
+tool = "write"
+match = { path = ["/**/farewell.txt"] }
+action = "deny"
+reason = "The owner said so."
