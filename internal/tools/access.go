@@ -40,11 +40,11 @@ func (e Effect) String() string {
 // change. The per-command checks refuse the options that write.
 var readOnlyCommands = map[string]func(args []string) bool{
 	"ls": anyArgs, "cat": anyArgs, "head": anyArgs, "tail": noFollow, "wc": anyArgs, "du": anyArgs,
-	"df": anyArgs, "stat": anyArgs, "pwd": anyArgs, "echo": anyArgs, "printf": anyArgs, "id": anyArgs,
+	"df": anyArgs, "stat": anyArgs, "pwd": anyArgs, "echo": anyArgs, "printf": noVariable, "id": anyArgs,
 	"whoami": anyArgs, "uname": anyArgs, "basename": anyArgs, "dirname": anyArgs, "realpath": anyArgs,
 	"readlink": anyArgs, "cut": anyArgs, "tr": anyArgs, "nl": anyArgs, "md5sum": anyArgs,
-	"sha1sum": anyArgs, "sha256sum": anyArgs, "sha512sum": anyArgs, "cksum": anyArgs, "test": anyArgs,
-	"[": anyArgs, "true": anyArgs, "false": anyArgs, "grep": anyArgs, "egrep": anyArgs, "fgrep": anyArgs,
+	"sha1sum": anyArgs, "sha256sum": anyArgs, "sha512sum": anyArgs, "cksum": anyArgs, "test": noVariable,
+	"[": noVariable, "true": anyArgs, "false": anyArgs, "grep": anyArgs, "egrep": anyArgs, "fgrep": anyArgs,
 	"jq": anyArgs, "column": anyArgs, "rev": anyArgs, "comm": anyArgs, "seq": anyArgs,
 	"find": findReadOnly, "sort": sortReadOnly, "uniq": uniqReadOnly, "tree": treeReadOnly,
 	"file": fileReadOnly, "date": dateReadOnly, "git": gitReadOnly, "which": anyArgs,
@@ -53,10 +53,33 @@ var readOnlyCommands = map[string]func(args []string) bool{
 
 func anyArgs([]string) bool { return true }
 
+// noVariable refuses -v of test, [ and printf: bash runs a substitution in the index of the
+// variable it names, as in test -v 'a[$(command)]'.
+func noVariable(args []string) bool {
+	for _, a := range args {
+		if strings.HasPrefix(a, "-v") {
+			return false
+		}
+	}
+	return true
+}
+
+// longOption reports whether arg is the long option name, which may be shortened to its first
+// letters. least is how much of it no other option of the command shares.
+func longOption(arg, name, least string) bool {
+	arg, _, _ = strings.Cut(arg, "=")
+	return strings.HasPrefix(name, arg) && strings.HasPrefix(arg, least)
+}
+
+// shortOption reports whether arg has one of letters in a group of short options.
+func shortOption(arg, letters string) bool {
+	return strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && strings.ContainsAny(arg, letters)
+}
+
 // tail -f never ends on its own; keep it out of the no-prompt path.
 func noFollow(args []string) bool {
 	for _, a := range args {
-		if a == "-f" || a == "-F" || strings.HasPrefix(a, "--follow") {
+		if shortOption(a, "fF") || longOption(a, "--follow", "--f") {
 			return false
 		}
 	}
@@ -73,9 +96,10 @@ func findReadOnly(args []string) bool {
 	return true
 }
 
+// sort writes with -o and starts the program of --compress-program.
 func sortReadOnly(args []string) bool {
 	for _, a := range args {
-		if a == "-o" || strings.HasPrefix(a, "--output") || (strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.Contains(a, "o")) {
+		if shortOption(a, "o") || longOption(a, "--output", "--o") || longOption(a, "--compress-program", "--co") {
 			return false
 		}
 	}
@@ -86,7 +110,7 @@ func sortReadOnly(args []string) bool {
 func uniqReadOnly(args []string) bool {
 	n := 0
 	for _, a := range args {
-		if !strings.HasPrefix(a, "-") {
+		if a == "-" || !strings.HasPrefix(a, "-") {
 			n++
 		}
 	}
@@ -95,7 +119,7 @@ func uniqReadOnly(args []string) bool {
 
 func treeReadOnly(args []string) bool {
 	for _, a := range args {
-		if a == "-o" || strings.HasPrefix(a, "-o") && !strings.HasPrefix(a, "--") {
+		if shortOption(a, "oR") {
 			return false
 		}
 	}
@@ -104,7 +128,7 @@ func treeReadOnly(args []string) bool {
 
 func fileReadOnly(args []string) bool {
 	for _, a := range args {
-		if a == "-C" || a == "--compile" {
+		if shortOption(a, "C") || longOption(a, "--compile", "--c") {
 			return false
 		}
 	}
@@ -113,7 +137,7 @@ func fileReadOnly(args []string) bool {
 
 func dateReadOnly(args []string) bool {
 	for _, a := range args {
-		if a == "-s" || strings.HasPrefix(a, "--set") {
+		if a == "-s" || a == "-us" || longOption(a, "--set", "--s") {
 			return false
 		}
 	}
@@ -133,7 +157,7 @@ func gitReadOnly(args []string) bool {
 	switch args[0] {
 	case "status", "log", "diff", "show", "ls-files", "rev-parse", "blame", "describe", "shortlog":
 		for _, a := range args[1:] {
-			if a == "--output" || strings.HasPrefix(a, "--output=") || a == "--ext-diff" || a == "--textconv" {
+			if longOption(a, "--output", "--ou") || longOption(a, "--ext-diff", "--ex") || longOption(a, "--textconv", "--textc") {
 				return false
 			}
 		}
@@ -268,7 +292,7 @@ func splitShell(script string) ([][]shellWord, bool) {
 			i = j
 		case c == '`', c == '(', c == ')', c == '{' && !in, c == '}' && !in:
 			return nil, false
-		case c == '$' && next == '(':
+		case c == '$' && (next == '(' || next == '\''): // $'...' has escapes of its own
 			return nil, false
 		case c == '#' && !in:
 			for i < len(r) && r[i] != '\n' {

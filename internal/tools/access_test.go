@@ -15,6 +15,7 @@ func TestClassifyShell(t *testing.T) {
 		"du -sh /work/* 2>&1 | sort -h",
 		"grep -rn 'TODO' /work/Projects && echo done || echo none",
 		"git status; git log --oneline -5; git diff",
+		"sort -u a | uniq -c; test -f a && printf '%s' b; git log --only x",
 	}
 	for _, s := range reads {
 		if got := ClassifyShell(s); got != EffectRead {
@@ -30,6 +31,10 @@ func TestClassifyShell(t *testing.T) {
 		"git branch new", "git checkout .", "tail -f log", "date -s now", "apt-get install x", "pip install x",
 		"bash -c ls", "env ls", "command rm x", "cat a 1>b", "ls 2>/work/err", "ls &>/dev/null",
 		"ls\\", "echo 'unterminated", "tree -o out",
+		// What bash runs or writes although the words look harmless.
+		`echo $'\'' ; touch x #'`, `test -v 'a[$(touch x)]'`, `[ -v 'a[$(touch x)]' ]`, `printf -v 'a[$(touch x)]' y`,
+		"sort --ou=out in", "sort --compress-program=./x in", "sort --comp ./x in", "cat in | uniq - out", "tree -ao out",
+		"file --comp -m m", "date --se=now", "git diff --outpu=x", "tail -fn1 log",
 	}
 	for _, s := range changes {
 		if got := ClassifyShell(s); got == EffectRead {

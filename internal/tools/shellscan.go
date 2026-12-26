@@ -1,6 +1,9 @@
 package tools
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+)
 
 // A small lenient shell reader. ClassifyShell proves that a script only reads and gives up on
 // anything unusual. This one never gives up: it finds the commands a script starts, through
@@ -34,9 +37,8 @@ func scanDepth(script string, depth int) []shellCommand {
 	var out []shellCommand
 	for _, seg := range scanSegments(script) {
 		var c shellCommand
-		for _, w := range seg.words {
-			c.args = append(c.args, w.text)
-			for _, sub := range w.subs {
+		nested := func(subs []string) {
+			for _, sub := range subs {
 				inner := scanDepth(sub, depth+1)
 				out = append(out, inner...)
 				for _, ic := range inner {
@@ -46,6 +48,11 @@ func scanDepth(script string, depth int) []shellCommand {
 				}
 			}
 		}
+		for _, w := range seg.words {
+			c.args = append(c.args, w.text)
+			nested(w.subs)
+		}
+		nested(seg.subs)
 		c.literal = c.args
 		c.args = unwrap(c.args)
 		c.code = strings.Join(seg.docs, "\n")
@@ -133,7 +140,7 @@ func unwrap(a []string) []string {
 			continue
 		}
 		switch base(a[0]) {
-		case "if", "then", "elif", "else", "while", "until", "do", "!", "{", "time", "exec", "nohup", "command", "builtin", "setsid", "stdbuf", "chronic", "unbuffer":
+		case "if", "then", "elif", "else", "while", "until", "do", "!", "{", "time", "exec", "nohup", "command", "builtin", "coproc", "setsid", "stdbuf", "chronic", "unbuffer":
 			a = skipFlags(a[1:], "oea")
 		case "sudo", "doas":
 			a = skipFlags(a[1:], "ugCpTRDhr")
@@ -155,9 +162,114 @@ func unwrap(a []string) []string {
 	return nil
 }
 
+// ansiQuote reads a $'...' string whose text starts at i. Unlike in '...', a backslash escapes
+// the closing quote. It returns the text and the index of that quote.
+func ansiQuote(r []rune, i int) (string, int) {
+	var b strings.Builder
+	for ; i < len(r) && r[i] != '\''; i++ {
+		if r[i] != '\\' || i+1 >= len(r) {
+			b.WriteRune(r[i])
+			continue
+		}
+		i++
+		digits, base, most, set := i, 8, 3, "01234567"
+		if r[i] == 'x' {
+			digits, base, most, set = i+1, 16, 2, "0123456789abcdefABCDEF"
+		}
+		end := digits
+		for end < len(r) && end-digits < most && strings.ContainsRune(set, r[end]) {
+			end++
+		}
+		if n, err := strconv.ParseUint(string(r[digits:end]), base, 32); err == nil {
+			b.WriteRune(rune(n))
+			i = end - 1
+			continue
+		}
+		switch r[i] {
+		case 'n':
+			b.WriteByte('\n')
+		case 't':
+			b.WriteByte('\t')
+		default:
+			b.WriteRune(r[i])
+		}
+	}
+	return b.String(), i
+}
+
+// closeParen finds the end of a $( ) body that starts at i: the index of its closing bracket, or
+// len(r). Quotes, nested substitutions and comments are stepped over.
+func closeParen(r []rune, i int) int {
+	depth := 1
+	for ; i < len(r); i++ {
+		switch r[i] {
+		case '\\':
+			i++
+		case '\'':
+			if i > 0 && r[i-1] == '$' {
+				_, i = ansiQuote(r, i+1)
+				continue
+			}
+			for i++; i < len(r) && r[i] != '\''; i++ {
+			}
+		case '"':
+			for i++; i < len(r) && r[i] != '"'; i++ {
+				if r[i] == '\\' {
+					i++
+				} else if r[i] == '$' && i+1 < len(r) && r[i+1] == '(' {
+					i = closeParen(r, i+2)
+				}
+			}
+		case '#':
+			if i == 0 || strings.ContainsRune(" \t\n;(", r[i-1]) {
+				for i+1 < len(r) && r[i+1] != '\n' {
+					i++
+				}
+			}
+		case '(':
+			depth++
+		case ')':
+			if depth--; depth == 0 {
+				return i
+			}
+		}
+	}
+	return len(r)
+}
+
+// docSubs lists the substitutions the shell runs in the body of a here-document.
+func docSubs(body string) []string {
+	r := []rune(body)
+	var subs []string
+	for i := 0; i < len(r); i++ {
+		switch {
+		case r[i] == '\\':
+			i++
+		case r[i] == '`':
+			start := i + 1
+			for i++; i < len(r) && r[i] != '`'; i++ {
+				if r[i] == '\\' {
+					i++
+				}
+			}
+			subs = append(subs, string(r[start:min(i, len(r))]))
+		case r[i] == '$' && i+1 < len(r) && r[i+1] == '(':
+			if i+2 < len(r) && r[i+2] == '(' {
+				i += 2 // arithmetic; what it holds is looked at next
+				continue
+			}
+			end := closeParen(r, i+2)
+			subs = append(subs, string(r[i+2:min(end, len(r))]))
+			i = end
+		}
+	}
+	return subs
+}
+
 type scanSegment struct {
 	words []scanWord
 	docs  []string // here-document bodies and here-strings
+	subs  []string // substitutions the shell runs inside them
 }
 
 func scanSegments(script string) []scanSegment {
@@ -168,9 +280,10 @@ func scanSegments(script string) []scanSegment {
 	var subs []string
 	in, quoted := false, false
 	type doc struct {
-		end   string
-		strip bool
-		seg   int
+		end    string
+		strip  bool
+		quoted bool // the body is taken as it stands
+		seg    int
 	}
 	var pending []doc
 	skipNext := false // the next word is a redirection target
@@ -180,6 +293,7 @@ func scanSegments(script string) []scanSegment {
 			switch {
 			case hereString:
 				cur.docs = append(cur.docs, word.String())
+				cur.subs = append(cur.subs, subs...)
 			case skipNext && len(subs) == 0:
 			default:
 				cur.words = append(cur.words, scanWord{word.String(), quoted, subs})
@@ -200,23 +314,8 @@ func scanSegments(script string) []scanSegment {
 	}
 	// substitution reads a $( ) or backtick body starting after the opener.
 	paren := func(i int) (string, int) {
-		depth, start := 1, i
-		for ; i < len(r); i++ {
-			switch r[i] {
-			case '\\':
-				i++
-			case '\'':
-				for i++; i < len(r) && r[i] != '\''; i++ {
-				}
-			case '(':
-				depth++
-			case ')':
-				if depth--; depth == 0 {
-					return string(r[start:i]), i
-				}
-			}
-		}
-		return string(r[start:min(i, len(r))]), len(r)
+		end := closeParen(r, i)
+		return string(r[min(i, len(r)):end]), end
 	}
 	tick := func(i int) (string, int) {
 		start := i
@@ -246,6 +345,11 @@ func scanSegments(script string) []scanSegment {
 				in, quoted = true, true
 				i++
 			}
+		case c == '$' && at(1) == '\'':
+			text, end := ansiQuote(r, i+2)
+			word.WriteString(text)
+			in, quoted = true, true
+			i = end
 		case c == '\'':
 			for i++; i < len(r) && r[i] != '\''; i++ {
 				word.WriteRune(r[i])
@@ -324,7 +428,11 @@ func scanSegments(script string) []scanSegment {
 					}
 					idx := min(d.seg, endSegIndex)
 					if idx < len(segs) {
-						segs[idx].docs = append(segs[idx].docs, strings.Join(body, "\n"))
+						text := strings.Join(body, "\n")
+						segs[idx].docs = append(segs[idx].docs, text)
+						if !d.quoted {
+							segs[idx].subs = append(segs[idx].subs, docSubs(text)...)
+						}
 					}
 				}
 				pending = nil
@@ -374,6 +482,8 @@ func scanSegments(script string) []scanSegment {
 					i++
 					if r[i] != '\'' && r[i] != '"' && r[i] != '\\' {
 						end.WriteRune(r[i])
+					} else {
+						d.quoted = true
 					}
 				}
 				d.end = end.String()

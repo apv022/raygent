@@ -96,8 +96,41 @@ func TestSolEffect(t *testing.T) {
 	}
 }
 
+// Text that only looks like a quote must not hide the command behind it.
+func TestOutboundBehindQuotesAndDocuments(t *testing.T) {
+	const push = "git push origin"
+	for _, s := range []string{
+		`echo $'\''; git push origin #'`,
+		`echo $'it\'s'; git push origin`,
+		`x=$(echo ")"; git push origin)`,
+		`x="$(echo ")"; git push origin)"`,
+		"x=$(\n# it's fine\ngit push origin)",
+		"cat <<EOF\nresult: $(git push origin)\nEOF",
+		"cat <<EOF\n`git push origin`\nEOF",
+		`cat <<< "$(git push origin)"`,
+		`$'\x67it' push origin`,
+		"coproc git push origin",
+	} {
+		if got := OutboundScopes(s); len(got) != 1 || got[0] != push {
+			t.Errorf("%q: %v", s, got)
+		}
+	}
+	for _, s := range []string{
+		"cat <<'EOF'\n$(git push origin)\nEOF", "cat <<EOF\n\\$(git push origin) and $((1+2))\nEOF",
+		`git commit -m "say \"$(date)\" then git push origin"`, `echo $'git push\n; git push origin'`,
+	} {
+		if got := OutboundScopes(s); len(got) != 0 {
+			t.Errorf("%q: %v, want nothing", s, got)
+		}
+	}
+	// Nor is it covered by an answer given for the rest of the script.
+	if got, _ := commandScopes("make test\ncat <<EOF\n$(rm -rf /work/x)\nEOF"); len(got) != 2 {
+		t.Errorf("scopes %q leave out the rm", got)
+	}
+}
+
 func TestScanShellNeverHangs(t *testing.T) {
-	for _, s := range []string{"cat <<EOF", "cat <<EOF\nx", "a $(b $(c", "`", "\"$(", "<<<", "<<", "bash -c", "eval", "xargs", "sudo", "&>", "a &>>b", "\\", "find -exec"} {
+	for _, s := range []string{"cat <<EOF", "cat <<EOF\nx", "a $(b $(c", "`", "\"$(", "$'", "$'\\", "$'\\x", "$(\"$(", "$(#", "cat <<E\n`\\", "cat <<E\n$(", "cat <<E\n$((", "<<<", "<<", "bash -c", "eval", "xargs", "sudo", "&>", "a &>>b", "\\", "find -exec"} {
 		_ = OutboundScopes(s)
 		_ = UsesNetwork(s)
 	}
