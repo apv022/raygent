@@ -15,7 +15,7 @@ Every Chat and Coder session on a runner with Sol can use every app of the owner
 
 Secrets stay out: an action that returns one is refused, and so is a secret argument.
 
-The old `tasks`, `calendar`, `sol_actions` and `sol_call` tools remain for old sessions and for a host without the new ones. New chats get the `apps` grant.
+The old `tasks`, `calendar`, `sol_actions` and `sol_call` tools remain for old sessions and for a host without the new ones. New chats get the `apps` grant. The Files app cannot change anything in Raygent's own folder except its Workspace, at any level, because the settings there can start programs.
 
 ## Who is asked
 

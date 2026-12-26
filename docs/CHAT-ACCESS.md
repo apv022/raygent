@@ -17,7 +17,7 @@ There are three levels, and they mean the same everywhere: Chat, Coder, voice, a
 
 * Ask Before Changes is the default for Chat, on a SolDrive too, so every chat has its shell from the start. Until you choose a level there, reading files on a SolDrive asks as well. Choosing one stops that. A choice you made before stays, also when you revoked access. A Coder task without a choice has Full Access to its own project.
 * A question names the kind of call. You can answer **once**, for **this task**, for good (**always**) or **no**. An "always" counts in that place, at that level and wider ones, for that kind of call only. A question about a possible secret can only be answered once.
-* Your own rules come first. A rule that denies is final at every level, and a rule that asks also asks at Full Access.
+* Your own rules come first. A rule that denies is final at every level, and a rule that asks also asks at Full Access. An "always" given before that rule existed does not answer it.
 * A command that cannot be recognised as a read counts as a change.
 * Revoking (**Details**) stops shell, files and previews. Calendar, Tasks and the other tools then follow Ask Before Changes.
 

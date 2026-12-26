@@ -40,7 +40,7 @@ Raygent  proc.Manager ── one connection per box ── keeper ── command
 
 ### Ends wake the chat
 
-A background command that ends while nobody watches it delivers one `Notice` (`process-<id>`, kind `process`) through `core.Notifier`: how it ended, and the output not seen yet. It wakes the same chat once, also after a restart. A command the model already saw end, or that the owner stopped, wakes nobody. A dispatched Coder task stops its commands when it ends.
+A background command that ends while nobody watches it delivers one `Notice` (`process-<id>`, kind `process`) through `core.Notifier`: how it ended, and the output not seen yet. It wakes the same chat once, also after a restart. A command the model already saw end, or that the owner stopped, wakes nobody. News wakes a chat at most 100 times in a row without a message from its owner. After that the news waits for the owner's next message. A dispatched Coder task stops its commands when it ends.
 
 ## Access
 
