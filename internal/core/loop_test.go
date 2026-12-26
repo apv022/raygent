@@ -126,6 +126,36 @@ func TestFinishGate(t *testing.T) {
 	}
 }
 
+// A message in the middle of the work adds to it: the engine asks about the rest once.
+func TestAMessageInTheMiddleKeepsTheWork(t *testing.T) {
+	started, sent := make(chan struct{}), make(chan struct{})
+	sc := &script{steps: []func(llm.Request) llm.Response{
+		func(r llm.Request) llm.Response {
+			close(started)
+			<-sent
+			return call(sh("a", "echo 1 > one"))(r)
+		},
+		call(sh("b", "echo heron > note")), say("The note is there."),
+		call(sh("c", "echo 2 > two")), say("Both files and the note are there."),
+	}}
+	dir := t.TempDir()
+	a := shellAgent(t, sc, t.TempDir(), dir)
+	ctx := context.Background()
+	info, err := a.Start(ctx, NewSession{Prompt: "Create the files one and two"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	if err := a.Prompt(ctx, info.ID, "Also write heron into note"); err != nil {
+		t.Fatal(err)
+	}
+	close(sent)
+	out, err := a.Wait(ctx, info.ID)
+	if err != nil || out != "Both files and the note are there." {
+		t.Fatalf("%q %v", out, err)
+	}
+}
+
 func TestRequestFarBack(t *testing.T) {
 	ask := llm.Message{Role: llm.RoleUser, Content: "do it"}
 	runner := llm.Message{Role: llm.RoleUser, Content: runnerMark + "go on"}

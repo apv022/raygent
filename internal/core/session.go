@@ -110,6 +110,7 @@ type task struct {
 	waitFrom  time.Time               // set while waiting
 
 	gate     gate
+	earlier  string // what the owner had asked for when a newer message of theirs came in the middle
 	repeated map[string]*repeat
 	okCalls  int // calls that worked, the engine's own tools aside
 	outcome  Outcome

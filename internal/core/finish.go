@@ -33,6 +33,7 @@ type gate struct {
 	askedToAct    bool
 	unrun         string // the tool of a call that was not valid JSON, until another call works
 	askedToResend bool
+	askedToResume bool
 	reviewed      bool
 	askedToVerify int
 	candidate     string // the last real answer, kept in case the replies after a nudge are empty
@@ -169,6 +170,10 @@ func (a *Agent) decideFinish(s *session, t *task, text, finish string, cutCalls 
 			g.askedToVerify++
 			return "Code changed after the last build or test, so there is no evidence that it works now. Run the narrowest check that covers the change, fix what fails, then give your final answer with the result.", "changes are unverified"
 		}
+	}
+	if t.earlier != "" && !g.askedToResume && wantsAction(t.earlier) {
+		g.askedToResume, g.reviewed = true, true
+		return "The owner's last message came while you were working on this:\n<request>\n" + clipObjective(t.earlier) + "\n</request>\nA new message adds to the work unless it says otherwise. If any of that is still open, go on with it now. If it is finished, or the owner dropped it, give your complete final answer again.", "the work before the last message"
 	}
 	if !g.reviewed && t.job == nil && w.actions > 0 && wantsAction(request) && requestFarBack(s.history) {
 		g.reviewed = true

@@ -273,6 +273,9 @@ func (a *Agent) drainQueue(s *session) {
 	q := s.queue
 	s.awaiting = append(s.awaiting, q...)
 	s.queue = nil
+	if s.task != nil && len(q) > 0 && s.task.earlier == "" {
+		s.task.earlier = s.requestLocked()
+	}
 	s.mu.Unlock()
 	for _, p := range q {
 		a.addUser(s, p.text, p.zone)
