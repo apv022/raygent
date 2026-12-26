@@ -3,6 +3,7 @@ package core
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/apv022/raygent/internal/llm"
@@ -127,6 +128,10 @@ func (a *Agent) decideFinish(s *session, t *task, text, finish string, cutCalls 
 		return "", ""
 	}
 
+	if s.waitsLocked(text) {
+		return "", "" // the end of the command starts the next turn
+	}
+
 	// Work the engine itself counts as open.
 	if left := s.openWorkLocked(); left != "" && !s.planBlockedLocked() {
 		if g.stalls++; g.stalls <= maxStalls {
@@ -161,6 +166,14 @@ func (a *Agent) decideFinish(s *session, t *task, text, finish string, cutCalls 
 		}
 	}
 	return "", ""
+}
+
+var waiting = regexp.MustCompile(`(?i)\b(wait|once|when|until|still running|in the background|runs? now|report back|let you know|hear)`)
+
+// waitsLocked reports a reply that rightly ends the turn because a background command goes on
+// and its end wakes the chat. A server that never ends is no excuse, so the reply must say so.
+func (s *session) waitsLocked(text string) bool {
+	return waiting.MatchString(text) && slices.ContainsFunc(s.info.Processes, func(p ProcessInfo) bool { return p.State == "running" && !p.PTY })
 }
 
 // outcomeLocked says how a finished task went, from recorded state. s.mu must be held.
