@@ -56,7 +56,7 @@ func (a *Agent) runCall(ctx context.Context, s *session, t *task, c llm.ToolCall
 		return a.reject(s, info, "the Chat Workbox is unavailable in Coder")
 	}
 
-	effect := tools.Classify(c.Name, prep)
+	effect := tools.Classify(c.Name, c.Arguments, prep)
 	in := policyInput{Rule: d, NoRule: prep.NoRule != "", Effect: effect, Review: prep.ConfirmOnce,
 		Folder: prep.Rule.Tool == "shell" || projectBox && prep.NoRule == "" && fileRule(prep.Rule.Tool) && c.Name != "memory",
 		Secret: a.leaksSecret(c, prep, effect)}

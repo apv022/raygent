@@ -12,8 +12,16 @@ import (
 // that turns a tool's own answer into the effect the policy uses, so Chat, Coder, the terminal,
 // voice, remote and scheduled turns all agree. A tool's own claim is only ever made stricter
 // here, except for calls whose name says plainly that they read.
-func Classify(name string, p *Prepared) Effect {
+func Classify(name, args string, p *Prepared) Effect {
 	switch p.Rule.Tool {
+	case "shell":
+		// The same command means the same thing in every box, online or not.
+		if len(outwardCalls(name, args)) > 0 {
+			return EffectExternal
+		}
+		if p.Effect == EffectExternal && ShellText(args) != "" {
+			return EffectChange
+		}
 	case "sol":
 		if p.Effect == EffectRead {
 			return EffectRead // the tool knows the action's own description
@@ -45,6 +53,20 @@ func Classify(name string, p *Prepared) Effect {
 	return p.Effect
 }
 
+// outwardCalls lists the outward acts of a shell-like call, also in its other language.
+func outwardCalls(name, args string) []string {
+	script := ShellText(args)
+	var in struct{ Language string }
+	_ = json.Unmarshal([]byte(args), &in)
+	if name == "run" && in.Language != "sh" {
+		if s := outward(shellCommand{args: []string{"python3"}, code: script}); s != "" {
+			return []string{s}
+		}
+		return nil
+	}
+	return OutboundScopes(script)
+}
+
 // Scope is what one approval covers: every part must be approved for a call to pass.
 type Scope struct {
 	Parts []string // stable keys, compared exactly
@@ -74,13 +96,16 @@ func ApprovalScope(name, args string, p *Prepared, effect Effect) Scope {
 		if script == "" {
 			return one(name)
 		}
-		if lang := field("language"); name == "run" && lang != "sh" {
+		if effect == EffectRead {
+			return one("read-only commands")
+		}
+		if lang := field("language"); name == "run" && lang != "sh" && effect != EffectExternal {
 			return exact("this exact script")
 		}
 		var parts []string
 		var ok bool
 		if effect == EffectExternal {
-			parts, ok = OutboundScopes(script), true
+			parts, ok = outwardCalls(name, args), true
 		} else {
 			parts, ok = commandScopes(script)
 		}
