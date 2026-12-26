@@ -33,14 +33,18 @@ type Link struct {
 	// Self is the app id Raygent appears as (its own actions are left out of the catalog).
 	Self string
 
-	// Direct runs actions through the sol command, as the person on their own device (no
-	// approval step: what typing `sol do` does), instead of as an app. Auto mode turns it on
-	// where there is a sol command.
+	// Direct lets routine edits of the owner's own things run through the sol command, as the
+	// person on their own device, instead of as an app that Sol asks about. Auto mode turns it
+	// on where there is a sol command. It never covers deleting, sharing, sending, paying,
+	// secrets, Sol's own settings or an action that declares its own approval (see Route).
 	Direct bool
 
 	mu      sync.Mutex
 	catalog []sol.ActionSpec
 	fetched time.Time
+
+	inbox inbox
+	env   envCache
 }
 
 // FromAPI wraps the app API Raygent was started with.
@@ -132,7 +136,7 @@ func Connect(ctx context.Context, configDir string) (*Link, error) {
 func (l *Link) Catalog(ctx context.Context) ([]sol.ActionSpec, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.catalog != nil && time.Since(l.fetched) < 5*time.Minute {
+	if l.catalog != nil && time.Since(l.fetched) < catalogTTL {
 		return l.catalog, nil
 	}
 	all, err := l.api.Actions(ctx, "")
@@ -140,16 +144,55 @@ func (l *Link) Catalog(ctx context.Context) ([]sol.ActionSpec, error) {
 		return nil, err
 	}
 	var out []sol.ActionSpec
+	own := false
 	for _, a := range all {
 		app, _, _ := strings.Cut(a.Name, ".")
+		own = own || app == "sol"
 		if app == l.Self || app == "raygent" || app == "raygent-terminal" {
 			continue
 		}
 		out = append(out, a)
 	}
+	if !own && len(out) > 0 {
+		// Sol answers its own actions on this door but does not list them.
+		out = append(out, solReads()...)
+	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	l.catalog, l.fetched = out, time.Now()
 	return out, nil
+}
+
+const catalogTTL = 5 * time.Minute
+
+// Refresh forgets what was read about apps, so the next look sees one installed, updated or
+// started a moment ago.
+func (l *Link) Refresh() {
+	l.mu.Lock()
+	l.fetched = time.Time{}
+	l.mu.Unlock()
+	l.env.drop()
+}
+
+// Spec returns one action's declaration, looking again once when it is not known yet.
+func (l *Link) Spec(ctx context.Context, action string) (sol.ActionSpec, bool, error) {
+	for try := 0; ; try++ {
+		cat, err := l.Catalog(ctx)
+		if err != nil {
+			return sol.ActionSpec{}, false, err
+		}
+		for _, a := range cat {
+			if a.Name == action {
+				return a, true, nil
+			}
+		}
+		l.mu.Lock()
+		fresh := time.Since(l.fetched) < 10*time.Second
+		l.mu.Unlock()
+		if try > 0 || fresh {
+			return sol.ActionSpec{}, false, nil
+		}
+		l.Refresh()
+	}
 }
 
 // Index is a short summary for the prompt: each app and how many actions it has.
@@ -161,7 +204,10 @@ func (l *Link) Index(ctx context.Context) string {
 	count := map[string]int{}
 	var apps []string
 	for _, a := range cat {
-		app, _, _ := strings.Cut(a.Name, ".")
+		app := AppOf(a.Name)
+		if app == "sol" {
+			continue
+		}
 		if count[app] == 0 {
 			apps = append(apps, app)
 		}
@@ -176,123 +222,107 @@ func (l *Link) Index(ctx context.Context) string {
 
 // ActionInfo is one action as the model sees it.
 type ActionInfo struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description,omitempty"`
-	Effect      string          `json:"effect"`
-	Approval    string          `json:"approval,omitempty"`
-	Input       json.RawMessage `json:"input,omitempty"`
-}
-
-// Search returns the actions whose name or description contains every word of query (all of
-// one app when query is just its name), at most limit.
-func (l *Link) Search(ctx context.Context, query string, limit int) ([]ActionInfo, error) {
-	cat, err := l.Catalog(ctx)
-	if err != nil {
-		return nil, err
-	}
-	words := strings.Fields(strings.ToLower(query))
-	var out []ActionInfo
-	for _, a := range cat {
-		hay := strings.ToLower(a.Name + " " + a.Description)
-		ok := true
-		for _, w := range words {
-			ok = ok && strings.Contains(hay, w)
-		}
-		if !ok {
-			continue
-		}
-		in, _ := json.Marshal(a.Input)
-		out = append(out, ActionInfo{Name: a.Name, Description: a.Description, Effect: a.Effect, Approval: a.Approval, Input: in})
-		if len(out) == limit {
-			break
-		}
-	}
-	return out, nil
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Effect      string `json:"effect"`
+	Approval    string `json:"approval,omitempty"`
+	// OutputSecret marks an action whose answer is a secret. It is never shown to a model.
+	OutputSecret bool            `json:"output_secret,omitempty"`
+	Input        json.RawMessage `json:"input,omitempty"`
 }
 
 // ErrDenied is returned when the person denied an approval.
 var ErrDenied = errors.New("the owner denied this in the Sol inbox")
 
-// Only routine owner edits may use the existing local CLI authorization.
-// In particular, sharing, invites, imports, deletion and unknown writes must
-// pass through Sol's cross-app approval path even in Auto mode.
-func (l *Link) useOwner(ctx context.Context, action, person string) bool {
-	if !l.Direct {
-		return false
-	}
-	app, _, _ := strings.Cut(action, ".")
-	if app != "tasks" && app != "calendar" {
-		return true
-	}
+// Route is how a call reaches Sol, and so who asks the owner.
+type Route string
+
+const (
+	RouteRead   Route = "read"   // runs at once with the app token
+	RouteKey    Route = "key"    // runs at once with the owner's agent key
+	RouteOwner  Route = "owner"  // runs at once as the owner (Auto mode, routine edits only)
+	RouteInbox  Route = "inbox"  // Sol asks the owner in its Inbox, for each call
+	RoutePerson Route = "person" // runs in another person's Sol, under their rules
+)
+
+// Route says how a call of a for person would run. confirmed: the owner approved exactly this
+// call in Raygent, which is what lets a scoped key share, send or delete.
+func (l *Link) Route(ctx context.Context, a sol.ActionSpec, person string, confirmed bool) Route {
+	c := Classify(a)
 	if person != "" {
-		return false
+		return RoutePerson
 	}
-	switch action {
-	case "tasks.add", "tasks.update", "tasks.complete", "calendar.add", "calendar.update":
-	default:
-		return false
+	if c.Read && !c.Guarded && !c.Secret {
+		return RouteRead
 	}
-	cat, err := l.Catalog(ctx)
-	if err != nil {
-		return false
+	if c.Read || c.Guarded || c.Secret || a.SecretArgs() || ownWay(AppOf(a.Name)) {
+		return RouteInbox
 	}
-	for _, a := range cat {
-		if a.Name == action {
-			return a.Effect == sol.EffectWrite && (a.Approval == "" || a.Approval == sol.ApprovalNever) && !a.OutputSecret && !a.SecretArgs()
-		}
+	reaches := c.External || c.Destructive || c.Money
+	if (confirmed || !reaches) && l.agentKey(ctx).Allows(a.Name, person, l.env.me()) {
+		return RouteKey
 	}
-	return false
+	if l.Direct && !reaches && slices.Contains(routineVerbs, verbWords(a.Name)[0]) {
+		return RouteOwner
+	}
+	return RouteInbox
+}
+
+// CallOptions say how to run a call.
+type CallOptions struct {
+	// Person is a contact's id, to call their app instead of the owner's.
+	Person string
+	// Confirmed: the owner approved exactly this call in Raygent.
+	Confirmed bool
+	// DryRun asks the app what it would do.
+	DryRun bool
+	// Wait is how long to wait for an approval in the Sol Inbox.
+	Wait time.Duration
+	// Filed is told the approval's id as soon as Sol asks, before the wait.
+	Filed func(id string)
 }
 
 // Call runs an action. When Sol asks the person to approve it, Call waits (up to wait) for
 // the answer in the inbox and returns the approved action's output.
 func (l *Link) Call(ctx context.Context, action string, args json.RawMessage, person string, wait time.Duration) (json.RawMessage, error) {
+	return l.CallWith(ctx, action, args, CallOptions{Person: person, Wait: wait})
+}
+
+// CallWith is Call with options.
+func (l *Link) CallWith(ctx context.Context, action string, args json.RawMessage, o CallOptions) (json.RawMessage, error) {
 	if len(args) == 0 {
 		args = json.RawMessage("{}")
 	}
-	if l.useOwner(ctx, action, person) {
-		return solDo(ctx, action, args, person)
+	if !o.DryRun && o.Person == "" {
+		// An action the catalog does not know goes the asking way, never a shortcut.
+		if a, ok, err := l.Spec(ctx, action); err == nil && ok {
+			switch l.Route(ctx, a, "", o.Confirmed) {
+			case RouteOwner:
+				return solDo(ctx, action, args, "")
+			case RouteKey:
+				out, err := solDoAs(ctx, l.agentKey(ctx).file, action, args)
+				if !errors.Is(err, errKeyRefused) {
+					return out, err
+				}
+				// Expired or revoked since it was checked. Sol ran nothing, so ask instead.
+				l.env.drop()
+			}
+		}
 	}
-	res, err := l.api.CallAction(ctx, sol.ActionCall{Action: action, Args: args, Person: person})
+	res, err := l.api.CallAction(ctx, sol.ActionCall{Action: action, Args: args, Person: o.Person, DryRun: o.DryRun})
 	if err != nil {
+		if appGone(err) {
+			l.Refresh() // removed, updated or stopped since the catalog was read
+		}
 		return nil, err
 	}
 	if res.Approval == "" {
 		return res.Output, nil
 	}
-	deadline := time.Now().Add(wait)
-	for time.Now().Before(deadline) {
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(2 * time.Second):
-		}
-		items, err := l.api.Inbox(ctx)
-		if err != nil {
-			continue
-		}
-		for _, it := range items {
-			if it.ID != res.Approval {
-				continue
-			}
-			switch it.Answer {
-			case "":
-				// still open
-			case "approved":
-				if it.Error != nil {
-					return nil, it.Error
-				}
-				if it.Outcome != "" {
-					return it.Result, nil
-				}
-			case "denied":
-				return nil, ErrDenied
-			default:
-				return nil, fmt.Errorf("the approval %s", it.Answer)
-			}
-		}
+	if o.Filed != nil {
+		o.Filed(res.Approval)
 	}
-	return nil, fmt.Errorf("still waiting for the owner's approval in the Sol inbox (%s); try again later", res.Approval)
+	return l.await(ctx, res.Approval, o.Wait)
 }
 
 // TaskNotice sends only fixed copy. A receipt acknowledges the inbox, never the screen.
@@ -429,7 +459,7 @@ func mustJSON(v any) json.RawMessage {
 func unwrap(raw json.RawMessage) json.RawMessage {
 	var env map[string]json.RawMessage
 	if json.Unmarshal(raw, &env) == nil {
-		for _, k := range []string{"result", "output", "entries", "items", "files"} {
+		for _, k := range []string{"result", "output", "entries", "items", "files", "results"} {
 			if v, ok := env[k]; ok {
 				return v
 			}
@@ -453,33 +483,69 @@ func solBin() string {
 
 // solDo runs `sol do <action> --json --args -` (arguments on stdin, never argv) as the person.
 func solDo(ctx context.Context, action string, args json.RawMessage, person string) (json.RawMessage, error) {
+	return runSolDo(ctx, action, args, person, nil)
+}
+
+// solDoAs is solDo as the agent whose key is in keyFile.
+func solDoAs(ctx context.Context, keyFile, action string, args json.RawMessage) (json.RawMessage, error) {
+	out, err := runSolDo(ctx, action, args, "", append(os.Environ(), "SOL_AGENT_KEY="+keyFile))
+	if err != nil && (strings.Contains(err.Error(), "agent") && (errors.Is(err, sol.ErrUnauthorized) || errors.Is(err, sol.ErrForbidden)) ||
+		strings.HasPrefix(err.Error(), "sol do: no action ")) {
+		return nil, errKeyRefused
+	}
+	return out, err
+}
+
+// appGone reports an answer that means the catalog is out of date, not that a file or a task
+// is missing.
+func appGone(err error) bool {
+	var se *sol.Error
+	if !errors.As(err, &se) {
+		return false
+	}
+	return se.Code == "not_found" && (strings.HasPrefix(se.Message, "no such action") || strings.HasPrefix(se.Message, "no app ")) ||
+		se.Code == "unavailable" || se.Code == "not_implemented"
+}
+
+func runSolDo(ctx context.Context, action string, args json.RawMessage, person string, env []string) (json.RawMessage, error) {
 	argv := []string{"do", action, "--json", "--args", "-"}
 	if person != "" {
 		argv = append(argv, "--person", person)
 	}
 	cmd := exec.CommandContext(ctx, solBin(), argv...)
+	cmd.Env = env
 	cmd.Stdin = bytes.NewReader(args)
+	cmd.WaitDelay = 2 * time.Second
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	err := cmd.Run()
+	if err == nil {
+		return json.RawMessage(bytes.TrimSpace(out.Bytes())), nil
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	var ee *exec.ExitError
 	if errors.As(err, &ee) && ee.ExitCode() == 3 {
 		return nil, fmt.Errorf("waiting for approval in the Sol inbox: %s", strings.TrimSpace(out.String()+errb.String()))
 	}
-	if err != nil {
-		msg := strings.TrimSpace(errb.String())
-		if msg == "" {
-			msg = err.Error()
-		}
-		// Preserve typed CLI errors at the boundary, just like CallAction.
-		// Only a Files stat miss means a name is available for exclusive creation.
-		if action == "files.stat" && strings.HasPrefix(msg, "sol do: sol: not_found: ") {
-			return nil, sol.Errorf("not_found", strings.TrimPrefix(msg, "sol do: sol: not_found: "))
-		}
-		if action == "files.write" && strings.HasPrefix(msg, "sol do: sol: conflict: ") {
-			return nil, sol.Errorf("conflict", strings.TrimPrefix(msg, "sol do: sol: conflict: "))
-		}
-		return nil, errors.New(msg)
+	msg := strings.TrimSpace(errb.String())
+	if msg == "" {
+		msg = err.Error()
 	}
-	return json.RawMessage(bytes.TrimSpace(out.Bytes())), nil
+	// Preserve typed CLI errors at the boundary, just like CallAction.
+	if rest, ok := strings.CutPrefix(msg, "sol do: sol: "); ok {
+		if code, text, ok := strings.Cut(rest, ": "); ok && solCode(code) {
+			return nil, sol.Errorf(code, text)
+		}
+	}
+	return nil, errors.New(msg)
+}
+
+func solCode(c string) bool {
+	switch c {
+	case "bad_request", "unauthorized", "forbidden", "not_found", "conflict", "unavailable", "not_implemented", "internal":
+		return true
+	}
+	return false
 }
