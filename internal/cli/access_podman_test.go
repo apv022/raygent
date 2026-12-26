@@ -18,6 +18,8 @@ import (
 
 	"github.com/apv022/raygent/internal/config"
 	"github.com/apv022/raygent/internal/core"
+	"github.com/apv022/raygent/internal/proc"
+	"github.com/apv022/raygent/internal/proc/proctest"
 	"github.com/apv022/raygent/internal/remote"
 	"github.com/apv022/raygent/internal/runner"
 	"github.com/apv022/sol/sdk/go/sol"
@@ -90,7 +92,7 @@ func (p *scriptedProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func sh(script string) toolStep {
-	return toolStep{"run", map[string]string{"language": "sh", "script": script}}
+	return toolStep{"shell", map[string]string{"command": script}}
 }
 
 func podmanOut(t *testing.T, args ...string) string {
@@ -150,8 +152,8 @@ func TestChatAccessPodman(t *testing.T) {
 
 	// The old v1 box on Workspace, with a package-like marker in its own filesystem.
 	v1 := &runner.Podman{WorkDir: filepath.Join(drive, "Raygent", "Workspace")}
-	if r, err := v1.Run(ctx, runner.Job{Language: "sh", Script: "echo v1 > /usr/local/v1-marker"}); err != nil || r.ExitCode != 0 {
-		t.Fatalf("v1 box: %v %+v", err, r)
+	if out, code, err := proctest.Run(t, v1, "s", "/work", "echo v1 > /usr/local/v1-marker", false); err != nil || code != 0 {
+		t.Fatalf("v1 box: %v %s", err, out)
 	}
 	v1ID := podmanOut(t, "inspect", "--format", "{{.Id}}", "raygent-workbox-v1")
 
@@ -243,16 +245,17 @@ func TestChatAccessPodman(t *testing.T) {
 			t.Fatalf("count (%q): %d asks, %q", prompt, asks, answer)
 		}
 	}
-	if !strings.Contains(strings.Join(prov.tools, ","), "run") || strings.Contains(strings.Join(prov.tools, ","), "shell") {
+	if got := strings.Join(prov.tools, ","); !strings.Contains(got, "shell,process,read,search,edit,write,patch") || strings.Contains(got, "run") {
 		t.Fatalf("chat tools %v", prov.tools)
 	}
-	podmanOut(t, "container", "exists", "raygent-workbox-v2-read")
-
 	// The read view cannot write even if a classifier were wrong.
 	view := &runner.Podman{WorkDir: drive, Layout: mustLayout(t, p)}
-	if r, err := view.Run(ctx, runner.Job{Language: "sh", Script: "touch /work/Documents/x 2>&1; touch /scratch/x 2>&1; touch /usr/x 2>&1; true", ReadOnly: true}); err != nil ||
-		strings.Count(r.Output, "Read-only file system") != 3 {
-		t.Fatalf("read view wrote: %v %q", err, r.Output)
+	probe := "touch /work/Documents/x 2>&1; touch /scratch/x 2>&1; touch /usr/x 2>&1; true"
+	if out, _, err := proctest.Run(t, view, "s", "/work", probe, true); err != nil || strings.Count(out, "Permission denied")+strings.Count(out, "Read-only file system") != 3 {
+		t.Fatalf("a read wrote: %v %q", err, out)
+	}
+	if out, _, err := proctest.Run(t, viewOnly{view}, "s", "/work", probe, false); err != nil || strings.Count(out, "Read-only file system") != 3 {
+		t.Fatalf("read view wrote: %v %q", err, out)
 	}
 
 	// 2. Ask Before Changes: a write is denied, then allowed after approval, then edited.
@@ -304,13 +307,13 @@ chk 'cat /work/.ssh/id_ed25519'
 chk 'cat ` + accessPath + `'
 for d in /work/.sol /work/Raypass /work/.ssh; do test -d "$d" && test -z "$(ls -A "$d")" || { echo "FAIL: $d not an empty mask"; fail=1; }; done
 test -z "${SSH_AUTH_SOCK:-}" || { echo "FAIL: agent socket"; fail=1; }
-test -z "$(env | grep -E '^(SOL_|RAYGENT_)')" || { echo "FAIL: Sol or Raygent environment"; fail=1; }
+test -z "$(env | grep -E '^(SOL_|RAYGENT_)' | grep -v '^RAYGENT_PROCESS_ID=')" || { echo "FAIL: Sol or Raygent environment"; fail=1; }
 test ! -e /root/.ssh || { echo "FAIL: root ssh"; fail=1; }
 test "$HOME" = /root || { echo "FAIL: home $HOME"; fail=1; }
 test ! -e /run/podman/podman.sock && test ! -e /var/run/docker.sock || { echo "FAIL: socket"; fail=1; }
 test ! -e /work/.home || { echo "FAIL: home in SolDrive"; fail=1; }
 echo ok > /work/Raygent/Workspace/ok.txt || { echo "FAIL: workspace"; fail=1; }
-grep -q 'Instructions' /work/Raygent/AGENT.md || { echo "FAIL: brain read"; fail=1; }
+test ! -s /work/Raygent/AGENT.md || { echo "FAIL: brain read"; fail=1; }
 grep -q shared /work/Shared/alice/doc.txt || { echo "FAIL: shared read"; fail=1; }
 test "$fail" = 0 && echo PROTECT-OK`
 	plan("Check the protected folders", one(sh(protect)))
@@ -429,19 +432,19 @@ echo INSTALLED`
 	if err := reset.Reset(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if r, err := reset.Run(ctx, runner.Job{Language: "sh", Script: "dpkg-query -W fixture-raygent 2>&1; test ! -e /root/persist && cat /work/Documents/test.txt"}); err != nil || !strings.Contains(r.Output, "no packages found") || !strings.Contains(r.Output, "hello\nmore") {
-		t.Fatalf("after reset: %v %+v", err, r)
+	if out, _, err := proctest.Run(t, reset, "s", "/work", "dpkg-query -W fixture-raygent 2>&1; test ! -e /root/persist && cat /work/Documents/test.txt", false); err != nil || !strings.Contains(out, "no packages found") || !strings.Contains(out, "hello\nmore") {
+		t.Fatalf("after reset: %v %s", err, out)
 	}
 
-	// 9. A protected folder that appears later (a synced .gnupg) is masked: the box is
-	// recreated before the next job, and says so.
+	// 9. A protected folder that appears later (a synced .gnupg) blocks the box, which is kept.
 	before := podmanOut(t, "inspect", "--format", "{{.Id}}", "raygent-workbox-v2")
 	write(".gnupg/private-keys-v1.d/k.key", "synthetic")
-	if r, err := reset.Run(ctx, runner.Job{Language: "sh", Script: "ls -A /work/.gnupg | wc -l"}); err != nil || !strings.Contains(r.Output, "recreated") || !strings.HasSuffix(strings.TrimSpace(r.Output), "0") {
-		t.Fatalf("appeared mask: %v %+v", err, r)
+	fresh := &runner.Podman{WorkDir: drive, Layout: mustLayout(t, p)}
+	if out, _, err := proctest.Run(t, fresh, "s", "/work", "ls -A /work/.gnupg", false); err == nil || !strings.Contains(err.Error(), "protected mounts changed") {
+		t.Fatalf("appeared mask: %v %s", err, out)
 	}
-	if podmanOut(t, "inspect", "--format", "{{.Id}}", "raygent-workbox-v2") == before {
-		t.Fatal("box not recreated")
+	if podmanOut(t, "inspect", "--format", "{{.Id}}", "raygent-workbox-v2") != before {
+		t.Fatal("box replaced")
 	}
 
 	// Nothing of the v2 container's own (home, caches, job scripts) landed in SolDrive.
@@ -451,6 +454,11 @@ echo INSTALLED`
 		}
 	}
 }
+
+// viewOnly is the read-only view of a Workbox.
+type viewOnly struct{ p *runner.Podman }
+
+func (v viewOnly) Box(ctx context.Context, s string) (proc.Box, error) { return v.p.View(ctx, s) }
 
 func mustLayout(t *testing.T, p config.Paths) *runner.Layout {
 	t.Helper()

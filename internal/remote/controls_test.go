@@ -56,7 +56,7 @@ func TestProcessControlsOverPairedTransport(t *testing.T) {
 	}
 
 	host = chatHost{host} // a runner without the controls
-	if _, err := c.Processes(ctx, s.ID); !errors.Is(err, core.ErrNoControl) {
+	if err := c.TypeProcess(ctx, s.ID, term.ID, "x"); !errors.Is(err, core.ErrNoControl) {
 		t.Fatalf("an older runner answered %v", err)
 	}
 }

@@ -43,7 +43,22 @@ func within(dir, root string) bool {
 	return err == nil && filepath.IsLocal(rel)
 }
 
+// selectDir checks a folder chosen for a new task.
 func (p *Projects) selectDir(dir string) (binding, error) {
+	b, err := p.locate(dir)
+	if err != nil {
+		return b, err
+	}
+	for _, n := range []string{".docker", ".env"} {
+		if _, err := os.Lstat(filepath.Join(b.Dir, n)); !os.IsNotExist(err) {
+			return binding{}, errors.New("project contains private configuration: " + n)
+		}
+	}
+	return b, nil
+}
+
+// locate checks that a folder may be a project and holds no credentials at its top.
+func (p *Projects) locate(dir string) (binding, error) {
 	home, _ := os.UserHomeDir()
 	if strings.HasPrefix(dir, "~/") && home != "" {
 		dir = home + dir[1:]
@@ -53,7 +68,7 @@ func (p *Projects) selectDir(dir string) (binding, error) {
 	}
 	for _, n := range []string{".ssh", ".gnupg", ".aws", ".kube", ".netrc", ".git-credentials", "secrets.toml", "id_rsa", "id_ed25519"} {
 		if _, err := os.Lstat(filepath.Join(dir, n)); !os.IsNotExist(err) {
-			return binding{}, errors.New("project contains private configuration")
+			return binding{}, errors.New("project contains private configuration: " + n)
 		}
 	}
 	identity, err := projectIdentity(dir)
@@ -138,7 +153,7 @@ func (p *Projects) lookup(id string) (*Podman, error) {
 	if err != nil || json.Unmarshal(data, &b) != nil {
 		return nil, errors.New("start a new Coder task and select a project on this runner")
 	}
-	current, err := p.selectDir(b.Dir)
+	current, err := p.locate(b.Dir)
 	if err != nil || current.Dir != b.Dir || current.Identity != b.Identity {
 		return nil, errors.New("selected project was moved, replaced or is unavailable")
 	}

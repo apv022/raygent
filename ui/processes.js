@@ -11,7 +11,6 @@ import { html, raw, render } from '/sol.js';
 import { $, fail, state } from '/state.js';
 
 const known = new Map(); // "<session>/<id>" -> process
-let supported = true;
 
 /** allProcs are the processes last heard of, in every chat, newest first. */
 export const allProcs = () => [...known.values()].sort((a, b) => Date.parse(b.started) - Date.parse(a.started));
@@ -33,13 +32,11 @@ export function syncProcs(sessions) {
 }
 
 export async function loadProcs() {
-  if (!supported) return;
-  try {
-    const list = await processes.list();
-    known.clear();
-    for (const p of list) known.set(p.session + '/' + p.id, p);
-    renderHead();
-  } catch (e) { if (e.missing) supported = false; }
+  // The list of chats names what runs; the open chat's own list also has what ended.
+  const ids = new Set([...allProcs().filter((p) => p.state === 'running').map((p) => p.session), ...(state.cur ? [state.cur] : [])]);
+  const lists = await Promise.allSettled([...ids].map((id) => processes.list(id)));
+  for (const l of lists) for (const p of l.value || []) known.set(p.session + '/' + p.id, p);
+  renderHead();
 }
 
 /** procState says how a process stands: "Running 4:12", "Ended, exit 0". */
@@ -173,7 +170,7 @@ async function act(what) {
   const p = c.proc;
   try {
     if (what === 'interrupt') await processes.input(p.session, p.id, '\x03');
-    else { const v = await processes.stop(p.session, p.id); if (v.process) Object.assign(p, v.process); }
+    else Object.assign(p, await processes.stop(p.session, p.id));
     clearTimeout(timer);
     poll();
     renderHead();

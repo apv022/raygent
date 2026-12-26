@@ -63,7 +63,7 @@ func TestProjectShellProtocols(t *testing.T) {
 					found = true
 					params, _ := def["parameters"].(map[string]any)
 					props, _ := params["properties"].(map[string]any)
-					if props["file"] == nil || props["command"] == nil || params["required"] != nil || params["additionalProperties"] != false {
+					if props["pty"] == nil || props["command"] == nil || params["required"] == nil || params["additionalProperties"] != false {
 						t.Error("wrong project shell schema")
 					}
 					if (api == "responses" && def["strict"] != false) || (api == "chat" && def["strict"] != nil) {
@@ -273,8 +273,11 @@ func checkProjectLevels(t *testing.T, ctx context.Context, a *core.Agent, peer *
 				switch ev.Type {
 				case core.EvConfirm:
 					ask = true
-					if !c.ask || !ev.Confirm.OnceOnly {
+					if !c.ask || ev.Confirm.Later != scheduled {
 						t.Fatal("unexpected approval", c, scheduled)
+					}
+					if scheduled {
+						break // skipped: the approval waits in the chat, and the run goes on
 					}
 					if e := peer.Confirm(ctx, s.ID, ev.Confirm.ID, core.AnswerDeny); e != nil {
 						t.Fatal(e)
@@ -295,17 +298,12 @@ func checkProjectLevels(t *testing.T, ctx context.Context, a *core.Agent, peer *
 			}
 		}
 	}
-	// Changing access while a real scheduled approval is on screen must
-	// cancel the turn and invalidate the old owner answer.
+	// Changing access while an approval is on screen must cancel the turn and invalidate the
+	// old owner answer.
 	set("ask")
 	calls.Store(0)
 	args.Store(`{"command":"touch forbidden"}`)
-	target, e := a.ScheduleTarget(string(s.ID), "test")
-	if e != nil {
-		t.Fatal(e)
-	}
-	run, e := a.StartSchedule(target, jobs.Start{RunID: rand.Text(), Prompt: "test"})
-	if e != nil {
+	if e := peer.Prompt(ctx, s.ID, "test"); e != nil {
 		t.Fatal(e)
 	}
 	events, e := peer.Events(ctx, s.ID, after)
@@ -322,13 +320,8 @@ func checkProjectLevels(t *testing.T, ctx context.Context, a *core.Agent, peer *
 		}
 		break
 	}
-	select {
-	case status := <-run.Done:
-		if status.Status != jobs.Cancelled {
-			t.Fatal(status)
-		}
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
+	if out, err := peer.Wait(ctx, s.ID); err == nil {
+		t.Fatal("the turn went on", out)
 	}
 	if _, err := os.Stat(filepath.Join(s.Project, "forbidden")); !os.IsNotExist(err) {
 		t.Fatal("revoked command ran")

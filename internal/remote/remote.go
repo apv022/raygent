@@ -38,6 +38,9 @@ import (
 // older host's "unknown request" to it.
 var errNoWorkspaces = errors.New("the agent on that device can't show its working folder yet (update Raygent there)")
 
+// errNoProcesses is what a host without lasting commands answers.
+var errNoProcesses = errors.New("the agent on that device can't show running commands yet (update Raygent there)")
+
 // errNoAccess is what a host without Chat access levels answers.
 var errNoAccess = errors.New("the runner can't show or set Chat access yet (update Raygent there)")
 
@@ -458,7 +461,7 @@ func serve(ctx context.Context, c core.Core, q request) (any, error) {
 			return o.AcceptOffer(ctx, q.ID, q.RequestID)
 		}
 		return o.DeclineOffer(ctx, q.ID, q.RequestID)
-	case "processes", "process-log", "process-stop", "process-input", "tool-log", "resume":
+	case "process-input", "tool-log", "resume":
 		return control(ctx, c, q)
 	case "rename":
 		return nil, c.Rename(ctx, q.ID, q.Text)
@@ -482,6 +485,21 @@ func serve(ctx context.Context, c core.Core, q request) (any, error) {
 			return w.Workspace(ctx, q.ID)
 		}
 		return w.WorkspaceDiff(ctx, q.ID, q.Text)
+	case "processes", "process_log", "process_stop":
+		p, ok := c.(core.ProcessKeeper)
+		if !ok {
+			return nil, errNoProcesses
+		}
+		if q.M == "processes" {
+			return p.Processes(ctx, q.ID)
+		}
+		if q.Process == nil {
+			return nil, core.ErrNoProcess
+		}
+		if q.M == "process_log" {
+			return p.ProcessLog(ctx, q.ID, *q.Process)
+		}
+		return p.StopProcess(ctx, q.ID, q.Process.ID)
 	case "art_list", "art_content", "art_create", "art_save", "art_restore", "art_duplicate":
 		src, ok := c.(artifact.Source)
 		if !ok || q.Art == nil {
@@ -611,6 +629,35 @@ func (c *Client) Workspace(ctx context.Context, id core.SessionID) (st workspace
 func (c *Client) WorkspaceDiff(ctx context.Context, id core.SessionID, path string) (d workspace.FileDiff, err error) {
 	err = oldHost(c.call(ctx, request{M: "workspace_diff", ID: id, Text: path}, &d))
 	return d, err
+}
+
+var _ core.ProcessKeeper = (*Client)(nil)
+
+// Processes lists a chat's lasting commands on the host.
+func (c *Client) Processes(ctx context.Context, id core.SessionID) (ps []core.ProcessInfo, err error) {
+	return ps, noProcesses(c.call(ctx, request{M: "processes", ID: id}, &ps))
+}
+
+// ProcessLog reads the output of one of them.
+func (c *Client) ProcessLog(ctx context.Context, id core.SessionID, q core.ProcessQuery) (l core.ProcessLog, err error) {
+	return l, noProcesses(c.call(ctx, request{M: "process_log", ID: id, Process: &q}, &l))
+}
+
+// StopProcess ends one of them.
+func (c *Client) StopProcess(ctx context.Context, id core.SessionID, process string) (p core.ProcessInfo, err error) {
+	return p, noProcesses(c.call(ctx, request{M: "process_stop", ID: id, Process: &core.ProcessQuery{ID: process}}, &p))
+}
+
+func noProcesses(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case strings.HasPrefix(err.Error(), "unknown request") || err.Error() == errNoProcesses.Error():
+		return errNoProcesses
+	case err.Error() == core.ErrNoProcess.Error():
+		return core.ErrNoProcess
+	}
+	return err
 }
 
 func oldHost(err error) error {
@@ -840,6 +887,16 @@ func (u Unavailable) Workspace(context.Context, core.SessionID) (workspace.Statu
 }
 func (u Unavailable) WorkspaceDiff(context.Context, core.SessionID, string) (workspace.FileDiff, error) {
 	return workspace.FileDiff{}, u.err()
+}
+
+func (u Unavailable) Processes(context.Context, core.SessionID) ([]core.ProcessInfo, error) {
+	return nil, u.err()
+}
+func (u Unavailable) ProcessLog(context.Context, core.SessionID, core.ProcessQuery) (core.ProcessLog, error) {
+	return core.ProcessLog{}, u.err()
+}
+func (u Unavailable) StopProcess(context.Context, core.SessionID, string) (core.ProcessInfo, error) {
+	return core.ProcessInfo{}, u.err()
 }
 
 // Coding contacts only the explicitly addressed host.

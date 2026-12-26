@@ -4,10 +4,12 @@ package proctest
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/apv022/raygent/internal/proc"
 	"github.com/apv022/raygent/internal/sandbox"
@@ -90,4 +92,39 @@ func Manager(t testing.TB, sessions ...string) *proc.Manager {
 		m.Close()
 	})
 	return m
+}
+
+// Run runs one command in a box and returns its output and exit status. ReadOnly commands use
+// the box's read-only view where it has one and the kernel cannot do it.
+func Run(t testing.TB, at interface {
+	Box(context.Context, string) (proc.Box, error)
+}, session, dir, cmd string, readOnly bool) (string, int, error) {
+	t.Helper()
+	m := Manager(t, session)
+	ctx, stop := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer stop()
+	box, err := at.Box(ctx, session)
+	if err != nil {
+		return "", -1, err
+	}
+	spec := proc.Spec{Session: session, Command: cmd, Dir: dir, ReadOnly: readOnly}
+	p, err := m.Start(ctx, box, spec)
+	if v, ok := at.(interface {
+		View(context.Context, string) (proc.Box, error)
+	}); ok && errors.Is(err, proc.ErrNoReadOnly) {
+		if box, err = v.View(ctx, session); err == nil {
+			spec.ReadOnly = false
+			p, err = m.Start(ctx, box, spec)
+		}
+	}
+	if err != nil {
+		return "", -1, err
+	}
+	p.Watch(ctx, 0, func(i proc.Info, _ int64) bool { return i.Done() })
+	i := p.Report()
+	b, _ := p.Out().Range(0, p.Out().Size())
+	if i.ExitCode == nil {
+		return string(b), -1, errors.New(i.Reason)
+	}
+	return string(b), *i.ExitCode, nil
 }

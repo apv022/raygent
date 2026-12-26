@@ -44,6 +44,9 @@ browser-test:
 package:
 	mkdir -p build/raygent-app
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o build/raygent-app/raygent$(EXE) ./cmd/raygent
+	@if [ "$$($(GO) env GOOS)" = darwin ]; then \
+		echo "raygent-box: the same Raygent for Linux, which runs inside the containers"; \
+		CGO_ENABLED=0 GOOS=linux $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o build/raygent-app/raygent-box ./cmd/raygent; fi
 	sed 's/"exec": "raygent"/"exec": "raygent$(EXE)"/' app.json > build/raygent-app/app.json
 	cp ui/icon.svg build/raygent-app/icon.svg
 	@echo "Install with: sol app install build/raygent-app"

@@ -233,7 +233,7 @@ func (a *App) buildHandler() http.Handler {
 	mux.HandleFunc("POST /api/runner-plan", a.runnerModel)
 	mux.HandleFunc("POST /api/daily-planning", a.daily)
 	mux.HandleFunc("POST /api/schedules", a.schedules)
-	mux.HandleFunc("POST /api/processes", a.processes)
+	mux.HandleFunc("POST /api/process-input", a.processInput)
 	mux.HandleFunc("POST /api/tool-log", a.toolLog)
 	mux.HandleFunc("POST /api/resume", a.resume)
 	mux.HandleFunc("POST /api/automations", a.automations)

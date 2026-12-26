@@ -5,6 +5,6 @@ RUN set -eu; \
     sed -i -e 's|http://deb.debian.org/debian-security$|http://snapshot.debian.org/archive/debian-security/20261201T000000Z|' \
            -e 's|http://deb.debian.org/debian$|http://snapshot.debian.org/archive/debian/20261201T000000Z|' "$src"; \
     apt-get -o Acquire::Check-Valid-Until=false -o APT::Update::Error-Mode=any update; \
-    apt-get install -y --no-install-recommends ca-certificates curl git jq make python3 python3-venv; \
+    apt-get install -y --no-install-recommends ca-certificates curl git jq less make nodejs npm procps python3 python3-venv ripgrep; \
     mv /tmp/debian.sources "$src"; rm -rf /var/lib/apt/lists/*; \
-    curl --version && git --version && make --version && python3 -m venv --help >/dev/null
+    curl --version && git --version && make --version && node --version && rg --version && python3 -m venv --help >/dev/null

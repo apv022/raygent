@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/apv022/raygent/internal/preview"
+	"github.com/apv022/raygent/internal/proc/proctest"
 )
 
 func TestWorkboxIsPersistentOfflineAndMountsOnlyItsFolder(t *testing.T) {
@@ -28,10 +29,6 @@ func TestWorkboxIsPersistentOfflineAndMountsOnlyItsFolder(t *testing.T) {
 	if strings.Count(a, " -v ") != 1 {
 		t.Errorf("more than one mount: %s", a)
 	}
-	e := strings.Join(p.ExecArgs(".raygent-jobs/j1", Job{}), " ")
-	if e != "exec -i --workdir /work/.raygent-jobs/j1 raygent-workbox-v1 python3 main.py" {
-		t.Errorf("exec: %s", e)
-	}
 	p.Network = true
 	if !strings.Contains(strings.Join(p.CreateArgs(), " "), "--network=pasta") {
 		t.Error("network on")
@@ -44,7 +41,7 @@ func TestMissingPodmanFailsAndRunsNothing(t *testing.T) {
 	if err := p.Status(context.Background()); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("status: %v", err)
 	}
-	if _, err := p.Run(context.Background(), Job{Script: "open('/tmp/x','w')"}); !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "nothing was run") {
+	if _, _, err := proctest.Run(t, p, "s", "/work", "touch /tmp/x", false); !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "nothing was run") {
 		t.Fatalf("run: %v", err)
 	}
 	if p2 := (&Podman{Bin: "/bin/true"}); p2.Status(context.Background()) == nil {
@@ -64,10 +61,6 @@ func TestExactWorkboxArgs(t *testing.T) {
 		DefaultImage, "sleep", "infinity"}
 	if got := p.CreateArgs(); strings.Join(got, "\x00") != strings.Join(want, "\x00") {
 		t.Fatalf("create args:\n got %q\nwant %q", got, want)
-	}
-	if got := strings.Join(p.ExecArgs(".raygent-jobs/j1", Job{Language: "sh", Project: "wave-demo"}), " "); got !=
-		"exec -i --workdir /work/wave-demo raygent-workbox-v1 sh /work/.raygent-jobs/j1/main.sh" {
-		t.Fatalf("project exec: %s", got)
 	}
 }
 
@@ -101,14 +94,6 @@ func TestProjectRefusesLinksAndFailsClosedBeforeCreatingAnything(t *testing.T) {
 	}
 	if err := p.makeProject("ok/sub"); err != nil {
 		t.Fatal(err)
-	}
-	// With Podman unusable the job fails closed and the project folder is not even created.
-	q := &Podman{Bin: "/nonexistent/podman", WorkDir: t.TempDir()}
-	if _, err := q.Run(context.Background(), Job{Language: "sh", Script: "ls", Project: "demo"}); !errors.Is(err, ErrUnavailable) {
-		t.Fatalf("run: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(q.WorkDir, "demo")); err == nil {
-		t.Fatal("project folder created although nothing could run")
 	}
 }
 
@@ -233,7 +218,7 @@ esac`
 			}
 			for range 2 {
 				p := Podman{WorkDir: filepath.Join(d, "work"), Bin: bin, Env: []string{"FIXTURE=" + d, "STATUS=" + tc.status, "STARTED=" + tc.started}}
-				_, err := p.Run(t.Context(), Job{Language: "sh", Script: "exit 0"})
+				err := p.ensureLocked(t.Context())
 				if (err != nil) != tc.fail || p.name() != tc.expected {
 					t.Fatalf("box=%s err=%v", p.name(), err)
 				}

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/apv022/raygent/internal/sandbox"
+	"github.com/apv022/raygent/internal/proc/proctest"
 )
 
 // A harmless Debian package in a Coder project whose install script tries to reach a SolDrive
@@ -67,11 +67,10 @@ dpkg-deb --build pkg /tmp/probe.deb >/dev/null
 dpkg -i /tmp/probe.deb >/dev/null
 rm -rf pkg
 cat /work/probe.txt`
-	res, err := p.Run(ctx, sandbox.Request{Session: id, Dir: "/work", Command: probe})
-	if err != nil || res.ExitCode != 0 {
-		t.Fatalf("%v %d %s", err, res.ExitCode, res.Output)
+	out, code, err := proctest.Run(t, &p, id, "/work", probe, false)
+	if err != nil || code != 0 {
+		t.Fatalf("%v %d %s", err, code, out)
 	}
-	out := string(res.Output)
 	t.Logf("probe output:\n%s", out)
 	if !strings.Contains(out, "PROBE-DONE") {
 		t.Fatal("probe did not run")

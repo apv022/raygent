@@ -7,14 +7,13 @@ import (
 	"github.com/apv022/raygent/internal/core"
 )
 
-// The owner's controls over a chat on another of their devices: its background commands, the
+// The owner's controls over a chat on another of their devices: typing into a command, the
 // whole output of a step, and continuing paused work.
 
 var (
-	_ core.ProcessKeeper = (*Client)(nil)
-	_ core.ProcessTyper  = (*Client)(nil)
-	_ core.ToolLogger    = (*Client)(nil)
-	_ core.Resumer       = (*Client)(nil)
+	_ core.ProcessTyper = (*Client)(nil)
+	_ core.ToolLogger   = (*Client)(nil)
+	_ core.Resumer      = (*Client)(nil)
 )
 
 // maxControlRead bounds one answer.
@@ -35,19 +34,6 @@ func control(ctx context.Context, c core.Core, q request) (any, error) {
 		if t, ok := c.(core.ProcessTyper); ok && q.Process != nil {
 			return nil, t.TypeProcess(ctx, q.ID, q.Process.ID, q.Text)
 		}
-	default:
-		k, ok := c.(core.ProcessKeeper)
-		switch {
-		case !ok:
-		case q.M == "processes":
-			return k.Processes(ctx, q.ID)
-		case q.Process == nil:
-			return nil, core.ErrNoProcess
-		case q.M == "process-log":
-			return k.ProcessLog(ctx, q.ID, *q.Process)
-		default:
-			return k.StopProcess(ctx, q.ID, q.Process.ID)
-		}
 	}
 	return nil, core.ErrNoControl
 }
@@ -58,21 +44,6 @@ func (c *Client) control(ctx context.Context, q request, out any) error {
 		return core.ErrNoControl
 	}
 	return err
-}
-
-// Processes implements core.ProcessKeeper.
-func (c *Client) Processes(ctx context.Context, id core.SessionID) (out []core.ProcessInfo, err error) {
-	return out, c.control(ctx, request{M: "processes", ID: id}, &out)
-}
-
-// ProcessLog implements core.ProcessKeeper.
-func (c *Client) ProcessLog(ctx context.Context, id core.SessionID, q core.ProcessQuery) (out core.ProcessLog, err error) {
-	return out, c.control(ctx, request{M: "process-log", ID: id, Process: &q}, &out)
-}
-
-// StopProcess implements core.ProcessKeeper.
-func (c *Client) StopProcess(ctx context.Context, id core.SessionID, process string) (out core.ProcessInfo, err error) {
-	return out, c.control(ctx, request{M: "process-stop", ID: id, Process: &core.ProcessQuery{ID: process}}, &out)
 }
 
 // TypeProcess implements core.ProcessTyper.

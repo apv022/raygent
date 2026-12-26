@@ -30,9 +30,11 @@ The modules import each other in circles. That works as long as a module only ca
 
 ## Owner routes
 
+Background commands are listed, read and stopped with the actions `raygent.processes`, `raygent.process_log` and `raygent.process_stop`. The rest are requests only the page can make:
+
 | Route | Body | Answer |
 |---|---|---|
-| `POST /api/processes` | `{session, op, id, after, input}`, op `list`, `read`, `input` or `stop` | `processes`, a `core.ProcessLog`, or `process` |
+| `POST /api/process-input` | `{session, id, input}`, a Ctrl+C byte interrupts | `ok` |
 | `POST /api/tool-log` | `{session, call, after, max}` | `core.LogChunk` |
 | `POST /api/resume` | `{session}` | `ok` |
 | `POST /api/automations` | `jobs.Action` | `jobs.Automations` |
