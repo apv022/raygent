@@ -40,6 +40,7 @@ type Scenario struct {
 	Policy Policy
 	Aux    Policy // answers requests without tools; nil: a small summary
 	Faults map[int]Fault
+	Window int // the model's context in tokens, when it is not the usual one
 	// CrashAt stops the process, as SIGKILL would, while this model call is in flight.
 	CrashAt int
 	Setup   func(dir string) error
@@ -179,6 +180,9 @@ func Run(ctx context.Context, s Scenario, dir string) (res Result, err error) {
 	res = s.result()
 	mock := NewMock(s.Policy, s.Faults)
 	mock.hangAt, mock.auxPol = s.CrashAt, s.Aux
+	if s.Window > 0 {
+		mock.limit = s.Window
+	}
 	if os.Getenv(keepEnv) != "" {
 		mock.record = filepath.Join(filepath.Dir(dir), "requests.jsonl")
 	}

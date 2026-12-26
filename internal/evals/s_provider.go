@@ -14,13 +14,7 @@ func providerScenarios() []Scenario {
 		return Scenario{Name: name, Group: "provider", About: about, Prompt: codingPrompt, Policy: coder, Faults: f, Setup: codingSetup, Check: codingCheck}
 	}
 	overflow := Scenario{Name: "provider-overflow", Group: "provider", About: "the model's context is a fifth of what was assumed, and it says so with an error", Prompt: auditPrompt(),
-		Policy: auditor, Setup: auditSetup, Check: auditCheck, Limit: 90 * time.Second}
-	overflow.Run = func(ctx context.Context, l *Lab, r *Result) (Check, error) {
-		l.Mock.limit = 26_000
-		s := overflow
-		s.Run = nil
-		return s.work(ctx, l, r)
-	}
+		Policy: auditor, Setup: auditSetup, Check: auditCheck, Limit: 90 * time.Second, Window: 26_000}
 	idle := coding("provider-idle-stream", "a stream starts and then says nothing for ever", map[int]Fault{4: FaultIdle})
 	idle.Slow, idle.Limit = true, 7*time.Minute
 	quota := coding("provider-quota", "the plan is used up in the middle: no hammering, progress kept, and the work ends after the reset", map[int]Fault{4: FaultQuota})

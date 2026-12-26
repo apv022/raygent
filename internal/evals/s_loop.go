@@ -1,6 +1,11 @@
 package evals
 
-import "time"
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+)
 
 // The loop: does work get done, by models of different competence, through faults, a crash and
 // compaction.
@@ -18,7 +23,17 @@ func loopScenarios() []Scenario {
 	restart.CrashAt = 5
 	batchRestart := batch("batch-restart", "diligent", "the batch, and the process dies during the thirtieth model call", batcher)
 	batchRestart.CrashAt = 30
+	small := audit("compaction-restart", "diligent", "the same with a small context, so it is compacted by force, and the process dies in the middle")
+	small.Window, small.CrashAt = 26_000, 14
+	side := func(name, trait, about string, p Policy) Scenario {
+		s := batch(name, trait, about, p)
+		s.Run = interruptRun
+		return s
+	}
 	return []Scenario{
+		small,
+		side("interrupt-diligent", "diligent", "the owner asks for one more thing in the middle of the batch: both get done", sideJob(false, batcher)),
+		side("interrupt-lazy", "lazy", "the same by a model that answers the new message and forgets the batch", sideJob(true, batcher)),
 		coding("coding", "diligent", "diagnosis, a broken first fix, recovery, two files; 429, 500 and malformed arguments on the way", coder,
 			map[int]Fault{2: Fault429, 4: FaultMalformed, 6: Fault500}),
 		coding("coding-dropped-stream", "diligent", "the same, and one stream ends early", coder, map[int]Fault{3: FaultDrop}),
@@ -35,4 +50,52 @@ func loopScenarios() []Scenario {
 		audit("requirements-forgetful", "forgetful", "the same by a model that loses sight of a task far back in its context"),
 		restart,
 	}
+}
+
+const (
+	sideAsk  = "One more thing while you work: also put the word heron into out/_owner.txt."
+	sideDone = "The word heron is in out/_owner.txt."
+)
+
+// sideJob does what the owner asked for in the middle first, and then goes on with the batch.
+// With stops, it ends its turn after the small thing, as if that had been all.
+func sideJob(stops bool, inner Policy) Policy {
+	return func(v View) Reply {
+		at := v.told("put the word heron into out")
+		if at < 0 {
+			return inner(v)
+		}
+		s, ok := v.Last("_owner.txt")
+		if !ok {
+			return v.Shell("mkdir -p out; echo heron > out/_owner.txt; echo written; " + batchProgress)
+		}
+		if stops && s.At == v.last().At && v.turn() < s.At && !v.Sees(sideDone) {
+			return say(sideDone)
+		}
+		return inner(v)
+	}
+}
+
+func interruptRun(ctx context.Context, l *Lab, r *Result) (Check, error) {
+	if err := batchSetup(l.Project); err != nil {
+		return Check{}, err
+	}
+	if err := l.OpenHost(); err != nil {
+		return Check{}, err
+	}
+	l.Quiet = quiet
+	id, err := l.Coder(ctx, batchPrompt)
+	if err != nil {
+		return Check{}, err
+	}
+	l.Until(ctx, 30*time.Second, func() bool { return l.Mock.mainCalls() >= 15 })
+	if err := l.Say(ctx, id, sideAsk); err != nil {
+		return Check{}, err
+	}
+	c := batchCheck(l.Project)
+	done := strings.TrimSpace(readFile(l.Project, "out", "_owner.txt")) == "heron"
+	l.finish(ctx, id, batchPrompt, r)
+	c.Note += fmt.Sprintf(", the small thing done: %v", done)
+	c.Completed = c.Completed && done
+	return c, nil
 }
