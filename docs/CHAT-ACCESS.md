@@ -19,8 +19,8 @@ The owner settings endpoint uses the runner's current revision. It changes when 
 ### Storage and boundaries
 
 * Rootless Podman mounts the selected root at `/work`. The Chat container and separate read-only view are offline even when Coder has internet. Preview publishing is disabled here. The read view uses a stock image and read-only mounts. A command outside the narrow read list is a change.
-* Raygent's brain and Shared are mounted read-only. Raygent/Workspace remains writable in the change view. Sol state, vault directories and recognized private paths are masked. Symbols such as .env and .ssh are recognized by name. Keep other credentials outside the selected tree. Metadata checks cannot identify every secret or prevent all concurrent host edits.
-* Jobs, caches and home stay on the runner. Work files persist on disk. Installed tools survive stop and start of the same container. Changed masks block the affected view and preserve the old container. See [reviewing protected mounts](RESEARCH-SKILLS.md#where-files-go) before starting a fresh view. The old v1 container stays separate.
+* Raygent's brain and Shared are mounted read-only. Raygent/Workspace remains writable in the change view. Sol state, vault directories and recognized private paths are masked. Symbols such as .env and .ssh are recognized by name. Keep other credentials outside the selected tree. Names ending in example, sample or template are not masked. Metadata checks cannot identify every secret or prevent all concurrent host edits.
+* [SHELL.md](SHELL.md) describes the shell, its processes and the file tools. Caches and home stay on the runner. Work files persist on disk. Installed tools survive stop and start of the same container. Changed masks block the affected view and preserve the old container. See [reviewing protected mounts](RESEARCH-SKILLS.md#where-files-go) before starting a fresh view. The old v1 container stays separate.
 * Granted web tools run outside the box. Ordinary public HTTPS searches and simple page reads count as reads, including with files off. Ask Every Time still prompts. Local exceptions, custom ports, unrecognized URL parameters and possible sensitive data still require review or are blocked. Stricter rules always win. Full Access grants no host sudo, no publishing permission and no internet connection inside Chat. Offline installs can use local packages.
 
 ## Coder
@@ -39,7 +39,7 @@ writable container. Programs, configuration and hooks can have side effects.
 access prompts. Explicit rules, recognized external actions, repeat
 protection and hard denials still apply. Other tools retain their own rules.
 
-Changes persist in the task log and cancel the current turn and pending
+Narrowing ends the running commands of that chat or task before its container stops. Changes persist in the task log and cancel the current turn and pending
 approvals. Narrowing access or choosing **Details → Revoke shell access**
 also requests a container stop. Check any unconfirmed stop on that runner.
 Completed changes remain. Both manual and scheduled turns use the selected
@@ -62,4 +62,4 @@ The owner action `raygent.delete` takes `session`, the Coder session’s `stream
 
 ## Verification
 
-Use isolated disposable storage and synthetic fixtures. Run `make check`, `make browser-test`, `make alfred-smoke`, `make coder-smoke` and `android/test.sh`. The Podman tests are opt-in. They require rootless Podman and the project images. Set `RAYGENT_TEST_CHAT_PODMAN=1` and `RAYGENT_TEST_CODER_PODMAN=1` for the integration tests. The separate `RAYGENT_TEST_CODER_DOWNLOAD=1` downloads a pinned public package, verifies its SHA-256, and never executes it.
+Use isolated disposable storage and synthetic fixtures. Run `make check`, `make browser-test`, `make alfred-smoke`, `make coder-smoke` and `android/test.sh`. The Podman tests are opt-in. They require rootless Podman and the project images. Set `RAYGENT_TEST_CHAT_PODMAN=1` and `RAYGENT_TEST_CODER_PODMAN=1` for the integration tests and build them with `CGO_ENABLED=0`. The separate `RAYGENT_TEST_CODER_DOWNLOAD=1` downloads a pinned public package, verifies its SHA-256, and never executes it.

@@ -70,6 +70,18 @@ func TestBackgroundCommandWakesItsChatOnce(t *testing.T) {
 	}
 }
 
+// Ending the turn to wait for a background command is not giving up.
+func TestWaitingForACommandIsNotAStall(t *testing.T) {
+	sc := &script{steps: []func(llm.Request) llm.Response{call(bg("a", "sleep 1.5; echo built")), say("The build runs in the background. Next I will run the tests once it ends."), say("Built.")}}
+	a := shellAgent(t, sc, t.TempDir(), t.TempDir())
+	info, out, err := run(t, a, "build the project and test it")
+	if err != nil || !strings.HasPrefix(out, "The build runs") || len(sc.reqs) != 2 {
+		t.Fatal(out, err, len(sc.reqs))
+	}
+	eventually(t, "the wake", func() bool { sc.mu.Lock(); defer sc.mu.Unlock(); return len(sc.reqs) == 3 })
+	a.Wait(t.Context(), info.ID)
+}
+
 // What the model already saw end wakes nobody.
 func TestWatchedCommandWakesNobody(t *testing.T) {
 	sc := &script{}

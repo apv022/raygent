@@ -36,6 +36,8 @@ prefer the single completion signal.
 
 ### How a background command reports
 
+A command started with `shell` and `background: true` wakes its chat by itself when it ends ([SHELL.md](SHELL.md)). The completion signal below is for work that something else runs.
+
 The completion tool returns a random, one-use signal name valid for 48 hours.
 The agent uses the normal shell to run a detached command, redirect its streams
 and create the empty success or failure file only at exit. Coder uses the
