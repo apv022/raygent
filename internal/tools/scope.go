@@ -19,7 +19,7 @@ func Classify(name, args string, p *Prepared) Effect {
 		if len(outwardCalls(name, args)) > 0 {
 			return EffectExternal
 		}
-		if p.Effect == EffectExternal && ShellText(args) != "" {
+		if p.Effect == EffectExternal && ScriptOf(name, args) != "" {
 			return EffectChange
 		}
 	case "sol":
@@ -55,7 +55,7 @@ func Classify(name, args string, p *Prepared) Effect {
 
 // outwardCalls lists the outward acts of a shell-like call, also in its other language.
 func outwardCalls(name, args string) []string {
-	script := ShellText(args)
+	script := ScriptOf(name, args)
 	var in struct{ Language string }
 	_ = json.Unmarshal([]byte(args), &in)
 	if name == "run" && in.Language != "sh" {
@@ -89,7 +89,7 @@ func ApprovalScope(name, args string, p *Prepared, effect Effect) Scope {
 	}
 	switch p.Rule.Tool {
 	case "shell":
-		script := ShellText(args)
+		script := ScriptOf(name, args)
 		if script == "" {
 			return one(name)
 		}
@@ -159,6 +159,26 @@ func ApprovalScope(name, args string, p *Prepared, effect Effect) Scope {
 		return one(name + " to " + p.Rule.Node)
 	}
 	return one(name + " " + effect.String())
+}
+
+// ScriptOf is ShellText for a call of the tool name: only the field that this tool runs counts, so
+// a stray one beside it cannot speak for the call. Tools that run no script have none.
+func ScriptOf(name, args string) string {
+	var in struct{ Command, Script, Input, Stdin any } // read like the tools read theirs
+	if json.Unmarshal([]byte(args), &in) != nil {
+		return ""
+	}
+	only := map[string]any{"stdin": in.Stdin}
+	switch name {
+	case "shell":
+		only["command"] = in.Command
+	case "run":
+		only["script"] = in.Script
+	case "process":
+		only["input"] = in.Input
+	}
+	b, _ := json.Marshal(only)
+	return ShellText(string(b))
 }
 
 // ShellText is the script a shell-like call would run, "" when it has none. What a call types

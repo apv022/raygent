@@ -107,7 +107,7 @@ func (c *command) prepared(s *Session, args string) *Prepared {
 	if c.read && !c.pty {
 		effect = EffectRead
 	}
-	if Outbound(ShellText(args)) {
+	if Outbound(ScriptOf("shell", args)) {
 		effect = EffectExternal
 	}
 	return &Prepared{Effect: effect, Folder: true, Rule: rules.Call{Tool: "shell"}, Run: func(ctx context.Context) Result { return c.run(ctx, s) }}

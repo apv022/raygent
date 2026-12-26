@@ -1,13 +1,17 @@
 package tools
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/apv022/raygent/internal/config"
 )
 
 // ResolvePath turns a path from the model into the absolute, symlink-free path
@@ -66,6 +70,54 @@ func checkWritable(agentDir, path string) error {
 	for _, p := range protectedWrite {
 		if within(filepath.Join(agentDir, p), path) {
 			return fmt.Errorf("refused: the file tools never write %s (hard floor)", filepath.Join("agent", p))
+		}
+	}
+	return nil
+}
+
+// checkSolFiles refuses a change to Raygent's own folder through the Files app. The shell and the
+// file tools cannot change the rules, AGENT.md, config.toml (which names programs to start) or the
+// skills there, and an app action must not be the way around that. Only Workspace is open.
+func (c *Config) checkSolFiles(action string, args json.RawMessage) error {
+	if !strings.HasPrefix(action, "files.") {
+		return nil
+	}
+	drive := config.SolDrive()
+	brains := []string{"raygent"}
+	if rel, err := filepath.Rel(drive, c.AgentDir); drive != "" && err == nil && filepath.IsLocal(rel) && rel != "." {
+		brains = append(brains, strings.ToLower(filepath.ToSlash(rel)))
+	}
+	var in map[string]any
+	if json.Unmarshal(args, &in) != nil {
+		return nil // not a call that can run
+	}
+	inside := func(v any) bool {
+		p, ok := v.(string)
+		if !ok {
+			return false
+		}
+		p = strings.ReplaceAll(strings.TrimSpace(p), "\\", "/")
+		if drive != "" {
+			p = strings.TrimPrefix(p, filepath.ToSlash(drive))
+		}
+		p = strings.TrimPrefix(strings.TrimPrefix(p, "~"), "/SolDrive")
+		p = strings.ToLower(strings.TrimPrefix(path.Clean("/"+p), "/"))
+		for _, b := range brains {
+			if within(b, p) && !strings.HasPrefix(p, b+"/workspace/") {
+				return true
+			}
+		}
+		return false
+	}
+	for k, v := range in {
+		if k == "text" || k == "note" {
+			continue
+		}
+		list, _ := v.([]any)
+		for _, x := range append(list, v) {
+			if inside(x) {
+				return fmt.Errorf("%s never changes Raygent's own folder (hard floor). Its rules, instructions and skills are the owner's to edit; Raygent/Workspace is free to use", action)
+			}
 		}
 	}
 	return nil

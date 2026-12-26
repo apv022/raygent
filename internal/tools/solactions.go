@@ -88,6 +88,11 @@ func (t *solCallTool) Prepare(s *Session, args string) (*Prepared, error) {
 			return nil, err
 		}
 	}
+	if a.Person == "" && SolEffect([]string{"do", a.Action}) != EffectRead {
+		if err := t.cfg.checkSolFiles(a.Action, a.Args); err != nil {
+			return nil, err
+		}
+	}
 	cmd := []string{"do", a.Action}
 	if a.Person != "" {
 		cmd = append(cmd, "--person", a.Person)

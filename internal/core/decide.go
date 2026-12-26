@@ -180,7 +180,7 @@ func fileRule(tool string) bool { return tool == "read" || tool == "write" || to
 // leaksSecret reports a call that leaves the runner and carries something the redactor knows
 // or recognises as a secret.
 func (a *Agent) leaksSecret(c llm.ToolCall, prep *tools.Prepared, effect tools.Effect) bool {
-	leaves := effect == tools.EffectExternal || prep.Rule.Tool == "fetch" || prep.Rule.Tool == "shell" && tools.UsesNetwork(tools.ShellText(c.Arguments))
+	leaves := effect == tools.EffectExternal || prep.Rule.Tool == "fetch" || prep.Rule.Tool == "shell" && tools.UsesNetwork(tools.ScriptOf(c.Name, c.Arguments))
 	return leaves && a.red.String(c.Arguments) != c.Arguments
 }
 

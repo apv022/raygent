@@ -421,3 +421,38 @@ func TestRawSolToolCannotAnswerForTheOwner(t *testing.T) {
 		}
 	}
 }
+
+// The Files app must not be the way around the folders no tool may write: the rules, the
+// instructions, and config.toml, which names programs that run as the owner.
+func TestFilesAppCannotChangeRaygentsOwnFolder(t *testing.T) {
+	r := newSolRig(t)
+	drive := t.TempDir()
+	t.Setenv("RAYGENT_SOLDRIVE", drive)
+	r.cfg.AgentDir = filepath.Join(drive, "Brain")
+	r.key(`"files.*"`)
+	do := &solDoTool{r.cfg}
+	old := &solCallTool{r.cfg}
+	for _, c := range []struct {
+		action string
+		args   m
+	}{
+		{"files.write", m{"path": "Raygent/rules/open.toml", "text": "x"}},
+		{"files.write", m{"path": "/raygent/../Raygent/config.toml", "text": "x"}},
+		{"files.write", m{"path": "Brain/AGENT.md", "text": "x"}},
+		{"files.write", m{"path": drive + "/Raygent/config.toml", "text": "x"}},
+		{"files.move", m{"from": "notes/config.toml", "to": "Raygent/config.toml"}},
+		{"files.move", m{"from": "Raygent", "to": "Old"}},
+		{"files.delete", m{"paths": []string{"a", "Raygent/rules"}}},
+	} {
+		for _, tool := range []Tool{do, old} {
+			if _, err := r.prep(tool, m{"action": c.action, "args": c.args}); err == nil || !strings.Contains(err.Error(), "own folder") {
+				t.Errorf("%s %v through %s: %v", c.action, c.args, tool.Def().Name, err)
+			}
+		}
+	}
+	for _, args := range []m{{"path": "Raygent/Workspace/a.md", "text": "Raygent/rules"}, {"path": "Raygent notes/a.md", "text": "x"}} {
+		if _, err := r.prep(do, m{"action": "files.write", "args": args}); err != nil {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+}

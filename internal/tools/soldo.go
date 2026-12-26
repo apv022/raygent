@@ -144,6 +144,9 @@ func (t *solDoTool) plan(s *Session, link SolApps, a doArgs, asks int) (*solPlan
 			it = merge(a.Args, it)
 		}
 		fixed, err := checkArgs(s, spec, it)
+		if err == nil && !p.class.Read && p.person == "" {
+			err = t.cfg.checkSolFiles(spec.Name, fixed)
+		}
 		if err != nil {
 			if a.Items != nil {
 				err = fmt.Errorf("item %d: %w", i+1, err)

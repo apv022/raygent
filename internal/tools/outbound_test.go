@@ -3,6 +3,8 @@ package tools
 import (
 	"strings"
 	"testing"
+
+	"github.com/apv022/raygent/internal/rules"
 )
 
 func TestOutboundScopes(t *testing.T) {
@@ -126,6 +128,20 @@ func TestOutboundBehindQuotesAndDocuments(t *testing.T) {
 	// Nor is it covered by an answer given for the rest of the script.
 	if got, _ := commandScopes("make test\ncat <<EOF\n$(rm -rf /work/x)\nEOF"); len(got) != 2 {
 		t.Errorf("scopes %q leave out the rm", got)
+	}
+}
+
+// A field that the tool does not run says nothing about the call.
+func TestAStrayFieldDoesNotSpeakForACall(t *testing.T) {
+	for _, c := range []struct{ tool, args, rule string }{
+		{"mcp", `{"server":"mail","tool":"send","command":"ls"}`, "shell"},
+		{"process", `{"action":"input","id":"p","command":"ls","input":"git push\n"}`, "shell"},
+		{"run", `{"language":"sh","command":"ls","script":"git push"}`, "shell"},
+		{"shell", `{"script":"ls","command":"ls","Command":"git push"}`, "shell"},
+	} {
+		if got := Classify(c.tool, c.args, &Prepared{Effect: EffectExternal, Rule: rules.Call{Tool: c.rule}}); got != EffectExternal {
+			t.Errorf("%s %s: %v", c.tool, c.args, got)
+		}
 	}
 }
 
