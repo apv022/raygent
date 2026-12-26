@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -420,6 +421,9 @@ func (p *Podman) ensureLayoutLocked(ctx context.Context, read bool) error {
 func (p *Podman) Stop(ctx context.Context) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if _, err := exec.LookPath(p.bin()); (errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist)) && !p.ready {
+		return nil // no Podman on this host, and this runner never started a Workbox: nothing to stop
+	}
 	p.ready = false
 	if err := p.statusLocked(ctx); err != nil {
 		return err

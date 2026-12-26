@@ -256,3 +256,15 @@ esac`
 		})
 	}
 }
+
+// Narrowing access on a host without Podman succeeds: nothing can be running there.
+func TestStopWithoutPodman(t *testing.T) {
+	for _, bin := range []string{"/nonexistent/podman", "no-such-podman-here"} {
+		if err := (&Podman{Bin: bin, WorkDir: t.TempDir()}).Stop(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := (&Podman{Bin: "/bin/false", WorkDir: t.TempDir()}).Stop(context.Background()); err == nil {
+		t.Fatal("a Podman that does not answer must not count as stopped")
+	}
+}
