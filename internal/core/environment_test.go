@@ -97,8 +97,36 @@ func TestChatUsesTheOwnersSol(t *testing.T) {
 	if strings.Contains(prefix, w.Me.ID) || strings.Contains(prefix, w.Friend.ID) || strings.Contains(prefix, "Grace") {
 		t.Error("a person is in the prompt")
 	}
+	if n := strings.Count(prefix, "You are their butler"); n != 1 {
+		t.Errorf("the butler section is there %d times", n)
+	}
 	if len(prefix) > 9000 {
 		t.Errorf("prompt is %d bytes", len(prefix))
+	}
+}
+
+// An offer holds the same Sol call the model would make itself, and a yes makes it.
+func TestOfferThroughSolDo(t *testing.T) {
+	w := fakesol.New()
+	stop := w.Approve(true)
+	defer stop()
+	offer := func(id string, args map[string]any) llm.ToolCall {
+		return tc(id, "offer", map[string]any{"kind": "task", "topic": "passport", "text": "Shall I add it?", "tool": "sol_do", "args": args})
+	}
+	add := map[string]any{"action": "tasks.add", "args": map[string]string{"title": "Renew passport"}}
+	a, sc := newSolAgent(t, w.API("raygent"), &memAccess{m: AccessFull, chosen: true},
+		call(offer("a", map[string]any{"action": "tasks.add", "items": []any{map[string]string{"title": "x"}}})),
+		call(offer("b", add)), say("Shall I add it?"), say("Added."))
+	info := startWait(t, a, NewSession{Prompt: "ugh, my passport runs out in March", Mode: ModeChat, Grants: []string{"apps", "tasks"}})
+	if out := lastTool(sc.reqs[1]); !strings.Contains(out, "one call") {
+		t.Fatal(out)
+	}
+	if out := lastTool(sc.reqs[2]); !strings.Contains(out, "Offered") {
+		t.Fatal(out)
+	}
+	prompt(t, a, info.ID, "yes")
+	if n := len(w.Calls("tasks.add")); n != 1 {
+		t.Fatalf("added %d times", n)
 	}
 }
 
