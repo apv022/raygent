@@ -374,7 +374,10 @@ func (a *Agent) toolsFor(m Mode, grants []string) []tools.Tool {
 		out = append(out, coderTask{a})
 	}
 	out = append(out, a.tools.ForGrants(grants)...)
-	if m != ModeChat && !slices.Contains(grants, tools.GrantSkills) {
+	if t := a.tools.MCP(); t != nil && m == ModeChat && len(grants) > 0 {
+		out = append(out, t)
+	}
+	if m != ModeChat && a.toolCfg.Skills != nil && !slices.Contains(grants, tools.GrantSkills) {
 		// Coder works with the same notes and skills; neither grants anything.
 		out = append(out, a.tools.ForGrants([]string{tools.GrantSkills})...)
 	}

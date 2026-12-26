@@ -255,6 +255,7 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 	}
 	opts.Tools.WorkDir = ResolveWorkDir(o.Paths, o.WorkDir)
 	opts.Tools.Skills = b.Learner
+	opts.Tools.MCP = l.mcpServers()
 	// Chat's Workbox v2: the runner's SolDrive root at /work, protected paths, runner-local
 	// home and scratch, and the owner's Chat access level (docs/CHAT-ACCESS.md). The v1 box on
 	// SolDrive/Raygent/Workspace is left as it is.

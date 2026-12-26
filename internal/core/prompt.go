@@ -229,7 +229,7 @@ func (a *Agent) skillIndex() string {
 		}
 		fmt.Fprintf(&b, "- %s: %s\n", h.Name, oneLine(h.Description, skillDescLimit))
 	}
-	if b.Len() > 0 {
+	if a.toolCfg.Skills != nil {
 		fmt.Fprintf(&b, "Built-in guides: %s.\n", strings.Join(learn.PlaybookNames(), ", "))
 	}
 	return b.String()

@@ -342,6 +342,7 @@ func modelHosts(c *config.Config) []string {
 func (a *Agent) Close() error {
 	a.stop()
 	a.wg.Wait()
+	a.toolCfg.MCP.Close()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	var errs []error

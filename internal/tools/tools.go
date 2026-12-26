@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/apv022/raygent/internal/llm"
+	"github.com/apv022/raygent/internal/mcp"
 	"github.com/apv022/raygent/internal/preview"
 	"github.com/apv022/raygent/internal/rules"
 	"github.com/apv022/raygent/internal/runner"
@@ -176,6 +177,9 @@ type Config struct {
 	// Sol is the owner's Sol, for the sol_actions and sol_call tools; nil leaves them out.
 	Sol SolActions
 
+	// MCP holds the owner's configured MCP servers; nil: none.
+	MCP *mcp.Manager
+
 	// Web configures the web_search and web_read grants.
 	Web WebConfig
 	// Skills is where the skills grant finds and saves procedures; nil: unavailable.
@@ -240,6 +244,9 @@ func NewSet(cfg Config) *Set {
 	}
 	if cfg.Delegate != nil {
 		s.tools = append(s.tools, &delegateTool{fn: cfg.Delegate})
+	}
+	if t := s.MCP(); t != nil {
+		s.tools = append(s.tools, t)
 	}
 	s.grants = newGrantTools(cfg)
 	return s

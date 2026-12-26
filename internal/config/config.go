@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -38,6 +39,43 @@ type Config struct {
 	Web Web `toml:"web"`
 	// Runner configures the run grant's disposable Podman container.
 	Runner Runner `toml:"runner"`
+	// MCP are tool servers the owner added, by name ([mcp.<name>]). None by default.
+	MCP map[string]MCPServer `toml:"mcp"`
+}
+
+// MCPServer is one Model Context Protocol server: a command run on this node as the owner, or
+// a URL. It starts when one of its tools is first used.
+type MCPServer struct {
+	Command string   `toml:"command"`
+	Args    []string `toml:"args"`
+	// Env maps environment variables of the command to names in [keys] of the secrets file.
+	Env map[string]string `toml:"env"`
+	URL string            `toml:"url"`
+	// Key names an entry in [keys], sent to url as a bearer token.
+	Key string `toml:"key"`
+	Off bool   `toml:"off"`
+}
+
+var mcpName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+
+func (m MCPServer) validate() error {
+	if (m.Command == "") == (m.URL == "") {
+		return errors.New("give either command or url")
+	}
+	if m.Command != "" {
+		if m.Key != "" {
+			return errors.New("key is for url; give a command its keys with env")
+		}
+		return nil
+	}
+	if len(m.Args) > 0 || len(m.Env) > 0 {
+		return errors.New("args and env are for command")
+	}
+	u, err := url.Parse(m.URL)
+	if err != nil || u.Host == "" || u.User != nil || u.Scheme != "https" && !(u.Scheme == "http" && isLoopback(u.Hostname())) {
+		return errors.New("url must be https (or loopback http), without credentials in it")
+	}
+	return nil
 }
 
 // Web configures the web grants. There is no paid search API: search_url names a
@@ -185,6 +223,14 @@ func (c *Config) Validate() error {
 		}
 		if err := c.Models[role].validate(); err != nil {
 			return fmt.Errorf("[models.%s]: %w", role, err)
+		}
+	}
+	for name, m := range c.MCP {
+		if !mcpName.MatchString(name) {
+			return fmt.Errorf("[mcp.%s]: use a short lower-case name", name)
+		}
+		if err := m.validate(); err != nil {
+			return fmt.Errorf("[mcp.%s]: %w", name, err)
 		}
 	}
 	l := c.Limits
