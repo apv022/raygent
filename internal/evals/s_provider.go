@@ -1,11 +1,12 @@
 package evals
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
+	"strconv"
 	"time"
 
 	"github.com/apv022/raygent/internal/core"
@@ -29,7 +30,7 @@ func providerScenarios() []Scenario {
 		if err != nil {
 			return Check{}, err
 		}
-		b = regexp.MustCompile(`base_url *= *"[^"]*"`).ReplaceAll(b, []byte("base_url = \"http://model.example.test/v1\"\ninsecure_http = true"))
+		b = bytes.ReplaceAll(b, []byte(strconv.Quote(l.Mock.URL+"/v1")), []byte("\"http://model.example.test/v1\"\ninsecure_http = true"))
 		if err := os.WriteFile(f, b, 0o600); err != nil {
 			return Check{}, err
 		}
