@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -58,7 +59,7 @@ func Run(ctx context.Context, c core.Core, o Options) error {
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	t := &ui{c: c, o: o, out: out, keys: make(chan key, 64), evs: make(chan streamUpdate, 256), msgs: make(chan string, 8), defaultModel: o.Model, models: make(chan controlReply, 1), ctx: ctx}
+	t := &ui{c: c, o: o, out: out, keys: make(chan key, 64), evs: make(chan streamUpdate, 256), msgs: make(chan string, 8), defaultModel: o.Model, do: make(chan func(), 8), models: make(chan controlReply, 1), ctx: ctx}
 	t.resize()
 	go t.readKeys(in)
 	winch := make(chan os.Signal, 1)
@@ -86,6 +87,8 @@ func Run(ctx context.Context, c core.Core, o Options) error {
 		case m := <-t.msgs:
 			t.blocks = append(t.blocks, &block{kind: bNotice, text: m})
 			t.picker = t.picker && !t.pickModels
+		case f := <-t.do:
+			f()
 		case l := <-t.models:
 			if l.id != t.cur {
 				continue
@@ -151,11 +154,14 @@ type block struct {
 	kind   blockKind
 	text   string
 	call   *core.ToolCallInfo
+	since  time.Time
 	status string // tool: running ok error denied; confirm: pending answered
 	result *core.ToolResult
 	reason string
 	conf   *core.ConfirmInfo
-	tone   string // notice: warn err
+	tone   string         // notice: warn err
+	what   core.EventType // notice: the event it came from, so a newer one can replace it
+	req    string         // notice: the queued message it stands for
 }
 
 type ui struct {
@@ -166,6 +172,7 @@ type ui struct {
 	keys         chan key
 	evs          chan streamUpdate
 	msgs         chan string // results of background commands
+	do           chan func() // the same, for ones that change the screen
 	defaultModel string
 	models       chan controlReply
 
@@ -178,6 +185,8 @@ type ui struct {
 	blocks       []*block
 	tools        map[string]*block
 	state        core.State
+	plan         *core.PlanInfo
+	procs        map[string]core.ProcessInfo
 	tainted      bool
 	title        string
 	ctxTok       int // last prompt size: what the model is holding
@@ -196,6 +205,7 @@ type ui struct {
 	modelList  []string
 	filter     []rune
 	pickSel    int
+	view       *procView // the process list or one process's output, instead of the conversation
 
 	quit       bool
 	quitUntil  time.Time
@@ -219,6 +229,7 @@ func (t *ui) resize() {
 // clearTranscript resets only event-derived state, not an unsent draft.
 func (t *ui) clearTranscript() {
 	t.blocks, t.tools = nil, map[string]*block{}
+	t.plan, t.procs, t.view = nil, map[string]core.ProcessInfo{}, nil
 	if t.defaultModel != "" {
 		t.o.Model = t.defaultModel
 	}
@@ -253,6 +264,12 @@ func (t *ui) applyStream(u streamUpdate) {
 			t.clearTranscript()
 		}
 		t.state, t.title = u.info.State, u.info.Title
+		if u.info.Plan != nil {
+			t.plan = u.info.Plan
+		}
+		for _, p := range u.info.Processes {
+			t.procs[p.ID] = p
+		}
 		if t.defaultModel != "" {
 			t.o.Model = t.defaultModel
 		}
@@ -300,7 +317,7 @@ func (t *ui) apply(e core.Event) {
 		}
 		b := t.tools[e.Call.ID]
 		if b == nil {
-			b = push(&block{kind: bTool, call: e.Call, status: "running"})
+			b = push(&block{kind: bTool, call: e.Call, status: "running", since: e.Time})
 			t.tools[e.Call.ID] = b
 		}
 		switch e.Type {
@@ -335,7 +352,27 @@ func (t *ui) apply(e core.Event) {
 	case core.EvTainted:
 		t.tainted = true // tracked, not shown
 	case core.EvError:
-		push(&block{kind: bNotice, tone: "err", text: e.Text})
+		if e.Outcome == core.OutcomeCanceled {
+			push(&block{kind: bNotice, text: "Stopped."})
+		} else {
+			push(&block{kind: bNotice, tone: "err", text: e.Text})
+		}
+	case core.EvPlan:
+		t.plan = e.Plan
+	case core.EvProcess:
+		if e.Process != nil {
+			if t.procs == nil {
+				t.procs = map[string]core.ProcessInfo{}
+			}
+			t.procs[e.Process.ID] = *e.Process
+		}
+	case core.EvQueued:
+		push(&block{kind: bNotice, what: e.Type, req: e.RequestID, text: "Sent. It reads this at its next step: " + e.Text})
+	case core.EvPickup, core.EvWaiting:
+		t.blocks = slices.DeleteFunc(t.blocks, func(b *block) bool { return b.what == core.EvQueued && b.req == e.RequestID })
+		if e.Type == core.EvWaiting {
+			push(&block{kind: bNotice, tone: "warn", text: "The task ended before it read this. Send it again if you still want it: " + e.Text})
+		}
 	case core.EvCompacted:
 		push(&block{kind: bNotice, text: "Earlier messages were summarised to save context."})
 	case core.EvState:
@@ -354,14 +391,28 @@ func (t *ui) apply(e core.Event) {
 			}
 		}
 	case core.EvContinue, core.EvRetry:
-		push(&block{kind: bNotice, text: e.Text})
+		// One line that changes while the same thing goes on.
+		if last != nil && last.what == e.Type {
+			last.text = e.Text
+		} else {
+			push(&block{kind: bNotice, what: e.Type, text: e.Text})
+		}
 	case core.EvNotice:
-		if e.Notice != nil {
-			push(&block{kind: bNotice, text: e.Notice.Title})
+		if n := e.Notice; n != nil {
+			text := n.Title
+			if n.Text != "" {
+				text += "\n" + trunc(strings.TrimSpace(n.Text), 200)
+			}
+			push(&block{kind: bNotice, text: text})
 		}
 	case core.EvDone:
-		if e.Outcome == core.OutcomePaused { // written by the runner, so never streamed
-			push(&block{kind: bNotice, text: e.Text})
+		switch e.Outcome {
+		case core.OutcomePaused: // written by the runner, so never streamed
+			push(&block{kind: bNotice, tone: "warn", text: e.Text})
+		case core.OutcomeBlocked:
+			push(&block{kind: bNotice, tone: "warn", text: "Blocked. " + t.blocker()})
+		case core.OutcomePartial:
+			push(&block{kind: bNotice, tone: "warn", text: strings.TrimSpace("Partly done. " + planCount(t.plan))})
 		}
 		if e.Usage != nil {
 			push(&block{kind: bUsage, text: fmt.Sprintf("%s in, %s out", short(e.Usage.Input), short(e.Usage.Output))})
@@ -372,6 +423,9 @@ func (t *ui) apply(e core.Event) {
 func (t *ui) send(text string) {
 	text = strings.TrimSpace(text)
 	if text == "" {
+		if t.state == core.StatePaused && t.streamStatus == "" {
+			t.resume()
+		}
 		return
 	}
 	if strings.HasPrefix(text, "/") && t.command(text) {
@@ -406,7 +460,7 @@ func (t *ui) send(text string) {
 	}
 }
 
-const help = "/new  /resume  /status  /sessions  /models  /model <name>  /compress  /skill  /memory  /help  /exit   ·   enter send · alt+enter newline · esc stop · ctrl+n new · ctrl+p sessions · pgup/pgdn scroll · ctrl+c interrupt · twice to quit"
+const help = "/new  /resume  /status  /plan  /ps  /continue  /sessions  /models  /model <name>  /compress  /skill  /memory  /help  /exit   ·   enter send · alt+enter newline · esc stop · ctrl+n new · ctrl+p sessions · pgup/pgdn scroll · ctrl+c interrupt · twice to quit"
 
 func (t *ui) command(cmd string) bool {
 	switch strings.Fields(cmd)[0] {
@@ -420,6 +474,16 @@ func (t *ui) command(cmd string) bool {
 		t.blocks = append(t.blocks, &block{kind: bNotice, text: fmt.Sprintf("Runner %s · model %s · session %s · %s", t.o.Node, t.o.Model, t.cur, t.state)})
 	case "/", "/help":
 		t.blocks = append(t.blocks, &block{kind: bNotice, text: help})
+	case "/plan":
+		t.blocks = append(t.blocks, &block{kind: bNotice, text: planText(t.plan)})
+	case "/ps":
+		t.openProcs()
+	case "/continue":
+		if t.state != core.StatePaused {
+			t.say("Nothing is paused here.")
+			return true
+		}
+		t.resume()
 	case "/skill":
 		if t.o.Draft == nil || t.cur == "" {
 			t.say("/skill works on a finished session")
@@ -678,6 +742,10 @@ func (t *ui) key(k key) bool {
 	if k.kind == kQuit {
 		return true
 	}
+	if t.view != nil {
+		t.viewKey(k)
+		return false
+	}
 	if t.picker && t.pickModels {
 		vis := t.visibleModels()
 		switch k.kind {
@@ -722,6 +790,10 @@ func (t *ui) key(k key) bool {
 	// A pending confirmation answers to single keys while the input is empty.
 	if p := t.pending(); p != nil && len(t.input) == 0 && k.kind == kRune {
 		ans := map[rune]core.Answer{'o': core.AnswerOnce, 'y': core.AnswerOnce, 't': core.AnswerTask, 'a': core.AnswerAlways, 'd': core.AnswerDeny, 'n': core.AnswerDeny}[k.r]
+		if p.conf.OnceOnly && (ans == core.AnswerTask || ans == core.AnswerAlways) {
+			t.say("This step is asked about every time: o once, d deny")
+			return false
+		}
 		if ans != "" {
 			if err := t.c.Confirm(t.ctx, t.cur, p.conf.ID, ans); err != nil {
 				t.say(err.Error())
@@ -830,12 +902,14 @@ func (t *ui) insert(s string) {
 	t.cursor += len(rs)
 }
 
+// pending is the step waiting for an answer: the one a running task stands at, or one that an
+// unattended run skipped, which can be answered at any time.
 func (t *ui) pending() *block {
-	if t.streamStatus != "" || t.state != core.StateConfirming {
+	if t.streamStatus != "" {
 		return nil
 	}
 	for i := len(t.blocks) - 1; i >= 0; i-- {
-		if b := t.blocks[i]; b.kind == bConfirm && b.status == "pending" {
+		if b := t.blocks[i]; b.kind == bConfirm && b.status == "pending" && (t.state == core.StateConfirming || b.conf.Later) {
 			return b
 		}
 	}

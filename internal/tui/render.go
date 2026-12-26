@@ -4,7 +4,10 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 	"unicode/utf8"
+
+	"github.com/apv022/raygent/internal/core"
 )
 
 // Colours: truecolor, chosen to read on dark and light terminals alike.
@@ -55,7 +58,7 @@ var logo = func() [3]string {
 
 // draw paints the whole screen: header, conversation, input panel, status line.
 func (t *ui) draw() {
-	if len(t.blocks) == 0 && !t.picker {
+	if len(t.blocks) == 0 && !t.picker && t.view == nil {
 		t.drawHome()
 		return
 	}
@@ -91,7 +94,9 @@ func (t *ui) draw() {
 	bodyH := t.h - 2 - boxH - 2 // header, input panel, gap, status line
 
 	var body []string
-	if t.picker {
+	if t.view != nil {
+		body = t.viewLines(inner)
+	} else if t.picker {
 		body = t.pickerLines(inner)
 	} else {
 		body = t.convLines(inner)
@@ -106,7 +111,7 @@ func (t *ui) draw() {
 		}
 		b.WriteString("\x1b[2K" + pad + line + reset + "\r\n")
 	}
-	b.WriteString("\x1b[2K\r\n")
+	b.WriteString("\x1b[2K" + pad + t.workLine(inner) + reset + "\r\n")
 	t.drawInput(&b, pad, inner, inLines)
 	b.WriteString("\x1b[2K" + pad + t.statusLine(inner) + reset)
 	t.placeCursor(&b, 2+bodyH+1, left, inner)
@@ -150,7 +155,7 @@ func (t *ui) drawHome() {
 // drawInput is the input panel: a shaded box with the accent bar down its left side.
 func (t *ui) drawInput(b *strings.Builder, pad string, inner int, lines []string) {
 	bar := accent
-	if t.pending() != nil {
+	if t.pending() != nil || t.state == core.StatePaused {
 		bar = gold
 	} else if t.running() {
 		bar = muted
@@ -178,7 +183,7 @@ func (t *ui) placeCursor(b *strings.Builder, topRow, left, inner int) {
 		row -= n - 8
 	}
 	fmt.Fprintf(b, "\x1b[%d;%dH", topRow+2+row, left+4+col)
-	if t.picker || len(t.input) == 0 && t.pending() != nil {
+	if t.picker || t.view != nil || len(t.input) == 0 && t.pending() != nil {
 		b.WriteString("\x1b[?25l")
 	} else {
 		b.WriteString("\x1b[?25h")
@@ -188,7 +193,12 @@ func (t *ui) placeCursor(b *strings.Builder, topRow, left, inner int) {
 func (t *ui) placeholder() string {
 	switch {
 	case t.pending() != nil:
+		if t.pending().conf.OnceOnly {
+			return "Allow?  o once   d deny"
+		}
 		return "Allow?  o once   t this task   a always   d deny"
+	case t.state == core.StatePaused:
+		return "Paused. Enter goes on, or write what to change"
 	case t.running():
 		return "Add to the task, or esc to stop"
 	case t.cur == "":
@@ -316,18 +326,39 @@ func (t *ui) convLines(w int) []string {
 				add(muted+"  "+b.conf.Call.Tool+" · "+b.text+reset, "")
 				continue
 			}
-			add(panel(gateBg, gold, bold+"Allow this?"+reset, w))
+			if !b.conf.Later && t.state != core.StateConfirming {
+				add(muted+"  "+b.conf.Call.Tool+" · not answered"+reset, "")
+				continue
+			}
+			ask := "Allow this?"
+			if b.conf.Later {
+				ask = "Skipped while you were away. Do it now?"
+			}
+			add(panel(gateBg, gold, bold+ask+reset, w))
 			for _, l := range wrap(b.conf.Call.Tool+" "+argSummary(b.conf.Call.Arguments, 300), w-4) {
 				add(panel(gateBg, gold, ink+l, w))
 			}
 			if b.conf.Reason != "" {
 				add(panel(gateBg, gold, muted+b.conf.Reason, w))
 			}
-			add(panel(gateBg, gold, bold+"o"+reset+gateBg+" once   "+bold+"t"+reset+gateBg+" this task   "+bold+"a"+reset+gateBg+" always   "+bold+"d"+reset+gateBg+" deny", w), "")
+			key := func(k, text string) string { return bold + k + reset + gateBg + " " + text + "   " }
+			keys := key("o", "once")
+			if !b.conf.OnceOnly {
+				keys += key("t", "this task") + key("a", "always")
+				if b.conf.Match != "" {
+					for _, l := range wrap("This task and always cover "+b.conf.Match, w-4) {
+						add(panel(gateBg, gold, muted+l, w))
+					}
+				}
+			}
+			add(panel(gateBg, gold, keys+key("d", "deny"), w), "")
 		case bNotice:
 			c := muted
-			if b.tone == "err" {
+			switch b.tone {
+			case "err":
 				c = red
+			case "warn":
+				c = gold
 			}
 			for _, l := range wrap(b.text, w-2) {
 				add(c + l + reset)
@@ -364,6 +395,8 @@ func (t *ui) toolLines(b *block, w int) []string {
 	end := ""
 	if b.result != nil {
 		end = muted + ms(b.result.Millis) + reset + toolBg
+	} else if d := time.Since(b.since); b.status == "running" && !b.since.IsZero() && d >= time.Second {
+		end = muted + d.Round(time.Second).String() + reset + toolBg
 	}
 	headText := icon + " " + bold + ink + name + reset + toolBg + "  " + muted + trunc(arg, w-len(name)-16) + reset + toolBg
 	head := headText + strings.Repeat(" ", max(1, w-3-visLen(headText)-visLen(end))) + end
@@ -381,13 +414,13 @@ func (t *ui) toolLines(b *block, w int) []string {
 			if len(ls) > 8 && i == 5 {
 				out = append(out, panel(toolBg, bar, muted+fmt.Sprintf("  … %d more lines", len(ls)-7), w))
 			}
-			out = append(out, panel(toolBg, bar, muted+"  "+trunc(strings.ReplaceAll(l, "\t", "  "), w-8), w))
+			out = append(out, panel(toolBg, bar, muted+"  "+trunc(plain(l), w-8), w))
 		}
 	}
 	if b.result == nil && strings.TrimSpace(b.text) != "" { // still running: the newest lines
 		ls := strings.Split(strings.TrimRight(b.text, "\n"), "\n")
-		for _, l := range ls[max(0, len(ls)-5):] {
-			out = append(out, panel(toolBg, bar, muted+"  "+trunc(strings.ReplaceAll(l, "\t", "  "), w-8), w))
+		for _, l := range ls[max(0, len(ls)-3):] {
+			out = append(out, panel(toolBg, bar, muted+"  "+trunc(plain(l), w-8), w))
 		}
 	}
 	return out
@@ -574,7 +607,7 @@ func ms(n int64) string {
 
 func slashHints(prefix string) string {
 	var found []string
-	for _, cmd := range strings.Fields("/new /resume /status /memory /model /models /compress /skill /help /quit") {
+	for _, cmd := range strings.Fields("/new /resume /status /plan /ps /continue /memory /model /models /compress /skill /help /quit") {
 		if strings.HasPrefix(cmd, prefix) {
 			found = append(found, cmd)
 		}
