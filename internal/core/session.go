@@ -70,7 +70,6 @@ type session struct {
 
 // task is the state of one running task.
 type task struct {
-	clock   *activeClock // working time left; paused while the owner is asked
 	job     *scheduled
 	cancel  context.CancelCauseFunc
 	done    chan struct{} // closed when the task has ended
@@ -79,6 +78,10 @@ type task struct {
 	pending   map[string]chan Answer // confirmations waiting for an answer
 	asking    map[string]tools.Scope // what each open prompt would cover
 	approvals map[string]bool        // kinds of call (tools.Scope parts) allowed "for this task"
+
+	clock    time.Time     // started, on the monotonic clock
+	waited   time.Duration // time spent waiting for confirmations
+	waitFrom time.Time     // set while waiting
 
 	lastKey string // loop detection: the previous call's tool and arguments
 	repeats int    // how many times in a row lastKey was called
@@ -93,6 +96,14 @@ type task struct {
 	output      int
 	cost        float64
 	costUnknown bool
+}
+
+// answeredLocked ends a wait for the owner. s.mu must be held.
+func (t *task) answeredLocked() {
+	if len(t.pending) == 0 && !t.waitFrom.IsZero() {
+		t.waited += time.Since(t.waitFrom)
+		t.waitFrom = time.Time{}
+	}
 }
 
 type subscriber struct {

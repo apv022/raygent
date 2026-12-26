@@ -22,9 +22,8 @@ const repeatLimit = 3
 // and s.task must be nil.
 func (a *Agent) startTaskLocked(s *session, prompts []followUp) {
 	ctx, cancel := context.WithCancelCause(a.ctx)
-	ctx, clock, stopTimer := withActiveTimeout(ctx, a.limits.MaxTaskTime, errTimeLimit)
 	t := &task{
-		clock:     clock,
+		clock:     time.Now(),
 		cancel:    cancel,
 		done:      make(chan struct{}),
 		started:   a.now(),
@@ -46,10 +45,39 @@ func (a *Agent) startTaskLocked(s *session, prompts []followUp) {
 	a.wg.Add(1)
 	go func() {
 		defer a.wg.Done()
+		stopTimer := a.watchTime(s, t)
 		defer stopTimer()
+		defer cancel(nil)
 		answer, err := a.runTask(ctx, s, t, prompts)
 		a.finishTask(s, t, answer, err)
 	}()
+}
+
+// watchTime ends the task when its working time is used up. Time spent waiting for the owner
+// to answer a confirmation does not count.
+func (a *Agent) watchTime(s *session, t *task) func() bool {
+	var timer *time.Timer
+	s.mu.Lock() // the callback below takes it, so timer is set by then
+	defer s.mu.Unlock()
+	timer = time.AfterFunc(a.limits.MaxTaskTime, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if left := a.limits.MaxTaskTime - t.activeLocked(); left > 0 {
+			timer.Reset(max(left, 10*time.Millisecond))
+			return
+		}
+		t.cancel(errTimeLimit)
+	})
+	return timer.Stop
+}
+
+// activeLocked is the task's working time so far. s.mu must be held.
+func (t *task) activeLocked() time.Duration {
+	d := time.Since(t.clock) - t.waited
+	if !t.waitFrom.IsZero() {
+		d -= time.Since(t.waitFrom)
+	}
+	return d
 }
 
 // runTask is the loop of spec section 4: call the model, run the tools it asks

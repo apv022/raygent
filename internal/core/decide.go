@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/apv022/raygent/internal/llm"
 	"github.com/apv022/raygent/internal/rules"
@@ -288,10 +289,11 @@ func (a *Agent) confirm(ctx context.Context, s *session, t *task, info ToolCallI
 	if a.notify != nil {
 		go a.notify("confirm", string(s.info.ID), randomHex(16), 0)
 	}
+	if t.waitFrom.IsZero() {
+		t.waitFrom = time.Now() // the owner's time is not the task's
+	}
 	mode, place := s.modeLocked(), s.placeLocked()
 	s.mu.Unlock()
-	t.clock.pause()
-	defer t.clock.resume()
 
 	var ans Answer
 	select {
@@ -299,6 +301,7 @@ func (a *Agent) confirm(ctx context.Context, s *session, t *task, info ToolCallI
 	case <-ctx.Done():
 		s.mu.Lock()
 		delete(t.pending, ci.ID)
+		t.answeredLocked()
 		if len(t.pending) == 0 {
 			s.setStateLocked(StateRunning)
 		}
@@ -329,6 +332,7 @@ func (a *Agent) confirm(ctx context.Context, s *session, t *task, info ToolCallI
 		shown = AnswerDeny
 	}
 	s.mu.Lock()
+	t.answeredLocked()
 	if len(t.pending) == 0 {
 		s.setStateLocked(StateRunning)
 	}

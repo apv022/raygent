@@ -1,10 +1,6 @@
 package core
 
 import (
-	"context"
-	"sync"
-	"time"
-
 	"github.com/apv022/raygent/internal/rules"
 	"github.com/apv022/raygent/internal/tools"
 )
@@ -103,52 +99,4 @@ func decidePolicy(in policyInput) policyResult {
 		return allow(label + ": this only reads")
 	}
 	return ask(reason("this may change files or state"))
-}
-
-// activeClock ends a task after a span of working time. Time spent waiting for the owner's
-// answer does not count, so a prompt answered an hour later still finds the task alive.
-type activeClock struct {
-	mu      sync.Mutex
-	left    time.Duration
-	since   time.Time
-	waiting int
-	timer   *time.Timer
-	stopped bool
-}
-
-// withActiveTimeout is context.WithTimeoutCause on working time.
-func withActiveTimeout(parent context.Context, d time.Duration, cause error) (context.Context, *activeClock, func()) {
-	ctx, cancel := context.WithCancelCause(parent)
-	c := &activeClock{left: d, since: time.Now()}
-	c.timer = time.AfterFunc(d, func() { cancel(cause) })
-	return ctx, c, func() {
-		c.mu.Lock()
-		c.stopped = true
-		c.timer.Stop()
-		c.mu.Unlock()
-		cancel(context.Canceled)
-	}
-}
-
-func (c *activeClock) pause() {
-	if c == nil {
-		return
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.waiting++; c.waiting == 1 && c.timer.Stop() {
-		c.left -= time.Since(c.since)
-	}
-}
-
-func (c *activeClock) resume() {
-	if c == nil {
-		return
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.waiting--; c.waiting == 0 && !c.stopped {
-		c.since = time.Now()
-		c.timer.Reset(max(c.left, time.Second))
-	}
 }
