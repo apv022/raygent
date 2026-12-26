@@ -244,7 +244,11 @@ func (r *replay) entry(e entry) {
 			s.info.ProjectAccess = AccessOff
 		}
 		return
+	case entReminder:
+		r.reminder(e)
+		return
 	case "scheduled":
+		s.noteRun(e.RequestID)
 		r.flushOutstanding()
 		ev.Type, ev.Text = "scheduled", e.Text
 	case "schedule_notice":

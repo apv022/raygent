@@ -87,8 +87,11 @@ func TestDurable(t *testing.T) {
 	restart()
 	defer m.Close()
 	m.Tick(now.Add(time.Hour), f)
-	if f.n != 1 || change(q).Status != "duplicate" || change(Request{Op: "list"}).Jobs[0].Enabled {
+	if f.n != 1 || change(q).Status != "duplicate" {
 		t.Fatal("ambiguous run replayed")
+	}
+	if j := change(Request{Op: "list"}).Jobs[0]; !j.Enabled || j.Runs[0].Status != runInterrupted {
+		t.Fatal("a restart in the middle of a run disabled the schedule", j)
 	}
 }
 func TestClock(t *testing.T) {

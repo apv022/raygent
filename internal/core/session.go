@@ -30,6 +30,8 @@ type session struct {
 	a                    *Agent
 
 	narrowed      int64             // times access was narrowed, protected by mu (decide.go)
+	ranSchedule   map[string]bool   // schedule run IDs this chat has seen, protected by mu
+	reminders     []string          // shown during a task, not yet in the history; protected by mu
 	approvedLater map[string]Answer // answers to approvals an unattended run left, protected by mu
 
 	mu         sync.Mutex

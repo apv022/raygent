@@ -160,7 +160,7 @@ func (l *sessionLog) append(e entry) error {
 	if _, err := l.f.Write(b); err != nil {
 		return err
 	}
-	if e.Type == entSession && e.RequestID != "" || e.Type == "project_access" || e.Type == entStarted || e.Type == entAdmission || e.Type == entReceipt || e.Type == entModel || e.Type == entCompacted {
+	if e.Type == entSession && e.RequestID != "" || e.Type == "project_access" || e.Type == entStarted || e.Type == entAdmission || e.Type == entReceipt || e.Type == entModel || e.Type == entCompacted || e.Type == "scheduled" || e.Type == entReminder {
 		return l.f.Sync()
 	}
 	return nil

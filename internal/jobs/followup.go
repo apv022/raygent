@@ -36,21 +36,21 @@ func (m *Manager) Activate(h Runner, expected Target, q Request, cap int, condit
 	if e != nil {
 		return "", e
 	}
-	if r.Target != expected {
+	if !r.Target.same(expected) {
 		return "", ErrUnavailable
 	}
-	r.Cap, r.Conditional, r.Enabled, r.SessionTools = cap, conditional, true, true
+	r.Cap, r.Conditional, r.Enabled, r.SessionTools, r.Created = cap, conditional, true, true, now
 	var prior *record
 	if q.ID != "" {
 		for _, v := range m.records {
-			if v.ID == q.ID && v.Target == expected && v.Revision == q.Revision {
+			if v.ID == q.ID && v.Target.same(expected) && v.Revision == q.Revision {
 				prior = v
 			}
 		}
 		if prior == nil || prior.Running || prior.Pending != nil || prior.Watch != nil || prior.Kind != "" || q.Kind != "" {
 			return "", ErrUnavailable
 		}
-	} else if len(m.records) >= 32 {
+	} else if len(m.records) >= maxJobs {
 		return "", errors.New("remove an old schedule first")
 	}
 	var base string
@@ -62,7 +62,7 @@ func (m *Manager) Activate(h Runner, expected Target, q Request, cap int, condit
 		r.Watch = &watch{Root: root, Name: base, Until: now.Add(48 * time.Hour)}
 	}
 	for _, old := range m.records {
-		if old != prior && old.Enabled && old.Target == expected && old.Kind == q.Kind && old.Prompt == q.Prompt && old.When == q.When && old.Zone == q.Zone {
+		if old != prior && old.Enabled && old.Target.same(expected) && old.Kind == q.Kind && old.Prompt == q.Prompt && old.When == q.When && old.Zone == q.Zone {
 			return "", errors.New("identical follow-up already active, do not launch a duplicate")
 		}
 	}
@@ -80,8 +80,7 @@ func (m *Manager) Activate(h Runner, expected Target, q Request, cap int, condit
 func (r *record) poll(now time.Time) bool {
 	w := r.Watch
 	if !now.Before(w.Until) {
-		r.Enabled = false
-		r.log(now, "completion signal expired")
+		r.end(now, "no completion signal came within 48 hours")
 		return true
 	}
 	root, e := os.OpenRoot(w.Root)
@@ -103,7 +102,7 @@ func (r *record) poll(now time.Time) bool {
 			return false
 		}
 		r.Seen[key] = true
-		r.Pending = &ticket{At: now, Expires: now.Add(2 * time.Hour), Data: data}
+		r.Pending = &ticket{At: now, Expires: now.Add(24 * time.Hour), Data: data, Slot: "event:" + key, Why: "background command ended"}
 		r.log(now, "completion signal · "+suffix)
 		return true
 	}
@@ -135,7 +134,8 @@ func (m *Manager) Stop(t Target, id, revision string, remove bool, now time.Time
 			if r.Watch != nil && len(r.Seen) > 0 {
 				r.Starts = r.Cap
 			}
-			r.Enabled, r.Next, r.Pending, r.Revision = false, time.Time{}, nil, rand.Text()
+			r.drop(now)
+			r.Enabled, r.Next, r.Revision = false, time.Time{}, rand.Text()
 			r.log(now, "paused in conversation")
 		}
 		return m.save()

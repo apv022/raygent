@@ -37,17 +37,60 @@ type Event struct {
 	ID, Kind string
 	Data     map[string]string
 }
-type Target struct{ Owner, Device, Node, Session, Project, Network, Mode, Model, Scope string }
+type Target struct {
+	Owner, Device, Node, Session, Project, Network, Mode, Model, Scope string
+	Access                                                             string `json:",omitempty"` // the level when the owner last set the job up
+}
 type Job struct {
 	Target
 	ID, Revision, Prompt, When, Zone, Kind string
 	Enabled                                bool
-	Limit, Used                            int
+	Limit, Used                            int // starts allowed and used on one day of the job's zone
 	Conditional                            bool
-	Cap, Starts                            int // lifetime cap for in-chat authorizations (zero for Settings)
+	Cap, Starts                            int // most starts ever, zero for no limit
 	Next                                   time.Time
 	History                                []string
+
+	// Added with conversational schedules. Older files load without them.
+	Title    string      `json:",omitempty"`
+	Reminder bool        `json:",omitempty"` // Prompt is delivered as it is, without a model
+	Check    string      `json:",omitempty"` // a shell command; the job is due when it exits 0
+	On       string      `json:",omitempty"` // "process:<id>" or "file:<path>"
+	Until    time.Time   `json:",omitzero"`
+	Quiet    bool        `json:",omitempty"` // a run with nothing to report leaves no message
+	Paused   string      `json:",omitempty"` // why it is not enabled, "" for the owner's choice
+	Ended    string      `json:",omitempty"` // why it will never run again
+	Failures int         `json:",omitempty"` // in a row
+	Created  time.Time   `json:",omitzero"`
+	Runs     []RunRecord `json:",omitempty"` // newest first
 }
+
+// RunRecord is one line of a job's ledger. ID is unique to the job and the slot it was due in,
+// is saved before anything starts and is refused by the chat a second time, so a slot starts
+// at most once whatever restarts in between.
+type RunRecord struct {
+	ID      string
+	Slot    string    // the due time in UTC, "event:<digest>", "now:<random>" or "met:<time>"
+	Due     time.Time `json:",omitzero"`
+	Started time.Time `json:",omitzero"`
+	Ended   time.Time `json:",omitzero"`
+	Status  string    // see the run* constants
+	Why     string    `json:",omitempty"`
+	Missed  int       `json:",omitempty"` // older occurrences this run stands for
+}
+
+// Run states.
+const (
+	runClaimed     = "claimed" // saved, not known to have started
+	runRunning     = "running"
+	runDone        = "done"
+	runQuiet       = "quiet" // finished with nothing to report
+	runFailed      = "failed"
+	runCancelled   = "cancelled"
+	runInterrupted = "interrupted" // the runner stopped in the middle
+	runSkipped     = "skipped"
+)
+
 type View struct {
 	Jobs   []Job
 	Status string
@@ -61,11 +104,21 @@ type record struct {
 	Pending *ticket
 	Running bool
 	Last    time.Time
+
+	Stamp, StampNew string    `json:",omitempty"` // file watch: the reported state and a newer one
+	Hold            time.Time `json:",omitzero"`  // no start before this, after failures
+	Capped          string    `json:",omitempty"` // the day whose limit was already reported
+	Unseen          int       `json:",omitempty"` // checks in a row that did not find the process
+	probe           <-chan Probe
 }
 type ticket struct {
 	At, Expires time.Time
 	Data        string
 	Attempts    int
+	ID, Slot    string    `json:",omitempty"`
+	Due         time.Time `json:",omitzero"`
+	Missed      int       `json:",omitempty"`
+	Why         string    `json:",omitempty"`
 }
 type Run struct {
 	Done   <-chan string
@@ -75,6 +128,82 @@ type Runner interface {
 	Inspect(session, prompt string) (Target, error)
 	Start(Target, string, string, string) (Run, error)
 }
+
+// Start is one agent run to begin.
+type Start struct {
+	RunID, Title, Prompt, Data, Zone string
+	// Check asks the model whether a condition holds; it ends quietly when not.
+	Check bool
+	// Quiet lets the run end without a message when there is nothing to report.
+	Quiet bool
+	// Repeats says later runs follow, so the run may end the schedule itself.
+	Repeats bool
+	// Late says when the run was due, if that was a while ago, and Missed how many older
+	// occurrences it stands for.
+	Late   time.Time
+	Missed int
+}
+
+// Message is text put into the chat without a model call.
+type Message struct {
+	ID, Title, Text string
+	// Alert marks news about the schedule itself, such as a pause after failures.
+	Alert bool
+}
+
+// Probe is the result of a condition check.
+type Probe struct {
+	Met    bool
+	Output string
+	Err    error // the check itself did not work; says nothing about the condition
+}
+
+// ProcessState is what the runner knows about a background process.
+type ProcessState struct {
+	Found, Ended bool
+	State        string // running, exited, killed, lost
+	ExitCode     *int
+	Tail         string
+}
+
+// Host is a Runner that can do everything a schedule asks for. The app's runner is one; a
+// plain Runner only starts agent runs.
+type Host interface {
+	Runner
+	StartRun(Target, Start) (Run, error)
+	Deliver(Target, Message) error
+	Probe(t Target, command string) (<-chan Probe, error)
+	Process(t Target, id string) (ProcessState, error)
+	// FileStamp describes a file's current version, "" when it does not exist.
+	FileStamp(t Target, path string) (string, error)
+}
+
+// ErrDuplicate is returned by StartRun when the chat already has a run with that ID.
+var ErrDuplicate = errors.New("this run already started")
+
+// ErrGone is returned when the chat can never run the job again.
+var ErrGone = errors.New("the chat is gone")
+
+// What a finished run reports on its Done channel, besides Waiting and "cancelled".
+const (
+	Completed = "completed"
+	Nothing   = "completed · nothing to report"
+	Finished  = "completed · schedule finished"
+	Failed    = "failed · review chat"
+)
+
+const (
+	maxJobs         = 200
+	maxActive       = 3 // agent runs at once, in different chats
+	maxFailures     = 5
+	defaultPerDay   = 288
+	maxPerDay       = 1440
+	keepRuns        = 50
+	lateAfter       = 5 * time.Minute
+	maxCheckOutput  = 4000
+	defaultCheckGap = "5m0s"
+)
+
 type Manager struct {
 	mu      sync.Mutex
 	path    string
@@ -103,7 +232,7 @@ func Open(dir string) (*Manager, error) {
 		return nil, ErrUnavailable
 	}
 	for _, r := range m.records {
-		if r == nil || r.Seen == nil || r.ID == "" || r.Owner == "" || r.Device == "" || r.Session == "" || r.Limit < 1 || r.Limit > 24 {
+		if r == nil || r.Seen == nil || r.ID == "" || r.Owner == "" || r.Device == "" || r.Session == "" || r.Limit < 1 || r.Limit > maxPerDay {
 			f.Close()
 			return nil, ErrUnavailable
 		}
@@ -112,10 +241,12 @@ func Open(dir string) (*Manager, error) {
 			r.log(time.Now(), "paused on upgrade · review conversation tools before enabling")
 		}
 		if r.Running {
+			// The slot is settled in the first Tick, when the chat can say whether it started.
+			// The schedule itself goes on.
 			r.Running = false
-			r.log(time.Now(), "interrupted · review chat before retrying")
-			r.Enabled = false
-			r.Pending = nil
+			if len(r.Runs) == 0 { // from before the ledger
+				r.log(time.Now(), "interrupted by a restart")
+			}
 		}
 	}
 	if m.save() != nil {
@@ -129,7 +260,9 @@ func (m *Manager) Close() {
 	defer m.mu.Unlock()
 	m.broken = true
 	for _, a := range m.active {
-		a.Cancel()
+		if a.Cancel != nil {
+			a.Cancel()
+		}
 	}
 	m.lock.Close()
 }
@@ -193,13 +326,16 @@ func (r *record) next(now time.Time) (time.Time, error) {
 	if r.Kind != "" {
 		return time.Time{}, bad
 	}
+	if r.On != "" && r.When == "" {
+		return time.Time{}, nil
+	}
 	if d, e := time.ParseDuration(r.When); e == nil && d >= time.Minute && d%time.Second == 0 {
 		return now.Add(d), nil
 	}
 	if t, e := time.Parse(time.RFC3339, r.When); e == nil && t.After(now) {
 		return t, nil
 	}
-	if len(r.When) > 100 || len(strings.Fields(r.When)) != 5 || strings.ContainsAny(r.When, "=@") {
+	if len(r.When) > 100 || len(strings.Fields(r.When)) != 5 && !strings.HasPrefix(r.When, "@") || strings.ContainsAny(r.When, "=") {
 		return time.Time{}, bad
 	}
 	n := cronNext(r.When, now.In(loc))
@@ -237,8 +373,8 @@ func counters(ev *Event, kind string) (string, string, error) {
 // candidate shares validation, target binding and clock semantics across
 // Settings and approved in-chat proposals.
 func candidate(q Request, owner, device string, h Runner, now time.Time) (*record, error) {
-	if len(q.Prompt) > 4096 || strings.TrimSpace(q.Prompt) == "" || len(q.Zone) > 80 || len(q.When) > 100 || q.Limit < 1 || q.Limit > 24 {
-		return nil, errors.New("provide a fixed prompt and 1–24 starts per day")
+	if len(q.Prompt) > 4096 || strings.TrimSpace(q.Prompt) == "" || len(q.Zone) > 80 || len(q.When) > 100 || q.Limit < 1 || q.Limit > maxPerDay {
+		return nil, fmt.Errorf("provide a fixed prompt and 1 to %d starts per day", maxPerDay)
 	}
 	t, e := h.Inspect(q.Session, q.Prompt)
 	if e != nil || t.Device != device || t.Owner != owner {
@@ -277,13 +413,13 @@ func (m *Manager) Change(q Request, owner, device string, h Runner, now time.Tim
 		}
 		draft.Next = time.Time{}
 		if q.Op == "create" {
-			if len(m.records) >= 32 {
+			if len(m.records) >= maxJobs {
 				return v, errors.New("remove an old schedule first")
 			}
 			r = draft
 			m.records = append(m.records, r)
 		} else {
-			if r.Running || r.Enabled || r.Target != draft.Target || q.Revision != r.Revision {
+			if r.Running || r.Enabled || !r.Target.same(draft.Target) || q.Revision != r.Revision {
 				return v, errors.New("disable first and keep the original target")
 			}
 			if (r.Watch != nil || r.Conditional) && q.Kind != r.Kind {
@@ -305,9 +441,10 @@ func (m *Manager) Change(q Request, owner, device string, h Runner, now time.Tim
 			return v, ErrBusy
 		}
 		t, e := h.Inspect(r.Session, r.Prompt)
-		if e != nil || t != r.Target {
+		if e != nil || !r.Target.same(t) {
 			return v, ErrUnavailable
 		}
+		r.Target = t
 		n, e := r.next(now)
 		if e != nil {
 			return v, e
@@ -315,6 +452,7 @@ func (m *Manager) Change(q Request, owner, device string, h Runner, now time.Tim
 		r.Next = n
 		r.SessionTools = true
 		r.Enabled = true
+		r.Paused, r.Ended, r.Failures, r.Hold = "", "", 0, time.Time{}
 		r.Revision = rand.Text()
 		r.log(now, "enabled")
 	case "remove":
@@ -327,7 +465,7 @@ func (m *Manager) Change(q Request, owner, device string, h Runner, now time.Tim
 			r.Enabled = false
 			r.Next = time.Time{}
 		}
-		r.Pending = nil
+		r.drop(now)
 		if r.Watch != nil && len(r.Seen) > 0 {
 			r.Starts = r.Cap
 		}
@@ -349,7 +487,7 @@ func (m *Manager) Change(q Request, owner, device string, h Runner, now time.Tim
 		}
 		if q.Op == "dry" {
 			t, e := h.Inspect(r.Session, r.Prompt)
-			if e != nil || t != r.Target {
+			if e != nil || !r.Target.same(t) {
 				return v, ErrUnavailable
 			}
 			return View{Status: fmt.Sprintf("valid, enabled=%t, no run", r.Enabled)}, nil
@@ -357,14 +495,14 @@ func (m *Manager) Change(q Request, owner, device string, h Runner, now time.Tim
 		if !r.Enabled || len(r.Seen) >= 4096 {
 			return v, ErrUnavailable
 		}
-		if r.Day >= now.UTC().Format(time.DateOnly) && r.Used >= r.Limit {
+		if r.usedOn(now) >= r.Limit {
 			return v, ErrBusy
 		}
 		if r.Pending != nil || r.Running || now.Before(r.Last.Add(time.Minute)) {
 			return v, ErrBusy
 		}
 		r.Seen[key] = true
-		r.Pending = &ticket{At: now.Add(5 * time.Second), Expires: now.Add(2 * time.Hour), Data: data}
+		r.Pending = &ticket{At: now.Add(5 * time.Second), Expires: now.Add(24 * time.Hour), Data: data, Slot: "event:" + key, Why: "event " + r.Kind}
 		r.log(now, "event accepted")
 		return View{Status: "accepted"}, m.save()
 	default:
@@ -378,137 +516,12 @@ func (m *Manager) Change(q Request, owner, device string, h Runner, now time.Tim
 	for _, x := range m.records {
 		if x.Owner == owner && x.Device == device && (q.Op != "list" || q.Session == "" || x.Session == q.Session) {
 			j := x.Job
-			if x.Day < now.UTC().Format(time.DateOnly) {
-				j.Used = 0
-			}
+			j.Used = x.usedOn(now)
 			j.Owner, j.Scope = "", ""
 			v.Jobs = append(v.Jobs, j)
 		}
 	}
 	return v, nil
-}
-func (m *Manager) Tick(now time.Time, h Runner) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.broken {
-		return
-	}
-	dirty := false
-	for _, r := range m.records {
-		if a, ok := m.active[r.ID]; ok {
-			select {
-			case status := <-a.Done:
-				delete(m.active, r.ID)
-				r.Running = false
-				r.log(now, status)
-				if r.Conditional && status != Waiting {
-					r.Enabled = false
-					r.Next = time.Time{}
-					r.log(now, "condition check ended")
-				}
-				dirty = true
-			default:
-			}
-		}
-		if r.Enabled && !r.Running && r.Pending == nil && (r.exhausted() || r.Kind == "" && r.Next.IsZero()) {
-			r.Next = time.Time{}
-			r.Enabled = false
-			dirty = true
-		}
-		if !r.Enabled {
-			continue
-		}
-		if r.Watch != nil && !r.Running && r.Pending == nil && r.poll(now) {
-			dirty = true
-		}
-		if !r.Next.IsZero() && !now.Before(r.Next) {
-			due := r.Next
-			n, _ := r.next(due)
-			grace := 2 * time.Hour
-			if !n.IsZero() {
-				grace = min(grace, max(2*time.Minute, n.Sub(due)/2))
-			}
-			if !n.IsZero() && !n.After(now) {
-				// Collapse a long outage to the latest eligible occurrence.
-				if d, e := time.ParseDuration(r.When); e == nil {
-					due = due.Add(now.Sub(due) / d * d)
-					n = due.Add(d)
-				} else {
-					due = now.Add(-grace - time.Minute)
-					for n, _ = r.next(due); !n.IsZero() && !n.After(now); n, _ = r.next(due) {
-						due = n
-					}
-				}
-				r.log(now, "skipped older occurrences")
-			}
-			r.Next = n
-			dirty = true
-			if r.Running || r.Pending != nil || now.Sub(due) > grace {
-				r.log(now, "missed · overlap or outside grace")
-			} else {
-				r.Pending = &ticket{At: now, Expires: due.Add(grace)}
-			}
-		}
-		p := r.Pending
-		if p == nil || now.Before(p.At) {
-			continue
-		}
-		dirty = true
-		if r.Day < now.UTC().Format(time.DateOnly) {
-			r.Day = now.UTC().Format(time.DateOnly)
-			r.Used = 0
-		}
-		if now.After(p.Expires) || r.Used >= r.Limit || p.Attempts >= 6 {
-			r.Pending = nil
-			if r.Watch != nil {
-				r.Enabled = false
-				r.Starts = r.Cap
-			}
-			r.log(now, "missed · expired, busy or daily limit")
-			continue
-		}
-		if len(m.active) > 0 {
-			p.At = now.Add(15 * time.Second)
-			continue
-		}
-		r.Pending = nil
-		r.Running = true
-		r.Used++
-		if r.Cap > 0 {
-			r.Starts++
-		}
-		r.log(now, "claimed")
-		if m.save() != nil {
-			return
-		}
-		if r.Conditional {
-			p.Data = Check
-		}
-		a, e := h.Start(r.Target, r.Prompt, p.Data, r.Zone)
-		if e == nil {
-			m.active[r.ID] = a
-			r.Last = now
-			r.log(now, "started")
-			continue
-		}
-		r.Running = false
-		r.Used--
-		if r.Cap > 0 {
-			r.Starts--
-		}
-		if errors.Is(e, ErrBusy) {
-			p.Attempts++
-			p.At = now.Add(time.Second * 15 << p.Attempts)
-			r.Pending = p
-			r.log(now, "busy · retry queued")
-		} else {
-			r.Enabled = false
-			r.log(now, "disabled · check runner, model and target")
-		}
-	}
-	if dirty {
-		_ = m.save()
-	}
 }
 func (m *Manager) Serve(ctx context.Context, h Runner) {
 	timer := time.NewTicker(5 * time.Second)
