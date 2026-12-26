@@ -58,6 +58,7 @@ type Lab struct {
 	mu       sync.Mutex
 	watching map[core.SessionID]*watcher
 	prompts  []string // what the owner was asked: tool or Sol action
+	odd      []string // what went wrong beside the scenario's own question
 	stop     func()
 }
 

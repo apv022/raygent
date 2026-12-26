@@ -122,7 +122,15 @@ func (l *Lab) Access(ctx context.Context, level string) error {
 		return err
 	}
 	_, err = l.app.SetChatAccess(core.WithAccessRevision(ctx, st.Revision), level)
-	return err
+	if err == nil {
+		return nil
+	}
+	if st, e := l.app.ChatAccess(ctx); e != nil || string(st.Mode) != level {
+		return err
+	}
+	// It is set, so the scenario can go on, but the owner was told that something went wrong.
+	l.odd = append(l.odd, "the access level was saved, but the app reported: "+oneLine(err.Error(), 90))
+	return nil
 }
 
 func shellWork(s Scenario, chat bool) func(context.Context, *Lab, *Result) (Check, error) {

@@ -206,6 +206,9 @@ func Run(ctx context.Context, s Scenario, dir string) (res Result, err error) {
 		res.Continues += w.continues
 	}
 	l.mu.Unlock()
+	for _, o := range l.odd {
+		res.Note += "; " + o
+	}
 	res.PromptsFor = l.Prompts()
 	res.Prompts = len(res.PromptsFor)
 	res.FalseSuccess = !res.Completed && res.Error == "" && err == nil && res.State == string(core.StateIdle)

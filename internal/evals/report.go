@@ -111,10 +111,18 @@ func Compare(before, after Report) string {
 		}
 		return yes[x.Completed]
 	}
+	skipped := 0
 	for _, x := range after.Results {
 		o, ok := old[x.Scenario]
+		if x.Skipped != "" && (!ok || o.Skipped != "") {
+			skipped++
+			continue
+		}
 		fmt.Fprintf(&b, "| %s | %s | %s | %s | %d to %d of %d | %d to %d | %d to %d | %d to %d | %.1f to %.1f |\n", x.Scenario, x.Trait, word(o, ok), word(x, true),
 			o.Processed, x.Processed, max(o.Total, x.Total), o.Prompts, x.Prompts, o.ModelCalls, x.ModelCalls, o.Tokens-o.Cached, x.Tokens-x.Cached, o.WallSeconds, x.WallSeconds)
+	}
+	if skipped > 0 {
+		fmt.Fprintf(&b, "\n%d scenarios ran in neither: they need rootless Podman or take minutes.\n", skipped)
 	}
 	return b.String()
 }
