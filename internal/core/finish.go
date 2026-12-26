@@ -3,6 +3,7 @@ package core
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/apv022/raygent/internal/llm"
@@ -48,6 +49,9 @@ var (
 	intentTail = regexp.MustCompile(`(?i)(?:\b(?:next|now|then|first)[,:]? (?:I(?:'|’)?(?:ll| will| am going to|(?:'|’)?m going to| need to| plan to)|let me|let(?:'|’)?s)\b|\bI(?:(?:'|’)ll| will|(?:'|’)m going to| am going to) (?:now|next|then|start|begin|proceed|continue|go ahead|first)\b|\bI(?:(?:'|’)ll| will|(?:'|’)m going to| am going to) (?:inspect|check|look|run|fix|update|write|create|implement|read|process|apply|test|edit|add|build|search|install|vet|review|examine|investigate|open|refactor|change|make|set up|rename|remove|generate|draft|work|handle|repair|patch|verify)\b|\blet me (?:now |first |next |quickly )?(?:inspect|check|look|run|fix|update|write|create|implement|read|process|apply|test|edit|add|build|search|install|vet|review|examine|investigate|open|refactor|change|make|set|rename|remove|generate|draft|start|begin|continue|verify|try)\b|\b(?:proceeding|moving on|continuing) (?:to|with)\b)`)
 	// Words that make such an ending an offer or a condition and not a promise.
 	conditional = regexp.MustCompile(`(?i)\b(?:if you|once you|when you|after you|as soon as you|let me know|would you|do you want|shall I|should I|want me to|whenever|in the future|from now on|tomorrow)\b`)
+
+	// Such an ending while a command runs in the background: the runner wakes the chat at its end.
+	waitsForIt = regexp.MustCompile(`(?i)\b(?:when|once|after|as soon as|until) (?:it|they|that|this|the|both|all)\b`)
 
 	// What the owner asked for is work, not an answer.
 	actionVerb = regexp.MustCompile(`(?i)\b(?:fix|repair|change|make|create|build|write|add|update|implement|refactor|remove|delete|rename|install|set ?up|configure|process|generate|convert|migrate|move|clean ?up|organi[sz]e|draft|apply|port|upgrade|replace|classify|vet|schedule)\b`)
@@ -141,7 +145,8 @@ func (a *Agent) decideFinish(s *session, t *task, text, finish string, cutCalls 
 	w := &s.work
 	acted := t.okCalls > 0
 	request := s.requestLocked()
-	if announces(text) && (acted || wantsAction(request)) {
+	waiting := waitsForIt.MatchString(text) && slices.ContainsFunc(s.info.Processes, func(p ProcessInfo) bool { return p.State == "running" })
+	if !waiting && announces(text) && (acted || wantsAction(request)) {
 		if g.intents++; g.intents <= maxIntentStalls {
 			return "You announced a step but did not take it, and nothing runs after your reply ends. Take it now with a tool call. Send a final answer only when the owner's request is finished or you are truly blocked.", "announced a step without taking it"
 		}

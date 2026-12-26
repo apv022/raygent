@@ -117,3 +117,19 @@ func TestResultReadGivesTheWholeResultBack(t *testing.T) {
 }
 
 func noTail(s string) string { before, _, _ := strings.Cut(s, tailOpen); return before }
+
+// A result the model has not answered stays whole, even when the engine's word about a restart
+// follows it.
+func TestRecentKeepsWhatWasNeverRead(t *testing.T) {
+	big := strings.Repeat("x", 4000)
+	h := []llm.Message{{Role: llm.RoleUser, Content: "go"},
+		{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: "a", Name: "shell"}}}, {Role: llm.RoleTool, ToolCallID: "a", Content: big},
+		{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: "b", Name: "shell"}}}, {Role: llm.RoleTool, ToolCallID: "b", Content: big},
+		{Role: llm.RoleUser, Content: runnerMark + "The program restarted."}}
+	if i := recentFrom(h, 700); i != 3 {
+		t.Fatal(i)
+	}
+	if i := recentFrom(h, 300); i != 5 { // too much for the window: it has to be shortened after all
+		t.Fatal(i)
+	}
+}
