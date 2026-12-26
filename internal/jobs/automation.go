@@ -30,8 +30,8 @@ type Spec struct {
 	WhenAsk string `json:"when_ask,omitempty"` // a condition the model has to judge
 	// WhenChanged is a shell command that is due each time its output differs from last time.
 	WhenChanged string `json:"when_changed,omitempty"`
-	// On is "process:ID", "task:CHAT", "file:PATH", "event:NAME", "sol:inbox", "sol:inbox:WORDS"
-	// or "sol:person".
+	// On is "process:ID", "task:CHAT", "file:PATH", "event:NAME", "sol:answer" (the owner answered
+	// one of Raygent's requests in the Sol inbox) or "sol:person" (a contact changed).
 	On string `json:"on,omitempty"`
 
 	CheckEvery   string `json:"check_every,omitempty"` // for the when fields, default 5 minutes
@@ -154,11 +154,8 @@ func (r *record) trigger() Trigger {
 		t.Label = "when the task in the other chat ends"
 	case strings.HasPrefix(r.On, "sol:"):
 		t.Type, t.Event, t.Label = "sol", r.On[len("sol:"):], "when a person changes in Sol"
-		if what, words, has := strings.Cut(t.Event, ":"); what == "inbox" {
-			t.Label = "when something arrives in the Sol inbox"
-			if has {
-				t.Label += " about “" + words + "”"
-			}
+		if t.Event == "answer" {
+			t.Label = "when you answer a request in the Sol inbox"
 		}
 	case strings.HasPrefix(r.On, "file:"):
 		t.Type, t.Path = "file", r.On[len("file:"):]
@@ -382,7 +379,7 @@ func (r *record) apply(s Spec, now time.Time) error {
 		switch {
 		case !ok || what == "":
 			return errOn
-		case kind == "sol" && (what == "person" || what == "inbox" || strings.HasPrefix(what, "inbox:") && len(what) < 200):
+		case kind == "sol" && (what == "person" || what == "answer"):
 			r.On = "sol:" + what
 		case kind == "event":
 			if !name.MatchString(what) {
@@ -440,7 +437,7 @@ func (r *record) apply(s Spec, now time.Time) error {
 	return nil
 }
 
-var errOn = errors.New("on is process:ID, task:CHAT, file:PATH, event:NAME, sol:inbox, sol:inbox:WORDS or sol:person")
+var errOn = errors.New("on is process:ID, task:CHAT, file:PATH, event:NAME, sol:answer or sol:person")
 
 // Check says why s cannot be scheduled in zone at now, without saving anything.
 func (s Spec) Check(now time.Time) error {

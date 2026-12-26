@@ -3,7 +3,6 @@ package appcore
 import (
 	"context"
 	"encoding/json"
-	"strings"
 	"time"
 
 	"github.com/apv022/raygent/internal/cli"
@@ -213,9 +212,9 @@ func (h *hotCore) localAutomations(ctx context.Context, a jobs.Action) (jobs.Aut
 }
 
 // solEvents passes Sol's own events to schedules that wait for them. It listens only while one
-// does. Raygent's own inbox posts never set anything off, or a report would start the next run.
-func (h *hotCore) solEvents(ctx context.Context) {
-	for wait := 5 * time.Second; ; {
+// does. Sol tells an app about its own inbox items and about contacts, not about other apps.
+func (h *hotCore) solEvents(ctx context.Context, every time.Duration) {
+	for wait := every; ; {
 		select {
 		case <-ctx.Done():
 			return
@@ -249,24 +248,21 @@ func (h *hotCore) solEvents(ctx context.Context) {
 		if e != nil {
 			wait = min(2*wait, 5*time.Minute)
 		} else {
-			wait = 5 * time.Second
+			wait = every
 		}
 	}
 }
 
 func (h *hotCore) solEvent(ev sol.Event) {
-	what, data := "", any(nil)
+	what, key, data := "", ev.ID, map[string]string{}
 	switch {
-	case ev.Inbox != nil && ev.Inbox.Answer == "" && !strings.HasPrefix(ev.Inbox.Title, "Raygent"):
-		what, data = "sol:inbox:"+ev.Inbox.Title, map[string]string{"inbox_item": ev.Inbox.ID, "kind": ev.Inbox.Kind, "title": ev.Inbox.Title}
+	case ev.Inbox != nil && ev.Inbox.Answer != "":
+		what, key = "sol:answer", ev.Inbox.ID // one item can change more than once
+		data = map[string]string{"request": ev.Inbox.ID, "title": ev.Inbox.Title, "answer": ev.Inbox.Answer}
 	case ev.Person != nil:
 		what, data = "sol:person", map[string]string{"person": ev.Person.Name}
 	default:
 		return
-	}
-	key := ev.ID
-	if ev.Inbox != nil {
-		key = ev.Inbox.ID // one item changes more than once
 	}
 	b, _ := json.Marshal(data)
 	h.jobs.Fire("", what, key, string(b), time.Now())

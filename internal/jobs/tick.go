@@ -481,7 +481,7 @@ func (m *Manager) Fire(session, what, key, data string, now time.Time) int {
 		}
 		switch {
 		case kind == "event" && r.Kind == rest && rest != "":
-		case kind == "sol" && r.On != "" && solMatch(r.On, what):
+		case kind == "sol" && r.On == what:
 		case r.On == what && (kind == "process" || kind == "task"):
 			if r.Pending == nil && !r.Running {
 				r.ended(data, now)
@@ -522,15 +522,6 @@ func (m *Manager) Waits(prefix string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return slices.ContainsFunc(m.records, func(r *record) bool { return r.Enabled && strings.HasPrefix(r.On, prefix) })
-}
-
-// solMatch compares "sol:inbox:invoice" with what happened, "sol:inbox:Invoice from Ana".
-func solMatch(want, got string) bool {
-	w, g := strings.SplitN(want, ":", 3), strings.SplitN(got, ":", 3)
-	if len(w) < 2 || len(g) < 2 || w[1] != g[1] {
-		return false
-	}
-	return len(w) == 2 || len(g) == 3 && strings.Contains(strings.ToLower(g[2]), strings.ToLower(w[2]))
 }
 
 // rollDay starts the day's counts anew.

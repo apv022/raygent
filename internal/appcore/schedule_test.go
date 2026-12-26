@@ -244,6 +244,33 @@ func TestScheduleTool(t *testing.T) {
 			if info.ScheduleNotice == "" || int(wakes.Load()) != calls || view()[0].State != "done" || view()[0].Starts != want {
 				t.Fatal("missing or repeated follow-up", wakes.Load(), view())
 			}
+			if scenario != "reminder" {
+				return
+			}
+			// An answer in the Sol inbox sets off a schedule that waits for one.
+			if _, e := h.Automations(ctx, jobs.Action{Op: "create", Session: string(s.ID), Spec: &jobs.Spec{Kind: "reminder", Text: "You answered", On: "sol:answer"}}); e != nil {
+				t.Fatal(e)
+			}
+			sub, stop := context.WithCancel(ctx)
+			defer stop()
+			go h.solEvents(sub, 5*time.Millisecond)
+			time.Sleep(100 * time.Millisecond)
+			post, e := h.sol.API().PostInbox(ctx, sol.InboxPost{Title: "Share the file?", Kind: "approval", Action: &sol.ActionCall{Action: "raygent.start", Args: json.RawMessage(`{}`)}})
+			if e != nil {
+				t.Fatal(e)
+			}
+			if e = me.Answer(post.ID, false); e != nil {
+				t.Fatal(e)
+			}
+			for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+				h.jobs.Tick(time.Now(), jobHost{h})
+				if got, _ := h.Wait(ctx, s.ID); got == "Reminder: You answered" {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the answer set nothing off", view())
+				}
+			}
 		})
 	}
 }

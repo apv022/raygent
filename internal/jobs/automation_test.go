@@ -441,20 +441,20 @@ func TestHooks(t *testing.T) {
 		t.Fatal(b.f.n)
 	}
 
-	inbox := b.do("create", "", &Spec{Kind: "reminder", Text: "Invoice came", On: "sol:inbox:invoice"})
+	answer := b.do("create", "", &Spec{Kind: "reminder", Text: "You answered", On: "sol:answer"})
 	if !b.m.Waits("sol:") {
 		t.Fatal("nobody listens")
 	}
 	for _, x := range []struct {
 		what, key string
 		n         int
-	}{{"sol:inbox:Lunch?", "1", 0}, {"sol:inbox:Your Invoice 7", "2", 1}, {"sol:inbox:Your Invoice 7", "2", 0}, {"sol:person", "3", 0}} {
+	}{{"sol:person", "1", 0}, {"sol:answer", "2", 1}, {"sol:answer", "2", 0}} {
 		if got := b.m.Fire("", x.what, x.key, "{}", b.now); got != x.n {
 			t.Fatal(x, got)
 		}
 		b.pass(2 * time.Minute)
 	}
-	if len(b.f.messages) != 1 || b.get(inbox.ID).State != "active" {
+	if len(b.f.messages) != 1 || b.get(answer.ID).State != "active" {
 		t.Fatal(b.f.messages)
 	}
 

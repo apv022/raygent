@@ -95,7 +95,7 @@ func New(_ context.Context, paths config.Paths, link *sollink.Link, extraArgs ..
 		ctx, stop := context.WithCancel(context.Background())
 		h.stopJobs = stop
 		go h.jobs.Serve(ctx, jobHost{h})
-		go h.solEvents(ctx)
+		go h.solEvents(ctx, 5*time.Second)
 	}
 	if h.planner != nil {
 		h.planner.Start()

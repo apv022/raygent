@@ -98,7 +98,7 @@ list shows ids and all chats' schedules in Chat. Update the one that exists inst
  "when":{"type":"string","description":"Shell command, checked until it exits 0. Then the reminder or work happens once."},
  "when_changed":{"type":"string","description":"Shell command. Each time its output differs from the last look, the reminder or work happens."},
  "when_ask":{"type":"string","description":"A condition only you can judge. You check it each time and stay quiet until it is met, then do text once."},
- "on":{"type":"string","description":"\"process:ID\" or \"process\" when a background command here ends, \"task\" when this chat's Coder task ends, \"file:PATH\" each time a file changes, \"sol:inbox\" or \"sol:inbox:WORDS\" when something arrives in the Sol inbox, \"event:NAME\" for an outside producer"},
+ "on":{"type":"string","description":"\"process:ID\" or \"process\" when a background command here ends, \"task\" when this chat's Coder task ends, \"file:PATH\" each time a file changes, \"sol:answer\" when the owner answers a request in the Sol inbox, \"sol:person\" when a Sol contact changes, \"event:NAME\" for an outside producer"},
  "check_every":{"type":"string","description":"How often to look for the when fields, as every. Default 5 minutes."},
  "zone":{"type":"string","description":"IANA zone if not the owner's current one"},
  "until":{"type":"string","description":"Last moment, as at"},

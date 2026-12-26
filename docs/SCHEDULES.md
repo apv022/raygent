@@ -26,7 +26,7 @@ Reminders and automations live in a conversation. You say what you want, Raygent
 | `when` | `test -f export.csv` | A shell command, checked until it exits 0. Then once |
 | `when_changed` | `curl -s example.com/price` | A shell command. Each time its output differs from the last look. The first look only saves the output |
 | `when_ask` | `the parcel has arrived` | The model checks and stays quiet until it is true. Then once |
-| `on` | `process:ID`, `task:CHAT`, `file:PATH`, `sol:inbox`, `sol:inbox:WORDS`, `sol:person`, `event:NAME` | Something happened. `process` and `task` happen once |
+| `on` | `process:ID`, `task:CHAT`, `file:PATH`, `sol:answer`, `sol:person`, `event:NAME` | Something happened. `process` and `task` happen once. `sol:answer`: you answered one of Raygent's requests in the Sol inbox. `sol:person`: a contact changed |
 
 Commands are checked every 5 minutes unless `check_every` says otherwise. They run in the chat's own box, need no model and have 50 seconds. A finished background command starts its schedule at once, with the exit code and the end of its output.
 
@@ -101,7 +101,7 @@ Answer:
 
 ## For the engine: saying that something happened
 
-`(*core.Agent).Happened(chat, what, key, at, data)` tells the schedules of a chat, or of all with an empty id. `what` is `process:ID`, `task:CHAT`, `event:NAME` or `sol:WHAT`, and `key` names the one occurrence. Do not hold a session lock. `core.Notifier.Notify` with kind `process` and the process id as `Source` calls it by itself. If a schedule waited for that process, it takes the turn and the notice goes in front of it, so there is one turn and not two. The end of any chat's task calls it too, and `internal/appcore` passes on Sol's inbox and people events while a schedule waits for them.
+`(*core.Agent).Happened(chat, what, key, at, data)` tells the schedules of a chat, or of all with an empty id. `what` is `process:ID`, `task:CHAT`, `event:NAME` or `sol:WHAT`, and `key` names the one occurrence. Do not hold a session lock. `core.Notifier.Notify` with kind `process` and the process id as `Source` calls it by itself. If a schedule waited for that process, it takes the turn and the notice goes in front of it, so there is one turn and not two. The end of any chat's task calls it too, and `internal/appcore` passes on Sol's own events while a schedule waits for them. Sol tells an app about its own inbox items and about contacts only. For news in another app, such as a new message, use `every` or `when_ask` and let Raygent look with its Sol tools.
 
 ## Outside producers
 
