@@ -1,13 +1,43 @@
-# Local calls after the integrated voice update
+# Voice calls
 
-## What the caller experiences
+## How a call works
+
+A call is the open chat with a microphone. It uses the same session, tools, access level, memory and engine as typing. The prompt asks for a short spoken answer and for the whole job behind it. Hearing and speaking are local Whisper and Piper or Kokoro on the selected runner.
+
+- **The microphone stays open while Raygent works.** While it speaks, the page listens only if the browser cancels echo. The phone's own call does not listen while it speaks.
+- **Speech during a task joins that task.** Raygent says that it got it. If the task ends first, the next one answers the message, and the call keeps waiting for that.
+- **Nothing pending is lost to a noise.** A cough, an empty transcript or a failed one goes back to what was being said or worked on. Only understood words replace it.
+- **Some words are for the call itself.** They count only when they are the whole utterance. No message goes to the chat.
+
+| Said | What happens |
+|---|---|
+| "stop", "cancel", "never mind" | The task is cancelled. When only an answer was being read, the reading stops |
+| "how's it going", "are you done" | Answered from the recorded plan, counted progress, step in hand and running commands |
+| "continue" | Paused work goes on. On the phone it also reads the rest of a long reply |
+| "no" at an approval | The step is denied |
+| "yes" at an approval | Nothing is allowed. Raygent repeats what waits and asks for a tap |
+
+- **Replies are spoken sentence by sentence as they are written**, also between tool calls. Code, tables, links and artifacts are named and stay on the screen. The page reads 2400 characters of one reply, the phone 3000 at a time.
+- **Pauses, blocks, retries and approvals are said in words**, with what they are about.
+
+The rules for these words are in `ui/call-words.js` and `ui/lib.js` for the page, and in `internal/voice/words.go` and `internal/solapp/phone_words.go` for the phone. `ui/test/speech.json` holds the examples both sides must pass.
+
+### The phone's own call
+
+The Android service captures speech and posts each utterance to `turn`, which answers as soon as it was understood and passed on. Everything Raygent says comes over the held response as frames: a sign of life each second, speech as 16 kHz PCM, and the phase to show. So a task can take as long as it needs. A call ends after four hours at the latest, on End, when the connection is lost, or when the runner restarts. A request longer than the runner accepts (45 seconds) is sent at the limit and the rest follows as the next message. Delivery that failed is reported aloud and never repeated.
+
+### Speech engines
+
+Hearing and speaking each have a slot of their own, so making the next sentence into sound never delays hearing an interruption.
+
+## Capture details
 
 Tap the handset to start a call. Only the selected runner recognizes speech. A draft recording still waits for Stop or explicit confirmation and never becomes a Chat submission. Calls can show provisional text. Only the final text goes to Chat and potentially to its configured provider. There is no new service, permission, background listener, downloaded model, analytics event or setting.
 
 - **Getting a preview.** A 20 ms gap at the first deadline used to skip the entire first second of feedback. After 40 captured frames, try once on the next voiced frame through frame 54. Keep subsequent deadlines fixed. A busy preview can still be dropped. The 12-frame lead-in means the first request can occur less than 800 ms after speech onset.
-- **Correcting a request.** A 320 ms pause can start a speculative final. Two consecutive voiced frames during the pause, or three after endpointing, confirm a continuation. Cancel the obsolete HTTP request, detach its pending promise and invalidate its callbacks. The same capture keeps both clauses. Do not retry the cancelled decode. The host has one speech slot and the paired transport closes the outstanding connection on cancellation. The existing 640/960 ms endpoint thresholds, maximum recording length, runner binding, single bounded retry for a failed final and prohibition on Chat replay remain intact.
+- **Correcting a request.** A 320 ms pause can start a speculative final. Two consecutive voiced frames during the pause, or three after endpointing, confirm a continuation. Cancel the obsolete HTTP request, detach its pending promise and invalidate its callbacks. The same capture keeps both clauses. Do not retry the cancelled decode. The host has one slot for recognition and the paired transport closes the outstanding connection on cancellation. The existing 640/960 ms endpoint thresholds, maximum recording length, runner binding, single bounded retry for a failed final and prohibition on Chat replay remain intact.
 - **Talking over a reply.** A playback interruption still requires echo cancellation and eight qualifying frames out of ten. Each frame must now also clear the tracked room floor. This prevents a steady fan at 0.04 RMS from interrupting a call once the floor is established. A newly started noise source can still trigger. In loud rooms a soft voice may need the manual stop-speaking button. Keep the 18-frame pre-roll.
-- **Playback and Android.** One following WAV can be fetched while the first plays. Native playback checks the outstanding samples and uses a playback generation to flush on stop. The browser uses the input context rate and averages samples into 16 kHz mono PCM. Native capture already arrives at 16 kHz. Browser calls and foreground WebView calls share the changed JavaScript. The separate service-owned phone conversation remains half duplex and does not retry a turn. There is no automatic mic reopening after permission loss or a disconnected call.
+- **Playback and Android.** One following WAV can be fetched while the first plays. Native playback checks the outstanding samples and uses a playback generation to flush on stop. The browser uses the input context rate and averages samples into 16 kHz mono PCM. Native capture already arrives at 16 kHz. Browser calls and foreground WebView calls share the changed JavaScript. The phone's own call never retries a turn. There is no automatic mic reopening after permission loss or a disconnected call.
 
 ## What other systems do
 
