@@ -400,8 +400,11 @@ func TestPhoneCallTalksWhileATaskRuns(t *testing.T) {
 
 	s.say("Skip the drafts")
 	s.hears("Got it. I will work that in.")
-	if len(s.p.keys) != 2 {
-		t.Fatalf("%d messages", len(s.p.keys))
+	s.p.mu.Lock()
+	keys := slices.Clone(s.p.keys)
+	s.p.mu.Unlock()
+	if len(keys) != 2 {
+		t.Fatalf("%d messages", len(keys))
 	}
 	// The task ends before it read the message: the next one answers it.
 	s.p.emit(core.Event{Type: core.EvText, Text: "The pages are done."}, core.Event{Type: core.EvDone, Text: "The pages are done.", Outcome: core.OutcomeDone})
@@ -409,7 +412,7 @@ func TestPhoneCallTalksWhileATaskRuns(t *testing.T) {
 	if _, waiting := s.c.phone.talk.status(); !waiting {
 		t.Fatal("the second message was forgotten")
 	}
-	s.p.emit(run, core.Event{Type: core.EvPickup, RequestID: s.p.keys[1]}, core.Event{Type: core.EvText, Text: "| a | b |\n|---|---|\n\nDrafts are left out."}, core.Event{Type: core.EvDone, Outcome: core.OutcomeDone}, core.Event{Type: core.EvState, State: core.StateIdle})
+	s.p.emit(run, core.Event{Type: core.EvPickup, RequestID: keys[1]}, core.Event{Type: core.EvText, Text: "| a | b |\n|---|---|\n\nDrafts are left out."}, core.Event{Type: core.EvDone, Outcome: core.OutcomeDone}, core.Event{Type: core.EvState, State: core.StateIdle})
 	s.hears("There is a table on the screen. Drafts are left out.")
 	s.say("Stop")
 	s.hears("Nothing is running.")
@@ -446,21 +449,15 @@ func TestPhoneCallSaysApprovalsPausesAndLongReplies(t *testing.T) {
 	long := strings.Repeat("This sentence is one of very many in a long reply. ", 100)
 	s.p.emit(core.Event{Type: core.EvState, State: core.StateRunning}, core.Event{Type: core.EvText, Text: long + "And that is all."},
 		core.Event{Type: core.EvDone, Outcome: core.OutcomeDone}, core.Event{Type: core.EvState, State: core.StateIdle})
-	s.hears("This sentence is one of very many")
-	s.c.phone.talk.mu.Lock()
-	queued, rest := strings.Join(s.c.phone.talk.queue, " "), len(s.c.phone.talk.rest)
-	s.c.phone.talk.mu.Unlock()
-	if !strings.HasSuffix(queued, "There is more. Say go on to hear it, or read it in the chat.") || rest == 0 {
-		t.Fatalf("long reply: %d left, %q", rest, queued[max(0, len(queued)-90):])
-	}
+	s.hears("There is more. Say go on to hear it, or read it in the chat.")
 	s.say("Go on")
-	s.c.phone.talk.mu.Lock()
-	queued = strings.Join(s.c.phone.talk.queue, " ")
-	s.c.phone.talk.mu.Unlock()
-	if !strings.HasSuffix(queued, "And that is all.") {
-		t.Fatalf("the rest was lost: %q", queued[max(0, len(queued)-90):])
+	s.hears("And that is all.")
+	s.p.mu.Lock()
+	defer s.p.mu.Unlock()
+	if n := strings.Count(strings.Join(s.p.spoken, " "), "This sentence is one of"); n != 100 {
+		t.Fatalf("%d of 100 sentences were spoken", n)
 	}
-	for _, piece := range append(s.p.spoken, s.c.phone.talk.queue...) {
+	for _, piece := range s.p.spoken {
 		if len(piece) > voice.MaxText {
 			t.Fatal("a piece is too long for the engine")
 		}
