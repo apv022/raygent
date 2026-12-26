@@ -515,11 +515,23 @@ func (f file) store(data []byte) error {
 			return err
 		}
 	}
-	w, err := os.OpenFile(f.path, os.O_WRONLY|os.O_TRUNC|syscall.O_NOFOLLOW, 0)
+	w, err := os.OpenFile(f.path, os.O_WRONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return err
 	}
-	_, err = w.Write(data)
+	// Written over the old text and cut to length last, so that a full disk leaves room to put the
+	// old text back.
+	put := func(b []byte) error {
+		if _, err := w.WriteAt(b, 0); err != nil {
+			return err
+		}
+		return w.Truncate(int64(len(b)))
+	}
+	if err = put(data); err != nil {
+		if back := put(f.data); back != nil {
+			err = fmt.Errorf("%w, and its old text could not be put back: %v", err, back)
+		}
+	}
 	return errors.Join(err, w.Close())
 }
 

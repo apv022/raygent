@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 )
 
@@ -251,4 +252,42 @@ func TestSearch(t *testing.T) {
 		t.Setenv("PATH", dir)
 		try(t)
 	})
+}
+
+// A file with a second name is written in place. When the disk takes only a part of the new text,
+// the old text must still be there.
+func TestAFailedWriteInPlaceKeepsTheOldText(t *testing.T) {
+	// The limit holds for a whole process, so the test runs in one of its own.
+	if os.Getenv("SMALL_FILES") == "" {
+		c := exec.Command(os.Args[0], "-test.run=^TestAFailedWriteInPlaceKeepsTheOldText$")
+		c.Env = append(os.Environ(), "SMALL_FILES=1")
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		return
+	}
+	b := box{t, t.TempDir()}
+	b.put("a.txt", "the old text\n")
+	if err := os.Link(filepath.Join(b.dir, "a.txt"), filepath.Join(b.dir, "b.txt")); err != nil {
+		t.Skip(err)
+	}
+	var old syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_FSIZE, &old); err != nil {
+		t.Skip(err)
+	}
+	small := old
+	small.Cur = 64
+	if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &small); err != nil {
+		t.Skip(err)
+	}
+	r := write(Request{Path: filepath.Join(b.dir, "a.txt"), Dir: b.dir, Content: strings.Repeat("new text\n", 50)})
+	if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &old); err != nil {
+		t.Fatal(err)
+	}
+	if !r.Error {
+		t.Fatalf("the write did not fail: %s", r.Text)
+	}
+	if got := b.get("b.txt"); got != "the old text\n" {
+		t.Fatalf("the old text is gone: %q", got)
+	}
 }
