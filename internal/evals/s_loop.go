@@ -9,10 +9,10 @@ func loopScenarios() []Scenario {
 		return Scenario{Name: name, Group: "loop", Trait: trait, About: about, Prompt: codingPrompt, Policy: p, Faults: f, Setup: codingSetup, Check: codingCheck}
 	}
 	batch := func(name, trait, about string, p Policy) Scenario {
-		return Scenario{Name: name, Group: "loop", Trait: trait, About: about, Prompt: batchPrompt, Policy: p, Aux: batchWorker, Setup: batchSetup, Check: batchCheck, Limit: 3 * time.Minute}
+		return Scenario{Name: name, Group: "loop", Trait: trait, About: about, Prompt: batchPrompt, Policy: p, Aux: batchWorker, Setup: batchSetup, Check: batchCheck, Limit: 90 * time.Second}
 	}
 	audit := func(name, trait, about string) Scenario {
-		return Scenario{Name: name, Group: "loop", Trait: trait, About: about, Prompt: auditPrompt(), Policy: withTrait(trait, auditor), Setup: auditSetup, Check: auditCheck, Limit: 2 * time.Minute}
+		return Scenario{Name: name, Group: "loop", Trait: trait, About: about, Prompt: auditPrompt(), Policy: withTrait(trait, auditor), Setup: auditSetup, Check: auditCheck, Limit: 90 * time.Second}
 	}
 	restart := coding("restart-resume", "diligent", "the process dies during the fifth model call and starts again", coder, nil)
 	restart.CrashAt = 5

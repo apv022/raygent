@@ -97,11 +97,22 @@ func (t *solFindTool) Prepare(_ *Session, args string) (*Prepared, error) {
 		if err != nil {
 			return errorf("Sol did not list its apps: %v", err)
 		}
+		// What is known can be minutes old. An app installed since then is found by looking again.
+		app := strings.ToLower(strings.TrimSpace(a.App))
+		if q := strings.TrimSpace(a.Query); a.Action == "" && (app != "" && len(appOf(cat, app)) == 0 || app == "" && q != "" && len(sollink.Rank(cat, env.Apps, q)) == 0) {
+			link.Refresh()
+			if again, err := link.Catalog(ctx); err == nil {
+				cat = again
+			}
+			if e, ok := link.Env(ctx); ok {
+				env = e
+			}
+		}
 		switch {
 		case a.Action != "":
 			return findAction(ctx, link, cat, env, strings.TrimSpace(a.Action))
 		case a.App != "":
-			return findApp(cat, env, strings.ToLower(strings.TrimSpace(a.App)), a.Offset)
+			return findApp(cat, env, app, a.Offset)
 		case strings.TrimSpace(a.Query) != "":
 			return findWords(ctx, link, cat, env, a.Query, a.Offset)
 		}

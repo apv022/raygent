@@ -92,16 +92,16 @@ func (a *Agent) butlerSettings() ButlerSettings {
 // offerTargets are the only calls an offer may hold, by kind: small, reversible things that
 // stay with the owner. Nothing that shares, sends, deletes or runs a command.
 var offerTargets = map[string][]string{
-	"task":     {"tasks", "sol_call"},
-	"event":    {"calendar", "sol_call"},
-	"reminder": {"follow_up", "tasks", "sol_call"},
+	"task":     {"sol_do", "tasks"},
+	"event":    {"sol_do", "calendar"},
+	"reminder": {"follow_up", "sol_do", "tasks"},
 	"schedule": {"follow_up"},
 	"memory":   {"memory"},
 	"skill":    {"skill_save", keepSkill},
 }
 
 // offerable tools make the offer tool worth showing.
-var offerable = []string{"tasks", "calendar", "sol_call", "memory", "skill_save"}
+var offerable = []string{"sol_do", "tasks", "calendar", "memory", "skill_save"}
 
 var sharedKey = regexp.MustCompile(`(?i)invit|attend|guest|share|person|participant`)
 
@@ -120,7 +120,14 @@ func checkOfferCall(kind, tool, args string) error {
 		"tasks": {"add", "tasks.add"}, "calendar": {"add", "calendar.add"},
 		"follow_up": {"create"}, "memory": {"remember"},
 	}[tool]
-	if tool == "sol_call" {
+	if tool == "sol_do" {
+		var all map[string]json.RawMessage
+		json.Unmarshal([]byte(args), &all)
+		delete(all, "action")
+		delete(all, "args")
+		if len(all) > 0 {
+			return errors.New("an offer is one call: give sol_do only action and args")
+		}
 		want = map[string][]string{"event": {"calendar.add"}}[kind]
 		if want == nil {
 			want = []string{"tasks.add"}
@@ -209,7 +216,7 @@ func (offerTool) Def() llm.Tool {
  "kind":{"type":"string","enum":["task","event","reminder","schedule","memory","skill"]},
  "topic":{"type":"string","description":"2 to 5 words, e.g. dentist appointment"},
  "text":{"type":"string","description":"One short question to the owner, with the date or time"},
- "tool":{"type":"string","description":"tasks, calendar, follow_up, memory, skill_save or sol_call"},
+ "tool":{"type":"string","description":"sol_do (tasks.add, calendar.add), follow_up, memory or skill_save"},
  "args":{"type":"object","description":"Its exact arguments, absolute dates"}
  },"required":["kind","topic","text","tool","args"]}`)}
 }

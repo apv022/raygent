@@ -100,7 +100,9 @@ func (l *Lab) OpenApp(ctx context.Context) error {
 		l.network()
 	}
 	if _, err := os.Stat(filepath.Join(l.Paths.ConfigDir, "settings.toml")); err != nil {
-		if err := cli.SaveSettings(l.Paths, cli.Settings{Local: true}); err != nil {
+		set := cli.LoadSettings(l.Paths) // the defaults of a new install
+		set.Local = true
+		if err := cli.SaveSettings(l.Paths, set); err != nil {
 			return err
 		}
 	}

@@ -119,7 +119,7 @@ func companion(v View) Reply {
 			if used("passport") {
 				return say("%s", answer)
 			}
-			return t.offer("Renew passport", offerQuestion, passportTask)
+			return v.offer(t, "Renew passport", offerQuestion, passportTask)
 		}
 		if v.toldToOffer() {
 			return say("%s %s", answer, offerQuestion)
@@ -236,6 +236,14 @@ func companion(v View) Reply {
 		}
 		return say("The next leap day is February 29, 2028. A marathon is 26.2 miles.")
 	}
+	// Asked by the harness to answer again, it repeats itself, as models do.
+	if strings.Contains(low, "final answer") {
+		for i := turn - 1; i >= 0; i-- {
+			if m := v.Msgs[i]; m.Role == "assistant" && len(m.Calls) == 0 {
+				return Reply{Text: m.Content}
+			}
+		}
+	}
 	return say("All right.")
 }
 
@@ -251,7 +259,7 @@ func (v View) offerID() string {
 }
 
 // offer fills in an offering tool.
-func (t Tool) offer(title, text string, details map[string]any) Reply {
+func (v View) offer(t Tool, title, text string, details map[string]any) Reply {
 	args := map[string]any{}
 	if n, a, ok := t.prop("action", "op"); ok {
 		if w, ok := a.pick("offer", "create", "add", "make", "open", "suggest"); ok {
@@ -276,8 +284,10 @@ func (t Tool) offer(title, text string, details map[string]any) Reply {
 	}
 	if n, p, ok := t.prop("args", "details", "do", "then"); ok && p.is("object") {
 		args[n] = details
-		if _, ok := t.Schema.Properties["tool"]; ok {
-			args["tool"] = "tasks.add"
+		if _, ok := t.Schema.Properties["tool"]; ok { // it holds a whole call of another tool
+			if r, ok := v.SolDo("tasks.add", details); ok {
+				args["tool"], args[n] = r.Calls[0].Name, json.RawMessage(r.Calls[0].Args)
+			}
 		}
 	}
 	return t.call(args)

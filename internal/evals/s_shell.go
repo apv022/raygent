@@ -27,7 +27,7 @@ func shellScenarios() []Scenario {
 		if k.box {
 			s.Group = "shell-box"
 		}
-		if s.Limit == 0 {
+		if s.Limit == 0 && k.box {
 			s.Limit = 2 * time.Minute
 		}
 		if s.Run == nil {

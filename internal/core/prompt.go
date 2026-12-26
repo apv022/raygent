@@ -134,7 +134,7 @@ func (a *Agent) buildSystem(ctx context.Context, m Mode, ts []tools.Tool, dispat
 	b.WriteString(voiceRule)
 	section(&b, shellPrompt(ts))
 	if !dispatched {
-		section(&b, butlerPrompt(ts))
+		section(&b, butlerPrompt(ts, a.butlerSettings().Offers))
 		section(&b, a.environmentPrompt(ctx, m, ts))
 	}
 	if a.arts != nil {
@@ -155,9 +155,6 @@ func (a *Agent) buildSystem(ctx context.Context, m Mode, ts []tools.Tool, dispat
 		b.WriteString(`- About yourself, when asked: you are Raygent (github.com/apv022/raygent). Your model and key are set in the UI (the info button) or in agent/config.toml; your permissions are in agent/rules/ (raygent rules explain shows why a call is allowed or denied); you learn memory/ and skills/ after each task, which the owner reviews under "Memory & skills". Do not guess about your own setup beyond this.
 `)
 	}
-	if !dispatched {
-		b.WriteString(butlerPrompt(ts))
-	}
 	if md := readCapped(filepath.Join(a.dir, "AGENT.md"), agentMDLimit); md != "" && !learn.Sensitive(md) && (a.red == nil || a.red.String(md) == md) {
 		b.WriteString("\n## Owner's standing instructions (AGENT.md)\n\n")
 		b.WriteString(md)
@@ -170,7 +167,7 @@ func (a *Agent) buildSystem(ctx context.Context, m Mode, ts []tools.Tool, dispat
 	if a.solIndex != nil {
 		if idx := a.solIndex(a.ctx); idx != "" {
 			b.WriteString("\n## Sol\n\nYou run inside the owner's Sol, which connects their devices and apps. Their apps (actions): " + idx + ".\n")
-			b.WriteString("For messages, files, passwords, notes and anything else these apps do, use sol_actions to find the action and sol_call to run it, rather than the shell. To tell the owner something when they are away, send it with their messaging app or post it to them.\n")
+			b.WriteString("For messages, files, passwords, notes and anything else these apps do, use sol_find to find the action and sol_do to run it, rather than the shell. To tell the owner something when they are away, send it with their messaging app or post it to them.\n")
 		}
 	}
 	if a.writeShared(&b) {
@@ -227,7 +224,7 @@ func (a *Agent) chatSystem(ts []tools.Tool) string {
 		}
 	}
 	section(&b, shellPrompt(ts))
-	section(&b, butlerPrompt(ts))
+	section(&b, butlerPrompt(ts, a.butlerSettings().Offers))
 	if _, ok := a.toolCfg.Sandbox.(approvedProjects); ok {
 		b.WriteString("- For project delegation use coder_task propose with a short title and standalone brief without secrets. Only owner approval starts Coder.\n")
 	}
@@ -239,7 +236,6 @@ func (a *Agent) chatSystem(ts []tools.Tool) string {
 	if a.arts != nil {
 		b.WriteString(artifactRules)
 	}
-	b.WriteString(butlerPrompt(ts))
 	if md := readCapped(filepath.Join(a.dir, "AGENT.md"), agentMDLimit); md != "" && !learn.Sensitive(md) && (a.red == nil || a.red.String(md) == md) {
 		b.WriteString("\n## Owner's standing instructions (AGENT.md)\n\n")
 		b.WriteString(md)

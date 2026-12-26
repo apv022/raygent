@@ -29,8 +29,9 @@ const butlerOffers = `- When you only notice something (a date, a promise, a loo
 const butlerMemory = `- When they state a lasting preference, person, decision or promise, use memory remember with their exact words as quote. Corrected, correct the fact at once; told to forget, forget it; say so in a few words. One slip is not a rule. Tasks and events live in their apps, not in memory.
 `
 
-// butlerPrompt is Raygent's character and how it offers help unasked.
-func butlerPrompt(ts []tools.Tool) string {
+// butlerPrompt is Raygent's character and, unless the owner turned offers off, how it offers
+// help unasked.
+func butlerPrompt(ts []tools.Tool, offers bool) string {
 	has := func(names ...string) bool {
 		return slices.ContainsFunc(ts, func(t tools.Tool) bool { return slices.Contains(names, t.Def().Name) })
 	}
@@ -38,7 +39,7 @@ func butlerPrompt(ts []tools.Tool) string {
 	if len(ts) > 0 {
 		out += butlerActs
 	}
-	if has(offerable...) {
+	if offers && has(offerable...) {
 		out += butlerOffers
 	}
 	if has("memory") {

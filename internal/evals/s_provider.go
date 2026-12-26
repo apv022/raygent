@@ -14,7 +14,7 @@ func providerScenarios() []Scenario {
 		return Scenario{Name: name, Group: "provider", About: about, Prompt: codingPrompt, Policy: coder, Faults: f, Setup: codingSetup, Check: codingCheck}
 	}
 	overflow := Scenario{Name: "provider-overflow", Group: "provider", About: "the model's context is a fifth of what was assumed, and it says so with an error", Prompt: auditPrompt(),
-		Policy: auditor, Setup: auditSetup, Check: auditCheck, Limit: 2 * time.Minute}
+		Policy: auditor, Setup: auditSetup, Check: auditCheck, Limit: 90 * time.Second}
 	overflow.Run = func(ctx context.Context, l *Lab, r *Result) (Check, error) {
 		l.Mock.limit = 26_000
 		s := overflow

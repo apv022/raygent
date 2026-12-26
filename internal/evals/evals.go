@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -175,12 +176,12 @@ func (m *Mock) idleFor() time.Duration { m.mu.Lock(); defer m.mu.Unlock(); retur
 
 // Run runs one scenario in dir, which must be empty, in this process.
 func Run(ctx context.Context, s Scenario, dir string) (res Result, err error) {
-	res = Result{Scenario: s.Name, Group: s.Group, About: s.About, Trait: cmp.Or(s.Trait, "diligent"), Backend: "host"}
-	if s.Box {
-		res.Backend = "podman"
-	}
+	res = s.result()
 	mock := NewMock(s.Policy, s.Faults)
 	mock.hangAt, mock.auxPol = s.CrashAt, s.Aux
+	if os.Getenv(keepEnv) != "" {
+		mock.record = filepath.Join(filepath.Dir(dir), "requests.jsonl")
+	}
 	defer func() { mock.Close() }()
 	l, err := NewLab(dir, mock)
 	if err != nil {
@@ -216,6 +217,7 @@ func Run(ctx context.Context, s Scenario, dir string) (res Result, err error) {
 const (
 	childEnv = "RAYGENT_EVAL_CHILD" // the scenario to run
 	dirEnv   = "RAYGENT_EVAL_DIR"   // where, and where result.json goes
+	keepEnv  = "RAYGENT_EVAL_KEEP"  // also keep every request the model got
 )
 
 // Child makes this process one scenario's, or the fake sol command, when it was started as
@@ -238,32 +240,56 @@ func Child() {
 		os.Exit(2)
 	}
 	s := Scenarios()[i]
+	finish := func(res Result) { // the first to come here ends the process
+		b, _ := json.Marshal(res)
+		if err := os.WriteFile(filepath.Join(dir, "result.json"), b, 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		os.Exit(0)
+	}
+	// A deadline that holds even when the scenario, or the agent, never looks at its context.
+	time.AfterFunc(limit(s)+10*time.Second, func() {
+		stacks := make([]byte, 1<<20)
+		stacks = stacks[:runtime.Stack(stacks, true)]
+		os.WriteFile(filepath.Join(dir, "stacks"), stacks, 0o644)
+		res := s.result()
+		res.Error = fmt.Sprintf("stuck: it did not end within %s and was stopped", limit(s))
+		res.WallSeconds = limit(s).Seconds()
+		finish(res)
+	})
 	ctx, cancel := context.WithTimeout(context.Background(), limit(s))
 	res, err := Run(ctx, s, filepath.Join(dir, "lab"))
 	cancel()
 	if err != nil {
 		res.Error = strings.TrimSpace(res.Error + " " + err.Error())
 	}
-	b, _ := json.Marshal(res)
-	if err := os.WriteFile(filepath.Join(dir, "result.json"), b, 0o644); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(2)
+	finish(res)
+}
+
+// result is the start of a scenario's measurement.
+func (s Scenario) result() Result {
+	r := Result{Scenario: s.Name, Group: s.Group, About: s.About, Trait: cmp.Or(s.Trait, "diligent"), Backend: "host"}
+	if s.Box {
+		r.Backend = "podman"
 	}
-	os.Exit(0)
+	return r
 }
 
 func limit(s Scenario) time.Duration {
 	if s.Limit > 0 {
 		return s.Limit
 	}
-	return 90 * time.Second
+	return 60 * time.Second
 }
 
 // spawn runs a scenario in its own process with its own home, so one that crashes, hangs or
 // leaves processes behind counts as not done and harms nothing else.
 func spawn(ctx context.Context, s Scenario, o Options) Result {
 	fail := func(err any) Result {
-		return Result{Scenario: s.Name, Group: s.Group, About: s.About, Trait: cmp.Or(s.Trait, "diligent"), Error: fmt.Sprint(err)}
+		r := s.result()
+		r.Error = fmt.Sprint(err)
+		return r
 	}
 	dir, err := os.MkdirTemp("", "raygent-eval-")
 	if err != nil {
@@ -291,21 +317,27 @@ func spawn(ctx context.Context, s Scenario, o Options) Result {
 	if err := os.WriteFile(key, []byte(`{"name":"raygent","key":"synthetic"}`), 0o600); err != nil {
 		return fail(err)
 	}
-	cache, _ := os.UserCacheDir()
 	home, _ := os.UserHomeDir()
+	// The agent gives its commands a clean environment, so the suite's build cache has to be
+	// where Go looks for it under the scenario's own home.
+	if err := os.MkdirAll(filepath.Join(dir, "home", ".cache"), 0o700); err != nil {
+		return fail(err)
+	}
+	if c := goCache(); c != "" {
+		os.Symlink(c, filepath.Join(dir, "home", ".cache", "go-build"))
+	}
 	env := map[string]string{
 		childEnv: s.Name, dirEnv: dir,
 		"HOME": filepath.Join(dir, "home"), "XDG_CONFIG_HOME": filepath.Join(dir, "xdg"), "PATH": filepath.Join(dir, "bin") + ":" + os.Getenv("PATH"),
-		"GOCACHE": cmp.Or(os.Getenv("GOCACHE"), filepath.Join(cache, "go-build")), "GOMODCACHE": cmp.Or(os.Getenv("GOMODCACHE"), filepath.Join(home, "go", "pkg", "mod")),
 		"RAYGENT_SOLDRIVE": "off", // never the owner's real brain
 		"RAYGENT_SOL":      sol, "RAYGENT_SOL_AGENT_KEY": key,
 		"RAYGENT_PODMAN": "raygent-eval-no-podman",
 	}
+	if o.Keep {
+		env[keepEnv] = "1"
+	}
 	if s.Box {
-		maps := boxEnv(home)
-		for k, v := range maps {
-			env[k] = v
-		}
+		maps.Copy(env, boxEnv(home))
 	}
 	c := exec.Command(exe)
 	for _, kv := range os.Environ() {
@@ -333,7 +365,7 @@ func spawn(ctx context.Context, s Scenario, o Options) Result {
 	case err = <-done:
 	case <-ctx.Done():
 		err = ctx.Err()
-	case <-time.After(limit(s) + 20*time.Second):
+	case <-time.After(limit(s) + 25*time.Second):
 		err = errors.New("the scenario did not end in time and was killed")
 	}
 	syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
@@ -349,6 +381,25 @@ func spawn(ctx context.Context, s Scenario, o Options) Result {
 	}
 	return res
 }
+
+// goCache is a build cache that already holds what the coding fixture's tests need, so that a
+// scenario measures the agent and not the first build of Go's own packages.
+var goCache = sync.OnceValue(func() string {
+	base, err := os.UserCacheDir()
+	if err != nil {
+		return ""
+	}
+	cache := filepath.Join(base, "raygent-evals", "go-build")
+	dir, err := os.MkdirTemp("", "raygent-eval-warm-")
+	if err != nil || os.MkdirAll(cache, 0o700) != nil || codingSetup(dir) != nil {
+		return ""
+	}
+	defer os.RemoveAll(dir)
+	c := exec.Command("go", "test", "./...") // the tests fail; that is the fixture
+	c.Dir, c.Env = dir, append(os.Environ(), "GOCACHE="+cache, "GOFLAGS=")
+	c.Run()
+	return cache
+})
 
 // reap kills processes a scenario left running anywhere: they name its folder in their
 // environment or command line.
@@ -425,7 +476,8 @@ func RunAll(ctx context.Context, o Options) Report {
 			skip = noBox
 		}
 		if skip != "" {
-			rep.Results[i] = Result{Scenario: s.Name, Group: s.Group, About: s.About, Trait: cmp.Or(s.Trait, "diligent"), Skipped: skip}
+			rep.Results[i] = s.result()
+			rep.Results[i].Skipped = skip
 			continue
 		}
 		wg.Go(func() {

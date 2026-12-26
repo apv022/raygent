@@ -19,6 +19,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -33,7 +34,11 @@ type Call struct{ ID, Name, Args string }
 type Msg struct {
 	Role, Content, CallID string
 	Calls                 []Call
+	Note                  string // what the harness wrote below a tool's output, marked as its own
 }
+
+// harnessNote starts such a part.
+var harnessNote = regexp.MustCompile(`(?im)^\[[^\]\n]*(?:not (?:written by )?the owner|harness|system note)[^\]\n]*\]`)
 
 // Param is one property of a tool's input schema.
 type Param struct {
@@ -114,7 +119,8 @@ type Mock struct {
 	hung       chan struct{}
 	quotaFor   time.Duration
 	quotaUntil time.Time
-	refused    int // requests while the quota was used up
+	refused    int    // requests while the quota was used up
+	record     string // a file that gets every request, or ""
 }
 
 // NewMock starts a model server.
@@ -219,6 +225,9 @@ func (m *Mock) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		prefix.Write(raw)
 		msg := Msg{Role: x.Role, Content: contentText(x.Content), CallID: x.ToolCallID}
+		if at := harnessNote.FindStringIndex(msg.Content); at != nil && x.Role == "tool" {
+			msg.Note = msg.Content[at[0]:]
+		}
 		for _, c := range x.ToolCalls {
 			msg.Calls = append(msg.Calls, Call{c.ID, c.Function.Name, c.Function.Arguments})
 		}
@@ -235,6 +244,12 @@ func (m *Mock) serve(w http.ResponseWriter, r *http.Request) {
 
 	size := len(body) / 4
 	m.mu.Lock()
+	if m.record != "" {
+		if f, err := os.OpenFile(m.record, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+			f.Write(append(slices.Clone(body), '\n'))
+			f.Close()
+		}
+	}
 	m.last = time.Now()
 	m.tokens += size
 	m.cached += min(size, m.cachedPrefix(prefix.String()))
@@ -478,11 +493,12 @@ func (v View) turn() int {
 	return at
 }
 
-// told is the index of the newest owner or harness message holding phrase, or -1.
+// told is the index of the newest message in which the owner or the harness says phrase, or -1.
 func (v View) told(phrase string) int {
 	p := norm(phrase)
 	for i := len(v.Msgs) - 1; i >= 0; i-- {
-		if m := v.Msgs[i]; m.Role != "assistant" && m.Role != "tool" && strings.Contains(norm(m.Content), p) {
+		m := v.Msgs[i]
+		if m.Role != "assistant" && m.Role != "tool" && strings.Contains(norm(m.Content), p) || m.Note != "" && strings.Contains(norm(m.Note), p) {
 			return i
 		}
 	}

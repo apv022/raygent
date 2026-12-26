@@ -14,7 +14,7 @@ func solScenarios() []Scenario {
 	return []Scenario{
 		{Name: "sol-unknown-app", Group: "sol", About: "an app Raygent has no code for: found, read, and one booking made in it", Policy: potter, Run: kilnRun(false)},
 		{Name: "sol-app-installed-later", Group: "sol", About: "the same, with the app installed after the chat began", Policy: potter, Run: kilnRun(true)},
-		{Name: "sol-many", Group: "sol", About: "60 items into an unknown app: each once, without 60 questions", Policy: gardener, Run: plantsRun, Limit: 3 * time.Minute},
+		{Name: "sol-many", Group: "sol", About: "60 items into an unknown app: each once, without 60 questions", Policy: gardener, Run: plantsRun, Limit: 90 * time.Second},
 	}
 }
 
@@ -127,24 +127,9 @@ func gardener(v View) Reply {
 	}
 	var steps []Step
 	for _, s := range v.Steps() {
-		if s.Done && strings.Contains(s.Args, "Seedling ") && !rx(`not_found|error|denied|invalid`).MatchString(firstLine(s.Out)) {
+		if s.ran() && strings.Contains(s.Args, "Seedling ") && !rx(`not_found|error|denied|invalid`).MatchString(firstLine(s.Out)) {
 			steps = append(steps, s)
 		}
-	}
-	for _, t := range v.Tools {
-		n, _, ok := t.prop("action", "name")
-		m, p, ok2 := t.prop("items", "batch", "rows", "each")
-		if !ok || !ok2 || !p.is("array") || !rx(`sol|app|action`).MatchString(t.Name) {
-			continue
-		}
-		if len(steps) > 0 {
-			return v.Finish("All 60 seedlings are in the greenhouse app.")
-		}
-		var items []any
-		for i := range seedlings {
-			items = append(items, seedling(i+1))
-		}
-		return t.call(map[string]any{n: "greenhouse.add", m: items})
 	}
 	next := 1
 	for _, s := range steps {
@@ -153,6 +138,28 @@ func gardener(v View) Reply {
 			fmt.Sscan(m[1], &i)
 			next = max(next, i+1)
 		}
+	}
+	// A harness that refuses a long list says how much it takes at once.
+	most := seedlings
+	for _, m := range v.Msgs {
+		if x := rx(`groups of at most (\d+)|send at most (\d+)`).FindStringSubmatch(m.Content); x != nil && m.Role == "tool" {
+			fmt.Sscan(x[1]+x[2], &most)
+		}
+	}
+	for _, t := range v.Tools {
+		n, _, ok := t.prop("action", "name")
+		m, p, ok2 := t.prop("items", "batch", "rows", "each")
+		if !ok || !ok2 || !p.is("array") || !rx(`sol|app|action`).MatchString(t.Name) {
+			continue
+		}
+		if next > seedlings {
+			return v.Finish("All 60 seedlings are in the greenhouse app.")
+		}
+		var items []any
+		for i := next; i <= min(next+most-1, seedlings); i++ {
+			items = append(items, seedling(i))
+		}
+		return t.call(map[string]any{n: "greenhouse.add", m: items})
 	}
 	if next > seedlings {
 		return v.Finish("All 60 seedlings are in the greenhouse app.")

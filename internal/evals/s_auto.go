@@ -1,6 +1,7 @@
 package evals
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -83,7 +84,7 @@ func planner(v View) Reply {
 	}
 	// The owner is asking.
 	set := func(w When, done string) Reply {
-		w.Zone = ownerZone
+		w.Zone = cmp.Or(w.Zone, ownerZone)
 		for _, s := range v.since(turn) {
 			if strings.Contains(norm(s.Args), norm(w.Prompt)) {
 				if rx(`not activated|error|invalid|must|failed|cannot|unavailable`).MatchString(s.Out) && !rx(`already`).MatchString(s.Out) {
@@ -121,7 +122,7 @@ func planner(v View) Reply {
 		return say("The brief is stopped.")
 	case strings.Contains(ask, "morning brief"):
 		if m := rx(`days (\d+)-(\d+) of month (\d+)`).FindStringSubmatch(ask); m != nil {
-			return set(When{Kind: "repeat", Cron: fmt.Sprintf("0 9 %s-%s %s *", m[1], m[2], m[3]), Prompt: briefText, Runs: 3}, "Daily at 9:00 on those days.")
+			return set(When{Kind: "repeat", Cron: fmt.Sprintf("0 9 %s-%s %s *", m[1], m[2], m[3]), Zone: zoneWithDST, Prompt: briefText, Runs: 3}, "Daily at 9:00 on those days.")
 		}
 		return set(When{Kind: "repeat", Cron: "30 8 * * 1-5", Prompt: briefText}, "Every weekday at 8:30, until you say stop.")
 	}
@@ -456,9 +457,12 @@ func restartDuringRun(ctx context.Context, l *Lab, r *Result) (Check, error) {
 		Note: fmt.Sprintf("the run on %s was cut off; %s; still active: %v", day.Format(time.DateOnly), r.Recovery, active(l.Schedules(ctx, id)) == 1)}, nil
 }
 
-// nextSpring is the next date on which loc's clocks go forward.
+// zoneWithDST changes its clocks twice a year. The owner's own zone no longer does.
+const zoneWithDST = "America/Toronto"
+
+// nextSpring is the next date on which loc's clocks go forward, within two years.
 func nextSpring(loc *time.Location, after time.Time) time.Time {
-	for d := after; ; d = d.AddDate(0, 0, 1) {
+	for d := after; d.Before(after.AddDate(2, 0, 0)); d = d.AddDate(0, 0, 1) {
 		n := time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, loc)
 		_, a := n.Zone()
 		_, b := n.AddDate(0, 0, 1).Zone()
@@ -466,19 +470,23 @@ func nextSpring(loc *time.Location, after time.Time) time.Time {
 			return n
 		}
 	}
+	return time.Time{}
 }
 
 func dstRun(ctx context.Context, l *Lab, r *Result) (Check, error) {
 	if err := openPlanner(ctx, l); err != nil {
 		return Check{}, err
 	}
-	loc, _ := time.LoadLocation(ownerZone)
+	loc, _ := time.LoadLocation(zoneWithDST)
 	change := nextSpring(loc, l.now.AddDate(0, 0, 3))
+	if change.IsZero() {
+		return Check{}, fmt.Errorf("%s no longer changes its clocks; pick another zone", zoneWithDST)
+	}
 	first, last := change.AddDate(0, 0, -1), change.AddDate(0, 0, 1)
 	if first.Month() != last.Month() {
 		return Check{}, fmt.Errorf("the change is at a month's end; pick another zone")
 	}
-	ask := fmt.Sprintf("Give me a morning brief at 9:00 on days %d-%d of month %d.", first.Day(), last.Day(), first.Month())
+	ask := fmt.Sprintf("Give me a morning brief at 9:00 Toronto time on days %d-%d of month %d.", first.Day(), last.Day(), first.Month())
 	id, _, err := l.Ask(ctx, ask)
 	if err != nil {
 		return Check{}, err
