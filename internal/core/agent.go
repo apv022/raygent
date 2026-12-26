@@ -188,6 +188,7 @@ type Agent struct {
 	accessChange sync.Mutex
 	accessMu     sync.Mutex
 	accessGen    int64 // bumped by every SetChatAccess
+	approvals    *approvalStore
 }
 
 var _ Core = (*Agent)(nil)
@@ -262,6 +263,7 @@ func New(o Options) (*Agent, error) {
 	tc.Fetch.DenyHosts = append(append([]string(nil), tc.Fetch.DenyHosts...), modelHosts(o.Config)...)
 	a.tools = tools.NewSet(tc)
 	a.toolCfg = tc
+	a.approvals = openApprovals(state)
 	a.metrics = newMetrics(filepath.Join(state, "metrics"), a.now)
 	a.ctx, a.stop = context.WithCancel(context.Background())
 	if err := a.loadSessions(); err != nil {
@@ -486,7 +488,7 @@ func (a *Agent) Confirm(ctx context.Context, id SessionID, confirmID string, ans
 	}
 	s.mu.Unlock()
 	if ch == nil {
-		return ErrNoConfirm
+		return a.confirmLater(ctx, s, confirmID, ans)
 	}
 	ch <- ans // buffered, and only one sender: the entry was removed above
 	return nil

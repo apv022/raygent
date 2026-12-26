@@ -97,7 +97,7 @@ func TestOwnerDayAcrossRestarts(t *testing.T) {
 	run := func(prompt string, answer Answer, grants []string, steps ...func(llm.Request) llm.Response) string {
 		t.Helper()
 		sc := &script{steps: steps}
-		a, err := New(Options{Node: "desk", AgentDir: dir, StateDir: state, Decider: decider(allowAll), Models: func(string) (Model, error) { return Model{Client: sc, Name: "m"}, nil }, Tools: tools.Config{Sol: sol, Skills: &learn.Learner{Dir: dir, StateDir: state}, Now: func() time.Time { return now }}})
+		a, err := New(Options{Node: "desk", AgentDir: dir, StateDir: state, Decider: decider(allowAll), Models: func(string) (Model, error) { return Model{Client: sc, Name: "m"}, nil }, Tools: tools.Config{Sol: sol, Skills: &learn.Learner{Dir: dir, StateDir: state}, Now: func() time.Time { return now }}, Access: (&memAccess{}).ctl()})
 		if err != nil {
 			t.Fatal(err)
 		}

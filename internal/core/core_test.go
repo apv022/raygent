@@ -272,36 +272,14 @@ func TestConfirmDeny(t *testing.T) {
 	}
 }
 
-func TestTaskApprovalAndLoopDetection(t *testing.T) {
+// Repeating a call is the engine's business (it tells the model), never a prompt.
+func TestRepeatedCallsNeverPrompt(t *testing.T) {
 	w := tc("a", "write", map[string]string{"path": "x.txt", "content": "1"})
 	sc := &script{steps: []func(llm.Request) llm.Response{call(w), call(w), call(w), call(w), say("ok")}}
-	var confirms int
-	var mu sync.Mutex
 	a := newAgent(t, sc, allowAll)
-	info, err := a.Start(context.Background(), NewSession{Prompt: "loop"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	ch, _ := a.Events(ctx, info.ID, 0)
-	go func() {
-		for e := range ch {
-			if e.Type == EvConfirm {
-				mu.Lock()
-				confirms++
-				mu.Unlock()
-				a.Confirm(ctx, info.ID, e.Confirm.ID, AnswerTask)
-			}
-		}
-	}()
-	if _, err := a.Wait(context.Background(), info.ID); err != nil {
-		t.Fatal(err)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if confirms != 1 {
-		t.Fatalf("loop detection asked %d times, want once (then approved for the task)", confirms)
+	info := startWait(t, a, NewSession{Prompt: "loop"})
+	if hasEvent(events(t, a, info.ID), EvConfirm) {
+		t.Fatal("asked the owner about a repeated call")
 	}
 }
 

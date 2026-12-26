@@ -22,8 +22,9 @@ const repeatLimit = 3
 // and s.task must be nil.
 func (a *Agent) startTaskLocked(s *session, prompts []followUp) {
 	ctx, cancel := context.WithCancelCause(a.ctx)
-	ctx, stopTimer := context.WithTimeoutCause(ctx, a.limits.MaxTaskTime, errTimeLimit)
+	ctx, clock, stopTimer := withActiveTimeout(ctx, a.limits.MaxTaskTime, errTimeLimit)
 	t := &task{
+		clock:     clock,
 		cancel:    cancel,
 		done:      make(chan struct{}),
 		started:   a.now(),

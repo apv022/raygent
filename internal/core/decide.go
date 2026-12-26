@@ -43,104 +43,165 @@ func (a *Agent) runCall(ctx context.Context, s *session, t *task, c llm.ToolCall
 		return "not run: " + err.Error()
 	}
 
-	s.mu.Lock()
-	chat := s.info.Mode == ModeChat
-	project := s.info.Project != ""
-	projectShell := project && !chat && c.Name == "shell"
-	level := s.info.ProjectAccess
-	s.mu.Unlock()
-	var d rules.Decision
-	if prep.NoRule != "" {
-		// Remembering procedures (the skills grant): no permission is involved or granted.
-		d = rules.Decision{Action: rules.Allow, Reason: prep.NoRule}
-	} else {
+	// Rules first. Raygent's own bookkeeping needs none, and grants nothing.
+	d := rules.Decision{Action: rules.Allow, Reason: prep.NoRule}
+	if prep.NoRule == "" {
 		d = a.decider.Decide(prep.Rule, s.rulesSession())
 	}
-	// The Chat access level, enforced here at the tool boundary, never in a client.
-	fromAccess := false
-	var gen string
-	var mode AccessMode
+	s.mu.Lock()
+	chat := s.info.Mode == ModeChat
+	projectBox := s.info.Project != ""
+	s.mu.Unlock()
 	if !chat && a.access != nil && workboxTool(c.Name) {
 		return a.reject(s, info, "the Chat Workbox is unavailable in Coder")
 	}
-	if project && (prep.Effect == tools.EffectExternal || c.Name == "sol_call" || c.Name == "delegate") {
-		d, fromAccess = stricter(d, rules.Decision{Action: rules.Confirm, Reason: "This Coder call may publish, transfer data or act outside the project. Check the complete command and destination."})
-	}
-	if chat && a.access != nil {
-		mode, gen = a.accessMode()
-		effect := prep.Effect
-		if !project && prep.PublicLookup && (c.Name == tools.GrantWebSearch || c.Name == tools.GrantWebRead) {
-			effect = tools.EffectRead
-		}
-		if c.Name != "wait_for_next_check" && c.Name != "follow_up" {
-			d, fromAccess = stricter(d, accessDecision(mode, c.Name, effect))
-		}
-	}
-	if projectShell && level != "" {
-		d, fromAccess = stricter(d, accessDecision(level, c.Name, prep.Effect))
-	}
-	if prep.ConfirmOnce != "" && d.Action != rules.Deny && !(projectShell && level == AccessFull && prep.Effect == tools.EffectChange) {
-		d.Action, d.Reason, fromAccess = rules.Confirm, prep.ConfirmOnce, true
-	}
-	di := &DecisionInfo{Action: string(d.Action), Rules: d.Rules, Reason: a.red.String(d.Reason)}
-	key := c.Name + "\x00" + c.Arguments
 
-	s.mu.Lock()
-	repeated := a.countRepeatLocked(t, key)
-	taskApproved := !fromAccess && t.approvals[key]
-	s.mu.Unlock()
-
-	needConfirm := d.Action == rules.Confirm && !taskApproved
-	reason := d.Reason
-	if d.Action != rules.Deny && repeated >= repeatLimit && !taskApproved {
-		needConfirm = true
-		reason = fmt.Sprintf("The same call was made %d times in a row; the agent may be stuck.", repeated)
-		// Keep the exact scope and diff visible on repeated one-time approvals.
-		if prep.ConfirmOnce != "" {
-			reason += "\n" + prep.ConfirmOnce
+	effect := tools.Classify(c.Name, prep)
+	in := policyInput{Rule: d, NoRule: prep.NoRule != "", Effect: effect, Review: prep.ConfirmOnce,
+		Folder: prep.Rule.Tool == "shell" || projectBox && prep.NoRule == "" && fileRule(prep.Rule.Tool) && c.Name != "memory",
+		Secret: a.leaksSecret(c, prep, effect)}
+	scope := tools.ApprovalScope(c.Name, c.Arguments, prep, effect)
+	var gate accessGate
+	for {
+		gate = s.gate(t)
+		in.Mode = gate.mode
+		s.mu.Lock()
+		in.Approved = !in.Secret && d.Action != rules.Deny && s.approvedLocked(t, gate.mode, scope)
+		s.mu.Unlock()
+		v := decidePolicy(in)
+		di := &DecisionInfo{Action: string(v.Action), Rules: d.Rules, Reason: a.red.String(v.Reason)}
+		if v.Action == rules.Deny {
+			return a.deny(s, t, info, di, rules.Decision{Action: rules.Deny, Rules: d.Rules, Reason: v.Reason})
 		}
-	}
-	if d.Action == rules.Deny {
-		return a.deny(s, t, info, di, d)
-	}
-	if needConfirm {
-		ans, err := a.confirm(ctx, s, t, info, prep.Rule, d, reason, fromAccess)
+		if v.Action == rules.Allow {
+			return a.runAllowed(ctx, s, t, info, di, d, prep, gate)
+		}
+		if t.unattended() {
+			return a.skipForOwner(s, t, info, prep.Rule, d, v, scope)
+		}
+		ans, err := a.confirm(ctx, s, t, info, prep.Rule, d, v, scope, gate)
 		if err != nil {
 			return "not run: " + err.Error()
 		}
-		if chat && a.access != nil {
-			if _, now := a.accessMode(); now != gen {
-				return a.reject(s, info, "approval revoked because Chat access changed. Nothing ran.")
-			}
-		}
 		switch ans {
+		case answerRecheck: // the owner chose a wider level instead of answering
+			continue
+		case answerRevoked:
+			return a.reject(s, info, "approval revoked because the access level changed. Nothing ran.")
 		case AnswerDeny:
 			di.Action, di.Reason = string(rules.Deny), "declined by the owner"
 			return a.deny(s, t, info, di, rules.Decision{Action: rules.Deny, Rules: d.Rules, Reason: "declined by the owner"})
 		case AnswerTask:
 			s.mu.Lock()
-			t.approvals[key] = true
+			for _, p := range scope.Parts {
+				t.approvals[p] = true
+			}
+			s.settleLocked(t, gate.mode)
+			s.mu.Unlock()
+		case AnswerAlways:
+			s.mu.Lock()
+			s.settleLocked(t, gate.mode)
 			s.mu.Unlock()
 		}
-
 		di.Action = string(rules.Allow)
+		return a.runAllowed(ctx, s, t, info, di, d, prep, gate)
 	}
-	if s.callTool(t, c.Name) == nil {
-		return a.reject(s, info, "tool access revoked. Nothing ran.")
+}
+
+// Answers the engine gives itself when the level changes while a prompt is open.
+const (
+	answerRecheck Answer = "recheck"
+	answerRevoked Answer = "revoked"
+)
+
+// accessGate is the level a call was decided under.
+type accessGate struct {
+	mode   AccessMode
+	narrow int64 // how often access had been narrowed by then
+}
+
+// modeLocked is the session's access level now. One answer for every surface: Chat follows the
+// runner's Chat level, a Coder task its own, and everything else (the terminal) runs at Full
+// Access under the rules. A Coder task without a choice runs at Full Access too.
+func (s *session) modeLocked() AccessMode {
+	switch {
+	case s.info.Mode == ModeChat && s.a.access != nil:
+		m, _ := s.a.accessMode()
+		return m
+	case s.info.Project != "" && s.info.ProjectAccess != "":
+		return s.info.ProjectAccess
 	}
-	if chat && a.access != nil {
-		check := func() error {
-			if _, now := a.accessMode(); now != gen || s.callTool(t, c.Name) == nil {
-				return errors.New("Chat access changed or was revoked. Nothing ran.")
-			}
-			return nil
+	return AccessFull
+}
+
+func (s *session) gate(t *task) accessGate {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return accessGate{s.modeLocked(), s.narrowed}
+}
+
+// stillOpen reports whether a call decided under g may still run: a wider level is fine, a
+// narrower one or a revocation since then is not.
+func (s *session) stillOpen(g accessGate) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.narrowed == g.narrow && s.modeLocked().rank() >= g.mode.rank()
+}
+
+// unattended reports a task no person is watching. Such a task never waits for an answer.
+func (t *task) unattended() bool { return t.job != nil }
+
+func fileRule(tool string) bool { return tool == "read" || tool == "write" || tool == "edit" }
+
+// leaksSecret reports a call that leaves the runner and carries something the redactor knows
+// or recognises as a secret.
+func (a *Agent) leaksSecret(c llm.ToolCall, prep *tools.Prepared, effect tools.Effect) bool {
+	leaves := effect == tools.EffectExternal || prep.Rule.Tool == "fetch" || prep.Rule.Tool == "shell" && tools.UsesNetwork(tools.ShellText(c.Arguments))
+	return leaves && a.red.String(c.Arguments) != c.Arguments
+}
+
+// runAllowed runs a decided call, unless access narrowed in the meantime.
+func (a *Agent) runAllowed(ctx context.Context, s *session, t *task, info ToolCallInfo, di *DecisionInfo, d rules.Decision, prep *tools.Prepared, gate accessGate) string {
+	check := func() error {
+		if s.callTool(t, info.Tool) == nil {
+			return errors.New("tool access revoked. Nothing ran.")
 		}
-		if err := check(); err != nil {
-			return a.reject(s, info, err.Error())
+		if !s.stillOpen(gate) {
+			return errors.New("access changed or was revoked. Nothing ran.")
 		}
-		ctx = runner.WithAccessCheck(ctx, check)
+		return nil
 	}
-	return a.finishCall(ctx, s, t, info, di, d, prep)
+	if err := check(); err != nil {
+		return a.reject(s, info, err.Error())
+	}
+	return a.finishCall(runner.WithAccessCheck(ctx, check), s, t, info, di, d, prep)
+}
+
+// skipForOwner declines a call that needs an answer nobody is there to give. The run goes on,
+// and the approval waits in the conversation.
+func (a *Agent) skipForOwner(s *session, t *task, info ToolCallInfo, rc rules.Call, d rules.Decision, v policyResult, scope tools.Scope) string {
+	ci := a.confirmInfo(info, d, v, scope)
+	ci.Later = true
+	id := s.info.ID
+	kept, fresh := a.approvals.wait(waitingApproval{Session: id, Confirm: *ci, Scope: scope, Created: a.now()})
+	msg := fmt.Sprintf("skipped: this step needs the owner's approval and nobody is here to give it (%s). It was not run. The approval is waiting for the owner in this chat. Do not retry it or work around it. Finish everything else, then say in your report that this step is waiting: %s", v.Reason, scope.Label)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t.toolCalls++
+	for _, r := range d.Rules {
+		t.confirms[r]++
+	}
+	di := &DecisionInfo{Action: string(rules.Confirm), Rules: d.Rules, Reason: "waiting for the owner: " + a.red.String(v.Reason)}
+	a.logEntry(s, entry{Type: entDenied, Call: &info, Decision: di, Text: msg})
+	s.emitLocked(Event{Type: EvToolDenied, Call: &info, Decision: di})
+	if fresh {
+		a.logEntry(s, entry{Type: entConfirm, Confirm: &kept})
+		s.emitLocked(Event{Type: EvConfirm, Confirm: &kept})
+		if a.notify != nil {
+			go a.notify("confirm", string(id), randomHex(16), 0)
+		}
+	}
+	return msg
 }
 
 // finishCall runs a decided call.
@@ -184,24 +245,40 @@ func (a *Agent) deny(s *session, t *task, info ToolCallInfo, di *DecisionInfo, d
 	return msg
 }
 
-// confirm pauses the call until the owner answers or the task ends. It never
-// times out into yes.
-func (a *Agent) confirm(ctx context.Context, s *session, t *task, info ToolCallInfo, rc rules.Call, d rules.Decision, reason string, fromAccess bool) (Answer, error) {
+func (a *Agent) confirmInfo(info ToolCallInfo, d rules.Decision, v policyResult, scope tools.Scope) *ConfirmInfo {
 	ci := &ConfirmInfo{
-		OnceOnly: fromAccess,
-		ID:       randomHex(4),
+		OnceOnly: v.OnceOnly,
+		ID:       randomHex(8),
 		Call:     info,
 		Rules:    d.Rules,
-		Reason:   a.red.String(reason),
+		Reason:   a.red.String(v.Reason),
 		Node:     a.node,
-		Match:    a.red.String(rules.DescribeCall(rc)),
+		Match:    a.red.String(scope.Label),
 	}
-	if info.Tool == "follow_up" {
+	if info.Tool == "follow_up" || info.Tool == "schedule" {
 		ci.ID = "follow-" + randomHex(12)
 	}
+	return ci
+}
+
+// confirm pauses the call until the owner answers or the task ends. It never times out into
+// yes, and the time it takes does not count against the task.
+func (a *Agent) confirm(ctx context.Context, s *session, t *task, info ToolCallInfo, rc rules.Call, d rules.Decision, v policyResult, scope tools.Scope, gate accessGate) (Answer, error) {
+	ci := a.confirmInfo(info, d, v, scope)
 	ch := make(chan Answer, 1)
 	s.mu.Lock()
+	// The owner may have answered a twin of this call, or changed the level, since it was decided.
+	if gate.mode != s.modeLocked() || gate.narrow != s.narrowed || !v.OnceOnly && s.coveredLocked(t, gate.mode, scope) {
+		s.mu.Unlock()
+		return answerRecheck, nil
+	}
 	t.pending[ci.ID] = ch
+	if t.asking == nil {
+		t.asking = map[string]tools.Scope{}
+	}
+	if !v.OnceOnly {
+		t.asking[ci.ID] = scope
+	}
 	for _, r := range d.Rules {
 		t.confirms[r]++
 	}
@@ -211,7 +288,10 @@ func (a *Agent) confirm(ctx context.Context, s *session, t *task, info ToolCallI
 	if a.notify != nil {
 		go a.notify("confirm", string(s.info.ID), randomHex(16), 0)
 	}
+	mode, place := s.modeLocked(), s.placeLocked()
 	s.mu.Unlock()
+	t.clock.pause()
+	defer t.clock.resume()
 
 	var ans Answer
 	select {
@@ -225,24 +305,78 @@ func (a *Agent) confirm(ctx context.Context, s *session, t *task, info ToolCallI
 		s.mu.Unlock()
 		return "", context.Cause(ctx)
 	}
-	if (ans == AnswerAlways || ans == AnswerTask) && fromAccess {
+	if (ans == AnswerAlways || ans == AnswerTask) && v.OnceOnly {
 		ans = AnswerOnce
 	}
 	if ans == AnswerAlways {
-		if a.save == nil {
-			a.log.Warn("no approval store; treating always as for this task")
-			ans = AnswerTask
-		} else if err := a.save(Approval{Call: rc, Confirm: *ci}); err != nil {
+		// The rules keep their own approvals. The access level keeps the kind of call.
+		err := a.approvals.grant(place, mode, scope.Parts, a.now())
+		if err == nil && v.ByRule && a.save != nil {
+			err = a.save(Approval{Call: rc, Confirm: *ci})
+		}
+		if err != nil {
 			a.log.Error("saving approval failed; treating always as for this task", "err", err)
+		}
+		if err != nil || v.ByRule && a.save == nil {
 			ans = AnswerTask
 		}
+	}
+	shown := ans
+	switch ans {
+	case answerRecheck:
+		shown = AnswerOnce
+	case answerRevoked:
+		shown = AnswerDeny
 	}
 	s.mu.Lock()
 	if len(t.pending) == 0 {
 		s.setStateLocked(StateRunning)
 	}
-	a.logEntry(s, entry{Type: entConfirmed, ConfirmID: ci.ID, Answer: ans})
-	s.emitLocked(Event{Type: EvConfirmed, Confirm: &ConfirmInfo{ID: ci.ID}, Answer: ans})
+	a.logEntry(s, entry{Type: entConfirmed, ConfirmID: ci.ID, Answer: shown})
+	s.emitLocked(Event{Type: EvConfirmed, Confirm: &ConfirmInfo{ID: ci.ID}, Answer: shown})
 	s.mu.Unlock()
 	return ans, nil
+}
+
+// settleLocked answers other open prompts that the owner's reusable answer just covered, so a
+// reply with ten calls of one kind asks once.
+func (s *session) settleLocked(t *task, mode AccessMode) {
+	for id, ch := range t.pending {
+		if s.coveredLocked(t, mode, t.asking[id]) {
+			delete(t.pending, id)
+			ch <- answerRecheck
+		}
+	}
+}
+
+// coveredLocked reports whether reusable answers given in this task or for good cover scope.
+func (s *session) coveredLocked(t *task, mode AccessMode, scope tools.Scope) bool {
+	for _, p := range scope.Parts {
+		if !t.approvals[p] && !s.a.approvals.allows(s.placeLocked(), mode, []string{p}) {
+			return false
+		}
+	}
+	return len(scope.Parts) > 0
+}
+
+// accessChangedLocked applies a level change to the session's running task. Widening never stops
+// anything: an open prompt is decided again at the new level. Narrowing refuses open prompts,
+// forgets the task's approvals and fails calls that were decided but have not started.
+func (s *session) accessChangedLocked(narrowed bool) {
+	ans := answerRecheck
+	if narrowed {
+		s.narrowed++
+		s.approvedLater = nil
+		ans = answerRevoked
+	}
+	if s.task == nil {
+		return
+	}
+	if narrowed {
+		s.task.approvals = map[string]bool{}
+	}
+	for id, ch := range s.task.pending {
+		delete(s.task.pending, id)
+		ch <- ans
+	}
 }

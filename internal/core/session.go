@@ -29,6 +29,9 @@ type session struct {
 	startID, startDigest string // immutable once published
 	a                    *Agent
 
+	narrowed      int64             // times access was narrowed, protected by mu (decide.go)
+	approvedLater map[string]Answer // answers to approvals an unattended run left, protected by mu
+
 	mu         sync.Mutex
 	info       SessionInfo
 	term       int
@@ -67,13 +70,15 @@ type session struct {
 
 // task is the state of one running task.
 type task struct {
+	clock   *activeClock // working time left; paused while the owner is asked
 	job     *scheduled
 	cancel  context.CancelCauseFunc
 	done    chan struct{} // closed when the task has ended
 	started time.Time
 
 	pending   map[string]chan Answer // confirmations waiting for an answer
-	approvals map[string]bool        // calls the user allowed "for this task"
+	asking    map[string]tools.Scope // what each open prompt would cover
+	approvals map[string]bool        // kinds of call (tools.Scope parts) allowed "for this task"
 
 	lastKey string // loop detection: the previous call's tool and arguments
 	repeats int    // how many times in a row lastKey was called
@@ -101,6 +106,7 @@ func (s *session) snapshot() SessionInfo {
 	defer s.mu.Unlock()
 	info := s.info
 	info.PendingGrants = s.pending
+	info.WaitingApprovals = s.a.approvals.waitingFor(info.ID)
 	if info.ChatParent != "" && info.State == StateConfirming {
 		info.CoderStatus = "confirming"
 	}
