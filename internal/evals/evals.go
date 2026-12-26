@@ -330,7 +330,8 @@ func spawn(ctx context.Context, s Scenario, o Options) Result {
 	if err := os.MkdirAll(filepath.Join(dir, "home", ".cache"), 0o700); err != nil {
 		return fail(err)
 	}
-	if c := goCache(); c != "" {
+	if s.Box { // its commands don't see this home
+	} else if c := goCache(); c != "" {
 		os.Symlink(c, filepath.Join(dir, "home", ".cache", "go-build"))
 	}
 	env := map[string]string{
