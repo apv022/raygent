@@ -246,8 +246,12 @@ func TestServersThatKnowLess(t *testing.T) {
 	if _, err := c.Stream(t.Context(), req, nil); err != nil || s.headers[1].Get("anthropic-beta") != "" || s.bodies[1]["thinking"].(map[string]any)["block_binding"] != nil {
 		t.Fatal(err, s.bodies)
 	}
-	st, _ := json.Marshal([]stateItem{{Raw: json.RawMessage(`{"type":"thinking","thinking":"","signature":"SIG"}`)}, {To: 2}})
-	req.Messages = append(req.Messages, llm.Message{Role: llm.RoleAssistant, Content: "ok", State: st, StateModel: c.scope(req.Model)}, llm.Message{Role: llm.RoleUser, Content: "more"})
+	past := llm.Message{Role: llm.RoleAssistant, Content: "ok"}
+	llm.SealState(&past, c.scope(req.Model), req.Model, []stateItem{{Raw: json.RawMessage(`{"type":"thinking","thinking":"","signature":"SIG"}`)}, {To: 2}})
+	if past.StateModel != req.Model {
+		t.Fatal("StateModel is the model's name")
+	}
+	req.Messages = append(req.Messages, past, llm.Message{Role: llm.RoleUser, Content: "more"})
 	if _, err := c.Stream(t.Context(), req, nil); err != nil || len(s.bodies) != 4 {
 		t.Fatal(err, len(s.bodies))
 	}

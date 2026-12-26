@@ -4,13 +4,20 @@
 # Suggested node for "run this while I'm away" and for new schedules. Optional.
 # default_target = "homeserver"
 
-# OpenAI-compatible endpoints, one per role. cheap and compaction fall back to main.
+# Model endpoints, one per role. cheap and compaction fall back to main. Without provider an
+# endpoint is OpenAI-compatible; provider = "anthropic" or "google" uses their own APIs and
+# needs no base_url. docs/PROVIDERS.md lists every setting.
 # key names an entry under [keys] in the secrets file.
 #
 # [models.main]
 # base_url = "https://api.openai.com/v1"
 # model = "your-model"
 # key = "openai"
+#
+# [models.main]
+# provider = "anthropic"
+# model = "claude-opus-5-6"
+# key = "anthropic"
 #
 # [models.cheap]
 # base_url = "https://api.openai.com/v1"

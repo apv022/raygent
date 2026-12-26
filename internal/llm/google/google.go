@@ -116,8 +116,8 @@ func (c *Client) Stream(ctx context.Context, req llm.Request, onEvent func(llm.E
 	if err != nil {
 		return nil, err
 	}
-	if resp.Message.State != nil {
-		resp.Message.StateModel = scope
+	if raw := resp.Message.State; raw != nil {
+		llm.SealState(&resp.Message, scope, req.Model, raw)
 	}
 	return resp, nil
 }
@@ -367,8 +367,8 @@ func encode(req llm.Request, model, scope string, replay bool) request {
 				text("user", "Continue the work below.")
 			}
 			var ps []part
-			if replay && m.StateModel == scope {
-				ps = replayParts(m)
+			if replay {
+				ps = replayParts(m, scope)
 			}
 			if ps == nil {
 				if m.Content != "" {
@@ -410,9 +410,9 @@ func encode(req llm.Request, model, scope string, replay bool) request {
 	return w
 }
 
-func replayParts(m llm.Message) []part {
+func replayParts(m llm.Message, scope string) []part {
 	var st []stateItem
-	if json.Unmarshal(m.State, &st) != nil {
+	if !llm.OpenState(m, scope, &st) {
 		return nil
 	}
 	var out []part

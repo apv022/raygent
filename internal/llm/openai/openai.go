@@ -169,8 +169,8 @@ func (c *Client) Stream(ctx context.Context, req llm.Request, onEvent func(llm.E
 	if err != nil {
 		return nil, err
 	}
-	if resp.Message.State != nil {
-		resp.Message.StateModel = scope
+	if raw := resp.Message.State; raw != nil {
+		llm.SealState(&resp.Message, scope, req.Model, raw)
 	}
 	return resp, nil
 }
@@ -292,7 +292,7 @@ func (c *Client) encode(req llm.Request) wireRequest {
 			wm.ToolCallID = mistralID(wm.ToolCallID)
 		}
 		var st state
-		if len(m.State) > 0 && m.StateModel == scope && !quirks.Off(quirk, "replay") && json.Unmarshal(m.State, &st) == nil {
+		if !quirks.Off(quirk, "replay") && llm.OpenState(m, scope, &st) {
 			switch {
 			case len(st.Details) > 0:
 				wm.ReasoningDetails, _ = json.Marshal(st.Details)

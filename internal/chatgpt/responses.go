@@ -225,8 +225,8 @@ func (c *Client) stream(ctx context.Context, req llm.Request, onEvent func(llm.E
 		return nil, err
 	}
 	quirks.Refuse(scope, "known")
-	if resp.Message.State != nil {
-		resp.Message.StateModel = scope
+	if raw := resp.Message.State; raw != nil {
+		llm.SealState(&resp.Message, scope, req.Model, raw)
 	}
 	return resp, nil
 }
@@ -424,8 +424,8 @@ func encode(req llm.Request, scope string, replay bool) request {
 			out := m.Content
 			w.Input = append(w.Input, item{Type: "function_call_output", CallID: m.ToolCallID, Output: &out})
 		case llm.RoleAssistant:
-			if replay && m.StateModel == scope {
-				if items := replayItems(m); items != nil {
+			if replay {
+				if items := replayItems(m, scope); items != nil {
 					w.Input = append(w.Input, items...)
 					continue
 				}
@@ -459,9 +459,9 @@ func encode(req llm.Request, scope string, replay bool) request {
 
 // replayItems rebuilds an answer's own items, or returns nil when its text or calls are no
 // longer what they were made with.
-func replayItems(m llm.Message) []any {
+func replayItems(m llm.Message, scope string) []any {
 	var st []stateItem
-	if json.Unmarshal(m.State, &st) != nil {
+	if !llm.OpenState(m, scope, &st) {
 		return nil
 	}
 	var out []any

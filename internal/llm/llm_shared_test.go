@@ -282,6 +282,18 @@ func TestBackoff(t *testing.T) {
 	}
 }
 
+func TestStateGoesBackOnlyWhereItCameFrom(t *testing.T) {
+	m := Message{Content: "x"}
+	SealState(&m, "anthropic|https://a|m", "m", []int{1})
+	var out []int
+	if m.StateModel != "m" || !OpenState(m, "anthropic|https://a|m", &out) || out[0] != 1 {
+		t.Fatal(string(m.State), out)
+	}
+	if OpenState(m, "anthropic|https://b|m", &out) || OpenState(Message{StateModel: "m"}, "", &out) || OpenState(Message{State: []byte(`"[redacted]"`)}, "", &out) {
+		t.Fatal("opened elsewhere")
+	}
+}
+
 func TestContextWindow(t *testing.T) {
 	for m, want := range map[string]int{
 		"claude-opus-5-6": 1_000_000, "claude-haiku-4-5": 200_000, "anthropic/claude-opus-4.8": 1_000_000,

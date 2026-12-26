@@ -9,13 +9,16 @@ import (
 	"time"
 
 	"github.com/apv022/raygent/internal/chatgpt"
+	"github.com/apv022/raygent/internal/config"
 	"github.com/apv022/sol/sdk/go/sol"
 )
 
 // ModelSetup is deliberately separate from actions, chat, tools and generic settings.
 // No role selection, arbitrary key reference, sign-in token or settings patch.
 type ModelSetup struct {
-	API             string `json:"api,omitempty"`
+	API string `json:"api,omitempty"`
+	// Provider is openai, anthropic or google; empty goes by the endpoint.
+	Provider        string `json:"provider,omitempty"`
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 	Device          string `json:"device"`
 	BaseURL         string `json:"base_url"`
@@ -35,6 +38,9 @@ type receipt struct {
 	Device   string `json:"device"`
 	Saved    bool   `json:"saved"`
 	Protocol bool   `json:"protocol,omitempty"`
+	// Providers: the runner knows Anthropic's and Gemini's own APIs. An older one would save
+	// such an endpoint as an OpenAI-compatible one, so it is not sent the key.
+	Providers bool `json:"providers,omitempty"`
 }
 
 // Bind the physical destination on the same authenticated stream before
@@ -56,6 +62,7 @@ func SendModel(ctx context.Context, dial DialFunc, in ModelSetup) bool {
 	return in.Device != "" && writeLine(conn, request{M: ModelCapability, Device: in.Device}) == nil &&
 		dec.Decode(&ready) == nil && ready.Device == in.Device && !ready.Saved &&
 		(ready.Protocol || (in.API == "" && in.ReasoningEffort == "")) &&
+		(ready.Providers || (in.Provider == "" && config.NativeProvider(in.BaseURL) == "")) &&
 		writeLine(conn, in) == nil && dec.Decode(&done) == nil && done.Saved && done.Device == in.Device
 }
 
@@ -67,7 +74,7 @@ func receiveModel(ctx context.Context, conn net.Conn, br *bufio.Reader, host Mod
 	if id == "" || caller.Device == "" || caller.Person == "" || caller.Device == id || !host.AllowModelSetup(ctx, caller, id) {
 		return
 	}
-	if writeLine(conn, receipt{Device: id, Protocol: true}) != nil {
+	if writeLine(conn, receipt{Device: id, Protocol: true, Providers: true}) != nil {
 		return
 	}
 	var in ModelSetup

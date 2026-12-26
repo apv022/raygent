@@ -124,8 +124,8 @@ func (c *Client) Stream(ctx context.Context, req llm.Request, onEvent func(llm.E
 	if err != nil {
 		return nil, err
 	}
-	if resp.Message.State != nil {
-		resp.Message.StateModel = scope
+	if raw := resp.Message.State; raw != nil {
+		llm.SealState(&resp.Message, scope, req.Model, raw)
 	}
 	return resp, nil
 }
@@ -368,8 +368,8 @@ func encode(req llm.Request, scope string, replay bool) request {
 			if len(w.Messages) == 0 {
 				text("user", "Continue the work below.")
 			}
-			if replay && m.StateModel == scope {
-				if bs := replayBlocks(m); bs != nil {
+			if replay {
+				if bs := replayBlocks(m, scope); bs != nil {
 					add("assistant", bs...)
 					continue
 				}
@@ -454,9 +454,9 @@ func (w *request) markCache() {
 
 // replayBlocks rebuilds an answer's own blocks, or returns nil when its text or calls are no
 // longer what they were made with.
-func replayBlocks(m llm.Message) []block {
+func replayBlocks(m llm.Message, scope string) []block {
 	var st []stateItem
-	if json.Unmarshal(m.State, &st) != nil {
+	if !llm.OpenState(m, scope, &st) {
 		return nil
 	}
 	var out []block
