@@ -9,6 +9,7 @@ make evals                                  # everything that needs no container
 make evals ARGS="-run shell,batch-lazy"     # groups, or words in a scenario's name
 make evals ARGS="-json now.json -md now.md" # write reports
 make evals ARGS="-before old.json"          # next to an earlier run
+make evals ARGS="-show new.json -before old.json"   # two finished runs, nothing is run
 make evals ARGS="-strict"                   # exit 1 unless everything completes
 make evals ARGS="-keep -run auto-dst"       # keep the folders, with requests.jsonl: all the model got
 make evals-box                              # with real rootless Podman, some minutes

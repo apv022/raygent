@@ -23,6 +23,7 @@ func main() {
 	jsonOut := flag.String("json", "", "write the JSON report here")
 	mdOut := flag.String("md", "", "write the readable report here")
 	before := flag.String("before", "", "compare with this JSON report")
+	show := flag.String("show", "", "print this JSON report again instead of running anything")
 	strict := flag.Bool("strict", false, "exit 1 unless every scenario that ran completes")
 	box := flag.Bool("box", os.Getenv("RAYGENT_EVALS_PODMAN") == "1", "also run the scenarios in rootless Podman")
 	slow := flag.Bool("slow", os.Getenv("RAYGENT_EVALS_SLOW") == "1", "also run the scenarios that take minutes")
@@ -40,7 +41,14 @@ func main() {
 		fail(evals.WriteFixture(context.Background(), *fixture))
 		return
 	}
-	rep := evals.RunAll(context.Background(), evals.Options{Label: *label, Filter: *filter, Boxes: *box, Slow: *slow, Jobs: *jobs, Keep: *keep})
+	var rep evals.Report
+	if *show != "" {
+		b, err := os.ReadFile(*show)
+		fail(err)
+		fail(json.Unmarshal(b, &rep))
+	} else {
+		rep = evals.RunAll(context.Background(), evals.Options{Label: *label, Filter: *filter, Boxes: *box, Slow: *slow, Jobs: *jobs, Keep: *keep})
+	}
 	out := rep.Markdown()
 	if *before != "" {
 		var old evals.Report
