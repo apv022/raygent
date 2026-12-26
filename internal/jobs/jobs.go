@@ -55,13 +55,17 @@ type Job struct {
 	Title    string      `json:",omitempty"`
 	Reminder bool        `json:",omitempty"` // Prompt is delivered as it is, without a model
 	Check    string      `json:",omitempty"` // a shell command; the job is due when it exits 0
-	On       string      `json:",omitempty"` // "process:<id>" or "file:<path>"
+	Changed  bool        `json:",omitempty"` // Check is due when its output differs from last time
+	On       string      `json:",omitempty"` // "process:<id>", "task:<chat>", "file:<path>" or "sol:<what>"
 	Until    time.Time   `json:",omitzero"`
 	Quiet    bool        `json:",omitempty"` // a run with nothing to report leaves no message
 	Paused   string      `json:",omitempty"` // why it is not enabled, "" for the owner's choice
 	Ended    string      `json:",omitempty"` // why it will never run again
 	Failures int         `json:",omitempty"` // in a row
 	Created  time.Time   `json:",omitzero"`
+	Note     string      `json:",omitempty"` // what the last run wants the next one to know
+	Budget   int         `json:",omitempty"` // model tokens allowed on one day, zero for the default
+	Tokens   int         `json:",omitempty"` // model tokens used on the day of Used
 	Runs     []RunRecord `json:",omitempty"` // newest first
 }
 
@@ -77,6 +81,8 @@ type RunRecord struct {
 	Status  string    // see the run* constants
 	Why     string    `json:",omitempty"`
 	Missed  int       `json:",omitempty"` // older occurrences this run stands for
+	Tokens  int       `json:",omitempty"`
+	Data    string    `json:",omitempty"` // what set it off, kept while the run is open
 }
 
 // Run states.
@@ -105,10 +111,11 @@ type record struct {
 	Running bool
 	Last    time.Time
 
-	Stamp, StampNew string    `json:",omitempty"` // file watch: the reported state and a newer one
+	Stamp, StampNew string    `json:",omitempty"` // file or output watch: the reported state and a newer one
 	Hold            time.Time `json:",omitzero"`  // no start before this, after failures
 	Capped          string    `json:",omitempty"` // the day whose limit was already reported
 	Unseen          int       `json:",omitempty"` // checks in a row that did not find the process
+	LastOutput      string    `json:",omitempty"` // output watch: the end of what was reported
 	probe           <-chan Probe
 }
 type ticket struct {
@@ -120,13 +127,18 @@ type ticket struct {
 	Missed      int       `json:",omitempty"`
 	Why         string    `json:",omitempty"`
 }
+
+// Run is a started agent run. Done gets one Result.
 type Run struct {
-	Done   <-chan string
+	Done   <-chan Result
 	Cancel func()
 }
-type Runner interface {
-	Inspect(session, prompt string) (Target, error)
-	Start(Target, string, string, string) (Run, error)
+
+// Result is how a run ended. Status is one of the constants below or starts with Failed.
+type Result struct {
+	Status string
+	Note   string // for the next run; "" keeps the old one
+	Tokens int
 }
 
 // Start is one agent run to begin.
@@ -142,6 +154,12 @@ type Start struct {
 	// occurrences it stands for.
 	Late   time.Time
 	Missed int
+	// Again marks the second attempt of a run that a restart cut off after it began.
+	Again bool
+	// Note is what the previous run left for this one.
+	Note string
+	// MaxTokens stops the run when it has used this many model tokens.
+	MaxTokens int
 }
 
 // Message is text put into the chat without a model call.
@@ -158,22 +176,22 @@ type Probe struct {
 	Err    error // the check itself did not work; says nothing about the condition
 }
 
-// ProcessState is what the runner knows about a background process.
-type ProcessState struct {
+// EndState is what the runner knows about a background process or another chat's task.
+type EndState struct {
 	Found, Ended bool
-	State        string // running, exited, killed, lost
+	State        string // running, exited, killed, lost; done, failed for a task
 	ExitCode     *int
 	Tail         string
 }
 
-// Host is a Runner that can do everything a schedule asks for. The app's runner is one; a
-// plain Runner only starts agent runs.
-type Host interface {
-	Runner
+// Runner is the scheduler's side of the app: chats, commands and files.
+type Runner interface {
+	Inspect(session, prompt string) (Target, error)
 	StartRun(Target, Start) (Run, error)
 	Deliver(Target, Message) error
 	Probe(t Target, command string) (<-chan Probe, error)
-	Process(t Target, id string) (ProcessState, error)
+	// Ended looks at "process:<id>" of the chat, or "task:<chat>".
+	Ended(t Target, what string) (EndState, error)
 	// FileStamp describes a file's current version, "" when it does not exist.
 	FileStamp(t Target, path string) (string, error)
 }
@@ -184,9 +202,11 @@ var ErrDuplicate = errors.New("this run already started")
 // ErrGone is returned when the chat can never run the job again.
 var ErrGone = errors.New("the chat is gone")
 
-// What a finished run reports on its Done channel, besides Waiting and "cancelled".
+// What a finished run reports.
 const (
 	Completed = "completed"
+	Cancelled = "cancelled"
+	Stopped   = "stopped with the runner" // neither done nor failed: a restart settles it
 	Nothing   = "completed · nothing to report"
 	Finished  = "completed · schedule finished"
 	Failed    = "failed · review chat"
@@ -197,6 +217,9 @@ const (
 	maxActive       = 3 // agent runs at once, in different chats
 	maxFailures     = 5
 	defaultPerDay   = 288
+	defaultBudget   = 4_000_000 // tokens a day for one schedule
+	maxBudget       = 100_000_000
+	maxNote         = 2000
 	maxPerDay       = 1440
 	keepRuns        = 50
 	lateAfter       = 5 * time.Minute

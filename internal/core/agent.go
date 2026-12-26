@@ -101,7 +101,7 @@ type Approval struct {
 
 // Options configure an Agent.
 type Options struct {
-	FollowUps *FollowUps
+	Schedules *Schedules
 	// SharedContext reads the Anchor index for a local execution override.
 	SharedContext func(context.Context) (string, error)
 	// Node is this node's name.
@@ -161,7 +161,7 @@ type Options struct {
 
 // Agent implements Core.
 type Agent struct {
-	followUps     *FollowUps
+	schedules     *Schedules
 	sharedContext func(context.Context) (string, error)
 
 	node       string
@@ -237,7 +237,7 @@ func New(o Options) (*Agent, error) {
 		return nil, err
 	}
 	a := &Agent{
-		followUps:     o.FollowUps,
+		schedules:     o.Schedules,
 		sharedContext: o.SharedContext,
 
 		node:       o.Node,

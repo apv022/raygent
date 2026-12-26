@@ -1,9 +1,11 @@
 package jobs
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -111,9 +113,7 @@ func backoff(n int) time.Duration {
 
 // tell puts news about the schedule itself into the chat.
 func (m *Manager) tell(h Runner, r *record, id, text string) {
-	if host, ok := h.(Host); ok {
-		_ = host.Deliver(r.Target, Message{ID: r.ID + "/" + id, Title: r.name(), Text: text, Alert: true})
-	}
+	_ = h.Deliver(r.Target, Message{ID: r.ID + "/" + id, Title: r.name(), Text: text, Alert: true})
 }
 
 // fail counts a failure and pauses the job when nothing but failures happen.
@@ -136,7 +136,6 @@ func (m *Manager) Tick(now time.Time, h Runner) {
 	if m.broken {
 		return
 	}
-	host, _ := h.(Host)
 	dirty := false
 	for _, r := range m.records {
 		dirty = m.collect(h, r, now) || dirty
@@ -156,16 +155,16 @@ func (m *Manager) Tick(now time.Time, h Runner) {
 			if r.Watch != nil {
 				dirty = r.poll(now) || dirty
 			}
-			if r.On != "" && host != nil {
-				dirty = m.watchFor(host, r, now) || dirty
+			if r.On != "" {
+				dirty = m.watchFor(h, r, now) || dirty
 			}
 		}
 		if r.Enabled && !r.Next.IsZero() && !now.Before(r.Next) {
-			m.due(host, r, now)
+			m.due(h, r, now)
 			dirty = true
 		}
 		if r.Pending != nil && !now.Before(r.Pending.At) {
-			changed, ok := m.dispatch(h, host, r, now)
+			changed, ok := m.dispatch(h, r, now)
 			if !ok {
 				return // the state could not be saved; nothing more may start
 			}
@@ -189,9 +188,9 @@ func (m *Manager) collect(h Runner, r *record, now time.Time) (dirty bool) {
 				continue // waiting for its second chance
 			}
 			dirty = true
-			if _, ok := h.(Host); ok && x.Status == runClaimed && r.Pending == nil && now.Sub(x.Started) < 24*time.Hour {
+			if x.Status == runClaimed && r.Pending == nil && now.Sub(x.Started) < retryWindow {
 				// Saved but maybe never started. The chat refuses the ID if it did start.
-				r.Pending = &ticket{At: now, Expires: now.Add(24 * time.Hour), ID: x.ID, Slot: x.Slot, Due: x.Due, Missed: x.Missed, Why: x.Why}
+				r.Pending = &ticket{At: now, Expires: now.Add(retryWindow), ID: x.ID, Slot: x.Slot, Due: x.Due, Missed: x.Missed, Data: x.Data, Why: x.Why}
 				r.log(now, "restarting a run the restart cut off before it began")
 				continue
 			}
@@ -200,10 +199,14 @@ func (m *Manager) collect(h Runner, r *record, now time.Time) (dirty bool) {
 	}
 	if a, ok := m.active[r.ID]; ok {
 		select {
-		case status := <-a.Done:
+		case res := <-a.Done:
 			delete(m.active, r.ID)
 			r.Running = false
-			m.finish(h, r, status, now)
+			if res.Status == Stopped {
+				m.collect(h, r, now) // the chat stopped with the runner, settle it like a restart
+				return true
+			}
+			m.finish(h, r, res, now)
 			dirty = true
 		default:
 		}
@@ -220,9 +223,15 @@ func (m *Manager) collect(h Runner, r *record, now time.Time) (dirty bool) {
 	return dirty
 }
 
+// interrupted settles a run that began and was cut off. It gets one more attempt, which is told
+// to look at what the first one did. After that the owner hears about it.
 func (m *Manager) interrupted(h Runner, r *record, x *RunRecord, now time.Time) {
 	x.Status, x.Ended = runInterrupted, now
 	r.log(now, "interrupted by a restart")
+	if !r.Reminder && !strings.HasSuffix(x.Slot, againMark) && r.Pending == nil && (r.Enabled || r.Ended != "") && now.Sub(x.Started) < retryWindow {
+		r.Pending = &ticket{At: now, Expires: now.Add(retryWindow), Slot: x.Slot + againMark, Due: x.Due, Missed: x.Missed, Data: x.Data, Why: "the runner restarted during the last attempt"}
+		return
+	}
 	more := "The next run comes as planned."
 	if !r.Enabled || r.Next.IsZero() && r.Kind == "" {
 		more = "Say “continue” to finish it."
@@ -230,19 +239,25 @@ func (m *Manager) interrupted(h Runner, r *record, x *RunRecord, now time.Time) 
 	m.tell(h, r, "cut:"+x.ID, fmt.Sprintf("Raygent restarted while “%s” was running, so that run is incomplete. %s", r.name(), more))
 }
 
-func (m *Manager) finish(h Runner, r *record, status string, now time.Time) {
+func (m *Manager) finish(h Runner, r *record, res Result, now time.Time) {
+	status := res.Status
 	r.log(now, status)
+	r.rollDay(now)
+	r.Tokens += res.Tokens
+	if res.Note != "" {
+		r.Note = strings.ToValidUTF8(res.Note[:min(len(res.Note), maxNote)], "")
+	}
 	result, failed := runDone, false
 	switch {
-	case status == Waiting || status == Nothing:
+	case status == Nothing:
 		result = runQuiet
-	case status == "cancelled":
+	case status == Cancelled:
 		result = runCancelled
 	case strings.HasPrefix(status, "failed"):
 		result, failed = runFailed, true
 	}
 	if len(r.Runs) > 0 && r.Runs[0].Status == runRunning {
-		r.Runs[0].Status, r.Runs[0].Ended = result, now
+		r.Runs[0].Status, r.Runs[0].Ended, r.Runs[0].Tokens, r.Runs[0].Data = result, now, res.Tokens, ""
 		if failed {
 			r.Runs[0].Why = strings.TrimSpace(strings.TrimPrefix(status, Failed+": "))
 		}
@@ -265,7 +280,7 @@ func (m *Manager) finish(h Runner, r *record, status string, now time.Time) {
 
 // due turns the slots that have come up into one ticket. After downtime the newest one runs
 // and stands for the rest.
-func (m *Manager) due(host Host, r *record, now time.Time) {
+func (m *Manager) due(h Runner, r *record, now time.Time) {
 	due, missed := r.Next, 0
 	if d, e := time.ParseDuration(r.When); e == nil {
 		if n := int(now.Sub(due) / d); n > 0 {
@@ -300,23 +315,23 @@ func (m *Manager) due(host Host, r *record, now time.Time) {
 		return
 	}
 	if r.Check != "" {
-		if host == nil || r.probe != nil {
+		if r.probe != nil {
 			return // the last check has not answered yet
 		}
-		ch, err := host.Probe(r.Target, r.Check)
+		ch, err := h.Probe(r.Target, r.Check)
 		if errors.Is(err, ErrBusy) {
 			r.Next = now.Add(30 * time.Second)
 			return
 		}
 		if err != nil {
-			m.checked(host, r, Probe{Err: err}, now)
+			m.checked(h, r, Probe{Err: err}, now)
 			return
 		}
 		r.probe = ch
 		select {
 		case p := <-ch:
 			r.probe = nil
-			m.checked(host, r, p, now)
+			m.checked(h, r, p, now)
 		default:
 		}
 		return
@@ -340,6 +355,26 @@ func (m *Manager) checked(h Runner, r *record, p Probe, now time.Time) {
 	case p.Err != nil:
 		r.log(now, "check failed · "+short(p.Err.Error(), 200))
 		m.fail(h, r, now, "the check did not work: "+p.Err.Error())
+	case r.Changed:
+		if !p.Met {
+			m.fail(h, r, now, "the check did not work: it ended with an error: "+short(p.Output, 200))
+			return
+		}
+		r.Failures = 0
+		stamp := fmt.Sprintf("%x", sha256.Sum256([]byte(p.Output)))
+		before := r.LastOutput
+		first, same := r.Stamp == "", r.Stamp == stamp
+		r.Stamp = stamp
+		if same {
+			return
+		}
+		r.LastOutput = tail(p.Output, maxCheckOutput/2)
+		if first {
+			r.log(now, "first look saved, later runs compare with it")
+			return
+		}
+		b, _ := json.Marshal(map[string]string{"condition": "the output changed", "output": tail(p.Output, maxCheckOutput), "before": before})
+		r.Pending = &ticket{At: now, Expires: now.Add(24 * time.Hour), Slot: "changed:" + now.UTC().Format(time.RFC3339Nano), Due: now, Data: string(b), Why: "the output changed"}
 	case p.Met:
 		r.Failures = 0
 		slot := "met:" + now.UTC().Format(time.RFC3339Nano)
@@ -359,11 +394,14 @@ func tail(s string, n int) string {
 	return "[…]" + strings.ToValidUTF8(s[len(s)-n:], "")
 }
 
-// watchFor looks at the process or file a job waits for.
-func (m *Manager) watchFor(host Host, r *record, now time.Time) bool {
+// watchFor looks at the process, task or file a job waits for.
+func (m *Manager) watchFor(h Runner, r *record, now time.Time) bool {
 	kind, what, _ := strings.Cut(r.On, ":")
-	if kind == "process" {
-		st, err := host.Process(r.Target, what)
+	switch kind {
+	case "sol":
+		return false // comes through Fire
+	case "process", "task":
+		st, err := h.Ended(r.Target, r.On)
 		if errors.Is(err, ErrBusy) || err == nil && st.Found && !st.Ended {
 			dirty := r.Unseen > 0
 			r.Unseen = 0
@@ -373,18 +411,17 @@ func (m *Manager) watchFor(host Host, r *record, now time.Time) bool {
 			if r.Unseen++; r.Unseen < 3 {
 				return true
 			}
-			st = ProcessState{State: "lost"}
+			st = EndState{State: "lost"}
 		}
-		data := map[string]any{"process": what, "state": st.State, "last_output": tail(st.Tail, maxCheckOutput)}
+		data := map[string]any{kind: what, "state": st.State, "last_output": tail(st.Tail, maxCheckOutput)}
 		if st.ExitCode != nil {
 			data["exit_code"] = *st.ExitCode
 		}
 		b, _ := json.Marshal(data)
-		r.Pending = &ticket{At: now, Expires: now.Add(366 * 24 * time.Hour), Slot: "process:" + what, Due: now, Data: string(b), Why: "the process ended"}
-		r.end(now, "the process ended")
+		r.ended(string(b), now)
 		return true
 	}
-	stamp, err := host.FileStamp(r.Target, what)
+	stamp, err := h.FileStamp(r.Target, what)
 	if errors.Is(err, ErrBusy) {
 		return false
 	}
@@ -392,7 +429,7 @@ func (m *Manager) watchFor(host Host, r *record, now time.Time) bool {
 		if now.Before(r.Hold) {
 			return false
 		}
-		m.fail(host, r, now, err.Error())
+		m.fail(h, r, now, err.Error())
 		return true
 	}
 	switch {
@@ -416,8 +453,114 @@ func (m *Manager) watchFor(host Host, r *record, now time.Time) bool {
 	return true
 }
 
+// ended starts the one run of a job that waited for a process or a task.
+func (r *record) ended(data string, now time.Time) {
+	kind, _, _ := strings.Cut(r.On, ":")
+	why := "the " + kind + " ended"
+	r.Pending = &ticket{At: now, Expires: now.Add(366 * 24 * time.Hour), Slot: r.On, Due: now, Data: data, Why: why}
+	r.end(now, why)
+}
+
+// Fire says that something happened: what is "process:<id>", "task:<chat>", "event:<name>" or
+// "sol:<what>", session the chat it happened in or "" for all of them, and key names this one
+// occurrence, so that telling it twice starts nothing twice. data is shown to the model as
+// untrusted. It returns how many schedules it set off.
+func (m *Manager) Fire(session, what, key, data string, now time.Time) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.broken || what == "" || key == "" {
+		return 0
+	}
+	kind, rest, _ := strings.Cut(what, ":")
+	data = tail(data, 2*maxCheckOutput)
+	n := 0
+	for _, r := range m.records {
+		if !r.Enabled || r.Watch != nil || session != "" && r.Session != session {
+			continue
+		}
+		switch {
+		case kind == "event" && r.Kind == rest && rest != "":
+		case kind == "sol" && r.On != "" && solMatch(r.On, what):
+		case r.On == what && (kind == "process" || kind == "task"):
+			if r.Pending == nil && !r.Running {
+				r.ended(data, now)
+				n++
+			}
+			continue
+		default:
+			continue
+		}
+		slot := fmt.Sprintf("event:%x", sha256.Sum256([]byte(what+"\x00"+key)))
+		if r.hasSlot(slot) || r.Seen[slot] {
+			continue
+		}
+		if len(r.Seen) < 4096 {
+			r.Seen[slot] = true
+		}
+		n++
+		if p := r.Pending; p != nil {
+			p.Missed++ // one run stands for all that came while it waited
+			p.Data = data
+			continue
+		}
+		at := now
+		if soon := r.Last.Add(minInterval); at.Before(soon) {
+			at = soon
+		}
+		r.Pending = &ticket{At: at, Expires: now.Add(24 * time.Hour), Slot: slot, Due: now, Data: data, Why: "event " + rest}
+		r.log(now, "event accepted")
+	}
+	if n > 0 {
+		_ = m.save()
+	}
+	return n
+}
+
+// Waits reports whether an active schedule waits for something that begins with prefix.
+func (m *Manager) Waits(prefix string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.ContainsFunc(m.records, func(r *record) bool { return r.Enabled && strings.HasPrefix(r.On, prefix) })
+}
+
+// solMatch compares "sol:inbox:invoice" with what happened, "sol:inbox:Invoice from Ana".
+func solMatch(want, got string) bool {
+	w, g := strings.SplitN(want, ":", 3), strings.SplitN(got, ":", 3)
+	if len(w) < 2 || len(g) < 2 || w[1] != g[1] {
+		return false
+	}
+	return len(w) == 2 || len(g) == 3 && strings.Contains(strings.ToLower(g[2]), strings.ToLower(w[2]))
+}
+
+// rollDay starts the day's counts anew.
+func (r *record) rollDay(now time.Time) {
+	if day := r.day(now); r.Day != day {
+		r.Day, r.Used, r.Tokens = day, 0, 0
+	}
+}
+
+// left is how many tokens the job may still use today.
+func (r *record) left(now time.Time) int {
+	if r.Day != r.day(now) {
+		return r.budget()
+	}
+	return r.budget() - r.Tokens
+}
+
+func (r *record) budget() int {
+	if r.Budget > 0 {
+		return r.Budget
+	}
+	return defaultBudget
+}
+
+const (
+	againMark   = "/again"
+	retryWindow = 24 * time.Hour
+)
+
 // dispatch starts a due run. ok is false when the state could not be saved.
-func (m *Manager) dispatch(h Runner, host Host, r *record, now time.Time) (dirty, ok bool) {
+func (m *Manager) dispatch(h Runner, r *record, now time.Time) (dirty, ok bool) {
 	p := r.Pending
 	if now.After(p.Expires) {
 		r.Pending = nil
@@ -427,20 +570,28 @@ func (m *Manager) dispatch(h Runner, host Host, r *record, now time.Time) (dirty
 		r.skip(now, p.At, "it could not run in time")
 		return true, true
 	}
-	manual := strings.HasPrefix(p.Slot, "now:")
-	if r.usedOn(now) >= r.Limit && !manual && p.ID == "" {
+	manual, again := strings.HasPrefix(p.Slot, "now:"), strings.HasSuffix(p.Slot, againMark)
+	limit := ""
+	switch {
+	case manual || again || p.ID != "":
+	case r.usedOn(now) >= r.Limit:
+		limit = fmt.Sprintf("%d starts", r.Limit)
+	case !r.Reminder && r.left(now) <= 0:
+		limit = "model tokens"
+	}
+	if limit != "" {
 		r.Pending = nil
 		if p.Due.IsZero() {
 			p.Due = now
 		}
-		r.skip(now, p.Due, fmt.Sprintf("the limit of %d starts a day is reached", r.Limit))
+		r.skip(now, p.Due, "the daily limit of "+limit+" is reached")
 		if r.Watch != nil {
 			r.end(now, "the daily limit is reached")
 			r.Starts = r.Cap
 		}
 		if day := r.day(now); r.Capped != day {
 			r.Capped = day
-			m.tell(h, r, "limit:"+day, fmt.Sprintf("“%s” reached its limit of %d starts today and goes on tomorrow. Ask me to raise the limit if you want more.", r.name(), r.Limit))
+			m.tell(h, r, "limit:"+day, fmt.Sprintf("“%s” reached its limit of %s for today and goes on tomorrow. Ask me to raise the limit if you want more.", r.name(), limit))
 		}
 		return true, true
 	}
@@ -462,11 +613,9 @@ func (m *Manager) dispatch(h Runner, host Host, r *record, now time.Time) (dirty
 		r.addRun(RunRecord{ID: id, Slot: p.Slot, Due: p.Due, Why: p.Why, Missed: p.Missed})
 		x = &r.Runs[0]
 	}
-	x.Status, x.Started = runClaimed, now
-	first := p.ID == ""
-	if day := r.day(now); r.Day != day {
-		r.Day, r.Used = day, 0
-	}
+	x.Status, x.Started, x.Data = runClaimed, now, p.Data
+	first := p.ID == "" && !again
+	r.rollDay(now)
 	if first {
 		r.Used++
 		if r.Cap > 0 && !manual {
@@ -486,18 +635,15 @@ func (m *Manager) dispatch(h Runner, host Host, r *record, now time.Time) (dirty
 	var run Run
 	var e error
 	switch {
-	case r.Reminder && host != nil:
-		e = host.Deliver(r.Target, Message{ID: id, Title: r.name(), Text: r.reminderText(p, late)})
-	case host != nil:
-		data := p.Data
-		run, e = host.StartRun(r.Target, Start{RunID: id, Title: r.name(), Prompt: r.Prompt, Data: data, Zone: r.Zone, Check: r.Conditional, Quiet: r.Quiet,
-			Repeats: r.Enabled && !r.Next.IsZero() || r.Enabled && (r.Kind != "" || strings.HasPrefix(r.On, "file:")), Late: late, Missed: p.Missed})
+	case r.Reminder:
+		e = h.Deliver(r.Target, Message{ID: id, Title: r.name(), Text: r.reminderText(p, late)})
 	default:
-		data := p.Data
-		if r.Conditional {
-			data = Check
+		tokens := r.left(now)
+		if tokens <= 0 { // the owner started this one by hand
+			tokens = r.budget()
 		}
-		run, e = h.Start(r.Target, r.Prompt, data, r.Zone)
+		run, e = h.StartRun(r.Target, Start{RunID: id, Title: r.name(), Prompt: r.Prompt, Data: p.Data, Zone: r.Zone, Check: r.Conditional, Quiet: r.Quiet,
+			Repeats: r.Enabled && (!r.Next.IsZero() || r.Kind != "" || r.On != ""), Late: late, Missed: p.Missed, Again: again, Note: r.Note, MaxTokens: tokens})
 	}
 	switch {
 	case e == nil && r.Reminder:
@@ -522,6 +668,8 @@ func (m *Manager) dispatch(h Runner, host Host, r *record, now time.Time) (dirty
 			if r.Cap > 0 && !manual {
 				r.Starts--
 			}
+			r.Runs = r.Runs[1:]
+		} else if again {
 			r.Runs = r.Runs[1:]
 		}
 		if errors.Is(e, ErrBusy) {

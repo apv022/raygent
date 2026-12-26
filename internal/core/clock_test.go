@@ -1,10 +1,12 @@
 package core
 
 import (
+	"crypto/rand"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/apv022/raygent/internal/jobs"
 	"github.com/apv022/raygent/internal/llm"
 	"github.com/apv022/raygent/internal/tools"
 )
@@ -52,8 +54,8 @@ func TestLocalClock(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	run, e := a.StartSchedule(target, "clock", "", "Asia/Tokyo")
-	if e != nil || <-run.Done != "completed" {
+	run, e := a.StartSchedule(target, jobs.Start{RunID: rand.Text(), Prompt: "clock", Zone: "Asia/Tokyo"})
+	if e != nil || (<-run.Done).Status != jobs.Completed {
 		t.Fatal(e)
 	}
 	a.Close()

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/apv022/raygent/internal/core"
+	"github.com/apv022/raygent/internal/jobs"
 	"github.com/apv022/raygent/internal/llm"
 	"github.com/apv022/raygent/internal/remote"
 	"github.com/apv022/raygent/internal/rules"
@@ -164,7 +166,7 @@ func TestProjectShellProtocols(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			run, e := agent.StartSchedule(target, "Review the synthetic pass", `{"new":2}`, "")
+			run, e := agent.StartSchedule(target, jobs.Start{RunID: rand.Text(), Prompt: "Review the synthetic pass", Data: `{"new":2}`})
 			if e != nil {
 				t.Fatal(e)
 			}
@@ -185,7 +187,7 @@ func TestProjectShellProtocols(t *testing.T) {
 				if ev.Type == "schedule_notice" {
 					select {
 					case status := <-run.Done:
-						if status != "completed" || calls.Load() != 2 || ownerMessages != 1 {
+						if status.Status != jobs.Completed || calls.Load() != 2 || ownerMessages != 1 {
 							t.Fatal(status, calls.Load(), ownerMessages)
 						}
 					case <-ctx.Done():
@@ -255,7 +257,7 @@ func checkProjectLevels(t *testing.T, ctx context.Context, a *core.Agent, peer *
 				if e != nil {
 					t.Fatal(e)
 				}
-				if _, e = a.StartSchedule(target, "test", "", ""); e != nil {
+				if _, e = a.StartSchedule(target, jobs.Start{RunID: rand.Text(), Prompt: "test"}); e != nil {
 					t.Fatal(e)
 				}
 			} else if e := peer.Prompt(ctx, s.ID, "test"); e != nil {
@@ -302,7 +304,7 @@ func checkProjectLevels(t *testing.T, ctx context.Context, a *core.Agent, peer *
 	if e != nil {
 		t.Fatal(e)
 	}
-	run, e := a.StartSchedule(target, "test", "", "")
+	run, e := a.StartSchedule(target, jobs.Start{RunID: rand.Text(), Prompt: "test"})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -322,7 +324,7 @@ func checkProjectLevels(t *testing.T, ctx context.Context, a *core.Agent, peer *
 	}
 	select {
 	case status := <-run.Done:
-		if status != "cancelled" {
+		if status.Status != jobs.Cancelled {
 			t.Fatal(status)
 		}
 	case <-ctx.Done():

@@ -95,7 +95,7 @@ var patchTarget = regexp.MustCompile(`(?m)^(?:\*\*\* (?:Add|Update|Delete) File:
 
 // engineTools only inspect or steer the engine itself. They are neither progress on the
 // owner's request nor a sign that the model looked at anything.
-var engineTools = map[string]bool{"plan": true, "result_read": true, "current_time": true}
+var engineTools = map[string]bool{"plan": true, "result_read": true, "current_time": true, "schedule_done": true}
 
 // readTools look without changing anything.
 var readTools = map[string]bool{"read": true, "list": true, "search": true, "grep": true, "find": true, "glob": true, "web_search": true,
@@ -104,7 +104,7 @@ var readTools = map[string]bool{"read": true, "list": true, "search": true, "gre
 // pollTools are called again and again on purpose.
 func pollCall(c ToolCallInfo) bool {
 	switch c.Tool {
-	case "process", "batch", "plan", "result_read", "follow_up", "schedule", "coder_task", "current_time", "wait_for_next_check":
+	case "process", "batch", "plan", "result_read", "schedule", "coder_task", "current_time":
 		return true
 	}
 	return strings.Contains(shellScript(c), "sleep ")

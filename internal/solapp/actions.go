@@ -31,6 +31,8 @@ func (a *App) registerActions(act *sol.Actions) {
 	act.Handle("raygent.coding", a.actCoding)
 	act.Handle("raygent.ask", a.actAsk)
 	act.Handle("raygent.chat_control", a.actChatControl)
+	act.Handle("raygent.schedules", a.actSchedules)
+	act.Handle("raygent.schedule", a.actSchedule)
 	act.Handle("raygent.start", a.actStart)
 	act.Handle("raygent.prompt", a.actPrompt)
 	act.Handle("raygent.sessions", a.actSessions)

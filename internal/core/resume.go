@@ -226,6 +226,9 @@ func (a *Agent) Notify(_ context.Context, id SessionID, n Notice, wake bool) err
 	if err != nil {
 		return err
 	}
+	if n.Kind == "process" && n.Source != "" && a.Happened(id, "process:"+n.Source, n.ID, map[string]any{"process": n.Source, "state": n.Title, "last_output": n.Text}) > 0 {
+		wake = false // a schedule waited for this and takes the turn, with the notice in front of it
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.deleting {

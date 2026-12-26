@@ -263,7 +263,7 @@ func (a *Agent) confirmInfo(info ToolCallInfo, d rules.Decision, v policyResult,
 		Node:     a.node,
 		Match:    a.red.String(scope.Label),
 	}
-	if info.Tool == "follow_up" || info.Tool == "schedule" {
+	if info.Tool == "schedule" { // internal/remote lets only an administrator answer these
 		ci.ID = "follow-" + randomHex(12)
 	}
 	return ci

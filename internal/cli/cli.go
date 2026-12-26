@@ -54,6 +54,8 @@ const usage = `usage: raygent [global flags] [command] [args]
 
 commands:
   init                 create the agent directory and a secrets file
+  schedules [OP ID]           reminders and automations of all chats; OP is history,
+                             pause, resume, run, cancel or delete (--json for all fields)
   jobs list|dry ID|emit ID   local Sol runner schedules (JSON event on stdin)
   import-plan DIR      inspect OpenCode Markdown locally without importing anything
   --runner auto|local|DEVICE  place immediately after ask, run or tui
@@ -152,6 +154,8 @@ func Run(ctx context.Context, args []string, env Env) int {
 		return exitOK
 	case "import-plan":
 		return report(env, importPlan(cmdArgs, env))
+	case "schedules":
+		return report(env, cmdSchedules(ctx, cmdArgs, env))
 	case "jobs":
 		return report(env, cmdJobs(ctx, cmdArgs, env))
 	case "init":

@@ -94,7 +94,7 @@ func (a *Agent) loadSession(id SessionID) (*session, error) {
 	if r.paused {
 		s.info.State = StatePaused
 	}
-	s.interrupted, s.noticeWake = r.running, r.wake
+	s.interrupted, s.noticeWake = r.running && !r.job, r.wake
 	if s.info.Mode == "" {
 		// From before modes: it was a full-tool session. It stays coder with the tools its
 		// log names (toolsNamed never adds one), so loading it widens nothing.
@@ -159,6 +159,7 @@ type replay struct {
 	outstanding []ToolCallInfo
 	started     map[string]bool
 
+	job, jobNext    bool // the running task is a scheduled run, which its schedule settles
 	running, paused bool // a task began and has no end; the last one ended in a pause
 	wake            bool // an unread notice asked for a turn
 	last            time.Time
@@ -218,6 +219,7 @@ func (r *replay) entry(e entry) {
 		return
 	case entTask:
 		r.running, r.paused, s.resumes, r.last = true, false, e.Attempt, e.Time
+		r.job, r.jobNext = r.jobNext, false
 		return
 	case entStopped:
 		r.last = e.Time
@@ -312,6 +314,7 @@ func (r *replay) entry(e entry) {
 		return
 	case "scheduled":
 		s.noteRun(e.RequestID)
+		r.jobNext = true
 		r.flushOutstanding()
 		ev.Type, ev.Text = "scheduled", e.Text
 	case "schedule_notice":

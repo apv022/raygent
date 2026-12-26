@@ -1,11 +1,13 @@
 package core
 
 import (
+	"crypto/rand"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/apv022/raygent/internal/jobs"
 	"github.com/apv022/raygent/internal/llm"
 	"github.com/apv022/raygent/internal/rules"
 	"github.com/apv022/raygent/internal/tools"
@@ -46,16 +48,16 @@ func TestScheduledTurn(t *testing.T) {
 	}
 	wrong := target
 	wrong.Node = "elsewhere"
-	if _, e = a.StartSchedule(wrong, "review", "", ""); e == nil {
+	if _, e = a.StartSchedule(wrong, jobs.Start{RunID: rand.Text(), Prompt: "review"}); e == nil {
 		t.Fatal("wrong node")
 	}
 	notices := make(chan string, 1)
 	a.notify = func(kind, id, event string, _ time.Duration) { notices <- kind }
-	run, e := a.StartSchedule(target, "review", `{"failures":1}`, "")
+	run, e := a.StartSchedule(target, jobs.Start{RunID: rand.Text(), Prompt: "review", Data: `{"failures":1}`})
 	if e != nil {
 		t.Fatal(e)
 	}
-	if <-run.Done != "completed" || <-notices != "scheduled" {
+	if (<-run.Done).Status != jobs.Completed || <-notices != "scheduled" {
 		t.Fatal("missing notice")
 	}
 	a = reopen(t, a, sc)
@@ -92,13 +94,13 @@ func TestScheduledChatUsesCurrentWorkbox(t *testing.T) {
 		if _, err := e.a.SetChatAccess(ctx, level); err != nil {
 			t.Fatal(err)
 		}
-		job, err := e.a.StartSchedule(target, "test", "", "")
+		job, err := e.a.StartSchedule(target, jobs.Start{RunID: rand.Text(), Prompt: "test"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		select {
 		case result := <-job.Done:
-			if result != "completed" || e.run.count() != 3 {
+			if result.Status != jobs.Completed || e.run.count() != 3 {
 				t.Fatal(level, result, e.run.count())
 			}
 		case <-time.After(3 * time.Second):
