@@ -44,16 +44,16 @@ public final class PhoneConversationTest {
             if (c.accept(i == 25 ? voice : silent) != null) throw new AssertionError("early endpoint");
         }
         if (c.accept(silent) == null) throw new AssertionError("burst reset the pause");
-        // Reaching the cap must terminate capture without sending a fragment.
+        // A long request is sent at the limit, and what follows is captured as the next one.
         c = new PhoneConversation();
-        try {
-            for (int i = 0; i < 760; i++) {
-                if (c.accept(voice) != null) throw new AssertionError("partial turn submitted");
-            }
-            throw new AssertionError("unbounded capture");
-        } catch (IllegalStateException expected) {
-            if (!"utterance too long".equals(expected.getMessage())) throw expected;
-        }
+        c.maxSeconds = 15;
+        wav = null;
+        for (n = 0; wav == null && n < 760; n++) wav = c.accept(voice);
+        if (wav == null || wav.length != 44 + 15 * 32000) throw new AssertionError("no turn at the limit: " + n);
+        for (int i = 0; i < 40; i++) if (c.accept(voice) != null) throw new AssertionError("ended during speech");
+        wav = null;
+        for (n = 0; wav == null && n < 60; n++) wav = c.accept(silent);
+        if (wav == null || wav.length < 44 + 40 * 640) throw new AssertionError("the rest was lost");
         c.stop();
         try { c.accept(silent); throw new AssertionError("capture after End"); }
         catch (IllegalStateException expected) { /* stopped */ }
@@ -101,11 +101,13 @@ public final class PhoneConversationTest {
                 int i, plays;
                 boolean listening;
                 public void listen() {
-                    if (listening || plays >= 2) throw new AssertionError("capture restarted");
-                    listening = true; i = 0;
+                    if (listening) throw new AssertionError("capture restarted");
+                    listening = true;
                 }
-                public void read(byte[] frame) {
-                    if (!listening || ++i > 110) throw new AssertionError("no endpoint");
+                public void read(byte[] frame) throws Exception {
+                    if (!listening || ++i > 5000) throw new AssertionError("no reply");
+                    // The microphone stays open while the reply is being worked on.
+                    if (i > 100) Thread.sleep(2);
                     Arrays.fill(frame, (byte)0);
                     if (i > 10 && i <= 40) {
                         for (int j=0; j<frame.length/2; ++j) {
@@ -116,7 +118,9 @@ public final class PhoneConversationTest {
                 }
                 public void pause() { listening = false; }
                 public void play(byte[] pcm) throws Exception {
-                    if (listening || i != 90 || pcm.length != 3200 || pcm[0] != 42) throw new AssertionError("bad playback");
+                    if (listening || i < 90 || pcm.length != 3200 || pcm[0] != 42) throw new AssertionError("bad playback");
+                    if (!"Speaking".equals(call.phase())) throw new AssertionError(call.phase());
+                    i = 0;
                     if (++plays == 1) {
                         // A new observer after a renderer gap must see the same generation.
                         Thread.sleep(1100);

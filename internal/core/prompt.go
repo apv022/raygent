@@ -28,13 +28,13 @@ const (
 // VoiceTag ends a prompt the owner spoke on a call; the UI adds it and hides it again.
 const VoiceTag = "(Spoken on a voice call.)"
 
-// voiceRule keeps spoken replies short. It is in every prefix, so a call can start in any
-// session without changing the cached prefix.
-const voiceRule = "- A message that ends with the line " + VoiceTag + " was spoken, and your reply will be read aloud: answer in one to three short spoken sentences, with no Markdown, lists, code or links. Put anything longer in an artifact or a file and say in a sentence where it is.\n"
+// voiceRule keeps spoken replies short without making the work short. It is in every prefix, so a
+// call can start in any session without changing the cached prefix.
+const voiceRule = "- A message that ends with the line " + VoiceTag + " was spoken, and what you write will be read aloud. Speech changes only how you answer, never how much you do: do the whole job first, with every tool it needs, as for a typed message. Then say the result in one to three short spoken sentences, with no Markdown, lists, code or links. Before long work, one short sentence may say what you are starting. Put anything longer in an artifact or a file and say in a sentence where it is. The words come from speech recognition, so read a name or word that does not fit as the likely one meant, and ask only if the difference matters.\n"
 
 // promptVersion rises when the instructions below change in a way older chats should get.
 // Their prefix is rebuilt once, with the owner's next message (refreshPromptLocked).
-const promptVersion = 3
+const promptVersion = 4
 
 // workRules is how Raygent works, in every session that has tools. It names cases: models
 // follow "this kind of request means that" better than general advice to persist.

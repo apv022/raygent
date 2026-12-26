@@ -115,7 +115,7 @@ func (e Engine) transcribe(ctx context.Context, q Request, whisper, model string
 	if digitalSilence(q.WAV[44:]) {
 		return Result{}, nil
 	}
-	release, err := e.acquire(ctx, q.Preview)
+	release, err := e.acquire(ctx, hearing, q.Preview)
 	if err != nil {
 		return Result{}, err
 	}
@@ -201,10 +201,10 @@ var loadAverage = func() float64 {
 	return v
 }
 
-// acquire takes the host's single speech slot. A preview never waits: it
-// is disposable and the next one is a second away. A final or a spoken
-// reply waits for a running preview instead of failing the turn.
-func (e Engine) acquire(ctx context.Context, preview bool) (func(), error) {
+// acquire takes the host's slot for hearing or for speaking. A preview never waits: it is
+// disposable and the next one is a second away. A final waits for a running preview, and a
+// spoken reply for the one before it, instead of failing the turn.
+func (e Engine) acquire(ctx context.Context, slot chan struct{}, preview bool) (func(), error) {
 	release := func() { <-slot }
 	select {
 	case slot <- struct{}{}:

@@ -1,4 +1,6 @@
 // Voice calls. A call is the open chat with a microphone: same session, same tools.
+import { resumeWork } from '/api-live.js';
+import { approvalWords, endWords, sentenceEnd, spokenControl, statusWords, waitingFor } from '/call-words.js';
 import { curMode, open } from '/chat.js';
 import { clientZone, newTask } from '/coder.js';
 import { requestID } from '/composer.js';
@@ -9,7 +11,7 @@ import { reader } from '/readaloud.js';
 import { loadSettings, showAgentIcon } from '/settings.js';
 import { call } from '/sol.js';
 import { $, $app, $text, fail, state } from '/state.js';
-import { renderTimeline, turns } from '/timeline.js';
+import { renderTimeline } from '/timeline.js';
 import { CallAudio } from '/voice-audio.js';
 
 // ---------- voice calls ----------
@@ -17,7 +19,8 @@ import { CallAudio } from '/voice-audio.js';
 // host runs the bundled speech engines; the browser/WebView only handles audio I/O.
 export const voice = {
   on: false, phase: '', muted: false, heard: '', note: '',
-  waiting: false, session: null, afterSeq: 0, toldConfirm: false, audio: null, request: null,
+  waiting: false, session: null, audio: null, request: null,
+  queue: [], playing: null, // what is still to be said, and the run that is saying it
   sounds: localStorage.getItem('raygent.callSounds') === 'on', focus: localStorage.getItem('raygent.callView') !== 'bar', cued: false, cueTimer: null, tick: null,
 };
 
@@ -86,8 +89,6 @@ export async function voiceFetch(route, init = {}) {
 }
 
 function abortVoiceRequest() {
-  voice.finishLead?.('');
-  voice.finishLead = null;
   voice.request?.abort();
   voice.request = null;
 }
@@ -98,7 +99,8 @@ async function startCall() {
   let audio;
   try { audio = new CallAudio(); }
   catch (err) { fail(err); return; }
-  Object.assign(voice, { audio, on: true, phase: 'starting', muted: false, heard: '', note: '', waiting: false, session: state.cur });
+  Object.assign(voice, { audio, on: true, phase: 'starting', muted: false, heard: '', note: '', waiting: false, session: state.cur, queue: [], playing: null, seen: state.tl.lastSeq });
+  expectReply();
   renderCall();
   const request = voice.request = new AbortController();
   try {
@@ -182,6 +184,7 @@ export function endCall() {
   stopBackgroundVoice();
   stopWorkingCue();
   abortVoiceRequest();
+  hush();
   voice.audio?.close();
   Object.assign(voice, { audio: null, nativeCall: false, on: false, phase: '', waiting: false, partial: '', heard: '', note: '' });
   renderCall();
@@ -200,11 +203,17 @@ globalThis.raygentEndVoice = () => {
   if (voice.on && (voice.nativeCall || voice.phase !== 'starting')) endCall();
 };
 
-function listen(echo = '') {
+// listen opens the microphone for the next turn, or goes back to what is still owed first:
+// words waiting to be said, then the reply being worked on. over is a capture that began while
+// one of those was pending; nothing pending is given up until real words were understood.
+function listen(echo = '', over = false) {
   if (!voice.on) return;
-  if (voice.muted || voice.waiting) {
+  if (!over && voice.queue.length) { play(); return; }
+  if (voice.muted || (voice.waiting && !over)) {
     voice.phase = voice.waiting ? 'thinking' : 'muted';
+    voice.partial = '';
     renderCall();
+    if (voice.waiting) { allowInterruption(); workingCue(); }
     return;
   }
   voice.partial = '';
@@ -279,15 +288,23 @@ function listen(echo = '') {
       const words = s => s.toLowerCase().match(/[a-z0-9]+/g) || [];
       const heard = words(text);
       if (echo && heard.length >= 3 && (' ' + words(echo).join(' ') + ' ').includes(' ' + heard.join(' ') + ' ')) {
+        // The same words set it off twice: skip them rather than say them a third time.
+        if (voice.queue[0]?.echoed) voice.queue.shift(); else if (voice.queue[0]) voice.queue[0].echoed = true;
         listen();
         return;
       }
-      await said(text);
+      await understood(text);
     } catch (err) {
       if (!current()) return;
       voice.request = null;
       voice.audio.pause();
-      if (voice.audio.native || err?.status === 409) { endCall(); fail(err); return; }
+      if (err?.status === 409) { endCall(); fail(err); return; }
+      if (voice.waiting || voice.queue.length) {
+        voice.note = `${err.message} Nothing was sent.`;
+        listen();
+        return;
+      }
+      if (voice.audio.native) { endCall(); fail(err); return; }
       voice.note = `${err.message} No chat turn was sent. Unmute to speak again.`;
       voice.muted = true;
       listen();
@@ -297,118 +314,212 @@ function listen(echo = '') {
     resetDecode();
     voice.phase = 'listening';
     renderCall();
-  });
+  }, over ? () => { if (voice.request === req) { resetDecode(); voice.request = null; voice.audio.pause(); listen(); } } : null);
   renderCall();
 }
 
-// Listen over generation and playback with browser echo cancellation.
-// Preserve the trigger frames and leave running tools and approvals alone.
+// The microphone stays open while Raygent works, and while it speaks when the browser cancels
+// echo. Speech over either becomes a turn of its own; a cough goes back to what was pending.
 function allowInterruption() {
-  if (voice.muted || voice.toldConfirm || !['thinking', 'speaking'].includes(voice.phase)) return;
+  if (voice.muted || !['thinking', 'speaking'].includes(voice.phase)) return;
   const audio = voice.audio;
   audio.monitor(frames => {
     const echo = voice.phase === 'speaking' ? voice.playingText : '';
     stopWorkingCue();
-    voice.waiting = false;
+    hush();
     abortVoiceRequest();
-    audio.stopPlaying();
-    listen(echo);
+    listen(echo, true);
     for (const frame of frames) audio.frame(frame);
   }, voice.phase === 'speaking');
 }
 
-async function speak(text, lead = false) {
-  if (!voice.on) return;
-  if (!text) { listen(); return; }
-  abortVoiceRequest();
-  const audio = voice.audio;
-  audio.pause();
-  audio.stopPlaying();
-  voice.playingText = text;
-  voice.phase = 'speaking';
-  renderCall();
-  const req = voice.request = new AbortController();
-  const remainder = lead ? new Promise(resolve => { voice.finishLead = resolve; }) : null;
-  allowInterruption();
-  try {
-    // Split long replies at word boundaries; cap each request by UTF-8 worst case.
-    const parts = voiceParts(text);
-    const fetchPart = (part) => voiceFetch('speak', {
-      method: 'POST', body: JSON.stringify({text: part}),
-      headers: { 'Content-Type': 'application/json', 'X-Raygent-Voice-Binding': voice.binding }, signal: req.signal,
-    }).then((r) => r.arrayBuffer());
-    // Synthesize the next part while this one plays.
-    let next = parts.length ? fetchPart(parts[0]) : null;
-    for (let i = 0; i < parts.length && voice.request === req; i++) {
-      const bytes = await next;
-      if (voice.request !== req) return;
-      if (remainder && i === 0) {
-        // Wait for the final text and play the opening sentence concurrently.
-        // Prefetch the rest once the host finishes synthesizing the opening.
-        const tail = remainder.then(rest => {
-          if (!rest || voice.request !== req) return;
-          parts.push(...voiceParts(rest));
-          if (parts.length > 1) return fetchPart(parts[1]);
-        });
-        tail.catch(() => {});
-        await audio.play(bytes);
-        next = await tail;
-        continue;
-      }
-      next = i + 1 < parts.length ? fetchPart(parts[i + 1]) : null;
-      next?.catch(() => {});
-      if (voice.request === req) await audio.play(bytes);
-    }
-  } catch (err) {
-    if (voice.request === req && err?.status === 409) {
-      endCall();
-      fail(err);
-    } else if (voice.request === req) voice.note = 'Could not play the reply: ' + err.message;
-  } finally {
-    if (voice.request === req) {
-      voice.finishLead = null;
-      voice.request = null;
-      audio.pause();
-      listen();
-    }
+// ---------- speaking ----------
+
+// tell puts words in line to be said. Words that arrive while earlier ones are being made into
+// sound join the last waiting piece, so a reply plays in few pieces without gaps.
+function tell(text, extra = {}) {
+  if (!voice.on || !text?.trim()) return;
+  const cap = usesKokoro() ? 110 : 330;
+  for (const part of voiceParts(text)) {
+    const last = voice.queue.at(-1);
+    if (last && voice.queue.length > 1 && !last.audio && !last.cue && !extra.cue && last.text.length + part.length < cap) last.text += ' ' + part;
+    else voice.queue.push({ text: part, ...extra });
   }
+  if (voice.playing) prefetch();
+  else if (!['listening', 'transcribing', 'starting'].includes(voice.phase)) play();
 }
 
+// hush stops the voice and keeps what is unsaid, in case nothing was meant by the interruption.
+function hush() {
+  const run = voice.playing;
+  voice.playing = null;
+  run?.abort();
+  for (const q of voice.queue) q.audio = null;
+  if (voice.queue[0]?.cue) voice.queue.shift();
+  voice.audio?.stopPlaying();
+}
+
+function sound(q) {
+  if (q && !q.audio) {
+    q.audio = voiceFetch('speak', {
+      method: 'POST', body: JSON.stringify({ text: q.text }),
+      headers: { 'Content-Type': 'application/json', 'X-Raygent-Voice-Binding': voice.binding }, signal: voice.playing.signal,
+    }).then((r) => r.arrayBuffer());
+    q.audio.catch(() => {}); // the loop below reports it when its turn comes
+  }
+  return q?.audio;
+}
+// One piece is made while another plays.
+const prefetch = () => { if (voice.playing?.ready) sound(voice.queue[1]); };
+
+async function play() {
+  if (!voice.on || voice.playing || !voice.queue.length) return;
+  abortVoiceRequest();
+  const audio = voice.audio, run = voice.playing = new AbortController();
+  const current = () => voice.on && voice.playing === run;
+  audio.pause();
+  audio.stopPlaying();
+  voice.partial = '';
+  voice.phase = 'speaking';
+  voice.playingText = voice.queue[0].text;
+  renderCall();
+  allowInterruption();
+  try {
+    while (voice.queue.length) {
+      const q = voice.queue[0];
+      voice.playingText = q.text;
+      const bytes = await sound(q);
+      if (!current()) return;
+      run.ready = true;
+      prefetch();
+      await audio.play(bytes);
+      if (!current()) return;
+      voice.queue.shift();
+    }
+  } catch (err) {
+    if (!current()) return;
+    if (err?.status === 409) { endCall(); fail(err); return; }
+    voice.queue = [];
+    voice.note = 'Could not play the reply: ' + err.message;
+  }
+  voice.playing = null;
+  audio.pause();
+  listen();
+}
+
+// ---------- turns ----------
+
+const READ = 2400; // characters of one reply that are read out; the rest is on the screen
+
+// expectReply starts reading at the end of what the chat holds now.
+function expectReply() {
+  Object.assign(voice, { from: state.tl.items.length, read: new Map(), readChars: 0, made: [], silenced: false, cued: false, toldRetry: false, sent: new Map() });
+}
+
+/** understood acts on what the caller said: a control word, or a message for the chat. */
+async function understood(text) {
+  text = text.trim();
+  if (!voice.on) return;
+  if (!text) { listen(); return; }
+  const audio = voice.audio, id = state.cur, tl = state.tl, chat = !!id && !state.libChat;
+  const works = chat && (tl.running || (voice.waiting && voice.session === id)), ask = chat ? waitingFor(tl) : null;
+  const word = spokenControl(text), owed = voice.queue.length;
+  // answer says something Raygent knows by itself; no message goes to the chat.
+  const answer = (words) => {
+    if (voice.audio !== audio) return;
+    voice.queue = [];
+    voice.phase = 'thinking';
+    tell(words);
+    if (!voice.queue.length) listen();
+  };
+  voice.heard = `You: ${text}`;
+  if (word === 'stop') {
+    voice.queue = [];
+    if (!works) { if (owed) listen(); else answer('Nothing is running.'); return; }
+    voice.phase = 'thinking';
+    renderCall();
+    try {
+      await call('raygent.cancel', { session: id });
+      if (voice.audio !== audio) return;
+      voice.waiting = false;
+      voice.sent.clear();
+      stopWorkingCue();
+      answer('Stopped.');
+    } catch (err) { answer(`I could not stop it. ${err.message}`); }
+    return;
+  }
+  if (word === 'status' && chat && (works || tl.state === 'paused' || tl.liveProcs().length)) {
+    if (!works && owed) { listen(); return; } // the answer itself is waiting to be said
+    follow();
+    const rest = voice.queue.filter((q) => !q.cue);
+    answer(statusWords(tl));
+    voice.queue.push(...rest); // an unfinished answer goes on after the status
+    return;
+  }
+  if (ask && word === 'yes') { answer('For your safety I only take a yes on the screen. ' + approvalWords(ask.confirm)); return; }
+  if (ask && word === 'no') {
+    try { await call('raygent.confirm', { session: id, id: ask.confirm.id, answer: 'deny' }); follow(); answer('All right, I will leave that step out.'); }
+    catch (err) { answer(err.message); }
+    return;
+  }
+  if (word === 'continue' && chat && tl.state === 'paused' && !works) {
+    try {
+      expectReply();
+      await resumeWork(id);
+      Object.assign(voice, { session: id, waiting: true });
+      answer('Going on from where it stopped.');
+      return;
+    } catch (err) { if (!err.missing) { answer(err.message); return; } }
+  }
+  await said(text);
+  // follow makes the call wait for work that was started some other way, by typing for example.
+  function follow() { if (works && !voice.waiting) { expectReply(); Object.assign(voice, { session: id, waiting: true, cued: true }); } }
+}
+
+/** said sends a message to the open chat; while a task runs it joins that task. */
 export async function said(text) {
   text = text.trim();
   if (!voice.on) return;
   if (!text) { listen(); return; }
-  const audio = voice.audio;
+  const audio = voice.audio, request = requestID();
+  const steers = !!state.cur && !state.libChat && (state.tl.running || (voice.waiting && voice.session === state.cur));
   abortVoiceRequest();
+  hush();
   audio.pause();
-  audio.stopPlaying();
+  voice.queue = [];
+  voice.silenced = false;
   voice.heard = `You: ${text}`;
   voice.phase = 'thinking';
-  voice.toldConfirm = false;
-  voice.lead = '';
-  voice.silenced = false;
-  voice.cued = false;
   stopWorkingCue();
   renderCall();
   try {
     if (!state.cur || state.libChat) {
       const prompt = spokenPrompt(state.libChat ? libraryPrompt(state.libChat.messages, text) : text);
-      const out = await call('raygent.start', { ...newTask(prompt), zone: clientZone(), request_id: requestID() });
+      const out = await call('raygent.start', { ...newTask(prompt), zone: clientZone(), request_id: request });
       if (voice.audio !== audio) return true;
-      Object.assign(voice, { session: out.session, afterSeq: 0, waiting: true });
+      Object.assign(voice, { session: out.session, waiting: true, seen: 0 });
+      expectReply();
+      voice.from = 0;
       open(out.session);
     } else {
-      Object.assign(voice, { session: state.cur, afterSeq: state.tl.lastSeq, waiting: true });
-      await call('raygent.prompt', { session: state.cur, text: spokenPrompt(text), zone: clientZone(), request_id: requestID() });
+      if (!steers || !voice.waiting) expectReply();
+      if (steers) voice.sent.set(request, spokenPrompt(text));
+      Object.assign(voice, { session: state.cur, waiting: true, seen: Math.max(voice.seen || 0, state.tl.lastSeq) });
+      await call('raygent.prompt', { session: state.cur, text: spokenPrompt(text), zone: clientZone(), request_id: request });
+      if (voice.audio !== audio) return true;
+      if (steers && voice.waiting) {
+        voice.cued = true;
+        tell(waitingFor(state.tl) ? 'Noted. The step on the screen still needs your answer first.' : 'Got it. I will work that in.');
+      }
     }
-    if (voice.waiting && voice.phase === 'thinking') allowInterruption();
-    workingCue();
+    if (voice.waiting && !voice.playing && voice.phase === 'thinking') { allowInterruption(); workingCue(); }
     return true;
   } catch (err) {
     if (voice.audio !== audio) return false;
-    voice.waiting = false;
+    voice.sent.delete(request);
+    if (!steers || !state.tl.running) voice.waiting = false;
     fail(err);
-    speak("That didn't go through. " + (err?.message || ''));
+    tell("That didn't go through. " + (err?.message || ''));
     return false;
   }
 }
@@ -420,13 +531,13 @@ function workingCue(after = 6000) {
   if (!voice.on || !voice.waiting || voice.cued) return;
   clearTimeout(voice.cueTimer);
   voice.cueTimer = setTimeout(() => {
-    if (!voice.on || !voice.waiting || voice.cued) return;
+    if (!voice.on || !voice.waiting || voice.cued || voice.phase !== 'thinking') return;
     voice.cued = true;
     if (voice.sounds) {
       voice.audio?.cue('working');
       voice.tick = setInterval(() => { if (voice.on && voice.waiting) voice.audio?.cue('working'); else stopWorkingCue(); }, 2500);
     } else {
-      speak("I'm on it. I'll tell you when it's done.");
+      tell("I'm on it. I'll tell you when it's done.", { cue: true });
     }
   }, after);
 }
@@ -437,48 +548,70 @@ function stopWorkingCue() {
   voice.cueTimer = voice.tick = null;
 }
 
+// readOut says the finished sentences of the reply that were not said yet. all: nothing more
+// will be added to the pieces written so far.
+function readOut(all) {
+  const items = state.tl.items;
+  for (let i = voice.from; i < items.length; i++) {
+    const it = items[i];
+    if (it.kind !== 'assistant') continue;
+    const from = voice.read.get(it.key) || 0;
+    if (from >= it.text.length) continue;
+    const end = all || i < items.length - 1 ? it.text.length : sentenceEnd(it.text, from);
+    if (end <= from) continue;
+    voice.read.set(it.key, end);
+    if (voice.silenced || voice.readChars > READ) continue;
+    const text = speakable(it.text.slice(from, end), READ);
+    if (!text) continue;
+    voice.cued = true;
+    stopWorkingCue();
+    voice.readChars += text.length;
+    tell(voice.readChars > READ && !text.endsWith('on the screen.') ? text + ' The rest is on the screen.' : text);
+  }
+}
+
 // voiceSaw reads the open session's events for the reply to what was just said.
 export function voiceSaw(id, ev) {
-  if (!voice.on || !voice.waiting || id !== voice.session || ev.seq <= voice.afterSeq) return;
-  if (ev.type === 'text' && !voice.lead && !voice.silenced && !voice.toldConfirm && voice.phase === 'thinking') {
-    // A complete plain first sentence is stable across Markdown rendering.
-    // Avoid speaking unfinished links, code, tables or artifact payloads.
-    const item = state.tl.items.at(-1);
-    const first = item?.kind === 'assistant' && item.text.match(/^\s*([^.!?\n`[\]<>|#~$]{15,200}[.!?])\s/);
-    const opening = first && speakable(first[1]);
-    if (opening && !first[1].includes('://') && !/[*_]/.test(opening) && voiceParts(opening).length === 1) {
-      voice.lead = opening;
-      voice.cued = true;
+  if (!voice.on || id !== voice.session || ev.seq <= (voice.seen || 0)) return;
+  voice.seen = ev.seq;
+  const tl = state.tl;
+  // A message sent while a task ran is answered by that task, or by the one that follows it.
+  if (ev.type === 'pickup') voice.sent.delete(ev.request_id);
+  if (ev.type === 'user') for (const [r, t] of voice.sent) if (t === ev.text || voice.sent.size === 1) voice.sent.delete(r);
+  if (ev.type === 'waiting' && voice.sent.delete(ev.request_id)) {
+    if (!voice.sent.size && !tl.running) voice.waiting = false;
+    tell('The work ended before I read your last message. You can send it again from the screen.');
+    return;
+  }
+  if (!voice.waiting) return;
+  switch (ev.type) {
+    case 'text': readOut(false); return;
+    case 'confirm':
+      readOut(true);
       stopWorkingCue();
-      speak(voice.lead, true);
-    }
-    return;
+      if (ev.confirm) tell(approvalWords(ev.confirm));
+      return;
+    case 'retry':
+      if (!voice.toldRetry && !voice.silenced) { voice.toldRetry = true; tell('The model is not answering right now. I am trying again.'); }
+      return;
+    case 'artifact':
+      if (ev.artifact) voice.made.push(ev.artifact.title || 'an artifact');
+      return;
+    case 'tool_start': readOut(true); workingCue(1500); return;
+    case 'done': case 'error': break;
+    default: return;
   }
-  if (ev.type === 'confirm' && !voice.toldConfirm) {
-    voice.toldConfirm = true;
-    speak('Raygent is waiting for you to approve a step on the screen.');
-    return;
-  }
-  if (ev.type === 'tool_start') { workingCue(1500); return; }
-  if (ev.type !== 'done' && ev.type !== 'error') return;
-  voice.waiting = false;
-  stopWorkingCue();
+  readOut(true);
+  if (!voice.sent.size) { voice.waiting = false; stopWorkingCue(); }
   if (voice.sounds) voice.audio?.cue('done');
-  const ts = turns(state.tl.items);
-  const t = ts[ts.length - 1];
-  let text = t ? t.parts.filter((p) => p.kind === 'assistant').map((p) => p.text).join('\n\n') : '';
-  text = speakable(text);
-  const made = t ? t.parts.filter((p) => p.kind === 'artifact').map((p) => p.ref.title || 'an artifact') : [];
-  if (made.length) text += ` I put ${made.join(' and ')} on the screen.`;
-  if (ev.type === 'error') text = `That stopped with an error. ${ev.text || ''}`;
-  text = text.trim();
-  if (voice.silenced && ev.type !== 'error') { listen(); return; }
-  if (voice.finishLead) {
-    const finish = voice.finishLead;
-    voice.finishLead = null;
-    voice.playingText = text;
-    finish(text.startsWith(voice.lead) ? text.slice(voice.lead.length).trim() : text);
-  } else speak(text);
+  // The final text usually came as it was written; a pause or a limit adds a note of its own.
+  const reply = tl.items.slice(voice.from).filter((i) => i.kind === 'assistant').map((i) => i.text).join('');
+  const read = ev.outcome === 'paused' ? reply.includes((ev.text || '').trim()) : !!reply.trim();
+  const words = [voice.silenced && ev.type !== 'error' ? '' : endWords(ev, tl.plan, read), voice.made.length && !voice.silenced ? `I put ${[...new Set(voice.made)].join(' and ')} on the screen.` : ''];
+  voice.made = [];
+  if (voice.sent.size) voice.readChars = 0;
+  tell(words.filter(Boolean).join(' '));
+  if (!voice.playing && !voice.queue.length && voice.phase === 'thinking') listen();
 }
 
 // The service owns a hands-free call. A new renderer can observe and end
@@ -600,6 +733,7 @@ $('call-quiet').addEventListener('click', () => {
   if (voice.waiting) voice.silenced = true;
   voice.audio?.pause();
   abortVoiceRequest();
-  voice.audio?.stopPlaying();
+  hush();
+  voice.queue = [];
   listen();
 });

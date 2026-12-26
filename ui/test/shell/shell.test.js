@@ -2418,6 +2418,196 @@ test('voice continues the selected Raygent session even with an obsolete provide
   }
 });
 
+// scriptedCall is a call whose chat events, transcripts and controls the test plays by hand.
+// The microphone, the loudspeaker and the speech engine are the fakes of stubAudio.
+async function scriptedCall(options = {}) {
+  const a = await app(390, 850), log = stubAudio(a, { echoCancellation: true, ...options });
+  const c = { a, log, actions: [], spoken: [], transcripts: [], fail: 0, seq: 0, stream: null };
+  a.w.EventSource = class { constructor() { c.stream = this; } close() {} };
+  const original = a.w.fetch;
+  a.w.fetch = (path, opts) => {
+    if (path === '/api/voice/speak') c.spoken.push(JSON.parse(opts.body).text);
+    if (path === '/api/voice/transcribe') {
+      if (opts.headers['X-Raygent-Preview'] === '1') return Promise.resolve(Response.json({ text: '' }));
+      if (c.fail-- > 0) return Promise.resolve(Response.json({ error: 'The engine is busy.' }, { status: 400 }));
+      return Promise.resolve(Response.json({ text: c.say }));
+    }
+    if (path === '/api/resume') { c.actions.push({ action: 'resume' }); return Promise.resolve(Response.json({ ok: true })); }
+    const req = typeof opts?.body === 'string' ? JSON.parse(opts.body) : {};
+    if (['raygent.prompt', 'raygent.cancel', 'raygent.confirm'].includes(req.action)) {
+      c.actions.push({ action: req.action, ...req.args });
+      return Promise.resolve(Response.json({ ok: true, value: {} }));
+    }
+    return original(path, opts);
+  };
+  (await until(() => a.$('.sess-open'), 'a conversation')).click();
+  await until(() => c.stream?.onmessage, 'its events');
+  c.ev = (type, extra = {}) => c.stream.onmessage({ data: JSON.stringify({ seq: ++c.seq, time: new Date().toISOString(), type, ...extra }) });
+  // Each spoken piece plays until heard ends it.
+  c.heard = async (what) => {
+    await until(() => { if (c.spoken.join(' ').includes(what)) return true; log.finish?.(); return false; }, 'hearing "' + what + '", heard: ' + c.spoken.join(' | '));
+  };
+  c.quiet = () => until(() => { log.finish?.(); return a.$('#call').dataset.phase !== 'speaking'; }, 'silence');
+  c.talk = async (text, over = false) => {
+    c.say = text;
+    await until(() => log.enabled, 'an open microphone');
+    for (let i = 0; i < (over ? 40 : 35); i++) log.frame(0.1);
+    for (let i = 0; i < 48; i++) log.frame(0);
+  };
+  const sent = () => c.actions.filter((x) => x.action === 'raygent.prompt');
+  c.ask = async (text) => {
+    const n = sent().length;
+    await c.talk(text);
+    await until(() => sent().length > n, 'the message');
+    c.ev('state', { state: 'running' });
+    c.ev('user', { text: sent().at(-1).text });
+    await until(() => a.$('#call').dataset.phase === 'thinking', 'thinking');
+  };
+  c.sent = sent;
+  click(a, '#voice');
+  await until(() => log.enabled, 'the call');
+  return c;
+}
+
+test('a call hears the owner after "I\'m on it", and speech while a task runs joins that task aloud', async () => {
+  const c = await scriptedCall({ echoCancellation: false });
+  await c.ask('Tidy the notes folder');
+  c.ev('tool_start', { call: { id: 't1', tool: 'shell', arguments: '{"command":"ls notes"}' } });
+  await c.heard("I'm on it.");
+  await c.quiet();
+  assert.equal(c.a.$('#call').dataset.phase, 'thinking');
+  assert.ok(c.log.enabled, 'the microphone is open while it works, without echo cancellation too');
+  await c.talk('Skip the drafts please', true);
+  await until(() => c.sent().length === 2, 'the second message');
+  assert.ok(c.sent()[1].text.startsWith('Skip the drafts please'));
+  c.ev('queued', { text: c.sent()[1].text, request_id: c.sent()[1].request_id });
+  await c.heard('Got it. I will work that in.');
+  c.ev('pickup', { text: c.sent()[1].text, request_id: c.sent()[1].request_id });
+  c.ev('text', { text: 'The notes are tidy and the drafts are untouched.' });
+  c.ev('done', { text: 'The notes are tidy and the drafts are untouched.', outcome: 'done' });
+  await c.heard('drafts are untouched');
+  await c.quiet();
+  await until(() => c.a.$('#call').dataset.phase === 'listening', 'the next turn');
+  click(c.a, '#call-end');
+});
+
+test('a message that misses its task is answered by the next one', async () => {
+  const c = await scriptedCall();
+  await c.ask('First thing');
+  await c.talk('Second thing', true);
+  await until(() => c.sent().length === 2, 'the second message');
+  c.ev('queued', { text: c.sent()[1].text, request_id: c.sent()[1].request_id });
+  c.ev('text', { text: 'The first is finished.' });
+  c.ev('done', { outcome: 'done' });
+  await c.heard('first is finished');
+  c.ev('state', { state: 'running' });
+  c.ev('user', { text: c.sent()[1].text });
+  c.ev('text', { text: 'And so is the second.' });
+  c.ev('done', { outcome: 'done' });
+  await c.heard('so is the second');
+  click(c.a, '#call-end');
+});
+
+test('a cough, an empty transcript and a failed one all go back to the pending answer', async () => {
+  const c = await scriptedCall();
+  await c.ask('What is left to do');
+  // A cough: loud frames too short to be speech, while it thinks.
+  for (let i = 0; i < 9; i++) c.log.frame(0.1);
+  assert.equal(c.a.$('#call').dataset.phase, 'listening');
+  c.ev('text', { text: 'Two things are left. ' }); // arrives while the call listens
+  for (let i = 0; i < 90; i++) c.log.frame(0);
+  await c.heard('Two things are left.');
+  assert.equal(c.a.$('#call').dataset.phase, 'speaking');
+  // Speech over the reply that turns out to be nothing: the cut sentence is said again.
+  c.spoken.length = 0;
+  await c.talk('', true);
+  await c.heard('Two things are left.');
+  await c.quiet();
+  c.fail = 2; // the early decode and the final one
+  await c.talk('unheard', true);
+  await until(() => c.a.$('#call-note').textContent.includes('Nothing was sent'), 'the failure note');
+  assert.equal(c.a.$('#call').dataset.muted, 'false');
+  c.ev('text', { text: 'The roof and the fence.' });
+  c.ev('done', { text: 'Two things are left. The roof and the fence.', outcome: 'done' });
+  await c.heard('The roof and the fence.');
+  assert.equal(c.sent().length, 1);
+  click(c.a, '#call-end');
+});
+
+test('spoken stop cancels, and "how is it going" is answered from the plan without a message', async () => {
+  const c = await scriptedCall();
+  await c.ask('Translate the help pages');
+  c.ev('plan', { plan: { objective: 'Translate', items: [{ id: '1', text: 'Translate each page', status: 'active' }], batch: { id: 'b', total: 48, done: 31 } } });
+  c.ev('process', { process: { id: 'p1', command: 'make pages', state: 'running', started: new Date().toISOString() } });
+  await c.talk("How's it going?", true);
+  await c.heard('31 of 48 are done.');
+  await c.heard('make pages');
+  await c.quiet();
+  assert.equal(c.a.$('#call').dataset.phase, 'thinking', 'still waiting for the reply');
+  await c.talk('Stop.', true);
+  await c.heard('Stopped.');
+  assert.equal(c.actions.filter((x) => x.action === 'raygent.cancel').length, 1);
+  c.ev('error', { text: 'cancelled', outcome: 'canceled' });
+  c.ev('state', { state: 'idle' });
+  await c.quiet();
+  await until(() => c.a.$('#call').dataset.phase === 'listening', 'listening');
+  assert.ok(!c.spoken.join(' ').includes('error'), c.spoken.join(' | '));
+  assert.equal(c.sent().length, 1);
+  await c.talk('Never mind');
+  await c.heard('Nothing is running.');
+  click(c.a, '#call-end');
+});
+
+test('a waiting approval and a pause are said in words; no is taken by voice and yes is not', async () => {
+  const c = await scriptedCall();
+  await c.ask('Clean up');
+  const confirm = { id: 'c1', call: { id: 't1', tool: 'shell', arguments: '{"command":"rm old.txt"}' }, reason: 'it deletes a file' };
+  c.ev('confirm', { confirm });
+  c.ev('state', { state: 'confirming' });
+  await c.heard('I want to run the command rm old.txt.');
+  await c.quiet();
+  await c.talk('Yes', true);
+  await c.heard('I only take a yes on the screen.');
+  await c.quiet();
+  assert.ok(!c.actions.some((x) => x.action === 'raygent.confirm'));
+  await c.talk('No, don\'t.', true);
+  await until(() => c.actions.some((x) => x.action === 'raygent.confirm'), 'the refusal');
+  assert.equal(c.actions.find((x) => x.action === 'raygent.confirm').answer, 'deny');
+  c.ev('confirmed', { confirm, answer: 'deny' });
+  c.ev('state', { state: 'running' });
+  c.ev('done', { text: 'The model endpoint is overloaded. Everything so far is saved. Say continue to go on.', outcome: 'paused' });
+  c.ev('state', { state: 'paused' });
+  await c.heard('I had to pause. The model endpoint is overloaded.');
+  await c.quiet();
+  await c.talk('Continue');
+  await until(() => c.actions.some((x) => x.action === 'resume'), 'the resumed work');
+  c.ev('state', { state: 'running' });
+  c.ev('text', { text: 'All of it is clean now.' });
+  c.ev('done', { outcome: 'done' });
+  await c.heard('All of it is clean now.');
+  click(c.a, '#call-end');
+});
+
+test('finished sentences are spoken while the reply is still being written, across tool rounds', async () => {
+  const c = await scriptedCall();
+  await c.ask('Check the server');
+  c.ev('text', { text: 'I will look at the logs first. Then' });
+  await c.heard('I will look at the logs first.');
+  assert.ok(!c.spoken.join(' ').includes('Then'));
+  c.ev('text', { text: ' the disk.' });
+  c.ev('tool_start', { call: { id: 't1', tool: 'shell', arguments: '{"command":"df"}' } });
+  await c.heard('Then the disk.');
+  c.ev('tool_result', { call: { id: 't1', tool: 'shell' }, result: { output: 'ok' } });
+  c.ev('text', { text: 'The disk is **half full**.\n```sh\n' });
+  await c.heard('The disk is half full.');
+  c.ev('text', { text: 'df -h\n```\n' });
+  c.ev('done', { outcome: 'done' });
+  await c.quiet();
+  const all = c.spoken.join(' ');
+  assert.ok(!all.includes('df -h') && all.split('I will look at the logs first.').length === 2, all);
+  click(c.a, '#call-end');
+});
+
 // ---------- the overhaul's surfaces, on the scripted scenarios ("demo:<name>") ----------
 
 async function demo(a, name) {

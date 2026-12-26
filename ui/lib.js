@@ -364,19 +364,22 @@ export function artifactSegments(text) {
 /**
  * speakable turns a Markdown reply into text for a voice to read: code, tables and links stay
  * on screen and are named instead of read out, and markup is dropped. Long replies are cut.
+ * voice.Speakable in Go does the same for the phone's own call (examples: ui/test/speech.json).
  */
 export function speakable(md, max = 1200) {
   let t = artifactSegments(md).map((s) => (s.kind === 'artifact' ? `\n${s.title} is on the screen.\n` : s.text)).join('\n');
   t = t.replace(/```[\s\S]*?(```|$)/g, ' I put some code on the screen. ');
-  t = t.replace(/(^|\n)\|.*\|[ \t]*(?=\n|$)(\n\|.*\|[ \t]*(?=\n|$))*/g, '$1 There is a table on the screen. ');
-  t = t.replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1');
-  t = t.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1');
-  t = t.replace(/https?:\/\/\S+/g, 'a link on the screen');
-  t = t.replace(/`([^`]*)`/g, '$1');
-  t = t.replace(/^\s{0,3}#{1,6}\s+/gm, '').replace(/^\s*[-*+]\s+/gm, '').replace(/^\s*>\s?/gm, '');
-  t = t.replace(/(\*\*|__|\*|_|~~)(?=\S)([\s\S]*?\S)\1/g, '$2');
-  t = t.replace(/\$\$?([^$]+)\$\$?/g, '$1');
-  t = t.replace(/[ \t]+/g, ' ').replace(/\n{2,}/g, '\n').trim();
+  t = t.replace(/^\|.*\|[ \t]*$(\n\|.*\|[ \t]*$)*/gm, ' There is a table on the screen. ');
+  t = t.replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1');
+  t = t.replace(/https?:\/\/\S+/g, 'a link on the screen').replace(/`([^`]*)`/g, '$1');
+  t = t.replace(/^[ \t]*(?:[-*_][ \t]*){3,}$/gm, '').replace(/^[ \t]{0,3}#{1,6}[ \t]+/gm, '');
+  t = t.replace(/^[ \t]*[-*+][ \t]+(?:\[[ xX]\][ \t]+)?/gm, '').replace(/^[ \t]*>[ \t]?/gm, '');
+  // Underscores inside a name such as my_file_name are not emphasis, and $5 is not a formula.
+  t = t.replace(/\*\*(\S(?:[^\n]*?\S)?)\*\*/g, '$1').replace(/\*(\S(?:[^*\n]*?\S)?)\*/g, '$1').replace(/~~(\S(?:[^\n]*?\S)?)~~/g, '$1');
+  t = t.replace(/\b__(\S(?:[^\n]*?\S)?)__\b/g, '$1').replace(/\b_(\S(?:[^\n]*?\S)?)_\b/g, '$1');
+  t = t.replace(/\$\$([^$]+)\$\$/g, '$1').replace(/\$(\S|\S[^$\n]*\S)\$(\D|$)/g, '$1$2');
+  // A heading or a list item ends like a sentence, so the voice pauses there.
+  t = t.replace(/[ \t]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/([\p{L}\p{N})%"'”’])\n+([^\p{Ll}\n])/gu, '$1.\n$2').replace(/\n{2,}/g, '\n').trim();
   if (t.length > max) {
     const cut = t.slice(0, max);
     const end = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('\n'));
@@ -387,7 +390,7 @@ export function speakable(md, max = 1200) {
 
 /**
  * speechParts splits text for the voice engine at word boundaries: each part is at most 330
- * characters (the host caps a request by its UTF-8 worst case) and breaks after 210 when it can.
+ * characters (the host caps a request by its UTF-8 worst case) and ends with a sentence when it can.
  */
 export function speechParts(text, short = false) {
   const parts = [];
@@ -399,9 +402,9 @@ export function speechParts(text, short = false) {
     const first = parts.length && !short ? -1 : chars.slice(0, stop).join('').search(/[.!?](\s|$)/);
     if (first >= 15 && first + 1 < stop) stop = Array.from(chars.join('').slice(0, first + 1)).length;
     else if (stop < chars.length) {
-      for (let i = stop - 1; i >= (short ? 65 : 210); i--) {
-        if (/\s/.test(chars[i])) { stop = i + 1; break; }
-      }
+      // Best between two sentences, else between two words.
+      const at = (from, fits) => { for (let i = stop - 1; i >= from; i--) if (/\s/.test(chars[i]) && fits(chars[i - 1])) return i + 1; return 0; };
+      stop = (!short && at(100, (c) => /[.!?]/.test(c))) || at(short ? 65 : 210, () => true) || stop;
     }
     const part = chars.slice(0, stop).join('').trim();
     chars = chars.slice(stop);

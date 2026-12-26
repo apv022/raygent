@@ -1,6 +1,6 @@
 package app.raygent;
 
-import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -18,6 +18,12 @@ final class PhoneLink {
     private volatile HttpURLConnection hold, upload;
     private int sequence;
     private volatile long heartbeat;
+    // What the runner sends while the call is open: speech to play, and what it is doing.
+    private final java.util.concurrent.LinkedBlockingQueue<byte[]> speech = new java.util.concurrent.LinkedBlockingQueue<>();
+    volatile String phase = "Listening";
+    volatile int maxSeconds = 15;
+
+    byte[] speech() { return speech.poll(); }
 
     boolean stalled() {
         long last = heartbeat;
@@ -71,33 +77,43 @@ final class PhoneLink {
         if (hold.getResponseCode() != 200) throw new IOException();
         String key = hold.getHeaderField("X-Raygent-Call");
         if (key == null || !key.matches("[0-9a-f]{32}")) throw new IOException();
+        int limit = hold.getHeaderFieldInt("X-Raygent-Max-Seconds", 15);
+        maxSeconds = Math.max(5, Math.min(45, limit));
         heartbeat = System.nanoTime();
         id = key;
         if (closed) { hold.disconnect(); throw new IOException(); }
         return key;
     }
 
+    // The held response: 1 is a sign of life, 2 is speech, 3 is the phase to show. Anything
+    // else, and the end of the stream, ends the call.
     void monitor() throws IOException {
-        try (InputStream in = hold.getInputStream()) {
-            while (!closed && in.read() == 1) heartbeat = System.nanoTime();
+        try (DataInputStream in = new DataInputStream(new java.io.BufferedInputStream(hold.getInputStream(), 65536))) {
+            while (!closed) {
+                int kind = in.read();
+                if (kind == 2) {
+                    int n = in.readInt();
+                    if (n <= 0 || n % 2 != 0 || n > 120 * 32000) return;
+                    byte[] pcm = new byte[n];
+                    in.readFully(pcm);
+                    speech.add(pcm);
+                } else if (kind == 3) {
+                    byte[] text = new byte[in.readUnsignedByte()];
+                    in.readFully(text);
+                    phase = new String(text, StandardCharsets.US_ASCII);
+                } else if (kind != 1) return;
+                heartbeat = System.nanoTime();
+            }
         }
     }
 
-    byte[] turn(byte[] wav) throws IOException {
+    // Hands over one utterance. False: it held no words. The answer comes as speech.
+    boolean turn(byte[] wav) throws IOException {
         HttpURLConnection c = request("turn", wav, 95000);
         try {
-            if (c.getResponseCode() == 204) return new byte[0];
-            if (c.getResponseCode() != 200) throw new IOException();
-            ByteArrayOutputStream pcm = new ByteArrayOutputStream();
-            try (InputStream in = c.getInputStream()) {
-                byte[] buf = new byte[8192];
-                for (int n; (n = in.read(buf)) != -1;) {
-                    if (closed || pcm.size() + n > 120 * 32000) throw new IOException();
-                    pcm.write(buf, 0, n);
-                }
-            }
-            if (closed || pcm.size() % 2 != 0) throw new IOException();
-            return pcm.toByteArray();
+            int code = c.getResponseCode();
+            if (code != 200 && code != 204) throw new IOException();
+            return code == 200;
         } finally { c.disconnect(); upload = null; }
     }
 

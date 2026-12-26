@@ -146,7 +146,9 @@ installed="${SOL_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/sol}/apps/raygent/ray
 ```
 
 Terminal Chat uses the web app's live session history, runner, provider and approvals.
-Use `/sessions` to open a prior chat, `/models` to choose a model, or
+The line above the input shows the plan's progress and the commands still running. `/plan` lists the steps, `/ps` shows those
+commands with their output and stops them, and Enter or `/continue` goes on with paused work. Use `/sessions` to open a prior chat,
+`/models` to choose a model, or
 `raygent tui --dir /absolute/project/path` for a new isolated Coder conversation.
 The latter uses the same folder checks and tool gates as web Coder; it does not give
 Raygent broad server access. `raygent run "your prompt"` offers a noninteractive entry
