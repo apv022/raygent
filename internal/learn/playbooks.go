@@ -69,3 +69,12 @@ func WithPlaybooks(hits []Hit, query string, limit int) []Hit {
 	}
 	return append(out, builtins[:min(len(builtins), limit)]...)
 }
+
+// PlaybookNames lists the built-in guides.
+func PlaybookNames() []string {
+	out := make([]string, len(playbooks))
+	for i, p := range playbooks {
+		out[i] = p.name
+	}
+	return out
+}

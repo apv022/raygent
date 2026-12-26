@@ -83,6 +83,9 @@ type Session struct {
 	// CanRecall filters memory search hits through the session's file rules.
 	CanRecall   func(path string) bool
 	RecallChats func(context.Context, string) []ChatMatch
+	// OwnerWords are the messages the owner wrote in this conversation, without attached
+	// files: what a fact about them is checked against.
+	OwnerWords func() []string
 	// ID is the session's id, used to label sandbox connections and delegations.
 	ID string
 	// Tainted reports the session's current taint, for delegate.

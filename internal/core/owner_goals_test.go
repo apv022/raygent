@@ -209,7 +209,7 @@ func TestOwnerPlanHandoff(t *testing.T) {
 	defs, _ := json.Marshal(sc.reqs[0].Tools)
 	size := len(defs) + len(sc.reqs[0].Messages[0].Content)
 	t.Logf("Chat on project-capable runner, all grants: %d fixed bytes", size)
-	if size > 8000 {
+	if size > 12000 {
 		t.Errorf("prefix too large: %d", size)
 	}
 	if !strings.Contains(lastTool(sc.reqs[1]), "Private studio plan") || !strings.Contains(lastTool(sc.reqs[2]), "Nothing started") || a.linkedCoder(parent.ID) != nil {

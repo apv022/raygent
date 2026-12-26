@@ -102,8 +102,10 @@ type SessionInfo struct {
 	Plan *PlanInfo `json:"plan,omitempty"`
 	// Processes are this chat's live background processes.
 	Processes []ProcessInfo `json:"processes,omitempty"`
-	Created   time.Time     `json:"created"`
-	Updated   time.Time     `json:"updated"`
+	// Offer is the suggestion waiting for the owner's answer, nil when there is none.
+	Offer   *OfferInfo `json:"offer,omitempty"`
+	Created time.Time  `json:"created"`
+	Updated time.Time  `json:"updated"`
 }
 
 // EventType names what an Event carries.
@@ -232,10 +234,12 @@ type Notice struct {
 
 // OfferInfo is a suggestion the owner can take with one tap or a plain "yes".
 type OfferInfo struct {
-	ID    string `json:"id"`
-	Kind  string `json:"kind"` // task, event, reminder, schedule, skill, memory
-	Text  string `json:"text"`
-	State string `json:"state"` // open, accepted, declined, expired
+	ID   string `json:"id"`
+	Kind string `json:"kind"` // task, event, reminder, schedule, skill, memory
+	Text string `json:"text"`
+	// Detail is the engine's own description of what a yes does, taken from the call itself.
+	Detail string `json:"detail,omitempty"`
+	State  string `json:"state"` // open, accepted, declined, expired
 }
 
 // Notifier delivers a Notice into a session. While a task runs the model sees it at its next

@@ -206,7 +206,8 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 		choices, err := catalog(ctx)
 		return modelIDs(choices), err
 	}
-	b.Learner = &learn.Learner{Redactor: l.red, Dir: l.paths.AgentDir, StateDir: l.paths.StateDir, AutoApprove: o.Auto, Log: l.log, Model: func() (learn.Model, error) {
+	b.Learner = &learn.Learner{Redactor: l.red, Dir: l.paths.AgentDir, StateDir: l.paths.StateDir, AutoApprove: o.Auto, Log: l.log, Wait: 5 * time.Minute, ImportRoot: config.SolDrive(),
+		SkillsFromWork: func() string { return LoadSettings(o.Paths).SkillsFromWork }, Model: func() (learn.Model, error) {
 		m, err := models(config.RoleCheap)
 		return learn.Model{Client: m.Client, Name: m.Name}, err
 	}}
@@ -228,9 +229,13 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 		Logger:           l.log,
 		Artifacts:        o.Artifacts,
 		AfterTask: func(ctx context.Context, d core.TaskDone) {
-			b.Learner.AfterTask(ctx, d.Transcript, d.Tainted, d.Failed)
+			b.Learner.Observe(ctx, d.Finished())
 		},
 		OnRead: b.Learner.Read,
+		Butler: func() core.ButlerSettings {
+			st := LoadSettings(o.Paths)
+			return core.ButlerSettings{Offers: st.Offers, PerDay: st.OffersPerDay}
+		},
 		SaveApproval: func(ap core.Approval) error {
 			return eng.SaveApproval(ap.Call.Tool, rules.ExactMatch(ap.Call))
 		},
@@ -341,6 +346,11 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 		return nil, err
 	}
 	b.Agent = a
+	b.Learner.OnDraft = func(session string, k learn.Skill) {
+		if err := a.OfferSkill(core.SessionID(session), k.Name, k.Description, k.Revision); err != nil {
+			l.log.Info("skill draft waits in Memory & skills", "skill", k.Name, "why", err)
+		}
+	}
 	return b, nil
 }
 

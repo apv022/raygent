@@ -69,6 +69,7 @@ type entry struct {
 	Role      string         `json:"role,omitempty"`
 	Kept      int            `json:"kept,omitempty"`
 	Artifact  *ArtifactRef   `json:"artifact,omitempty"`
+	Offer     *offerRecord   `json:"offer,omitempty"`
 }
 
 // redacted returns a copy of e with every free-text field redacted. Fields are
@@ -93,6 +94,11 @@ func (e entry) redacted(r *redact.Redactor) entry {
 		r := *e.Artifact
 		r.Title = s(r.Title)
 		e.Artifact = &r
+	}
+	if e.Offer != nil {
+		o := *e.Offer
+		o.Text, o.Topic, o.Detail, o.Args = s(o.Text), s(o.Topic), s(o.Detail), s(o.Args)
+		e.Offer = &o
 	}
 	if e.Call != nil {
 		c := *e.Call
@@ -160,7 +166,7 @@ func (l *sessionLog) append(e entry) error {
 	if _, err := l.f.Write(b); err != nil {
 		return err
 	}
-	if e.Type == entSession && e.RequestID != "" || e.Type == "project_access" || e.Type == entStarted || e.Type == entAdmission || e.Type == entReceipt || e.Type == entModel || e.Type == entCompacted {
+	if e.Type == entSession && e.RequestID != "" || e.Type == "project_access" || e.Type == entStarted || e.Type == entAdmission || e.Type == entReceipt || e.Type == entModel || e.Type == entCompacted || e.Type == entOffer {
 		return l.f.Sync()
 	}
 	return nil

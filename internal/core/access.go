@@ -225,6 +225,7 @@ func accessDecision(m AccessMode, tool string, e tools.Effect) rules.Decision {
 		tools.EffectRead:     "it reads",
 		tools.EffectChange:   "it may change files or state",
 		tools.EffectExternal: "it may publish, share or send data to someone else",
+		tools.EffectNotes:    "it changes one line of Raygent's own notes",
 	}[e]
 	allow := rules.Decision{Action: rules.Allow, Reason: label + ": " + what}
 	ask := rules.Decision{Action: rules.Confirm, Reason: label + ": " + what + ", so it waits for the owner"}
@@ -241,7 +242,7 @@ func accessDecision(m AccessMode, tool string, e tools.Effect) rules.Decision {
 		}
 		return allow
 	case AccessChanges, AccessOff:
-		if e == tools.EffectRead {
+		if e == tools.EffectRead || e == tools.EffectNotes {
 			return allow
 		}
 		return ask

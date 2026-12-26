@@ -177,7 +177,7 @@ func TestTasksAndCalendarAreScopedToTheirApp(t *testing.T) {
 	}}
 	a := newGrantAgent(t, sc, env)
 	startWait(t, a, NewSession{Prompt: "add a task", Mode: ModeChat, Grants: []string{"tasks"}})
-	if got := toolNames(sc.reqs[0]); len(got) != 1 || got[0] != "tasks" {
+	if got := toolNames(sc.reqs[0]); strings.Join(got, ",") != "tasks,offer" {
 		t.Fatalf("tasks grant offered %v", got)
 	}
 	if len(env.sol.calls) != 1 || env.sol.calls[0] != `tasks.add {"title":"Buy milk"}` {
@@ -287,7 +287,7 @@ func TestSetGrantsBetweenTasksIsLoggedAndReloads(t *testing.T) {
 	if _, err := a.Wait(ctx, info.ID); err != nil {
 		t.Fatal(err)
 	}
-	if got := toolNames(sc.reqs[1]); strings.Join(got, ",") != "tasks,calendar" {
+	if got := toolNames(sc.reqs[1]); strings.Join(got, ",") != "tasks,calendar,offer" {
 		t.Fatalf("after the grant: %v", got)
 	}
 	note := sc.reqs[1].Messages[len(sc.reqs[1].Messages)-2].Content
@@ -429,7 +429,7 @@ func TestGrantChangesDuringATask(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitIdle(t, a, info.ID)
-	if names := toolNames(sc.reqs[2]); strings.Join(names, ",") != "tasks" {
+	if names := toolNames(sc.reqs[2]); strings.Join(names, ",") != "tasks,offer" {
 		t.Fatalf("next turn offered %v", names)
 	}
 	if got, _ := a.Session(context.Background(), info.ID); strings.Join(got.Grants, ",") != "tasks" || len(got.PendingGrants) != 0 {
@@ -452,7 +452,7 @@ func TestRequestSizeReport(t *testing.T) {
 		defs, _ := json.Marshal(r.Tools)
 		sys := len(r.Messages[0].Content)
 		t.Logf("%-20s system %5d B + tools %5d B = ~%d tokens before history", name, sys, len(defs), (sys+len(defs))/4)
-		if sys+len(defs) > 8_000 {
+		if sys+len(defs) > 12_000 {
 			t.Errorf("%s: %d bytes of fixed prefix", name, sys+len(defs))
 		}
 	}

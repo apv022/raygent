@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -53,6 +54,10 @@ type session struct {
 
 	lastUser int64 // Seq of the latest prompt: the turn a new artifact belongs to
 
+	offers  []*offer // suggestions of this chat (offers.go)
+	notes   string   // memory that matches the owner's last message (butler.go)
+	notesAt int64    // the message notes are for
+
 	receipts map[string]receipt
 	awaiting []followUp // follow-ups drained into history but not yet confirmed
 	queue    []followUp // follow-up prompts for the running task
@@ -101,6 +106,7 @@ func (s *session) snapshot() SessionInfo {
 	defer s.mu.Unlock()
 	info := s.info
 	info.PendingGrants = s.pending
+	info.Offer = s.offerInfoLocked()
 	if info.ChatParent != "" && info.State == StateConfirming {
 		info.CoderStatus = "confirming"
 	}
@@ -349,6 +355,7 @@ func (s *session) initToolSession(a *Agent) {
 	if s.info.Mode == ModeChat && s.info.Parent == "" && s.info.Origin == OriginClient {
 		s.tsess.RecallChats = func(ctx context.Context, q string) []tools.ChatMatch { return a.recall(ctx, s, q) }
 	}
+	s.tsess.OwnerWords = s.ownerWords
 	s.tsess.CanRecall = func(path string) bool {
 		d := a.decider.Decide(rules.Call{Tool: "read", Path: path}, s.rulesSession())
 		return d.Action == rules.Allow && !d.Taints
@@ -366,7 +373,12 @@ func (a *Agent) toolsFor(m Mode, grants []string) []tools.Tool {
 	} else if _, ok := a.toolCfg.Sandbox.(approvedProjects); ok {
 		out = append(out, coderTask{a})
 	}
-	return append(out, a.tools.ForGrants(grants)...)
+	out = append(out, a.tools.ForGrants(grants)...)
+	if m != ModeChat && !slices.Contains(grants, tools.GrantSkills) {
+		// Coder works with the same notes and skills; neither grants anything.
+		out = append(out, a.tools.ForGrants([]string{tools.GrantSkills})...)
+	}
+	return out
 }
 
 // title is the first line of the prompt, shortened.

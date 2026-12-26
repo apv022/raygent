@@ -175,7 +175,17 @@ func (r *replay) file(f logFile) error {
 func (r *replay) entry(e entry) {
 	s := r.s
 	ev := Event{Time: e.Time}
+	if e.Call != nil {
+		s.offerRan(e.Call.ID)
+	}
 	switch e.Type {
+	case entOffer:
+		o := s.replayOffer(e.Offer)
+		if o == nil {
+			return
+		}
+		info := o.OfferInfo
+		ev.Type, ev.Offer = EvOffer, &info
 	case entSession:
 		if e.RequestID != "" {
 			s.startID, s.startDigest = e.RequestID, e.Digest
