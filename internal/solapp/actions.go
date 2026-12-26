@@ -166,6 +166,8 @@ func (a *App) actDraftSkill(ctx context.Context, c sol.Call) (any, error) {
 // Setup is a new main model: an OpenAI-compatible endpoint, a model name and, when not empty,
 // its key (written to the node-local secrets file, never shown again).
 type Setup struct {
+	API             string `json:"api,omitempty"`
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 	// Role is main (default) or cheap; an empty model for cheap removes it.
 	Role    string `json:"role"`
 	BaseURL string `json:"base_url"`

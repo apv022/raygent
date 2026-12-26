@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"slices"
 )
 
@@ -128,4 +129,12 @@ type Event struct {
 // goroutine for each streamed piece before Stream returns.
 type Client interface {
 	Stream(ctx context.Context, req Request, onEvent func(Event)) (*Response, error)
+}
+
+// DoAPIRequest confines API credentials and request bodies to the configured
+// endpoint. Even a redirect to another port on the same host can carry auth.
+func DoAPIRequest(client *http.Client, r *http.Request) (*http.Response, error) {
+	c := *client
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return c.Do(r)
 }

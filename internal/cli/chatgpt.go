@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/apv022/raygent/internal/chatgpt"
@@ -110,6 +111,26 @@ func ChatGPTAuth(p config.Paths, issuer string) (*chatgpt.Auth, error) {
 	return &chatgpt.Auth{Issuer: issuer, Path: chatgptFile(p)}, nil
 }
 
+// Choose per request because a session may override the role's model.
+// Only Raygent's exact known reasoning IDs on OpenAI's own v1 endpoint
+// opt in. An explicit protocol always wins. Never retry across protocols.
+type automaticOpenAI struct {
+	chat      *openai.Client
+	responses *chatgpt.Client
+}
+
+func (a automaticOpenAI) Stream(ctx context.Context, req llm.Request, emit func(llm.Event)) (*llm.Response, error) {
+	if officialAPIEfforts(req.Model, true) != nil {
+		return a.responses.Stream(ctx, req, emit)
+	}
+	return a.chat.Stream(ctx, req, emit)
+}
+
+func officialBase(base string) bool {
+	base = strings.TrimRight(base, "/")
+	return strings.HasSuffix(base, "/v1") && strings.EqualFold(base, "https://api.openai.com/v1")
+}
+
 // model builds the model client for role, whichever provider it uses.
 func (l *loaded) model(role string) (llm.Client, config.ModelConfig, error) {
 	m, err := l.cfg.Model(role)
@@ -123,9 +144,13 @@ func (l *loaded) model(role string) (llm.Client, config.ModelConfig, error) {
 	if err != nil {
 		return nil, m, err
 	}
+	responses := &chatgpt.Client{Key: c.APIKey, API: m.BaseURL, ReasoningEffort: m.ReasoningEffort}
+	if m.API == "" && officialBase(m.BaseURL) {
+		return automaticOpenAI{chat: c, responses: responses}, m, nil
+	}
 	if m.API == config.APIResponses {
 		// The same key, through the Responses API (reasoning and tools together).
-		return &chatgpt.Client{Key: c.APIKey, API: m.BaseURL, ReasoningEffort: m.ReasoningEffort}, m, nil
+		return responses, m, nil
 	}
 	return c, m, nil
 }
@@ -135,6 +160,9 @@ func (l *loaded) catalogFor(ctx context.Context, role string) ([]llm.ModelChoice
 	c, mc, err := l.model(role)
 	if err != nil {
 		return nil, err
+	}
+	if a, ok := c.(automaticOpenAI); ok {
+		return apiCatalog(ctx, mc.BaseURL, a.chat.APIKey, true)
 	}
 	if g, ok := c.(*chatgpt.Client); ok {
 		if g.Auth == nil {

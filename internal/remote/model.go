@@ -15,11 +15,13 @@ import (
 // ModelSetup is deliberately separate from actions, chat, tools and generic settings.
 // No role selection, arbitrary key reference, sign-in token or settings patch.
 type ModelSetup struct {
-	Device  string `json:"device"`
-	BaseURL string `json:"base_url"`
-	Model   string `json:"model"`
-	Key     string `json:"key"`
-	Reuse   bool   `json:"reuse"`
+	API             string `json:"api,omitempty"`
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+	Device          string `json:"device"`
+	BaseURL         string `json:"base_url"`
+	Model           string `json:"model"`
+	Key             string `json:"key"`
+	Reuse           bool   `json:"reuse"`
 }
 
 const ModelCapability = "runner-model-v1"
@@ -30,8 +32,9 @@ type ModelHost interface {
 }
 
 type receipt struct {
-	Device string `json:"device"`
-	Saved  bool   `json:"saved"`
+	Device   string `json:"device"`
+	Saved    bool   `json:"saved"`
+	Protocol bool   `json:"protocol,omitempty"`
 }
 
 // Bind the physical destination on the same authenticated stream before
@@ -52,6 +55,7 @@ func SendModel(ctx context.Context, dial DialFunc, in ModelSetup) bool {
 	var ready, done receipt
 	return in.Device != "" && writeLine(conn, request{M: ModelCapability, Device: in.Device}) == nil &&
 		dec.Decode(&ready) == nil && ready.Device == in.Device && !ready.Saved &&
+		(ready.Protocol || (in.API == "" && in.ReasoningEffort == "")) &&
 		writeLine(conn, in) == nil && dec.Decode(&done) == nil && done.Saved && done.Device == in.Device
 }
 
@@ -63,7 +67,7 @@ func receiveModel(ctx context.Context, conn net.Conn, br *bufio.Reader, host Mod
 	if id == "" || caller.Device == "" || caller.Person == "" || caller.Device == id || !host.AllowModelSetup(ctx, caller, id) {
 		return
 	}
-	if writeLine(conn, receipt{Device: id}) != nil {
+	if writeLine(conn, receipt{Device: id, Protocol: true}) != nil {
 		return
 	}
 	var in ModelSetup

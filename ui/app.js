@@ -2518,6 +2518,28 @@ const PROVIDERS = [
   ['LM Studio (this machine)', 'http://127.0.0.1:1234/v1'],
 ];
 
+function protocolFields(m, remote = false) {
+  const choices = (values, selected) => values.map(([value, label]) =>
+    html`<option value="${value}" ${selected === value ? raw('selected') : ''}>${label}</option>`);
+  const keep = remote ? [['', 'Keep saved or use default']] : [];
+  return html`<label>API protocol<select name="api" class="select">
+    ${choices([...keep, ['auto', 'Automatic'], ['responses', 'Responses'], ['chat', 'Chat Completions']], remote ? '' : m?.api || 'auto')}
+  </select></label>
+  <label>Reasoning effort<select name="reasoning_effort" class="select">
+    ${choices([...keep, ['default', 'Model default'], ...['none','minimal','low','medium','high','xhigh'].map(v => [v, v])], remote ? '' : m?.reasoning_effort || 'default')}
+  </select></label>
+  <p class="why">Automatic uses Responses for known OpenAI reasoning models on api.openai.com/v1 and Chat Completions elsewhere. Choose Model default if unsure which efforts the model supports.</p>`;
+}
+
+function protocolValues(data) {
+  return {api: data.get('api') || undefined, reasoning_effort: data.get('reasoning_effort') || undefined};
+}
+
+function resetProtocol(f) {
+  f.elements.namedItem('api').selectedIndex = 0;
+  f.elements.namedItem('reasoning_effort').selectedIndex = 0;
+}
+
 // A model form: provider, endpoint, a searchable model picker that lists what THIS form's
 // endpoint advertises (raygent.models with base_url), and the key. Cheap can use the main model.
 function modelForm(role, m) {
@@ -2541,6 +2563,7 @@ function modelForm(role, m) {
       <input name="model" class="manual" aria-labelledby="pick-${role}-label" placeholder="The model's exact name" value="${model}" hidden spellcheck="false">
       <p class="why pick-status" role="status" data-status="${role}"></p>
     </div>
+    ${protocolFields(m)}
     <label class="key-row">API key<input name="key" type="password" data-key placeholder="${m ? 'Leave empty to keep the current key' : main ? 'sk-…' : 'Empty: use the main key'}"></label>
     ${(m?.solcrypt ?? m?.raypass) ? html`<p class="why">The key is in SolCrypt, so every device uses it.</p>` : ''}
     <label class="check"><input type="checkbox" name="solcrypt" ${(m?.solcrypt ?? m?.raypass) || (!m && state.settings?.soldrive) ? raw('checked') : ''}>
@@ -2625,6 +2648,7 @@ function openPicker(f, anchor) {
 
 let endpointTimer = 0;
 $('settings-body').addEventListener('input', (e) => {
+  if (e.target.name === 'base_url' && e.target.form?.elements.namedItem('api')) resetProtocol(e.target.form);
   if (e.target.name === 'base_url' && e.target.form?.hasAttribute('data-runner-model'))
     e.target.form.elements.namedItem('key').value = '';
   const f = e.target.closest('form.setup');
@@ -2817,6 +2841,7 @@ function runnerSetup(host) {
       <p class="why">Use an OpenAI-compatible endpoint. The key stays on ${host.name}. Saving restarts its agent.</p>
       <label>Endpoint<input name="base_url" type="url" required placeholder="https://api.openai.com/v1" spellcheck="false" autocapitalize="none"></label>
       <label>Model<input name="model" required placeholder="Exact model name" spellcheck="false" autocapitalize="none"></label>
+      ${protocolFields(null, true)}
       <label>Credential<select name="credential" class="select">
         <option value="new">Save a new key</option>
         ${host.model_configured ? html`<option value="reuse">Reuse saved key at this exact endpoint</option>` : ''}
@@ -3109,6 +3134,7 @@ $('settings-body').addEventListener('change', async (e) => {
     const f = t.closest('form'), url = f.querySelector('[name=base_url]');
     if (t.value !== 'custom') url.value = t.value;
     if (t.value === 'custom') { url.value = ''; url.focus(); }
+    resetProtocol(f);
     // A new provider: its own list, and no key typed for the one before.
     const k = f.querySelector('[name=key]');
     if (normBase(url.value) !== (f.dataset.keyFor || '')) k.value = '';
@@ -3210,7 +3236,7 @@ $('settings-body').addEventListener('submit', async (e) => {
       }
       chooser.disabled = true;
       status.textContent = 'Saving on the selected runner…';
-      const body = JSON.stringify({device, base_url:data.get('base_url'), model:data.get('model'),
+      const body = JSON.stringify({device, ...protocolValues(data), base_url:data.get('base_url'), model:data.get('model'),
         key:data.get('key') || '', reuse:data.get('credential') === 'reuse'});
       f.elements.namedItem('key').value = '';
       try {
@@ -3225,7 +3251,7 @@ $('settings-body').addEventListener('submit', async (e) => {
       await Promise.all([loadStatus(), loadSettings()]);
     } else if (f.classList.contains('setup')) {
       if (f.dataset.role === 'main' && !String(data.get('model')).trim()) { toast('Choose a model, or enter its name by hand.', { kind: 'error' }); f.querySelector('[data-picker]:not([hidden]), [name=model]:not([hidden])')?.focus(); return; }
-      await call('raygent.setup', { role: f.dataset.role, base_url: data.get('base_url'), model: data.get('model'), key: data.get('key'), solcrypt: data.get('solcrypt') === 'on' });
+      await call('raygent.setup', { role: f.dataset.role, ...protocolValues(data), base_url: data.get('base_url'), model: data.get('model'), key: data.get('key'), solcrypt: data.get('solcrypt') === 'on' });
       toast('Model saved. The agent restarted.');
       await Promise.all([loadStatus(), loadSettings()]);
     } else if (f.id === 'agent-name') {

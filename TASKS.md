@@ -2,6 +2,8 @@
 
 ## Daily-assistant reliability
 
+- [x] Route API-key requests for known OpenAI reasoning IDs including `gpt-6.2-sol` to Responses on the official v1 endpoint when the protocol is unspecified. Preserve explicit protocols, independent ChatGPT sign-in and compatible provider defaults. Local and paired model forms support protocol and reasoning choices. The runner handshake checks support before forwarding new options with a key. Mock tests exercise the tools conflict, settings saves and a paired Chat turn without paid requests.
+
 - [x] Give the browser's 320 ms speculative transcription priority over a stalled display preview. Keep both endpoint thresholds, invalidate resumed turns, and compare bundled automatic and Tiny-only recognition with the [offline benchmark](docs/VOICE-BENCH.md#choosing-a-runner-profile).
 - [x] Register the local chat mirror before returning from rebuild and join its workers on shutdown. A terminal history test caught a late export recreating the chat directory during cleanup.
 

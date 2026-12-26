@@ -70,13 +70,17 @@ func inside(root, path string) bool {
 // SetupRunnerModel stores a typed credential only on this runner. Explicit
 // reuse can reference only its current credential at exactly the same URL.
 func SetupRunnerModel(ctx context.Context, p config.Paths, base, model, key string, reuse bool) bool {
+	return SetupRunnerModelOptions(ctx, p, base, model, key, reuse, ModelOptions{})
+}
+
+func SetupRunnerModelOptions(ctx context.Context, p config.Paths, base, model, key string, reuse bool, o ModelOptions) bool {
 	p, err := config.ResolvePaths(p)
 	if err != nil {
 		return false
 	}
 	base, model, key = strings.TrimSpace(base), strings.TrimSpace(model), strings.TrimSpace(key)
 	u, err := url.Parse(base)
-	if err != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Hostname() == "" ||
+	if err != nil || u.User != nil || u.ForceQuery || u.RawQuery != "" || u.Fragment != "" || u.Hostname() == "" ||
 		len(base) > 2048 || model == "" || len(model) > 512 || len(key) > 8192 || strings.IndexFunc(base+model+key, unicode.IsControl) >= 0 ||
 		(key != "" && (reuse || strings.Contains(base, key) || strings.Contains(model, key))) {
 		return false
@@ -85,6 +89,10 @@ func SetupRunnerModel(ctx context.Context, p config.Paths, base, model, key stri
 		return false
 	}
 	if inside(config.SolDrive(), runnerFile(p)) || inside(config.SolDrive(), p.Secrets) || inside(p.AgentDir, p.Secrets) {
+		return false
+	}
+	extra, err := o.table(p, config.RoleMain, base)
+	if err != nil {
 		return false
 	}
 	ref := ""
@@ -114,7 +122,7 @@ func SetupRunnerModel(ctx context.Context, p config.Paths, base, model, key stri
 		return false
 	}
 	defer os.Remove(tmp.Name())
-	_, err = fmt.Fprintf(tmp, "[models.main]\nbase_url = %q\nmodel = %q\nkey = %q\n", base, model, ref)
+	_, err = fmt.Fprintf(tmp, "[models.main]\nbase_url = %q\nmodel = %q\nkey = %q\n%s", base, model, ref, extra)
 	if tmp.Close() != nil || err != nil {
 		return false
 	}

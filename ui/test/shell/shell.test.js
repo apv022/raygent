@@ -547,6 +547,27 @@ for (const [w, h] of [[360, 740], [1440, 900]]) {
   });
 }
 
+test('local model saves retain protocol and effort across reload and reset on provider change', async () => {
+  const a = await settingsPage(360, 740);
+  const main = () => a.$('form.setup[data-role="main"]');
+  const f = main();
+  assert.equal(f.elements.api.value, 'auto');
+  assert.equal(f.elements.reasoning_effort.value, 'default');
+  f.elements.api.value = 'responses';
+  f.elements.reasoning_effort.value = 'medium';
+  f.requestSubmit();
+  await until(() => main() && main() !== f && main().elements.api.value === 'responses', 'reload saved API');
+  assert.equal(main().elements.reasoning_effort.value, 'medium');
+  const provider = main().querySelector('[data-provider]');
+  provider.value = 'custom';
+  provider.dispatchEvent(new a.w.Event('change', {bubbles:true}));
+  assert.equal(main().elements.api.value, 'auto');
+  assert.equal(main().elements.reasoning_effort.value, 'default');
+  const {call} = await import('/sol.js');
+  const {dev_providers} = await call('raygent.settings', {});
+  await call('raygent.setup', {role:'main', base_url:dev_providers.a, model:'alpha-large', api:'auto', reasoning_effort:'default'});
+});
+
 test('360×740: a late list for the previous provider is dropped', async () => {
   const a = await settingsPage(360, 740);
   const { call } = await import('/sol.js');
@@ -1606,12 +1627,12 @@ for (const width of [360,1440]) test(`${width}: Configure model sends a write-on
     const req = typeof opts?.body === 'string' ? JSON.parse(opts.body) : {};
     if (url === '/api/runner-model') {
       saves.push(req);
-      return new Response(null, {status:409});
+      return new Response(null, {status:saves.length === 1 ? 409 : 204});
     }
     if (String(opts?.body).includes('synthetic-test-key')) exposed.push(url);
     if (req.action === 'raygent.settings') return new Response(JSON.stringify({
       sol:true, client_only:width===360, host:'home', host_name:'Homelab', rules:null,
-      devices:[{id:'home', name:'Homelab', anchor:true, state:'ready', configure_model:true}],
+      devices:[{id:'home', name:'Homelab', anchor:true, state:'ready', configure_model:true, model_configured:true}],
     }));
     return original(url, opts);
   };
@@ -1624,14 +1645,27 @@ for (const width of [360,1440]) test(`${width}: Configure model sends a write-on
   assert.ok(f.scrollWidth <= f.clientWidth+1);
   f.elements.base_url.value = 'https://example.invalid/v1';
   f.elements.model.value = 'mock';
+  assert.equal(f.elements.api.value, '');
+  f.elements.api.value = 'responses';
+  f.elements.reasoning_effort.value = 'high';
   f.elements.key.value = 'synthetic-test-key';
   f.requestSubmit();
   await until(() => f.querySelector('[role=status]').textContent.includes('unconfirmed'), 'offline');
   assert.equal(saves.length, 1);
   assert.equal(saves[0].device, 'home');
+  assert.equal(saves[0].api, 'responses');
+  assert.equal(saves[0].reasoning_effort, 'high');
   assert.equal(saves[0].key, 'synthetic-test-key');
   assert.equal(f.elements.key.value, '');
   assert.equal(f.elements.model.value, 'mock');
+  f.elements.credential.value = 'reuse';
+  f.elements.credential.dispatchEvent(new a.w.Event('change', {bubbles:true}));
+  f.requestSubmit();
+  await until(() => saves.length === 2 && !f.isConnected, 'successful runner save reloads settings');
+  assert.equal(saves[1].reuse, true);
+  assert.equal(saves[1].key, '');
+  assert.equal(saves[1].api, 'responses');
+  assert.equal(saves[1].reasoning_effort, 'high');
   assert.deepEqual(exposed, []);
 });
 

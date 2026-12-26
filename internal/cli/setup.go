@@ -2,13 +2,14 @@ package cli
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
-	"github.com/apv022/raygent/internal/chatgpt"
 	"net/url"
 	"os"
 	"strings"
 
+	"github.com/apv022/raygent/internal/chatgpt"
 	"github.com/apv022/raygent/internal/config"
 	"github.com/apv022/raygent/internal/secrets"
 )
@@ -24,12 +25,76 @@ func SetupModel(p config.Paths, baseURL, model, key string) error {
 // role given no key of its own reuses main's. An empty model for a role other than main
 // removes the role (it then falls back to main).
 func SetupRole(p config.Paths, role, baseURL, model, key string) error {
-	return setupRole(p, role, baseURL, model, key, "")
+	return SetupRoleOptions(p, role, baseURL, model, key, ModelOptions{})
+}
+
+// ModelOptions distinguishes omitted fields (keep settings on the same endpoint)
+// from explicitly resetting a choice to automatic or provider defaults.
+type ModelOptions struct{ API, ReasoningEffort string }
+
+func (o ModelOptions) table(p config.Paths, role, base string) (string, error) {
+	var m config.ModelConfig
+	if old, ok := ModelOf(p, role); ok && old.Provider == "" && sameEndpoint(old.BaseURL, base) {
+		m = old
+	}
+	if o.API != "" {
+		m.API = o.API
+	}
+	if m.API == "auto" {
+		m.API = ""
+	}
+	if o.ReasoningEffort != "" {
+		m.ReasoningEffort = o.ReasoningEffort
+	}
+	if m.ReasoningEffort == "default" {
+		m.ReasoningEffort = ""
+	}
+	if m.ValidateProtocol() != nil {
+		return "", errors.New("choose a valid API protocol and reasoning effort")
+	}
+	var table string
+	if m.API != "" {
+		table += fmt.Sprintf("api = %q\n", m.API)
+	}
+	if m.ReasoningEffort != "" {
+		table += fmt.Sprintf("reasoning_effort = %q\n", m.ReasoningEffort)
+	}
+	if m.MaxTokens != 0 {
+		table += fmt.Sprintf("max_tokens = %d\n", m.MaxTokens)
+	}
+	if m.StreamUsage != nil {
+		table += fmt.Sprintf("stream_usage = %t\n", *m.StreamUsage)
+	}
+	if m.InsecureHTTP {
+		table += "insecure_http = true\n"
+	}
+	return table, nil
+}
+
+func SetupRoleOptions(p config.Paths, role, baseURL, model, key string, o ModelOptions) error {
+	return setupRole(p, role, baseURL, model, key, "", o)
 }
 
 // SetupRoleRaypass is SetupRole with the key stored in Raypass (encrypted, synced to every
 // device) instead of this device's secrets file; config.toml then refers to it.
 func SetupRoleRaypass(ctx context.Context, p config.Paths, role, baseURL, model, key string) error {
+	return SetupRoleRaypassOptions(ctx, p, role, baseURL, model, key, ModelOptions{})
+}
+
+func SetupRoleRaypassOptions(ctx context.Context, p config.Paths, role, baseURL, model, key string, o ModelOptions) error {
+	p, err := config.ResolvePaths(p)
+	if err != nil {
+		return err
+	}
+	if hasKey(p.Secrets, role) {
+		return errors.New("a local key would override this SolCrypt key. Keep the local key or remove the local override before linking SolCrypt")
+	}
+	if modelFile(p, role) == planFile(p) {
+		return errors.New("restore the runner API settings before linking a SolCrypt key")
+	}
+	if _, err := o.table(p, role, baseURL); err != nil {
+		return err
+	}
 	if strings.TrimSpace(key) == "" {
 		return errors.New("give the key to keep in Raypass")
 	}
@@ -41,10 +106,10 @@ func SetupRoleRaypass(ctx context.Context, p config.Paths, role, baseURL, model,
 	if err != nil {
 		return err
 	}
-	return setupRole(p, role, baseURL, model, "", ref)
+	return setupRole(p, role, baseURL, model, "", ref, o)
 }
 
-func setupRole(p config.Paths, role, baseURL, model, key, keyRef string) error {
+func setupRole(p config.Paths, role, baseURL, model, key, keyRef string, o ModelOptions) error {
 	p, err := config.ResolvePaths(p)
 	if err != nil {
 		return err
@@ -54,23 +119,40 @@ func setupRole(p config.Paths, role, baseURL, model, key, keyRef string) error {
 		return dropRole(p, role)
 	}
 	u, err := url.Parse(baseURL)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery {
 		return errors.New("the endpoint must be an http(s) URL, such as https://openrouter.ai/api/v1")
 	}
 	if model == "" || strings.ContainsAny(model, "\"\n\\") {
 		return errors.New("give a model name, such as meta-llama/llama-3.3-70b-instruct:free")
+	}
+	if modelFile(p, role) == planFile(p) {
+		// Never replace a plan table with API fields or copy a sign-in token.
+		if keyRef != "" || !SetupRunnerModelOptions(context.Background(), p, baseURL, model, key, false, o) {
+			return errors.New("could not save the runner API model")
+		}
+		return nil
 	}
 	if _, err := os.Stat(p.ConfigFile()); errors.Is(err, os.ErrNotExist) {
 		if err := cmdInit(globals{paths: p}, Env{Stdout: discard{}, Stderr: discard{}}); err != nil {
 			return err
 		}
 	}
-	table := fmt.Sprintf("base_url = %q\nmodel = %q\n", baseURL, model)
+	extra, err := o.table(p, role, baseURL)
+	if err != nil {
+		return err
+	}
+	table := fmt.Sprintf("base_url = %q\nmodel = %q\n", baseURL, model) + extra
 	keyName := role
 	switch {
 	case keyRef != "":
 		table += fmt.Sprintf("key = %q\n", keyRef)
 	case key != "":
+		// Another role or the shared brain may still reference the previous
+		// credential. Never repurpose it for a different provider.
+		old, ok := ModelOf(p, role)
+		if modelFile(p, role) == runnerFile(p) || (ok && !sameEndpoint(old.BaseURL, baseURL)) || (hasKey(p.Secrets, role) && (!ok || old.Key != role)) {
+			keyName = fmt.Sprintf("%s-%x", role, sha256.Sum256([]byte(baseURL)))
+		}
 		table += fmt.Sprintf("key = %q\n", keyName)
 	default:
 		// No key typed: keep the credential the role already has (a Raypass reference or a
@@ -135,7 +217,10 @@ func sameEndpoint(a, b string) bool {
 	if ea != nil || eb != nil {
 		return false
 	}
-	return strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Host, ub.Host) && ua.Path == ub.Path
+	return strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Host, ub.Host) &&
+		ua.EscapedPath() == ub.EscapedPath() && ua.User == nil && ub.User == nil &&
+		ua.RawQuery == "" && ub.RawQuery == "" && ua.Fragment == "" && ub.Fragment == "" &&
+		!ua.ForceQuery && !ub.ForceQuery
 }
 
 func hostOf(raw string) string {

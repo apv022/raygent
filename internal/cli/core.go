@@ -578,7 +578,7 @@ func modelCatalog(ctx context.Context, base, key string) ([]llm.ModelChoice, err
 	if key != "" {
 		req.Header.Set("Authorization", "Bearer "+key)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := llm.DoAPIRequest(http.DefaultClient, req)
 	if err != nil {
 		return nil, fmt.Errorf("listing models: %w", err)
 	}
@@ -625,7 +625,7 @@ func apiCatalog(ctx context.Context, base, key string, responses bool) ([]llm.Mo
 }
 
 func addOfficialAPIEfforts(base string, responses bool, choices []llm.ModelChoice) {
-	if strings.TrimRight(base, "/") != "https://api.openai.com/v1" {
+	if !officialBase(base) {
 		return
 	}
 	for i := range choices {

@@ -128,8 +128,15 @@ func (c *Client) post(ctx context.Context, tok string, body []byte) (*http.Respo
 	}
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Accept", "text/event-stream")
-	r.Header.Set("Authorization", "Bearer "+tok)
-	resp, err := c.http().Do(r)
+	if tok != "" {
+		r.Header.Set("Authorization", "Bearer "+tok)
+	}
+	var resp *http.Response
+	if c.Auth == nil {
+		resp, err = llm.DoAPIRequest(c.http(), r)
+	} else {
+		resp, err = c.http().Do(r)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("reaching %s: %v", r.URL.Host, errors.Unwrap(err))
 	}

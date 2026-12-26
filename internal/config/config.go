@@ -83,9 +83,8 @@ type ModelConfig struct {
 	StreamUsage *bool `toml:"stream_usage"`
 	// InsecureHTTP allows plain http to a host other than loopback.
 	InsecureHTTP bool `toml:"insecure_http"`
-	// API is the endpoint's API for an API-key role: "" or "chat" (Chat Completions, the
-	// default) or "responses" (the Responses API: needed by OpenAI models that combine
-	// reasoning with tools, such as GPT-6 Luna).
+	// API selects chat or responses. Empty selects automatically for known
+	// reasoning models on the official OpenAI endpoint and chat elsewhere.
 	API string `toml:"api"`
 	// ReasoningEffort is sent as the request's reasoning effort when set (none, minimal, low,
 	// medium, high, xhigh). Empty sends none, except GPT-6 Luna with tools on OpenAI's Chat
@@ -209,6 +208,14 @@ func (m ModelConfig) validate() error {
 	if m.Model == "" {
 		return errors.New("model is required")
 	}
+	if err := m.ValidateProtocol(); err != nil {
+		return err
+	}
+	return m.validateProvider()
+}
+
+// ValidateProtocol checks the API and effort before a settings save can touch a credential.
+func (m ModelConfig) ValidateProtocol() error {
 	switch m.API {
 	case "", "chat", APIResponses:
 	default:
@@ -219,6 +226,10 @@ func (m ModelConfig) validate() error {
 	default:
 		return fmt.Errorf("reasoning_effort %q: want none, minimal, low, medium, high or xhigh", m.ReasoningEffort)
 	}
+	return nil
+}
+
+func (m ModelConfig) validateProvider() error {
 	switch m.Provider {
 	case "":
 	case ProviderChatGPT:

@@ -41,7 +41,7 @@ func (h *hotCore) AllowModel(ctx context.Context, caller sol.Caller, id string) 
 func (h *hotCore) StoreModel(ctx context.Context, caller sol.Caller, in remote.ModelSetup) bool {
 	h.settingsMu.Lock()
 	defer h.settingsMu.Unlock()
-	return h.AllowModelSetup(ctx, caller, in.Device) && cli.SetupRunnerModel(ctx, h.paths, in.BaseURL, in.Model, in.Key, in.Reuse) && h.Rebuild() == nil
+	return h.AllowModelSetup(ctx, caller, in.Device) && cli.SetupRunnerModelOptions(ctx, h.paths, in.BaseURL, in.Model, in.Key, in.Reuse, cli.ModelOptions{API: in.API, ReasoningEffort: in.ReasoningEffort}) && h.Rebuild() == nil
 }
 
 // Pairing authenticates a peer but grants no model administration rights.

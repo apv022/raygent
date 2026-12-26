@@ -94,7 +94,7 @@ type APIError struct {
 func (e *APIError) Error() string {
 	msg := fmt.Sprintf("model endpoint returned %d: %s", e.Status, e.Body)
 	if e.Status == http.StatusBadRequest && strings.Contains(e.Body, "reasoning") {
-		msg += ` (this model may not take reasoning with tools on Chat Completions: set api = "responses" for its role, or reasoning_effort = "none")`
+		msg += ` (In Settings, choose Responses for this API model on the selected runner (api = "responses"). Use reasoning_effort = "none" only if the model supports it)`
 	}
 	return msg
 }
@@ -150,7 +150,7 @@ func (c *Client) send(ctx context.Context, body []byte) (*http.Response, error) 
 		if c.APIKey != "" {
 			httpReq.Header.Set("Authorization", "Bearer "+c.APIKey)
 		}
-		resp, err := hc.Do(httpReq)
+		resp, err := llm.DoAPIRequest(hc, httpReq)
 		if err != nil {
 			return nil, err
 		}

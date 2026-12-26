@@ -44,6 +44,22 @@ on PATH, and rerun the installer. Open **Raygent** in the Sol sidebar.
    File access starts off for SolDrive. Review the exact arguments of any approval. See
    [Chat access and Coder projects](docs/CHAT-ACCESS.md).
 
+### OpenAI API keys and reasoning
+
+For regular Chat with an API key, choose the runner under **Settings → Run tasks on**.
+Use `https://api.openai.com/v1` as the endpoint and the exact model ID, for example
+`gpt-6.2-sol`. Leave **API protocol** on **Automatic** and **Reasoning effort** on
+**Model default**. Known OpenAI reasoning models use Responses, including when selected
+inside a conversation. Other endpoints keep Chat Completions unless you explicitly select
+Responses. Enter the base URL directly because authenticated requests do not follow redirects.
+
+Existing settings without an explicit protocol use Automatic after the runner updates.
+For a saved Chat Completions override that returns a tools and reasoning error, choose
+**Responses** and **Model default**. On a paired runner, choose **Reuse saved key at this
+exact endpoint**. Update both devices before changing these options remotely. The equivalent
+role setting in TOML is `api = "responses"` with `reasoning_effort` omitted for the default.
+ChatGPT plan sign-in and native coding sessions are separate.
+
 ### Choose the right work surface
 
 | Surface | Choose it for | Boundary |

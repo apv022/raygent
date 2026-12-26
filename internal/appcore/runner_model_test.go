@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/apv022/raygent/internal/chatgpt"
@@ -53,7 +54,27 @@ func TestRunnerModelFromPairedSettings(t *testing.T) {
 	if err := app.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
+	var toolCalls atomic.Int32
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/responses" {
+			var req struct {
+				Model     string
+				Reasoning struct{ Effort string }
+				Tools     []json.RawMessage
+			}
+			if json.NewDecoder(r.Body).Decode(&req) != nil || req.Model != "gpt-6.2-sol" || req.Reasoning.Effort != "medium" || r.Header.Get("Authorization") != "Bearer synthetic-replacement" {
+				t.Error("missing model, reasoning or runner credential")
+				w.WriteHeader(400)
+				return
+			}
+			// Background learning uses the fallback role without tools.
+			if len(req.Tools) > 0 {
+				toolCalls.Add(1)
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.Write([]byte("data: {\"type\":\"response.output_text.delta\",\"delta\":\"fixture reply\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{}}\n\n"))
+			return
+		}
 		if r.URL.Path != "/v1/models" || r.Header.Get("Authorization") != "Bearer synthetic-replacement" {
 			http.Error(w, "wrong credential", 401)
 			return
@@ -61,7 +82,7 @@ func TestRunnerModelFromPairedSettings(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`{"data":[{"id":"third"}]}`))
 	}))
-	defer provider.Close()
+	t.Cleanup(provider.Close)
 	const key = "synthetic-first-credential"
 	in := remote.ModelSetup{Device: host.ID, BaseURL: provider.URL + "/v1", Model: "mock-main", Key: key}
 	post := func(agent string, want int) {
@@ -139,6 +160,26 @@ func TestRunnerModelFromPairedSettings(t *testing.T) {
 	}
 	if _, models, err := runner.Models(ctx); err != nil || len(models) != 1 || models[0] != "third" {
 		t.Fatal("provider did not receive the replacement credential")
+	}
+	in.API, in.ReasoningEffort, in.Model = "responses", "medium", "gpt-6.2-sol"
+	post("", 204)
+	in.API, in.ReasoningEffort = "", ""
+	post("", 204) // model-only save by an older client
+	in.API = "unknown"
+	post("", 409)
+	in.API = ""
+	if got, _ := cli.ModelOf(hp, config.RoleMain); got.API != "responses" || got.ReasoningEffort != "medium" || got.Key != m.Key {
+		t.Fatal("protocol or credential lost")
+	}
+	session, err := client.Start(ctx, core.NewSession{Mode: core.ModeChat, Origin: core.OriginClient, Prompt: "what model is running"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := client.Wait(ctx, session.ID); err != nil || got != "fixture reply" {
+		t.Fatal(got, err)
+	}
+	if toolCalls.Load() != 1 {
+		t.Fatalf("got %d tool-enabled turns", toolCalls.Load())
 	}
 	after, _ := os.ReadFile(hp.ConfigFile())
 	if !bytes.Equal(before, after) {
@@ -314,5 +355,84 @@ func TestRunnerPlanSettings(t *testing.T) {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Fatal("unexpected copy")
 		}
+	}
+}
+
+func TestLocalSetupRepairsToolConflict(t *testing.T) {
+	t.Setenv("RAYGENT_SOLDRIVE", "off")
+	ctx := t.Context()
+	p := phonePaths(t)
+	me := memsol.New().AddPerson("owner")
+	api := me.Devices[0].Client("raygent")
+	h, status, err := New(ctx, p, sollink.FromAPI(api, "raygent"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	app := solapp.New(api, solapp.Config{Core: h, Settings: h, Setup: h.Setup, Status: status})
+	if err := app.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var chat, responses atomic.Int32
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer fixture-key" {
+			t.Error("missing saved key")
+			w.WriteHeader(401)
+			return
+		}
+		switch r.URL.Path {
+		case "/v1/chat/completions":
+			var req struct{ Tools []json.RawMessage }
+			if json.NewDecoder(r.Body).Decode(&req) == nil && len(req.Tools) > 0 {
+				chat.Add(1)
+			}
+			http.Error(w, "function tools conflict with the default reasoning_effort", 400)
+		case "/v1/responses":
+			var body struct {
+				Reasoning *struct{ Effort string }
+				Tools     []json.RawMessage
+				Model     string
+			}
+			if json.NewDecoder(r.Body).Decode(&body) != nil || body.Model != "gpt-6.2-sol" || body.Reasoning != nil {
+				t.Error("incorrect model or default effort")
+			}
+			if len(body.Tools) > 0 {
+				responses.Add(1)
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.Write([]byte("data: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{}}\n\n"))
+		default:
+			t.Error("unexpected provider request")
+			w.WriteHeader(404)
+		}
+	}))
+	t.Cleanup(provider.Close)
+	save := func(protocol, key string) {
+		t.Helper()
+		body, _ := json.Marshal(map[string]string{"base_url": provider.URL + "/v1", "model": "gpt-6.2-sol", "key": key, "api": protocol, "reasoning_effort": "default"})
+		r := httptest.NewRequestWithContext(ctx, "POST", "/_sol/actions/raygent.setup", bytes.NewReader(body))
+		r.Header.Set("Sol-Self", "1")
+		r.Header.Set("Sol-Person", me.ID)
+		r.Header.Set("Sol-Device", me.Devices[0].ID)
+		w := httptest.NewRecorder()
+		app.Handler().ServeHTTP(w, r)
+		if w.Code != 200 || strings.Contains(w.Body.String(), "fixture-key") {
+			t.Fatalf("setup returned %d", w.Code)
+		}
+	}
+	turn := func() (string, error) {
+		s, err := h.Start(ctx, core.NewSession{Mode: core.ModeChat, Origin: core.OriginClient, Prompt: "what model is running"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h.Wait(ctx, s.ID)
+	}
+	save("chat", "fixture-key")
+	if _, err := turn(); err == nil || !strings.Contains(err.Error(), "Responses") || responses.Load() != 0 || chat.Load() != 1 {
+		t.Fatalf("missing guidance or silent retry: %v", err)
+	}
+	save("responses", "")
+	if got, err := turn(); err != nil || got != "ok" || responses.Load() != 1 {
+		t.Fatalf("fixed turn %q: %v", got, err)
 	}
 }
