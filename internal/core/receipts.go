@@ -24,6 +24,7 @@ const entAdmission = "follow_up"
 const entReceipt = "follow_up_result"
 
 type followUp struct {
+	zone     string
 	job      *scheduled
 	id, text string
 	queued   bool
@@ -50,7 +51,7 @@ func (a *Agent) admitLocked(s *session, f followUp) (bool, error) {
 		}
 		return false, nil
 	}
-	if err := a.writeEntry(s, entry{Type: entAdmission, RequestID: f.id, Digest: digest, Text: f.text, Queued: f.queued}); err != nil {
+	if err := a.writeEntry(s, entry{Type: entAdmission, Zone: f.zone, RequestID: f.id, Digest: digest, Text: f.text, Queued: f.queued}); err != nil {
 		return false, err
 	}
 	if s.receipts == nil {

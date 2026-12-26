@@ -73,7 +73,7 @@ type Run struct {
 }
 type Runner interface {
 	Inspect(session, prompt string) (Target, error)
-	Start(Target, string, string) (Run, error)
+	Start(Target, string, string, string) (Run, error)
 }
 type Manager struct {
 	mu      sync.Mutex
@@ -484,7 +484,7 @@ func (m *Manager) Tick(now time.Time, h Runner) {
 		if r.Conditional {
 			p.Data = Check
 		}
-		a, e := h.Start(r.Target, r.Prompt, p.Data)
+		a, e := h.Start(r.Target, r.Prompt, p.Data, r.Zone)
 		if e == nil {
 			m.active[r.ID] = a
 			r.Last = now

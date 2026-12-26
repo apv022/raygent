@@ -22,6 +22,7 @@ const subscriberBuffer = 1024
 
 // session is one session's state. mu guards every field below it.
 type session struct {
+	zone                 string
 	dispatchMu           sync.Mutex
 	effort               *effortChoice // protected by mu
 	deleting             bool
@@ -331,6 +332,20 @@ func (a *Agent) newSession(ctx context.Context, ns NewSession) (*session, error)
 
 func (s *session) initToolSession(a *Agent) {
 	s.tsess = a.tools.NewSession(string(s.info.ID), s.tainted)
+	s.tsess.LocalNow = func() time.Time {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		now := a.now()
+		if zone := s.turnZone(s.task); zone != "" {
+			if loc, err := time.LoadLocation(zone); err == nil {
+				return now.In(loc)
+			}
+		}
+		if a.toolCfg.Now != nil {
+			return a.toolCfg.Now()
+		}
+		return now.UTC()
+	}
 	if s.info.Mode == ModeChat && s.info.Parent == "" && s.info.Origin == OriginClient {
 		s.tsess.RecallChats = func(ctx context.Context, q string) []tools.ChatMatch { return a.recall(ctx, s, q) }
 	}

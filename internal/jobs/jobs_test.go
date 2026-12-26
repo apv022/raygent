@@ -15,7 +15,7 @@ type fake struct {
 func (f *fake) Inspect(id, p string) (Target, error) {
 	return Target{Owner: "a", Device: "b", Session: id}, nil
 }
-func (f *fake) Start(t Target, p, data string) (Run, error) {
+func (f *fake) Start(t Target, p, data, zone string) (Run, error) {
 	if f.busy {
 		return Run{}, ErrBusy
 	}

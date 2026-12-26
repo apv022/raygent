@@ -78,6 +78,8 @@ type Tool interface {
 // Session is the per-session state tools see. It is safe for concurrent use,
 // because parallel tool calls of one session share it.
 type Session struct {
+	// LocalNow is the trusted clock for planner calls in the current conversation.
+	LocalNow func() time.Time
 	// CanRecall filters memory search hits through the session's file rules.
 	CanRecall   func(path string) bool
 	RecallChats func(context.Context, string) []ChatMatch

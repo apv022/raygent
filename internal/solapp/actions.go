@@ -244,6 +244,7 @@ func (a *App) actAsk(ctx context.Context, c sol.Call) (any, error) {
 
 func (a *App) actStart(ctx context.Context, c sol.Call) (any, error) {
 	var in struct {
+		Zone          string          `json:"zone"`
 		RequestID     string          `json:"request_id"`
 		Prompt        string          `json:"prompt"`
 		Mode          string          `json:"mode"`
@@ -254,6 +255,9 @@ func (a *App) actStart(ctx context.Context, c sol.Call) (any, error) {
 	}
 	if err := c.Decode(&in); err != nil {
 		return nil, sol.Errorf("bad_request", "bad arguments")
+	}
+	if c.Caller.Self && !c.Caller.IsAgent() {
+		ctx = core.WithZone(ctx, in.Zone)
 	}
 	var asked []string
 	if in.Grants != nil {
@@ -287,12 +291,16 @@ func (a *App) actStart(ctx context.Context, c sol.Call) (any, error) {
 
 func (a *App) actPrompt(ctx context.Context, c sol.Call) (any, error) {
 	var in struct {
+		Zone      string `json:"zone"`
 		RequestID string `json:"request_id"`
 		Session   string `json:"session"`
 		Text      string `json:"text"`
 	}
 	if err := c.Decode(&in); err != nil {
 		return nil, sol.Errorf("bad_request", "bad arguments")
+	}
+	if c.Caller.Self && !c.Caller.IsAgent() {
+		ctx = core.WithZone(ctx, in.Zone)
 	}
 	id, err := sessionArg(in.Session)
 	if err != nil {

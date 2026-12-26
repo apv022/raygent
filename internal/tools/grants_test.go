@@ -104,3 +104,18 @@ func TestLookupReview(t *testing.T) {
 		}
 	}
 }
+
+func TestPublicReadParameters(t *testing.T) {
+	for _, raw := range []string{"https://example.org/?q=public+parks&page=2", "https://example.org/?format=json&lang=en", "https://timeapi.io/api/Time/current/zone?timeZone=Europe%2FMoscow"} {
+		u, e := url.Parse(raw)
+		if e != nil || !(WebConfig{}).publicLookup(u, "") {
+			t.Error(raw)
+		}
+	}
+	for _, p := range []string{"?q=sam%40example.org", "?q=secret", "?tz=bad", "?q=abc%2540example.org", "?sig=123", "?q=public&q=2", "?action=publish", "?page=234567890", "send?q=hi", "?q=%2Fwork%2Ftext", "?q=http%3A%2F%2Fexample.org"} {
+		u, _ := url.Parse("https://example.org/" + p)
+		if (WebConfig{}).publicLookup(u, "") {
+			t.Error(p)
+		}
+	}
+}

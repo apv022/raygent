@@ -40,7 +40,15 @@ func (f *publicFixture) Decide(rules.Call, rules.Session) rules.Decision {
 // Script only the model and HTTPS responses. Exercise real paired Chat grants,
 // the runner access decision, SearXNG request construction and page extraction.
 func (f *publicFixture) Stream(_ context.Context, r llm.Request, _ func(llm.Event)) (*llm.Response, error) {
-	step := (f.steps.Add(1) - 1) % 4
+	i := f.steps.Add(1) - 1
+	step := i % 4
+	zone := "America/Vancouver"
+	if i >= 4 {
+		zone = "Asia/Tokyo"
+	}
+	if !strings.Contains(r.Messages[0].Content, zone) {
+		return nil, io.ErrUnexpectedEOF
+	}
 	if step > 0 && f.policy == rules.Allow && f.calls.Load() > 0 && !strings.Contains(r.Messages[len(r.Messages)-1].Content, "Public evidence") {
 		return &llm.Response{Message: llm.Message{Content: "missing evidence"}}, nil
 	}
@@ -50,7 +58,7 @@ func (f *publicFixture) Stream(_ context.Context, r llm.Request, _ func(llm.Even
 	calls := []llm.ToolCall{
 		{ID: "a", Name: "web_search", Arguments: "{\"query\":\"wombat habitats\"}"},
 		{ID: "b", Name: "web_search", Arguments: "{\"query\":\"wombat diet\"}"},
-		{ID: "c", Name: "web_read", Arguments: "{\"url\":\"https://docs.example/source\"}"},
+		{ID: "c", Name: "web_read", Arguments: "{\"url\":\"https://timeapi.io/api/Time/current/zone?timeZone=Europe%2FMoscow\"}"},
 	}
 	return &llm.Response{Message: llm.Message{ToolCalls: calls[step : step+1]}}, nil
 }
@@ -63,6 +71,7 @@ func TestPairedChatPublicLookups(t *testing.T) {
 		asks, sent int32
 	}{
 		{"no provider", core.DefaultAccess, rules.Allow, 0, 0},
+		{"full", core.AccessFull, rules.Allow, 0, 6},
 		{"default", core.DefaultAccess, rules.Allow, 0, 6},
 		{"files off", core.AccessOff, rules.Allow, 0, 6},
 		{"ask", core.AccessAsk, rules.Allow, 6, 0},
@@ -105,6 +114,7 @@ func TestPairedChatPublicLookups(t *testing.T) {
 				}
 				t.Fatal("missing provider was not reported to phone")
 			}
+			ctx = core.WithZone(ctx, "America/Vancouver")
 			info, err := c.Start(ctx, core.NewSession{Prompt: "research wombats", Mode: core.ModeChat, Grants: []string{"web_search", "web_read"}})
 			if err != nil || info.Owner != "desk" {
 				t.Fatal(info, err)
@@ -117,7 +127,7 @@ func TestPairedChatPublicLookups(t *testing.T) {
 					if _, err := c.Session(ctx, info.ID); err != nil {
 						t.Fatal(err)
 					}
-					if err := c.Prompt(ctx, info.ID, "check again"); err != nil {
+					if err := c.Prompt(core.WithZone(ctx, "Asia/Tokyo"), info.ID, "check again\n\n"+core.VoiceTag); err != nil {
 						t.Fatal(err)
 					}
 				}

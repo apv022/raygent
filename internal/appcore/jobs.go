@@ -50,7 +50,7 @@ func (h *hotCore) localJobs(ctx context.Context, q jobs.Request) (jobs.View, err
 
 type jobHost struct{ h *hotCore }
 
-func (j jobHost) inspect(expected *jobs.Target, session, prompt, data string) (jobs.Target, jobs.Run, error) {
+func (j jobHost) inspect(expected *jobs.Target, session, prompt, data, zone string) (jobs.Target, jobs.Run, error) {
 	h := j.h
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -77,15 +77,15 @@ func (j jobHost) inspect(expected *jobs.Target, session, prompt, data string) (j
 		return jobs.Target{}, jobs.Run{}, jobs.ErrUnavailable
 	}
 	// StartSchedule checks the remaining binding under the task lock.
-	run, e := a.StartSchedule(*expected, prompt, data)
+	run, e := a.StartSchedule(*expected, prompt, data, zone)
 	return *expected, run, e
 }
 func (j jobHost) Inspect(id, prompt string) (jobs.Target, error) {
-	t, _, e := j.inspect(nil, id, prompt, "")
+	t, _, e := j.inspect(nil, id, prompt, "", "")
 	return t, e
 }
-func (j jobHost) Start(t jobs.Target, prompt, data string) (jobs.Run, error) {
-	_, r, e := j.inspect(&t, t.Session, prompt, data)
+func (j jobHost) Start(t jobs.Target, prompt, data, zone string) (jobs.Run, error) {
+	_, r, e := j.inspect(&t, t.Session, prompt, data, zone)
 	return r, e
 }
 

@@ -43,6 +43,7 @@ final class PhoneLink {
         c.setRequestProperty("X-Raygent-Native-Voice", secret);
         if (op.equals("turn")) {
             c.setRequestProperty("X-Raygent-Call", id);
+            c.setRequestProperty("X-Raygent-Zone", java.util.TimeZone.getDefault().getID());
             c.setRequestProperty("X-Raygent-Turn", Integer.toString(++sequence));
             c.setRequestProperty("Content-Type", "audio/wav");
             upload = c;

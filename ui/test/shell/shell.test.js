@@ -2395,6 +2395,7 @@ test('voice continues the selected Raygent session even with an obsolete provide
     assert.equal(requests.length, 1);
     assert.equal(requests[0].action, 'raygent.prompt');
     assert.equal(requests[0].args.session, id);
+    assert.equal(requests[0].args.zone, a.w.Intl.DateTimeFormat().resolvedOptions().timeZone);
     assert.equal(log.speechBinding, 'local');
     click(a, '#call-end');
   } finally {

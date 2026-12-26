@@ -164,7 +164,7 @@ func TestProjectShellProtocols(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			run, e := agent.StartSchedule(target, "Review the synthetic pass", `{"new":2}`)
+			run, e := agent.StartSchedule(target, "Review the synthetic pass", `{"new":2}`, "")
 			if e != nil {
 				t.Fatal(e)
 			}
@@ -255,7 +255,7 @@ func checkProjectLevels(t *testing.T, ctx context.Context, a *core.Agent, peer *
 				if e != nil {
 					t.Fatal(e)
 				}
-				if _, e = a.StartSchedule(target, "test", ""); e != nil {
+				if _, e = a.StartSchedule(target, "test", "", ""); e != nil {
 					t.Fatal(e)
 				}
 			} else if e := peer.Prompt(ctx, s.ID, "test"); e != nil {
@@ -302,7 +302,7 @@ func checkProjectLevels(t *testing.T, ctx context.Context, a *core.Agent, peer *
 	if e != nil {
 		t.Fatal(e)
 	}
-	run, e := a.StartSchedule(target, "test", "")
+	run, e := a.StartSchedule(target, "test", "", "")
 	if e != nil {
 		t.Fatal(e)
 	}

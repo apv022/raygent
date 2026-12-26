@@ -148,7 +148,7 @@ func TestScheduledChatPodman(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	job, e := a.StartSchedule(target, "repeat", "")
+	job, e := a.StartSchedule(target, "repeat", "", "")
 	if e != nil {
 		t.Fatal(e)
 	}

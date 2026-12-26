@@ -322,11 +322,54 @@ var publicName = regexp.MustCompile(`^(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*$`)
 var localName = regexp.MustCompile(`\.(?:localhost|local|internal|lan|home|arpa|onion)$`)
 var reviewLookup = regexp.MustCompile(`(?i)@|[\\\x00-\x1f]|[a-z0-9_-]{32,}|\b(?:password|secret|token|sessionid|private|soldrive|localhost|internal|authorization|signature|unsubscribe|delete|logout|reset)\b|/(?:work|home|users|etc|scratch)/|\b(?:\d{1,3}\.){3}\d{1,3}\b|\d(?:[ ().+-]*\d){8,}`)
 
+// Decode once and allow only familiar lookup parameters with plain values.
+// Unknown keys, opaque values, nested URLs and repeated keys still need review.
+var lookupWords = regexp.MustCompile(`^[\pL\pN][\pL\pN _./-]{0,95}$`)
+var lookupAction = regexp.MustCompile(`(?i)\b(?:send|share|publish|submit|confirm|approve|accept|subscribe|remove|revoke|activate|invite|transfer|pay|update|post|write)\b`)
+
+func publicParameters(u *url.URL) bool {
+	if lookupAction.MatchString(u.Path) {
+		return false
+	}
+	if u.RawQuery == "" {
+		return true
+	}
+	values, err := url.ParseQuery(u.RawQuery)
+	if err != nil || len(values) == 0 || len(values) > 6 || len(u.RawQuery) > 512 {
+		return false
+	}
+	for key, v := range values {
+		if len(v) != 1 || !lookupWords.MatchString(v[0]) || reviewLookup.MatchString(v[0]) || lookupAction.MatchString(v[0]) || strings.Contains(v[0], "..") {
+			return false
+		}
+		switch strings.ToLower(key) {
+		case "timezone", "tz", "zone":
+			if v[0] == "Local" {
+				return false
+			}
+			if _, err := time.LoadLocation(v[0]); err != nil {
+				return false
+			}
+		case "page", "limit", "offset", "per_page":
+			if n, err := strconv.Atoi(v[0]); err != nil || n < 0 || n > 10000 {
+				return false
+			}
+		case "q", "query", "search", "lang", "language", "format", "sort", "order", "units", "country", "city":
+			if strings.Contains(v[0], "/") {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // Only simple public HTTPS lookups qualify. DNS answers are checked at dial time too.
 // Keep custom endpoints, signed URLs and potentially personal terms under review.
 func (cfg WebConfig) publicLookup(u *url.URL, query string) bool {
 	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
-	if u.Scheme != "https" || u.Port() != "" && u.Port() != "443" || !publicName.MatchString(host) || localName.MatchString(host) || u.RawQuery != "" || u.RawPath != "" || cfg.sensitive(u.String()) {
+	if u.Scheme != "https" || u.Port() != "" && u.Port() != "443" || !publicName.MatchString(host) || localName.MatchString(host) || !publicParameters(u) || u.RawPath != "" || cfg.sensitive(u.String()) {
 		return false
 	}
 	for _, h := range cfg.AllowLocal {
@@ -574,6 +617,33 @@ func HTMLText(s string) string {
 
 // ---- Sol Tasks and Calendar ----
 
+// Resolve structured date values only. Free text is never parsed or rewritten
+// here. Sol's quick parser uses the receiving device's date, so ask the model
+// for structured fields instead of risking a duplicate or wrong-day write.
+func plannerDates(s *Session, action string, raw *json.RawMessage) error {
+	if s == nil || s.LocalNow == nil || (action != "tasks.add" && action != "tasks.update") {
+		return nil
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(*raw, &fields) != nil {
+		return nil
+	}
+	var due, quick string
+	_ = json.Unmarshal(fields["due"], &due)
+	_ = json.Unmarshal(fields["quick"], &quick)
+	now := s.LocalNow()
+	if quick != "" && due == "" {
+		return fmt.Errorf("nothing added. Use title and structured fields instead of quick. For a dated task use due YYYY-MM-DD (today %s), otherwise omit due", now.Format(time.DateOnly))
+	}
+	delta, ok := map[string]int{"yesterday": -1, "today": 0, "tomorrow": 1}[strings.ToLower(strings.TrimSpace(due))]
+	if !ok {
+		return nil
+	}
+	fields["due"], _ = json.Marshal(now.AddDate(0, 0, delta).Format(time.DateOnly))
+	*raw, _ = json.Marshal(fields)
+	return nil
+}
+
 // solScopedTool runs only <app>.* actions of the owner's Sol, through the core's Sol link.
 type solScopedTool struct {
 	app string // "tasks" or "calendar"
@@ -612,7 +682,7 @@ func (t *solScopedTool) Def() llm.Tool {
 	}[t.app]
 	desc := fmt.Sprintf("Sol %s (%s). Use actions for schemas.", GrantLabels[t.app], verbs)
 	if t.app == "calendar" {
-		desc += " For \"next\", \"upcoming\" or \"soon\" questions use upcoming (args: query = words such as \"exam\", limit): it uses this device's clock and time zone, " +
+		desc += " For \"next\", \"upcoming\" or \"soon\" questions use upcoming (args: query = words such as \"exam\", limit): it uses the conversation clock, " +
 			"leaves out events that are over, sorts by start and says when nothing matches; don't pick dates yourself."
 	}
 	return llm.Tool{
@@ -625,7 +695,7 @@ func (t *solScopedTool) Def() llm.Tool {
 	}
 }
 
-func (t *solScopedTool) Prepare(_ *Session, args string) (*Prepared, error) {
+func (t *solScopedTool) Prepare(s *Session, args string) (*Prepared, error) {
 	var a struct {
 		Action string          `json:"action"`
 		Args   json.RawMessage `json:"args"`
@@ -664,6 +734,9 @@ func (t *solScopedTool) Prepare(_ *Session, args string) (*Prepared, error) {
 	if !plannerAction(act) {
 		return nil, fmt.Errorf("use Sol directly for %s", act)
 	}
+	if err := plannerDates(s, act, &a.Args); err != nil {
+		return nil, err
+	}
 	if act == "calendar.upcoming" {
 		var in struct {
 			Query string `json:"query"`
@@ -680,6 +753,9 @@ func (t *solScopedTool) Prepare(_ *Session, args string) (*Prepared, error) {
 			now := time.Now
 			if t.cfg.Now != nil {
 				now = t.cfg.Now
+			}
+			if s != nil && s.LocalNow != nil {
+				now = s.LocalNow
 			}
 			out, err := upcoming(ctx, t.cfg.Sol, now(), in.Query, in.Limit)
 			if err != nil {

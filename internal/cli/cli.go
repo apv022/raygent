@@ -14,6 +14,7 @@ import (
 	"github.com/apv022/raygent/internal/agentdir"
 	"github.com/apv022/raygent/internal/chatgpt"
 	"github.com/apv022/raygent/internal/config"
+	"github.com/apv022/raygent/internal/core"
 	"github.com/apv022/raygent/internal/learn"
 	"github.com/apv022/raygent/internal/llm"
 	"github.com/apv022/raygent/internal/llm/openai"
@@ -132,7 +133,7 @@ func Run(ctx context.Context, args []string, env Env) int {
 	if len(rest) == 0 || strings.HasPrefix(rest[0], "--") {
 		// Plain `raygent` in a terminal: the TUI, working in this directory.
 		if env.Stdin != nil && isTerminal(env.Stdin) {
-			return report(env, cmdTUI(ctx, g, rest, env))
+			return report(env, cmdTUI(terminalZone(ctx), g, rest, env))
 		}
 		fmt.Fprint(env.Stderr, usage)
 		return exitUsage
@@ -158,9 +159,9 @@ func Run(ctx context.Context, args []string, env Env) int {
 	case "rules":
 		return report(env, cmdRules(g, cmdArgs, env))
 	case "run":
-		return report(env, cmdRun(ctx, g, cmdArgs, env))
+		return report(env, cmdRun(terminalZone(ctx), g, cmdArgs, env))
 	case "tui":
-		return report(env, cmdTUI(ctx, g, cmdArgs, env))
+		return report(env, cmdTUI(terminalZone(ctx), g, cmdArgs, env))
 	case "kokoro":
 		if len(cmdArgs) < 1 || cmdArgs[0] != "install" || len(cmdArgs) > 2 || len(cmdArgs) == 2 && cmdArgs[1] != "--yes" {
 			return report(env, usageError{"usage: raygent kokoro install [--yes]"})
@@ -391,4 +392,14 @@ func isTerminal(r io.Reader) bool {
 	}
 	st, err := f.Stat()
 	return err == nil && st.Mode()&os.ModeCharDevice != 0
+}
+
+// Read the initiating terminal's zone, never the SSH target of a paired RPC.
+func terminalZone(ctx context.Context) context.Context {
+	zone, ok := os.LookupEnv("TZ")
+	if !ok {
+		path, _ := os.Readlink("/etc/localtime")
+		_, zone, _ = strings.Cut(path, "zoneinfo/")
+	}
+	return core.WithZone(ctx, strings.TrimPrefix(zone, ":"))
 }

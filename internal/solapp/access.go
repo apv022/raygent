@@ -115,6 +115,7 @@ func (a *App) chatCoder(w http.ResponseWriter, r *http.Request) {
 	}
 	var q struct {
 		core.Dispatch
+		Zone      string  `json:"zone"`
 		RequestID string  `json:"request_id"`
 		Device    *string `json:"device"`
 		Project   string  `json:"project"`
@@ -129,7 +130,7 @@ func (a *App) chatCoder(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Review and approve a named Coder task.", 400)
 		return
 	}
-	info, err := a.cfg.Core.Start(r.Context(), core.NewSession{RequestID: q.RequestID, Dispatch: &q.Dispatch,
+	info, err := a.cfg.Core.Start(core.WithZone(r.Context(), q.Zone), core.NewSession{RequestID: q.RequestID, Dispatch: &q.Dispatch,
 		Project: q.Project, ProjectDevice: *q.Device, Mode: core.ModeCoder, Origin: core.OriginClient,
 		Prompt: q.Name + "\n" + q.Brief, NoDefaultGrants: true, Tainted: true})
 	if err != nil {

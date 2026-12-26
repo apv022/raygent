@@ -39,6 +39,14 @@ func (s *session) followUpToolLocked(t *task) tools.Tool {
 	return followUpTool{s, t}
 }
 func (s *session) callTool(t *task, name string) tools.Tool {
+	if name == "current_time" {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.hasClock(t) {
+			return clockTool{s.a.now}
+		}
+		return nil
+	}
 	if name != "follow_up" && name != "wait_for_next_check" {
 		return s.tool(name)
 	}
@@ -60,7 +68,7 @@ func (f followUpTool) Def() llm.Tool {
  "id":{"type":"string","description":"From list, only when modifying a job"},
  "trigger":{"type":"string","description":"completion for a single script, timer for a delay, at for a future RFC3339 timestamp, repeat for cron or interval, check to repeat until condition met"},
  "when":{"type":"string","description":"Empty for completion. Otherwise 15m, 2h, RFC3339 timestamp or five-field cron"},
- "zone":{"type":"string","description":"IANA timezone, defaults to UTC"},
+ "zone":{"type":"string","description":"IANA timezone, defaults to the conversation zone"},
  "prompt":{"type":"string","description":"Fixed instructions including condition and what to report here"},
  "runs":{"type":"integer","description":"Lifetime maximum starts, 1 to 24, default 1. Use only the requested number."}
  },"required":["action"]}`)}
@@ -143,7 +151,12 @@ func (f followUpTool) Prepare(ts *tools.Session, args string) (*tools.Prepared, 
 		}
 	}
 	if q.Zone == "" {
-		q.Zone = "UTC"
+		f.s.mu.Lock()
+		q.Zone = f.s.zone
+		f.s.mu.Unlock()
+		if q.Zone == "" {
+			q.Zone = "UTC"
+		}
 	}
 	if in.Runs == 0 {
 		in.Runs = 1

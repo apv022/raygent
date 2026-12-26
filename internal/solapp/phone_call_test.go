@@ -92,9 +92,12 @@ func (p *fixturePhone) Voice(ctx context.Context, q voice.Request) (voice.Result
 	panic("unexpected speech op")
 }
 
-func (p *fixturePhone) Start(_ context.Context, s core.NewSession) (core.SessionInfo, error) {
+func (p *fixturePhone) Start(ctx context.Context, s core.NewSession) (core.SessionInfo, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.paired != nil && core.Zone(ctx) != "America/Vancouver" {
+		p.t.Error("missing start zone")
+	}
 	if len(p.keys) != 0 || s.Mode != core.ModeChat || s.Prompt != "same words\n\n(Spoken on a voice call.)" || len(s.RequestID) != 32 {
 		p.t.Error("invalid start")
 	}
@@ -104,6 +107,9 @@ func (p *fixturePhone) Start(_ context.Context, s core.NewSession) (core.Session
 func (p *fixturePhone) Prompt(ctx context.Context, id core.SessionID, text string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.paired != nil && core.Zone(ctx) != "America/Vancouver" {
+		p.t.Error("missing prompt zone")
+	}
 	key := core.RequestID(ctx)
 	if id != "fixture-chat" || len(p.keys) != 1 || key == p.keys[0] || len(key) != 32 || !strings.HasPrefix(text, "same words") {
 		p.t.Error("wrong follow-up")
@@ -136,7 +142,7 @@ func TestPhonePCMWithJava(t *testing.T) {
 	defer s.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, os.Getenv("RAYGENT_TEST_JAVA"), "-Dsun.net.http.allowRestrictedHeaders=true", "-cp", classes, "app.raygent.PhoneConversationTest", s.URL)
+	cmd := exec.CommandContext(ctx, os.Getenv("RAYGENT_TEST_JAVA"), "-Duser.timezone=America/Vancouver", "-Dsun.net.http.allowRestrictedHeaders=true", "-cp", classes, "app.raygent.PhoneConversationTest", s.URL)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v %s", err, out)
@@ -145,7 +151,7 @@ func TestPhonePCMWithJava(t *testing.T) {
 	p.mu.Lock()
 	p.blocking = make(chan struct{})
 	p.mu.Unlock()
-	cmd = exec.CommandContext(ctx, os.Getenv("RAYGENT_TEST_JAVA"), "-Dsun.net.http.allowRestrictedHeaders=true", "-cp", classes, "app.raygent.PhoneConversationTest", s.URL, "stop")
+	cmd = exec.CommandContext(ctx, os.Getenv("RAYGENT_TEST_JAVA"), "-Duser.timezone=America/Vancouver", "-Dsun.net.http.allowRestrictedHeaders=true", "-cp", classes, "app.raygent.PhoneConversationTest", s.URL, "stop")
 	signal, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)

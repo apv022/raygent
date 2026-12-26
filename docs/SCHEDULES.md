@@ -152,3 +152,17 @@ most six model requests, 4096 requested output tokens per response, a
 48000-token usage and context check and a ten-minute model inactivity
 timer. Runner limits still apply. Token estimates and provider reporting
 are not a billing guarantee. Set provider-side spend limits as well.
+
+## Which clock is used?
+
+Raygent takes the instant from the runner and the time zone from your browser
+or phone. The terminal uses TZ or the local zoneinfo link. Each conversation
+remembers the last valid zone across restarts. A schedule uses its own saved
+zone even while you travel. Without a known zone the clock is labelled UTC.
+Ask “What time is it in Moscow?” for a local conversion. No time service is
+needed. Ordinary model usage still applies.
+
+For Sol Tasks, Raygent converts structured due values of yesterday, today
+and tomorrow to calendar dates in the turn's zone. It asks the model to
+supply structured fields if a quick entry could use the Sol host's date.
+Existing tasks are unchanged.

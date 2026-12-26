@@ -48,6 +48,7 @@ var errNoArchive = errors.New("the agent on that device can't archive chats yet 
 const Path = "/_raygent/remote"
 
 type request struct {
+	Zone       string                `json:"zone,omitempty"`
 	Jobs       *jobs.Request         `json:"jobs,omitempty"`
 	Daily      *planning.Request     `json:"daily,omitempty"`
 	Deletion   *core.DeleteOptions   `json:"deletion,omitempty"`
@@ -134,6 +135,7 @@ func serveConn(ctx context.Context, c core.Core, conn net.Conn, caller sol.Calle
 		writeLine(conn, answer{E: "bad request"})
 		return
 	}
+	ctx = core.WithZone(ctx, req.Zone)
 	if !local && req.M == "confirm" && strings.HasPrefix(req.ConfirmI, "follow-") {
 		admin, ok := c.(interface {
 			AllowFollowUp(context.Context, sol.Caller) bool
@@ -497,6 +499,7 @@ var _ core.Core = (*Client)(nil)
 func NewClient(dial DialFunc, node string) *Client { return &Client{dial: dial, node: node} }
 
 func (c *Client) call(ctx context.Context, q request, out any) error {
+	q.Zone = core.Zone(ctx)
 	timeout := 30 * time.Second
 	if q.M == "project-start" || q.M == "project-start-access" || q.M == "chat-coder-start" {
 		timeout = 6 * time.Minute

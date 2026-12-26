@@ -46,12 +46,12 @@ func TestScheduledTurn(t *testing.T) {
 	}
 	wrong := target
 	wrong.Node = "elsewhere"
-	if _, e = a.StartSchedule(wrong, "review", ""); e == nil {
+	if _, e = a.StartSchedule(wrong, "review", "", ""); e == nil {
 		t.Fatal("wrong node")
 	}
 	notices := make(chan string, 1)
 	a.notify = func(kind, id, event string, _ time.Duration) { notices <- kind }
-	run, e := a.StartSchedule(target, "review", `{"failures":1}`)
+	run, e := a.StartSchedule(target, "review", `{"failures":1}`, "")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -92,7 +92,7 @@ func TestScheduledChatUsesCurrentWorkbox(t *testing.T) {
 		if _, err := e.a.SetChatAccess(ctx, level); err != nil {
 			t.Fatal(err)
 		}
-		job, err := e.a.StartSchedule(target, "test", "")
+		job, err := e.a.StartSchedule(target, "test", "", "")
 		if err != nil {
 			t.Fatal(err)
 		}

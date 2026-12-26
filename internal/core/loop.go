@@ -62,7 +62,7 @@ func (a *Agent) runTask(ctx context.Context, s *session, t *task, prompts []foll
 	invalidShellRounds := 0
 	for _, p := range prompts {
 		if p.job == nil {
-			a.addUser(s, p.text)
+			a.addUser(s, p.text, p.zone)
 		}
 	}
 	for {
@@ -119,11 +119,14 @@ func (a *Agent) runTask(ctx context.Context, s *session, t *task, prompts []foll
 }
 
 // addUser appends a prompt to the history and the log.
-func (a *Agent) addUser(s *session, text string) {
+func (a *Agent) addUser(s *session, text, zone string) {
 	s.mu.Lock()
+	if validZone(zone) {
+		s.zone = zone
+	}
 	defer s.mu.Unlock()
 	s.history = append(s.history, llm.Message{Role: llm.RoleUser, Content: text})
-	a.logEntry(s, entry{Type: entUser, Text: text})
+	a.logEntry(s, entry{Type: entUser, Text: text, Zone: s.zone})
 	s.emitLocked(Event{Type: EvUser, Text: a.red.String(text)})
 	s.lastUser = int64(len(s.events))
 }
@@ -136,7 +139,7 @@ func (a *Agent) drainQueue(s *session) {
 	s.queue = nil
 	s.mu.Unlock()
 	for _, p := range q {
-		a.addUser(s, p.text)
+		a.addUser(s, p.text, p.zone)
 	}
 }
 
@@ -169,6 +172,16 @@ func (a *Agent) callModel(ctx context.Context, s *session, t *task, m Model) (ll
 	s.tmu.RLock()
 	defs := s.defs
 	s.tmu.RUnlock()
+	zone := s.turnZone(t)
+	if zone == "" {
+		msgs[0].Content += "\nUTC " + a.now().UTC().Format(time.RFC3339) + " (ask local zone)."
+	} else {
+		msgs[0].Content += "\nCurrent clock for this turn: " + clockText(a.now(), zone) + " Resolve relative dates in this zone unless asked otherwise. For Sol actions use explicit YYYY-MM-DD dates, never relative quick parsing on the host. Check returned dates against the request before claiming success. Report discrepancies and do not duplicate writes."
+	}
+	if s.hasClock(t) {
+		defs = append(slices.Clone(defs), clockTool{a.now}.Def())
+		msgs[0].Content += " Use current_time for other time zones. Never look up the current time on the web."
+	}
 	if extra := s.followUpToolLocked(t); extra != nil {
 		defs = append(slices.Clone(defs), extra.Def())
 		if t.job == nil {

@@ -393,7 +393,7 @@ func (a *Agent) Start(ctx context.Context, ns NewSession) (SessionInfo, error) {
 		a.linked[s.info.ChatParent] = s
 	}
 	a.mu.Unlock()
-	a.startTaskLocked(s, []followUp{{text: ns.Prompt}})
+	a.startTaskLocked(s, []followUp{{text: ns.Prompt, zone: Zone(ctx)}})
 	info := s.info
 	s.mu.Unlock()
 	return info, nil
@@ -432,7 +432,7 @@ func (a *Agent) Prompt(ctx context.Context, id SessionID, text string) error {
 	if s.task != nil && s.task.job != nil {
 		return errors.New("scheduled turn in progress. Stop it or wait before sending")
 	}
-	f := followUp{id: RequestID(ctx), text: text, queued: s.task != nil}
+	f := followUp{zone: Zone(ctx), id: RequestID(ctx), text: text, queued: s.task != nil}
 	if f.queued && f.id == "" {
 		f.id = randomHex(16)
 	}

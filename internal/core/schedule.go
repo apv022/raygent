@@ -12,6 +12,7 @@ import (
 )
 
 type scheduled struct {
+	zone           string
 	check, waiting bool
 	text, id       string
 	result         chan string
@@ -48,7 +49,7 @@ func (a *Agent) ScheduleTarget(id, prompt string) (jobs.Target, error) {
 	defer s.mu.Unlock()
 	return a.scheduleTarget(s, prompt)
 }
-func (a *Agent) StartSchedule(expected jobs.Target, prompt, data string) (jobs.Run, error) {
+func (a *Agent) StartSchedule(expected jobs.Target, prompt, data, zone string) (jobs.Run, error) {
 	s, e := a.owned(SessionID(expected.Session))
 	if e != nil {
 		return jobs.Run{}, jobs.ErrUnavailable
@@ -63,7 +64,10 @@ func (a *Agent) StartSchedule(expected jobs.Target, prompt, data string) (jobs.R
 	if s.task != nil {
 		return jobs.Run{}, jobs.ErrBusy
 	}
-	j := &scheduled{text: prompt, id: randomHex(16), result: make(chan string, 1)}
+	if zone != "" && !validZone(zone) {
+		return jobs.Run{}, jobs.ErrUnavailable
+	}
+	j := &scheduled{zone: zone, text: prompt, id: randomHex(16), result: make(chan string, 1)}
 	if data == jobs.Check {
 		j.check = true
 		j.text += "\nConditional check. Use ordinary tools to verify the condition. If unmet, call wait_for_next_check alone without a text reply. If satisfied, give the final update, which stops this schedule. Report blockers truthfully."

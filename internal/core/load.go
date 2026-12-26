@@ -194,7 +194,7 @@ func (r *replay) entry(e entry) {
 			s.receipts = make(map[string]receipt)
 		}
 		s.receipts[e.RequestID] = receipt{e.Digest, EvQueued}
-		r.admitted = append(r.admitted, followUp{id: e.RequestID, text: e.Text, queued: e.Queued})
+		r.admitted = append(r.admitted, followUp{zone: e.Zone, id: e.RequestID, text: e.Text, queued: e.Queued})
 		if !e.Queued {
 			return
 		}
@@ -251,6 +251,9 @@ func (r *replay) entry(e entry) {
 		s.info.ScheduleNotice = e.RequestID
 		ev.Type, ev.RequestID = "schedule_notice", e.RequestID
 	case entUser:
+		if validZone(e.Zone) {
+			s.zone = e.Zone
+		}
 		if s.info.ChatParent != "" {
 			s.info.CoderStatus = "interrupted"
 		}

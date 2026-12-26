@@ -71,7 +71,7 @@ func (t *solCallTool) Def() llm.Tool {
 	}
 }
 
-func (t *solCallTool) Prepare(_ *Session, args string) (*Prepared, error) {
+func (t *solCallTool) Prepare(s *Session, args string) (*Prepared, error) {
 	var a struct {
 		Action string          `json:"action"`
 		Args   json.RawMessage `json:"args"`
@@ -82,6 +82,11 @@ func (t *solCallTool) Prepare(_ *Session, args string) (*Prepared, error) {
 	}
 	if !strings.Contains(a.Action, ".") {
 		return nil, errors.New("action must be app.action, e.g. raychat.send")
+	}
+	if a.Person == "" {
+		if err := plannerDates(s, a.Action, &a.Args); err != nil {
+			return nil, err
+		}
 	}
 	cmd := []string{"do", a.Action}
 	if a.Person != "" {

@@ -1873,13 +1873,13 @@ async function said(text) {
   try {
     if (!state.cur || state.libChat) {
       const prompt = spokenPrompt(state.libChat ? libraryPrompt(state.libChat.messages, text) : text);
-      const out = await call('raygent.start', { ...newTask(prompt), request_id: requestID() });
+      const out = await call('raygent.start', { ...newTask(prompt), zone: clientZone(), request_id: requestID() });
       if (voice.audio !== audio) return true;
       Object.assign(voice, { session: out.session, afterSeq: 0, waiting: true });
       open(out.session);
     } else {
       Object.assign(voice, { session: state.cur, afterSeq: state.tl.lastSeq, waiting: true });
-      await call('raygent.prompt', { session: state.cur, text: spokenPrompt(text), request_id: requestID() });
+      await call('raygent.prompt', { session: state.cur, text: spokenPrompt(text), zone: clientZone(), request_id: requestID() });
     }
     if (voice.waiting && voice.phase === 'thinking') allowInterruption();
     workingCue();
@@ -2410,10 +2410,10 @@ $('compose').addEventListener('submit', async (e) => {
 const pendingSend = new Map();
 const requestID = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
 function startTypedTask(task) {
-  return admitSend('start', JSON.stringify(task), id => call('raygent.start', {...task, request_id:id}));
+  return admitSend('start', JSON.stringify(task), id => call('raygent.start', {...task, zone: clientZone(), request_id:id}));
 }
 function sendFollowUp(session, text) {
-  return admitSend(session, text, id => call('raygent.prompt', { session, text, request_id:id }));
+  return admitSend(session, text, id => call('raygent.prompt', { session, text, zone: clientZone(), request_id:id }));
 }
 async function admitSend(session, text, send) {
   const key = 'raygent.send.' + session;
@@ -3569,7 +3569,7 @@ $('dispatch-form').onsubmit = async e => {
     $('dispatch-dialog').close();
     renderHead();
     const out = await admitSend('coder.' + d.chat, JSON.stringify(task),
-      request_id => folderRequest({...task, request_id}, '/api/chat-coder'));
+      request_id => folderRequest({...task, zone: clientZone(), request_id}, '/api/chat-coder'));
     startingCoders.delete(d.chat);
     if (d.chat === state.cur && !linkedCoder(d.chat)) {
       render($('coder-bar'), html`<span role="status">Coder · ${out.status} · ${out.session}</span>`);
@@ -3681,6 +3681,7 @@ function closeNewFolder() {
   $('cf-name').value = '';
   $('cf-error').hidden = true;
 }
+function clientZone() { return Intl.DateTimeFormat().resolvedOptions().timeZone; }
 async function folderRequest(data, path = '/api/project-folder') {
   const res = await fetch(path, { method: 'POST', redirect: 'error', cache: 'no-store',
     headers: { 'Content-Type': 'application/json', 'X-Raygent-Settings': 'access' }, body: JSON.stringify(data) });

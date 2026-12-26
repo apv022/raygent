@@ -102,7 +102,7 @@ func (c *androidVoiceControl) turn(w http.ResponseWriter, r *http.Request) {
 	chat := p.chat
 	c.mu.Unlock()
 	defer func() { c.mu.Lock(); p.busy = false; c.mu.Unlock() }()
-	ctx, cancel := context.WithTimeout(p.ctx, 90*time.Second)
+	ctx, cancel := context.WithTimeout(core.WithZone(p.ctx, r.Header.Get("X-Raygent-Zone")), 90*time.Second)
 	defer cancel()
 	detach := context.AfterFunc(r.Context(), cancel)
 	defer detach()
