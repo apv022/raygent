@@ -1,43 +1,31 @@
 package core
 
-import "context"
+import (
+	"context"
+	"errors"
+	"unicode/utf8"
+)
 
-// Controls the web UI offers on a session beyond Core. Each is optional: a core that lacks one
-// answers "not available" and the UI leaves the control out.
+// Controls the owner's own interfaces offer on a session beyond Core. Each is optional: a core
+// that lacks one answers ErrNoControl and the page leaves the control out.
 
-// ProcessRequest is one operation on a session's background processes.
-//
-//	list                        the live and recently ended processes; an empty Session lists every session's
-//	read      ID, After, Max    log bytes from After (negative: the last Max bytes)
-//	input     ID, Input         bytes for the process's terminal or stdin, sent as they are
-//	resize    ID, Cols, Rows    a PTY's window size
-//	interrupt ID                the interrupt signal (Ctrl+C)
-//	stop      ID                terminate, then kill
-type ProcessRequest struct {
-	Session SessionID `json:"session"`
-	Op      string    `json:"op"`
-	ID      string    `json:"id,omitempty"`
-	After   int64     `json:"after,omitempty"`
-	Max     int       `json:"max,omitempty"`
-	Input   string    `json:"input,omitempty"`
-	Cols    int       `json:"cols,omitempty"`
-	Rows    int       `json:"rows,omitempty"`
+// ErrNoControl is what a core, or an older paired runner, answers for a control it lacks.
+var ErrNoControl = errors.New("this runner can't do that yet (update Raygent there)")
+
+// ProcessTyper sends what the owner types to a command that waits for input. A single Ctrl+C
+// byte interrupts it.
+type ProcessTyper interface {
+	TypeProcess(ctx context.Context, id SessionID, process, input string) error
 }
 
-// SessionProcess is a process together with the chat it belongs to.
-type SessionProcess struct {
-	ProcessInfo
-	Session SessionID `json:"session"`
+// ToolLogger reads the whole output of a finished tool call, by byte range.
+type ToolLogger interface {
+	// ToolLog returns at most max bytes from after; a negative after counts from the end.
+	ToolLog(ctx context.Context, id SessionID, call string, after int64, max int) (LogChunk, error)
 }
 
-// ProcessView answers a ProcessRequest. Text is redacted like everything clients see.
-type ProcessView struct {
-	Processes []SessionProcess `json:"processes"`
-	LogChunk
-}
-
-// LogChunk is a piece of a saved log. From and Next are byte offsets; asking again with
-// After = Next continues where this piece ended. Size is the whole log so far.
+// LogChunk is a piece of a saved output. Asking again with After = Next continues where it
+// ended; Size is the whole.
 type LogChunk struct {
 	Text string `json:"text,omitempty"`
 	From int64  `json:"from,omitempty"`
@@ -45,12 +33,51 @@ type LogChunk struct {
 	Size int64  `json:"size,omitempty"`
 }
 
-// ProcessController lists and steers background processes.
-type ProcessController interface {
-	Processes(ctx context.Context, q ProcessRequest) (ProcessView, error)
+// CutLog takes the piece of text a ToolLog call asks for, on whole characters.
+func CutLog(text string, after int64, maxBytes int) LogChunk {
+	size := len(text)
+	from := int(after)
+	if after < 0 {
+		from = max(0, size+from)
+	}
+	from = min(from, size)
+	for from < size && !utf8.RuneStart(text[from]) {
+		from++
+	}
+	end := min(size, from+maxBytes)
+	for end < size && end > from && !utf8.RuneStart(text[end]) {
+		end--
+	}
+	return LogChunk{Text: text[from:end], From: int64(from), Next: int64(end), Size: int64(size)}
 }
 
-// ToolLogger reads the full saved output of a finished or running tool call, by range.
-type ToolLogger interface {
-	ToolLog(ctx context.Context, id SessionID, callID string, after int64, max int) (LogChunk, error)
+var _ ProcessTyper = (*Agent)(nil)
+var _ ToolLogger = (*Agent)(nil)
+
+// TypeProcess implements ProcessTyper.
+func (a *Agent) TypeProcess(ctx context.Context, id SessionID, process, input string) error {
+	p, err := a.process(id, process)
+	if err != nil {
+		return err
+	}
+	if p.Info().Done() {
+		return errors.New("that command has already ended")
+	}
+	if input == "\x03" {
+		return p.Interrupt(ctx)
+	}
+	return p.Write(ctx, []byte(input))
+}
+
+// ToolLog implements ToolLogger.
+func (a *Agent) ToolLog(_ context.Context, id SessionID, call string, after int64, maxBytes int) (LogChunk, error) {
+	s, err := a.owned(id)
+	if err != nil {
+		return LogChunk{}, err
+	}
+	text, ok := a.fullResult(s, call)
+	if !ok {
+		return LogChunk{}, errors.New("that step has no saved output")
+	}
+	return CutLog(a.red.String(text), after, maxBytes), nil
 }

@@ -28,7 +28,7 @@ func (f clientFunc) Stream(ctx context.Context, req llm.Request, on func(llm.Eve
 func shellAgent(t *testing.T, c llm.Client, state, dir string, change ...func(*Options)) *Agent {
 	t.Helper()
 	o := Options{Node: "desk", AgentDir: state, Decider: decider(allowAll),
-		Sandbox: &sandbox.Host{Workspace: dir},
+		Sandbox: &sandbox.Host{Dir: filepath.Join(t.TempDir(), "keeper")},
 		Models:  func(string) (Model, error) { return Model{Client: c, Name: "m"}, nil }}
 	o.Tools.ShellDir = dir
 	for _, f := range change {
@@ -240,7 +240,7 @@ func TestProviderErrorsByKind(t *testing.T) {
 	t.Run("too long for the model compacts once", func(t *testing.T) {
 		sc := &script{}
 		for i := range 12 {
-			sc.steps = append(sc.steps, call(sh("c"+string(rune('a'+i)), "head -c 5000 /dev/zero | tr '\\0' "+string(rune('a'+i)))))
+			sc.steps = append(sc.steps, call(sh("c"+string(rune('a'+i)), "head -c 5000 /dev/zero | tr '\\0' "+string(rune('a'+i))+" | fold -w 100")))
 		}
 		sc.steps = append(sc.steps, say("done"))
 		n := 0

@@ -246,7 +246,7 @@ function bodyHTML(it, d) {
       ${r?.truncated ? html`<span class="why">Shortened for the model.</span>` : running && it.liveBytes > 24000 ? html`<span class="why">Showing the end of ${fileSize(it.liveBytes)}.</span>` : ''}
       ${why?.action && why.action !== 'allow' && why.rules?.length ? html`<span class="why">Rule ${why.rules.join(', ')}</span>` : ''}
       <span class="grow"></span>
-      ${(r?.truncated || (running && d.type === 'shell') || (it.liveBytes || 0) > 24000) && it.call.id && !state.libChat ? html`<button type="button" class="linkish" data-log="${it.key}">${running ? 'Open live' : 'Full log'}</button>` : ''}
+      ${r && (r.truncated || (it.liveBytes || 0) > 24000) && it.call.id && !state.libChat ? html`<button type="button" class="linkish" data-log="${it.key}">Full log</button>` : ''}
       ${text ? html`<button type="button" class="linkish" data-copy-out="${it.key}">Copy output</button>` : ''}</div>`;
 }
 
@@ -392,7 +392,7 @@ document.addEventListener('click', async (e) => {
   const co = e.target.closest('[data-copy-out], [data-copy-cmd]');
   if (co) { const it = toolItem(co.dataset.copyOut || co.dataset.copyCmd); if (it) copy(co.dataset.copyCmd ? describe(it).command : plainOutput(it.result?.output ?? it.live), co); return; }
   const lg = e.target.closest('[data-log]');
-  if (lg && state.cur) { const it = toolItem(lg.dataset.log); if (it) openLog(state.cur, it.call.id, describe(it).title || it.call.tool, it.status === 'running'); return; }
+  if (lg && state.cur) { const it = toolItem(lg.dataset.log); if (it) openLog(state.cur, it.call.id, describe(it).title || it.call.tool); return; }
   const pr = e.target.closest('[data-proc]');
   if (pr && state.cur) { openProcess(state.cur, pr.dataset.proc); return; }
   if (e.target.closest('[data-open-schedules]')) { openSchedules(); return; }

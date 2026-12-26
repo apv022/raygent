@@ -16,6 +16,7 @@ import (
 	"github.com/apv022/raygent/internal/llm"
 	"github.com/apv022/raygent/internal/redact"
 	"github.com/apv022/raygent/internal/rules"
+	"github.com/apv022/raygent/internal/tools"
 )
 
 // script is a fake model: each call gets the next step's reply. A step may
@@ -373,15 +374,34 @@ func TestFollowUpQueued(t *testing.T) {
 	}
 }
 
+// bigSol is a sol command that prints text, whatever it is asked: a tool with a long result.
+func bigSol(t *testing.T, text string) string {
+	t.Helper()
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "sol")
+	os.WriteFile(filepath.Join(dir, "big.txt"), []byte(text), 0o644)
+	os.WriteFile(bin, []byte("#!/bin/sh\ncat '"+dir+"/big.txt'\n"), 0o755)
+	return bin
+}
+
+func solAgent(t *testing.T, sc *script, text string) *Agent {
+	t.Helper()
+	a, err := New(Options{Node: "desk", AgentDir: t.TempDir(), Decider: decider(allowAll), Tools: tools.Config{SolPath: bigSol(t, text)},
+		Models: func(string) (Model, error) { return Model{Client: sc, Name: "m"}, nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { a.Close() })
+	return a
+}
+
 func TestOutputCapAndSavedFile(t *testing.T) {
 	big := strings.Repeat("line of output\n", 5000)
-	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "big.txt"), []byte(big), 0o644)
 	sc := &script{steps: []func(llm.Request) llm.Response{
-		call(tc("a", "read", map[string]any{"path": filepath.Join(dir, "big.txt"), "limit": 100000})),
+		call(tc("a", "sol", map[string]any{"args": []string{"drive", "ls"}})),
 		say("ok"),
 	}}
-	a := newAgent(t, sc, allowAll)
+	a := solAgent(t, sc, big)
 	if _, _, err := run(t, a, "read big"); err != nil {
 		t.Fatal(err)
 	}

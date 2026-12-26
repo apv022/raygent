@@ -26,10 +26,10 @@ func (a *Agent) runCall(ctx context.Context, s *session, t *task, c llm.ToolCall
 		if off {
 			return a.reject(s, info, fmt.Sprintf("tool %q is not available: the owner turned tools off for this conversation; not run", c.Name))
 		}
-		if c.Name == "run" {
+		if c.Name == "run" || c.Name == "shell" {
 			for _, g := range a.GrantStatus(ctx) {
 				if g.Name == "run" && !g.Available {
-					return a.reject(s, info, "unknown tool run: nothing was run. Check the selected runner in Settings. "+a.red.String(g.Reason))
+					return a.reject(s, info, "unknown tool "+c.Name+": nothing was run. Check the selected runner in Settings. "+a.red.String(g.Reason))
 				}
 			}
 		}
@@ -48,14 +48,18 @@ func (a *Agent) runCall(ctx context.Context, s *session, t *task, c llm.ToolCall
 	d := rules.Decision{Action: rules.Allow, Reason: prep.NoRule}
 	if prep.NoRule == "" {
 		d = a.decider.Decide(prep.Rule, s.rulesSession())
+		for _, more := range prep.Also {
+			if x := a.decider.Decide(more, s.rulesSession()); x.Action == rules.Deny && d.Action != rules.Deny || x.Action == rules.Confirm && d.Action == rules.Allow {
+				d = x
+			}
+		}
+		if prep.Folder {
+			d.Taints = false // the shell of the same box reads the same files
+		}
 	}
 	s.mu.Lock()
-	chat := s.info.Mode == ModeChat
 	projectBox := s.info.Project != ""
 	s.mu.Unlock()
-	if !chat && a.access != nil && workboxTool(c.Name) {
-		return a.reject(s, info, "the Chat Workbox is unavailable in Coder")
-	}
 	s.mu.Lock()
 	stuck := t.stuckLocked(ToolCallInfo{Tool: c.Name, Arguments: c.Arguments})
 	s.mu.Unlock()
@@ -65,7 +69,7 @@ func (a *Agent) runCall(ctx context.Context, s *session, t *task, c llm.ToolCall
 
 	effect := tools.Classify(c.Name, c.Arguments, prep)
 	in := policyInput{Rule: d, NoRule: prep.NoRule != "", Effect: effect, Review: prep.ConfirmOnce,
-		Folder: prep.Rule.Tool == "shell" || projectBox && prep.NoRule == "" && fileRule(prep.Rule.Tool) && c.Name != "memory",
+		Folder: prep.Folder || prep.Rule.Tool == "shell" || projectBox && prep.NoRule == "" && fileRule(prep.Rule.Tool) && c.Name != "memory",
 		Secret: a.leaksSecret(c, prep, effect)}
 	scope := tools.ApprovalScope(c.Name, c.Arguments, prep, effect)
 	var gate accessGate

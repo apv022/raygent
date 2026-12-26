@@ -100,7 +100,7 @@ func (a *Agent) loadSession(id SessionID) (*session, error) {
 		// log names (toolsNamed never adds one), so loading it widens nothing.
 		s.info.Mode = ModeCoder
 	}
-	s.tools = a.toolsNamed(r.toolNames)
+	s.tools = a.toolsNamed(r.toolNames, r.s.info.Mode)
 	if _, ok := a.toolCfg.Sandbox.(approvedProjects); ok && s.info.Mode == ModeChat && slices.Contains(r.toolNames, "coder_task") {
 		s.tools = append([]tools.Tool{coderTask{a}}, s.tools...)
 	}
@@ -137,10 +137,10 @@ func logFiles(dir string) ([]logFile, error) {
 
 // toolsNamed returns the node's tools that the session was offered, in the
 // session's order. A tool this node no longer has is left out.
-func (a *Agent) toolsNamed(names []string) []tools.Tool {
+func (a *Agent) toolsNamed(names []string, m Mode) []tools.Tool {
 	var out []tools.Tool
 	for _, n := range names {
-		if t := a.tools.Lookup(n); t != nil {
+		if t := a.tools.Lookup(n, m == ModeChat); t != nil {
 			out = append(out, t)
 		}
 	}

@@ -2,10 +2,10 @@
 // offers and continuing paused work. All are owner-only; a runner without one answers 501 (or
 // not_implemented for the action raygent.offer), which reaches the caller as err.missing.
 //
-//   POST /api/processes  {session, op, id?, after?, max?, input?, cols?, rows?}
-//        op: list | read | input | resize | interrupt | stop
-//        → {processes: [{id, session, command, state, pty, exit_code, started, ended, bytes, tail}],
-//           text, from, next, size}
+//   POST /api/processes  {session, op, id?, after?, input?}      op: list | read | input | stop
+//        list → {processes: [{id, session, command, state, pty, exit_code, started, ended, bytes, tail}]}
+//        read → {process, text, next, cut}   after 0: the end, below 0: from the start
+//        stop → {process}, input → {ok}      input "\x03" interrupts
 //   POST /api/tool-log   {session, call, after?, max?}   → {text, from, next, size}
 //   POST /api/resume     {session}                       → {ok: true}
 
@@ -24,10 +24,8 @@ async function post(path, body) {
 
 export const processes = {
   list: (session = '') => post('/api/processes', { session, op: 'list' }).then((v) => v.processes || []),
-  read: (session, id, after = -65536, max = 262144) => post('/api/processes', { session, op: 'read', id, after, max }),
+  read: (session, id, after = 0) => post('/api/processes', { session, op: 'read', id, after }),
   input: (session, id, input) => post('/api/processes', { session, op: 'input', id, input }),
-  resize: (session, id, cols, rows) => post('/api/processes', { session, op: 'resize', id, cols, rows }),
-  interrupt: (session, id) => post('/api/processes', { session, op: 'interrupt', id }),
   stop: (session, id) => post('/api/processes', { session, op: 'stop', id }),
 };
 export const toolLog = (session, call, after = -65536, max = 262144) => post('/api/tool-log', { session, call, after, max });

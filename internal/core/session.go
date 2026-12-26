@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -337,14 +338,9 @@ func (a *Agent) newSession(ctx context.Context, ns NewSession) (*session, error)
 	}
 	s.tools = a.toolsFor(mode, grants)
 	if ns.Dispatch != nil {
-		// No delegate, Sol, separate fetch or Chat tools.
-		for _, tool := range s.tools {
-			if tool.Def().Name == "shell" {
-				s.tools = []tools.Tool{tool}
-				break
-			}
-		}
-		if len(s.tools) != 1 || s.tools[0].Def().Name != "shell" {
+		// The project's shell and files. No delegate, Sol, separate fetch or Chat tools.
+		s.tools = slices.DeleteFunc(slices.Clone(s.tools), func(t tools.Tool) bool { return !coderTools[t.Def().Name] })
+		if s.tool("shell") == nil {
 			return nil, errors.New("project shell unavailable")
 		}
 	}
@@ -393,6 +389,16 @@ func (s *session) initToolSession(a *Agent) {
 		s.tsess.RecallChats = func(ctx context.Context, q string) []tools.ChatMatch { return a.recall(ctx, s, q) }
 	}
 	s.tsess.OwnerWords = s.ownerWords
+	s.tsess.StateFile = filepath.Join(a.state, "sessions", string(s.info.ID), "shell.json")
+	s.tsess.Secret = func(v string) bool { return a.red.String(v) != v }
+	s.tsess.ReadsOnly = func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.modeLocked() != AccessFull
+	}
+	s.tsess.CanRead = func(path string) bool {
+		return a.decider.Decide(rules.Call{Tool: "read", Path: path}, s.rulesSession()).Action != rules.Deny
+	}
 	s.tsess.CanRecall = func(path string) bool {
 		d := a.decider.Decide(rules.Call{Tool: "read", Path: path}, s.rulesSession())
 		return d.Action == rules.Allow && !d.Taints
@@ -409,6 +415,10 @@ func (a *Agent) toolsFor(m Mode, grants []string) []tools.Tool {
 		out = append(out, a.tools.Available()...)
 	} else if _, ok := a.toolCfg.Sandbox.(approvedProjects); ok {
 		out = append(out, coderTask{a})
+	}
+	if m != ModeChat && (a.toolCfg.Sandbox != nil || a.access != nil) {
+		// Coder works in its own box, never in Chat's.
+		grants = slices.DeleteFunc(slices.Clone(grants), func(g string) bool { return g == tools.GrantRun })
 	}
 	for _, t := range a.tools.ForGrants(grants) { // a grant may name what Coder has anyway
 		name := t.Def().Name

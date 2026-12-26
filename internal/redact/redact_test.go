@@ -43,3 +43,22 @@ func TestPatterns(t *testing.T) {
 		t.Errorf("ordinary text changed: %q", got)
 	}
 }
+
+func TestRangesMatchString(t *testing.T) {
+	r := New("hunter2-hunter2")
+	for _, s := range []string{
+		"plain text", "a hunter2-hunter2 b hunter2-hunter2", "key sk-abcdefghijklmnopqrstuv end", "Authorization: Bearer abcdefghijkl\nnext",
+		"BEARER abcdefghijkl", "ghp_abcdefghijklmnopqrstuvwxyz", "AKIAABCDEFGHIJKLMNOP", "xoxb-1234567890-ab", "github_pat_abcdefghijklmnopqrstuv",
+		"-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----", "AIza" + strings.Repeat("a", 35), "eyJabcdefgh.eyJabcdefgh.abcdefgh",
+	} {
+		b := []byte(s)
+		for _, m := range r.Ranges(b) {
+			for i := m[0]; i < m[1]; i++ {
+				b[i] = '*'
+			}
+		}
+		if (string(b) != s) != (r.String(s) != s) || r.String(string(b)) != string(b) && !strings.Contains(strings.ToLower(s), "authorization") {
+			t.Errorf("%q became %q, String gives %q", s, b, r.String(s))
+		}
+	}
+}

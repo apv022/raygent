@@ -6,7 +6,9 @@
 package redact
 
 import (
+	"bytes"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -89,4 +91,39 @@ func (r *Redactor) String(s string) string {
 		s = p.re.ReplaceAllString(s, p.repl)
 	}
 	return s
+}
+
+// Hints that a pattern can match at all: output streams are checked before the slower search.
+var hints = [][]string{{"-----BEGIN"}, {"sk-"}, {"AIza"}, {"ghp_", "gho_", "ghu_", "ghs_", "ghr_"}, {"github_pat_"}, {"xox"}, {"AKIA"}, {"eyJ"}, {"earer", "EARER"}, {"uthorization", "UTHORIZATION"}}
+
+// Ranges returns where b holds what String would replace, for output that keeps its length.
+func (r *Redactor) Ranges(b []byte) [][2]int {
+	var out [][2]int
+	if r != nil {
+		r.mu.RLock()
+		for v := range r.values {
+			for at := 0; ; {
+				i := bytes.Index(b[at:], []byte(v))
+				if i < 0 {
+					break
+				}
+				out = append(out, [2]int{at + i, at + i + len(v)})
+				at += i + len(v)
+			}
+		}
+		r.mu.RUnlock()
+	}
+	for i, p := range patterns {
+		if !slices.ContainsFunc(hints[i], func(h string) bool { return bytes.Contains(b, []byte(h)) }) {
+			continue
+		}
+		for _, m := range p.re.FindAllSubmatchIndex(b, -1) {
+			from := m[0]
+			if len(m) > 3 && m[3] > from { // the part before the secret stays
+				from = m[3]
+			}
+			out = append(out, [2]int{from, m[1]})
+		}
+	}
+	return out
 }

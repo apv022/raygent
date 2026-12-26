@@ -72,6 +72,8 @@ type request struct {
 	Grants     []string              `json:"grants,omitempty"`
 	Revision   string                `json:"revision,omitempty"`
 	Access     string                `json:"access,omitempty"`
+	Process    *core.ProcessQuery    `json:"process,omitempty"`
+	Max        int                   `json:"max,omitempty"`
 }
 
 type answer struct {
@@ -456,6 +458,8 @@ func serve(ctx context.Context, c core.Core, q request) (any, error) {
 			return o.AcceptOffer(ctx, q.ID, q.RequestID)
 		}
 		return o.DeclineOffer(ctx, q.ID, q.RequestID)
+	case "processes", "process-log", "process-stop", "process-input", "tool-log", "resume":
+		return control(ctx, c, q)
 	case "rename":
 		return nil, c.Rename(ctx, q.ID, q.Text)
 	case "delete", "project-delete-v2":

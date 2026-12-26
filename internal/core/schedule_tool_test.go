@@ -9,7 +9,7 @@ import (
 
 	"github.com/apv022/raygent/internal/jobs"
 	"github.com/apv022/raygent/internal/llm"
-	"github.com/apv022/raygent/internal/runner"
+	"github.com/apv022/raygent/internal/proc"
 	"github.com/apv022/raygent/internal/tools"
 )
 
@@ -39,11 +39,14 @@ func (h *ownHost) FileStamp(t jobs.Target, p string) (string, error) {
 type localShell struct{ dir string }
 
 func (localShell) Status(context.Context) error { return nil }
-func (l localShell) Run(ctx context.Context, j runner.Job) (runner.Result, error) {
-	c := exec.CommandContext(ctx, "sh", "-c", j.Script)
-	c.Dir = l.dir
-	b, _ := c.CombinedOutput()
-	return runner.Result{Output: string(b), ExitCode: c.ProcessState.ExitCode()}, nil
+func (localShell) Mount(string) string          { return "" }
+func (l localShell) Box(context.Context, string) (proc.Box, error) {
+	return &proc.Scripted{Name: "chat", Run: func(ctx context.Context, cmd string, _ bool) (string, int) {
+		c := exec.CommandContext(ctx, "sh", "-c", cmd)
+		c.Dir = l.dir
+		b, _ := c.CombinedOutput()
+		return string(b), c.ProcessState.ExitCode()
+	}}, nil
 }
 
 type scheduleEnv struct {

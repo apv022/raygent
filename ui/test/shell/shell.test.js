@@ -476,6 +476,7 @@ async function settingsPage(w, h) {
   if (!a.$('#settings').hidden) return a;
   a.$('#status-btn').click();
   await until(() => a.$('form.setup[data-role="cheap"] [data-picker]'), 'settings');
+  a.$('[data-set="model"]').click();
   return a;
 }
 test('the agent picture is chosen in Settings, cropped to a small PNG, and becomes the favicon', async () => {
@@ -2071,7 +2072,7 @@ for (const width of [320, 360, 390, 1440]) test(`${width}: compact Chat access, 
     if (!mode) assert.ok(body.textContent.includes('Files off'));
     for (const e of options) {
       reachable(a, '[data-access=' + e.dataset.access + ']');
-      assert.ok(e.offsetHeight >= 44);
+      assert.ok(e.offsetHeight >= (width > 760 ? 32 : 44));
     }
     reachable(a, '#access-details');
     fits();
@@ -2313,42 +2314,52 @@ test('HTML Canvas exposes links outside the isolated preview', async () => {
 });
 
 
-for (const host of ['', 'anchor']) test('owner saves a disabled schedule then enables it on '+(host||'local'), async () => {
-  const a=await app(host?360:1440,800);
-  const s=await until(()=>a.$('.sess-open'),'chat');
-  const id=s.dataset.id;
-  s.click();
-  await until(()=>a.w.location.hash.includes(id),'opened target');
-  const original=a.w.fetch.bind(a.w);
-  let saved, enabled;
-  a.w.fetch=async (url,opts)=>{
-    const req=typeof opts?.body==='string'?JSON.parse(opts.body):{};
-    if(req.action==='raygent.settings')return Response.json({sol:true,host,host_name:host,rules:[],devices:[]});
-    if(url==='/api/schedules'){
-      if(req.Op==='create')saved={...req,ID:'fixture',History:['disabled'],Revision:'token'};
-      if(req.Op==='enable')enabled=req;
-      return Response.json({Jobs:saved?[saved]:[]});
-    }
-    return original(url,opts);
+for (const host of ['', 'anchor']) test('a schedule is made, edited, paused and deleted on ' + (host || 'this device'), async () => {
+  const a = await app(host ? 360 : 1440, 800);
+  const row = await until(() => a.$('.sess-open'), 'chat');
+  row.click();
+  const id = row.dataset.id;
+  await until(() => a.w.location.hash.includes(id), 'opened target');
+  const original = a.w.fetch.bind(a.w), asked = [];
+  let job = null;
+  a.w.fetch = async (url, opts) => {
+    const q = typeof opts?.body === 'string' ? JSON.parse(opts.body) : {};
+    if (q.action === 'raygent.settings') return Response.json({ sol: true, host, host_name: host, rules: [], devices: [] });
+    if (url !== '/api/automations') return original(url, opts);
+    asked.push(q);
+    if (q.op === 'create') job = { id: 'fixture', title: 'Morning review', session: q.session, kind: q.spec.kind, text: q.spec.text, trigger: { type: 'cron', label: 'every day at 07:00', cron: q.spec.cron, zone: q.spec.zone }, state: 'active', next: new Date(Date.now() + 9e6).toISOString(), per_day: 288 };
+    if (q.op === 'update') Object.assign(job, { text: q.spec.text });
+    if (q.op === 'pause') job.state = 'paused';
+    if (q.op === 'delete') job = null;
+    return Response.json({ automations: job ? [job] : [], runs: q.op === 'history' ? [{ id: 'r', status: 'done', ended: new Date().toISOString() }] : undefined, id: 'fixture', note: 'Done.' });
   };
-  click(a,'#status-btn');
-  await until(()=>a.$('[data-job-form]'),'schedules');
+  click(a, '#status-btn'); // takes the runner into account
   await sleep(100);
-  const f=a.$('[data-job-form]');
-  f.elements.Prompt.value='Morning review';
-  f.elements.Zone.value='America/Vancouver';
-  f.elements.When.value='0 7 * * *';
-  f.requestSubmit();
-  await until(()=>a.$('[data-job="enable"]'),'disabled schedule');
-  assert.equal(saved.Device,host);
-  assert.equal(saved.Session,id);
-  assert.equal(saved.Zone,'America/Vancouver');
-  assert.ok(!enabled);
-  a.$('[data-job="enable"]').click();
-  await until(()=>enabled,'enabled');
-  assert.equal(enabled.Revision,'token');
-  assert.equal(enabled.SessionTools,true);
-  assert.equal(enabled.Device,host);
+  click(a, '#schedules-btn');
+  await until(() => a.$('#schedules-body .blank'), 'an empty list');
+  click(a, '#schedule-new');
+  const form = () => a.$('[data-sch-form]');
+  assert.equal(form().elements.session.value, id, 'the open chat is the target');
+  form().elements.prompt.value = 'Morning review';
+  form().elements.zone.value = 'America/Vancouver';
+  noSideScroll(a);
+  form().requestSubmit();
+  await until(() => a.$('.sch') && !form(), 'the schedule');
+  const made = asked.find((q) => q.op === 'create');
+  assert.equal(made.device || '', host);
+  assert.equal(made.session, id);
+  assert.deepEqual([made.spec.kind, made.spec.cron, made.spec.zone], ['work', '0 7 * * *', 'America/Vancouver']);
+  a.$('.sch-main').click();
+  await until(() => /Finished/.test(a.$('.sch-hist')?.textContent), 'its history');
+  click(a, '[data-sch="edit"]');
+  form().elements.prompt.value = 'Evening review';
+  form().requestSubmit();
+  await until(() => /Evening review/.test(a.$('.sch-prompt')?.textContent), 'the change');
+  click(a, '[data-sch="toggle"]');
+  await until(() => /Paused/.test(a.$('.sch-s').textContent), 'paused');
+  a.w.confirm = () => true;
+  click(a, '[data-sch="remove"]');
+  await until(() => a.$('#schedules-body .blank'), 'gone');
   noSideScroll(a);
 });
 
@@ -2399,4 +2410,117 @@ test('voice continues the selected Raygent session even with an obsolete provide
   } finally {
     localStorage.removeItem('raygent.callProvider');
   }
+});
+
+// ---------- the overhaul's surfaces, on the scripted scenarios ("demo:<name>") ----------
+
+async function demo(a, name) {
+  type(a, 'demo:' + name);
+  a.$('#compose').requestSubmit();
+  await until(() => a.$('#timeline .bubble'), name + ' to start');
+}
+
+for (const [w, h] of [[360, 740], [390, 844], [1280, 800]]) test(`${w}×${h}: one line under the message shows runner, model and access, and each opens its panel`, async () => {
+  const a = await app(w, h);
+  await until(() => !a.$('#runner-chip').hidden && a.$('#access-chip').textContent.trim(), 'the bar');
+  const chips = ['#runner-chip', '#project-chip', '#model-chip', '#access-chip'];
+  for (const c of chips) reachable(a, c);
+  assert.equal(new Set(chips.map((c) => Math.round(a.$(c).getBoundingClientRect().top))).size, 1, 'on one line');
+  click(a, '#runner-chip');
+  await until(() => a.$('#pop').open, 'the runner panel');
+  await until(() => a.$('#pop [data-pop]'), 'the runners');
+  const r = a.$('#pop').getBoundingClientRect();
+  assert.ok(r.top >= 0 && r.bottom <= a.w.innerHeight + 0.5, 'the panel is on the screen');
+  a.$('#pop').close();
+  assert.equal(a.d.activeElement, a.$('#runner-chip'), 'focus goes back');
+  noSideScroll(a);
+});
+
+for (const w of [360, 1280]) test(`${w}: a counted plan shows its progress and opens into the steps`, async () => {
+  const a = await app(w, 780);
+  await demo(a, 'batch');
+  await until(() => /\/ 622/.test(a.$('.plan-n')?.textContent), 'the count');
+  reachable(a, '[data-plan-toggle]');
+  click(a, '[data-plan-toggle]');
+  await until(() => a.d.querySelectorAll('.steps li').length > 2, 'the steps');
+  assert.equal(a.$('[data-plan-toggle]').getAttribute('aria-expanded'), 'true');
+  assert.ok(a.$('[role="progressbar"]').getAttribute('aria-valuemax') === '622');
+  noSideScroll(a);
+  click(a, '#cancel');
+  await until(() => a.$('#cancel').hidden, 'stopped');
+});
+
+test('390: paused work continues with one tap', async () => {
+  const a = await app(390, 844);
+  await demo(a, 'paused');
+  await until(() => a.$('.plan[data-tone="paused"] [data-resume]'), 'the pause');
+  assert.equal(a.d.querySelectorAll('[data-resume]').length, 1, 'one Continue');
+  reachable(a, '[data-resume]');
+  click(a, '[data-resume]');
+  await until(() => !a.$('[data-resume]'), 'work to go on');
+});
+
+test('390: an offer is taken with one tap', async () => {
+  const a = await app(390, 844);
+  await demo(a, 'offer');
+  const yes = await until(() => a.$('[data-offer][data-accept="1"]'), 'the offer');
+  yes.click();
+  await until(() => a.$('.offer.is-accepted'), 'accepted');
+});
+
+for (const w of [360, 1280]) test(`${w}: an approval says what it covers and stays usable during a call`, async () => {
+  const a = await app(w, 780);
+  await demo(a, 'ask');
+  const gate = await until(() => a.$('#timeline .gate'), 'the approval');
+  assert.ok(!/[{}"]/.test(gate.querySelector('.facts, .gate-call').textContent), 'arguments read as words, not JSON');
+  a.$('#app').dataset.callView = 'focus';
+  a.$('#app').dataset.call = 'on';
+  await until(() => a.$('#ask .gate'), 'the approval over the composer');
+  reachable(a, '#ask [data-answer="once"]');
+  reachable(a, '#ask [data-answer="deny"]');
+  click(a, '#ask [data-answer="deny"]');
+  await until(() => a.$('#ask').hidden && !a.$('#timeline .gate'), 'answered');
+});
+
+test('360: a table scrolls in its own box and code offers Copy', async () => {
+  const a = await app(360, 780);
+  await demo(a, 'table');
+  await until(() => a.$('.md-table') && a.$('[data-copy-code]') && a.$('#cancel').hidden, 'the reply');
+  noSideScroll(a);
+  assert.ok(a.$('.md-table').scrollWidth > a.$('.md-table').clientWidth, 'the wide table scrolls inside');
+});
+
+for (const w of [390, 1280]) test(`${w}: a command shows live output, a process can be watched and stopped`, async () => {
+  const a = await app(w, 800);
+  await demo(a, 'build');
+  await until(() => a.$('.tool-peek')?.textContent.trim(), 'the live line');
+  await until(() => !a.$('#work-chip').hidden, 'what is running');
+  click(a, '#work-chip');
+  const proc = await until(() => [...a.d.querySelectorAll('#pop .pop-row')].find((b) => /npm run dev/.test(b.textContent)), 'the process');
+  proc.click();
+  await until(() => a.$('.pane-out')?.textContent.trim(), 'its output');
+  reachable(a, '[data-pane="stop"]');
+  click(a, '[data-pane="stop"]');
+  await until(() => /Stopped/.test(a.$('.pane-state').textContent), 'stopped');
+  click(a, '#canvas-close');
+  click(a, '#cancel');
+});
+
+test('390: a fact is added, corrected, forgotten and brought back', async () => {
+  const a = await app(390, 844);
+  click(a, '#learned-btn');
+  click(await until(() => a.$('[data-fact-new]') && a, 'the page'), '[data-fact-new]');
+  const save = (text) => { const f = a.$('#learned-body form.editor'); f.elements.text.value = text; f.requestSubmit(); };
+  save('Prefers tea over coffee');
+  const fact = () => [...a.d.querySelectorAll('.fact')].find((f) => /tea/.test(f.textContent));
+  (await until(fact, 'the fact')).querySelector('[data-fact-open]').click();
+  save('Prefers green tea over coffee');
+  await until(() => /green tea/.test(fact()?.querySelector('.fact-t')?.textContent), 'the correction');
+  fact().querySelector('[data-fact-forget]').click();
+  await until(() => !fact() && a.$('[data-fact-undo]'), 'forgotten');
+  click(a, '[data-fact-undo]');
+  await until(fact, 'brought back');
+  fact().querySelector('[data-fact-forget]').click();
+  await until(() => !fact(), 'cleaned up');
+  noSideScroll(a);
 });

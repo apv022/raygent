@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -60,7 +61,20 @@ func privateEntry(name string) bool {
 	case ".ssh", ".gnupg", ".aws", ".docker", ".kube", ".netrc", ".git-credentials", ".npmrc", ".pypirc", "secrets.toml", "id_rsa", "id_ed25519", ".env", "raypass", "solcrypt":
 		return true
 	}
-	return strings.HasPrefix(strings.ToLower(name), ".env.")
+	n, env := strings.CutPrefix(strings.ToLower(name), ".env.")
+	return env && !envTemplate[n]
+}
+
+// Files that show which variables a project needs, without their values.
+var envTemplate = map[string]bool{"example": true, "sample": true, "template": true, "dist": true, "defaults": true}
+
+// credentialEntry names what no project makes for itself: it is refused whenever it turns up.
+func credentialEntry(name string) bool {
+	switch strings.ToLower(name) {
+	case ".npmrc", ".pypirc", ".env", ".docker":
+		return false
+	}
+	return privateEntry(name) && !strings.HasPrefix(strings.ToLower(name), ".env.")
 }
 
 // layoutMounts lists the mounts of the read-write box (read false) or the read-only view (read
@@ -210,13 +224,6 @@ func (p *Podman) prepareLayout() error {
 	} else if err != nil || !fi.Mode().IsRegular() || fi.Size() != 0 {
 		return fmt.Errorf("%w: the Workbox mask file %s must stay empty", ErrUnavailable, l.EmptyFile)
 	}
-	jobs := filepath.Join(l.Scratch, "jobs")
-	if err := os.Mkdir(jobs, 0700); err != nil && !os.IsExist(err) {
-		return err
-	}
-	if info, err := os.Lstat(jobs); err != nil || !info.IsDir() {
-		return errors.New("invalid local job directory")
-	}
 	r, err := os.OpenRoot(root)
 	if err != nil {
 		return err
@@ -330,8 +337,14 @@ func (p *Podman) inspectLayout(ctx context.Context, name string, read bool, want
 		return out
 	}
 	g, w := key(got), key(want)
-	if strings.Join(g, "\n") == strings.Join(w, "\n") {
-		return nil
+	if slicesContain(g, w) {
+		// A mask that is no longer needed only hides more than it has to.
+		extra := slices.ContainsFunc(got, func(m mount) bool {
+			return !slicesContain(w, key([]mount{m})) && (m.RW || m.Source != p.Layout.Empty && m.Source != p.Layout.EmptyFile)
+		})
+		if !extra {
+			return nil
+		}
 	}
 	// Same root and scratch: only the protected set moved (a protected folder appeared).
 	if len(got) > 0 && slicesContain(g, key(want[:2])) {
@@ -401,6 +414,11 @@ func (p *Podman) ensureLayoutLocked(ctx context.Context, read bool) error {
 	if out, err := p.podman(ctx, "start", name); err != nil {
 		return fmt.Errorf("%w: starting the Workbox: %s", ErrUnavailable, lastLine(out, err))
 	}
+	n := 0
+	if read {
+		n = 1
+	}
+	p.masks[n], p.walked, p.ensured[n] = ms, time.Now(), time.Now()
 	if read {
 		return nil
 	}
@@ -420,7 +438,7 @@ func (p *Podman) ensureLayoutLocked(ctx context.Context, read bool) error {
 func (p *Podman) Stop(ctx context.Context) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.ready = false
+	p.ready, p.masks, p.ensured = false, [2][]mount{}, [2]time.Time{}
 	if err := p.statusLocked(ctx); err != nil {
 		return err
 	}
@@ -446,57 +464,6 @@ func (p *Podman) Protected() (readOnly, hidden []string) {
 		return nil, nil
 	}
 	return append([]string(nil), p.Layout.ReadOnly...), append([]string(nil), p.Layout.Hidden...)
-}
-
-// pruneJobs removes job folders older than a day from the runner-local scratch folder.
-func (p *Podman) pruneJobs() {
-	root, err := os.OpenRoot(p.Layout.Scratch)
-	if err != nil {
-		return
-	}
-	defer root.Close()
-	dir, err := root.Open("jobs")
-	if err != nil {
-		return
-	}
-	defer dir.Close()
-	ents, err := dir.ReadDir(-1)
-	if err != nil {
-		return
-	}
-	cut := time.Now().Add(-24 * time.Hour)
-	for _, e := range ents {
-		if info, err := e.Info(); err == nil && e.IsDir() && info.ModTime().Before(cut) {
-			_ = root.RemoveAll(filepath.Join("jobs", e.Name()))
-		}
-	}
-}
-
-// allowedProject refuses a project folder inside a read-only or hidden path (unless inside a
-// path opened read-write again): the core creates project folders on the host, so the mount
-// masks alone would not stop it.
-func (p *Podman) allowedProject(rel string) error {
-	if p.Layout == nil || rel == "" {
-		return nil
-	}
-	in := func(list []string) bool {
-		for _, x := range list {
-			x = filepath.ToSlash(filepath.Clean(x))
-			if rel == x || strings.HasPrefix(rel, x+"/") {
-				return true
-			}
-		}
-		return false
-	}
-	for _, part := range strings.Split(rel, "/") {
-		if privateEntry(part) {
-			return errors.New("private project path")
-		}
-	}
-	if in(p.Layout.Hidden) || in(p.Layout.ReadOnly) && !in(p.Layout.Writable) {
-		return fmt.Errorf("project %q is in a protected SolDrive folder; choose another folder under /work", rel)
-	}
-	return nil
 }
 
 // ContainerName is the read-write Workbox's container name.

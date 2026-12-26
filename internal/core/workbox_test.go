@@ -12,7 +12,6 @@ import (
 	"github.com/apv022/raygent/internal/jobs"
 	"github.com/apv022/raygent/internal/llm"
 	"github.com/apv022/raygent/internal/runner"
-	"github.com/apv022/raygent/internal/sandbox"
 	"github.com/apv022/raygent/internal/tools"
 )
 
@@ -48,7 +47,10 @@ func TestChatWorkboxRestart(t *testing.T) {
 		}
 		p := &runner.Podman{Name: n, WorkDir: w, Network: net}
 		sc := &script{steps: []func(llm.Request) llm.Response{
-			call(tc("a", "run", map[string]string{"language": language, "script": cmd})), say("done")}}
+			call(tc("a", "shell", map[string]string{"command": cmd})), say("done")}}
+		if language == "python" {
+			sc.steps[0] = call(tc("a", "shell", map[string]string{"command": "python3 -", "stdin": cmd}))
+		}
 		a, err := New(Options{Node: "desk", AgentDir: t.TempDir(), Decider: decider(allowAll), Models: func(string) (Model, error) { return Model{Client: sc, Name: "m"}, nil }, Tools: tools.Config{Runner: p}})
 		if err != nil {
 			t.Fatal(err)
@@ -103,17 +105,23 @@ echo passed-fixture`)
 	if first == second || id != inspect(name) || !strings.HasSuffix(id, " none") {
 		t.Fatal("expected separate chats in the same offline box")
 	}
-	box := runner.CoderShell{Box: &runner.Podman{Name: name, WorkDir: w}}
-	result, err := box.Run(t.Context(), sandbox.Request{Dir: "/work", Command: `set -e
+	coder := runner.CoderShell{Podman: &runner.Podman{Name: name, WorkDir: w}}
+	csc := &script{steps: []func(llm.Request) llm.Response{call(sh("a", `set -e
 pwd
 test ! -e /run/podman/podman.sock
 test ! -e /var/run/docker.sock
 test ! -e /work/../sibling
 test -z "$SSH_AUTH_SOCK"
 grep ok /usr/share/fixture-raygent
-grep shared /work/example`})
-	if err != nil || result.ExitCode != 0 || string(result.Output) != "/work\nok\nshared\n" {
-		t.Fatalf("Coder: %+v %v", result, err)
+grep shared /work/example`)), say("done")}}
+	a, err := New(Options{Node: "desk", AgentDir: t.TempDir(), Decider: decider(allowAll), Sandbox: coder, Models: func(string) (Model, error) { return Model{Client: csc, Name: "m"}, nil }, Tools: tools.Config{WorkboxOnly: true, WorkDir: "/work", ShellDir: "/work"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	startWait(t, a, NewSession{Prompt: "look"})
+	if got := lastTool(csc.reqs[1]); got != "/work\nok\nshared\n[exit 0]" {
+		t.Fatalf("Coder: %q", got)
 	}
 	chat(true, "sh", `set -e
 test ! -e /usr/share/fixture-raygent

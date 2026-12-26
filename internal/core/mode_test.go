@@ -144,10 +144,10 @@ func TestEveryPrefixKeepsSpokenRepliesShort(t *testing.T) {
 
 func TestInvalidShellRoundsStopAndCanRecover(t *testing.T) {
 	invalid := func(id string) func(llm.Request) llm.Response {
-		return call(tc(id, "shell", map[string]any{"command": "pwd " + id, "file": map[string]string{"action": "read", "path": "README.md"}}))
+		return call(tc(id, "shell", map[string]any{"command": "", "file": map[string]string{"action": "read", "path": "README.md"}}))
 	}
 	sc := &script{steps: []func(llm.Request) llm.Response{invalid("a"), invalid("b"), invalid("c"), say("recovered")}}
-	a, err := New(Options{Node: "fixture", AgentDir: t.TempDir(), Sandbox: &runner.CoderShell{}, Models: func(string) (Model, error) { return Model{Client: sc, Name: "fixture"}, nil }, Decider: decider(allowAll), Tools: tools.Config{WorkboxOnly: true}})
+	a, err := New(Options{Node: "fixture", AgentDir: t.TempDir(), Sandbox: &runner.CoderShell{Podman: &runner.Podman{}}, Models: func(string) (Model, error) { return Model{Client: sc, Name: "fixture"}, nil }, Decider: decider(allowAll), Tools: tools.Config{WorkboxOnly: true}})
 	if err != nil {
 		t.Fatal(err)
 	}

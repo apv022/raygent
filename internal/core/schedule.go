@@ -353,13 +353,8 @@ func (s *session) shellCall(command string) (*tools.Prepared, error) {
 }
 
 func (s *session) shellArgs(command string) (name, args string) {
-	m := map[string]string{"command": command}
-	name = "shell"
-	if s.info.Mode == ModeChat {
-		name, m = "run", map[string]string{"script": command, "language": "sh"}
-	}
-	b, _ := json.Marshal(m)
-	return name, string(b)
+	b, _ := json.Marshal(map[string]string{"command": command})
+	return "shell", string(b)
 }
 
 // checkCommand says now what would stop a condition command later.
@@ -461,7 +456,7 @@ func (a *Agent) ScheduleFileStamp(t jobs.Target, name string) (string, error) {
 	root := t.Project
 	if root == "" {
 		box, ok := a.toolCfg.Runner.(*runner.Podman)
-		if !ok || box.WorkDir == "" || s.tool("run") == nil {
+		if !ok || box.WorkDir == "" || s.tool("shell") == nil {
 			return "", errors.New("this chat has no folder to watch")
 		}
 		root = box.WorkDir

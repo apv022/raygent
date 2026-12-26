@@ -217,7 +217,7 @@ func TestOwnerPlanHandoff(t *testing.T) {
 	}
 	startWait(t, a, NewSession{RequestID: strings.Repeat("e", 32), Dispatch: &Dispatch{Chat: parent.ID, Identity: "inode", Network: "none"}, Origin: OriginClient, Mode: ModeCoder, Tainted: true, Project: "/fixture", Prompt: "Website\nCheck layout"})
 	child, _ := json.Marshal(sc.reqs[3].Messages)
-	if strings.Contains(string(child), "Private studio plan") || strings.Join(toolNames(sc.reqs[3]), ",") != "shell" {
+	if strings.Contains(string(child), "Private studio plan") || strings.Join(toolNames(sc.reqs[3]), ",") != "shell,process,read,search,edit,write,patch" {
 		t.Fatal("private planning context reached Coder")
 	}
 	if err := a.Prompt(t.Context(), parent.ID, "status"); err != nil {

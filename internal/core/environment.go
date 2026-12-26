@@ -56,7 +56,7 @@ func (a *Agent) environmentPrompt(ctx context.Context, m Mode, ts []tools.Tool) 
 	case <-ctx.Done():
 	}
 	if m == ModeChat {
-		chatMounts(&b, st, has["run"])
+		chatMounts(&b, st, has["shell"])
 	} else {
 		a.coderMounts(&b, ctx, has["shell"])
 	}
@@ -80,7 +80,7 @@ func (a *Agent) environmentPrompt(ctx context.Context, m Mode, ts []tools.Tool) 
 func chatMounts(b *strings.Builder, st *AccessState, shell bool) {
 	if st == nil {
 		if shell {
-			b.WriteString("Shell: the run tool, in the Workbox at /work.\n")
+			b.WriteString("Shell and files: the Workbox, with your files at /work.\n")
 		}
 		return
 	}
@@ -95,7 +95,7 @@ func chatMounts(b *strings.Builder, st *AccessState, shell bool) {
 		case st.Reason != "":
 			fmt.Fprintf(b, "Files and shell: not working now (%s).\n", oneLine(st.Reason, 200))
 		default:
-			fmt.Fprintf(b, "Shell: the run tool. /work is %s; /scratch is private to this runner.", where)
+			fmt.Fprintf(b, "Shell and files: /work is %s; /scratch is private to this runner.", where)
 			if !st.Network {
 				b.WriteString(" The shell has no internet and no sol command.")
 			}

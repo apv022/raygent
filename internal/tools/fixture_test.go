@@ -14,6 +14,8 @@ import (
 
 	"github.com/apv022/raygent/internal/config"
 	"github.com/apv022/raygent/internal/learn"
+	"github.com/apv022/raygent/internal/proc"
+	"github.com/apv022/raygent/internal/proc/proctest"
 	"github.com/apv022/raygent/internal/redact"
 	"github.com/apv022/raygent/internal/runner"
 	"github.com/apv022/raygent/internal/websearch"
@@ -21,17 +23,9 @@ import (
 
 const sumScript = "print(sum(map(int, open('input.txt').read().split())))"
 
-type sumRunner struct{}
-
-func (sumRunner) Status(context.Context) error { return nil }
-func (sumRunner) Run(_ context.Context, j runner.Job) (runner.Result, error) {
-	if j.Project != "" || j.Script != sumScript {
-		return runner.Result{}, fmt.Errorf("unexpected job")
-	}
-	return runner.Result{Output: map[string]string{"4 5": "9\n", "8 7": "15\n"}[j.Files["input.txt"]]}, nil
+func TestResearchScriptReuse(t *testing.T) {
+	testResearchScript(t, proctest.Chat{Place: proctest.New(t, "")})
 }
-
-func TestResearchScriptReuse(t *testing.T) { testResearchScript(t, sumRunner{}) }
 
 func TestResearchScriptWorkbox(t *testing.T) {
 	if os.Getenv("RAYGENT_TEST_CHAT_PODMAN") != "1" {
@@ -44,6 +38,7 @@ func TestResearchScriptWorkbox(t *testing.T) {
 }
 
 func testResearchScript(t *testing.T, box runner.Runner) {
+	procs := proctest.Manager(t, "author", "reuse")
 	drive := filepath.Join(t.TempDir(), "SolDrive")
 	if err := os.Mkdir(drive, 0700); err != nil {
 		t.Fatal(err)
@@ -74,11 +69,11 @@ func testResearchScript(t *testing.T, box runner.Runner) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	set := NewSet(Config{Runner: box, Skills: store, Web: web})
+	set := NewSet(Config{Procs: procs, Runner: box, Skills: store, Web: web})
 	invoke := func(s *Session, name string, args any) Result {
 		t.Helper()
 		b, _ := json.Marshal(args)
-		tool := set.Lookup(name)
+		tool := set.Lookup(name, true)
 		if MarksUntrusted(tool) {
 			s.MarkUntrusted()
 		}
@@ -86,7 +81,7 @@ func testResearchScript(t *testing.T, box runner.Runner) {
 		if e != nil {
 			return errorf("%v", e)
 		}
-		if name == "run" && (p.NoRule != "" || p.Rule.Tool != "shell" || p.Effect != EffectChange) {
+		if (name == "run" || name == "skill_test") && (p.NoRule != "" || p.Rule.Tool != "shell" || p.Effect != EffectChange) {
 			t.Fatal("run bypassed shell gate")
 		}
 		return p.Run(t.Context())
@@ -99,17 +94,17 @@ func testResearchScript(t *testing.T, box runner.Runner) {
 	if !page.Taints || !strings.Contains(page.Output, "sum of integers") || !strings.Contains(page.Output, site.URL+"/read") || len(page.Output) > 2000 {
 		t.Fatal(page)
 	}
-	job := map[string]any{"script": sumScript, "language": "python", "files": map[string]string{"input.txt": "4 5"}, "expect": "9\n"}
-	if !invoke(research, "run", job).IsError {
+	job := map[string]any{"script": sumScript, "language": "python", "input": "4 5", "expect": "9\n"}
+	if !invoke(research, "skill_test", job).IsError {
 		t.Fatal("allowed tainted fixture")
 	}
 	author := set.NewSession("author", nil)
 	job["expect"] = "10\n"
-	if !invoke(author, "run", job).IsError || author.tested.ID != "" {
+	if !invoke(author, "skill_test", job).IsError || author.tested.ID != "" {
 		t.Fatal("false receipt")
 	}
 	job["expect"] = "9\n"
-	r := invoke(author, "run", job)
+	r := invoke(author, "skill_test", job)
 	if r.IsError || author.tested.ID == "" || !strings.Contains(r.Output, author.tested.ID) {
 		t.Fatal(r)
 	}
@@ -132,7 +127,7 @@ func testResearchScript(t *testing.T, box runner.Runner) {
 		t.Fatal(err)
 	}
 	store = &learn.Learner{Dir: paths.AgentDir, StateDir: paths.StateDir}
-	set = NewSet(Config{Runner: box, Skills: store})
+	set = NewSet(Config{Procs: procs, Runner: box, Skills: store})
 	fresh := set.NewSession("reuse", nil)
 	if got := invoke(fresh, "skill_search", map[string]string{"query": "TOTALS, whitespace"}); !strings.Contains(got.Output, name) {
 		t.Fatal(got)
@@ -166,39 +161,27 @@ func testResearchScript(t *testing.T, box runner.Runner) {
 	}
 }
 
-type projectRunner struct{ sumRunner }
-
-func (projectRunner) Run(_ context.Context, j runner.Job) (runner.Result, error) {
-	if j.Project == "bad" {
-		return runner.Result{ExitCode: 1}, nil
-	}
-	return runner.Result{Output: j.Project}, nil
-}
-
 func TestSessionProject(t *testing.T) {
-	r := runTool{Config{Runner: projectRunner{}}}
-	s := &Session{}
-	run := func(folder string) Result {
-		b, _ := json.Marshal(map[string]string{"project": folder, "script": "pwd", "language": "sh"})
-		p, e := r.Prepare(s, s.ResolveRunProject(string(b)))
-		if e != nil {
-			return errorf("%v", e)
-		}
-		if folder != "" && p.Effect != EffectChange {
-			t.Fatal("skipped approval")
-		}
-		return p.Run(t.Context())
+	set := NewSet(Config{Procs: proctest.Manager(t, "s"), Runner: proctest.Chat{Place: proctest.New(t, "")}})
+	r := set.Lookup("run", true)
+	s := set.NewSession("s", nil)
+	// The box has no /work here, so the folder cannot be made and the call fails.
+	b := `{"project":"Projects/demo","script":"pwd","language":"sh"}`
+	p, err := r.Prepare(s, b)
+	if err != nil || p.Effect != EffectChange {
+		t.Fatal("skipped approval", err)
 	}
-	if !run("@last").IsError || run("Projects/demo").IsError || !run("bad").IsError || run("").Output != "\n[exit 0]" {
-		t.Fatal("selection")
+	if _, err := r.Prepare(s, s.ResolveRunProject(`{"project":"@last","script":"pwd"}`)); err == nil {
+		t.Fatal("a project nobody used")
 	}
-	args := s.ResolveRunProject(`{"project":"@last","script":"pwd"}`)
-	if !strings.Contains(args, `"project":"Projects/demo"`) || run("@last").Output != "Projects/demo\n[exit 0]" {
+	s.rememberProject("Projects/demo")
+	if args := s.ResolveRunProject(`{"project":"@last","script":"pwd"}`); !strings.Contains(args, `"project":"Projects/demo"`) {
 		t.Fatal(args)
 	}
-	s = &Session{}
-	if !run("@last").IsError {
-		t.Fatal("session inherited project")
+	for _, bad := range []string{"../x", "a b", ".git"} {
+		if _, err := r.Prepare(s, mustJSON(t, map[string]string{"project": bad, "script": "pwd"})); err == nil {
+			t.Error("accepted", bad)
+		}
 	}
 }
 
@@ -208,8 +191,10 @@ func TestKnownSecretsStayOutOfResearchAndJobs(t *testing.T) {
 		"web_search": `{"query":"about synthetic-credential"}`,
 		"web_read":   `{"url":"https://example.org/?q=synthetic%2Dcredential"}`,
 		"run":        `{"script":"print(1)","files":{"input.txt":"synthetic-credential"}}`,
+		"shell":      `{"command":"echo synthetic-credential"}`,
+		"write":      `{"path":"/work/x","content":"synthetic-credential"}`,
 	} {
-		if _, err := set.Lookup(tool).Prepare(&Session{}, args); err == nil || strings.Contains(err.Error(), "synthetic-credential") {
+		if _, err := set.Lookup(tool, true).Prepare(&Session{}, args); err == nil || strings.Contains(err.Error(), "synthetic-credential") {
 			t.Fatal(tool, err)
 		}
 	}
@@ -217,20 +202,21 @@ func TestKnownSecretsStayOutOfResearchAndJobs(t *testing.T) {
 
 func TestFixtureBinding(t *testing.T) {
 	s := &Session{}
-	f, err := prepareFixture(s, sumRunner{}, "python", sumScript, "", map[string]string{"input.txt": "1 2"}, "3\n")
+	f, err := prepareFixture(s, proctest.Chat{}, "python", sumScript, "1 2", "3\n")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, r := range []runner.Result{{Output: "3\n", TimedOut: true}, {Output: "3\n", ExitCode: 1}, {Output: "3"}} {
-		if !s.recordFixture(f, r).IsError || s.tested.ID != "" {
+	ok, bad := 0, 1
+	for _, r := range []struct {
+		out string
+		i   proc.Info
+	}{{"3\n", proc.Info{State: proc.Killed, Reason: "limit", ExitCode: &bad}}, {"3\n", proc.Info{State: proc.Exited, ExitCode: &bad}}, {"3", proc.Info{State: proc.Exited, ExitCode: &ok}}} {
+		if !s.recordFixture(f, r.out, r.i).IsError || s.tested.ID != "" {
 			t.Fatal(r)
 		}
 	}
-	s.recordFixture(f, runner.Result{Output: "3\n"})
+	s.recordFixture(f, "3\n", proc.Info{State: proc.Exited, ExitCode: &ok})
 	if s.attachFixture(f.ID, &learn.Draft{ExampleInput: "3", ExampleOutput: "3\n"}) == nil {
 		t.Fatal("accepted changed input")
-	}
-	if _, e := prepareFixture(s, sumRunner{}, "python", sumScript, "Projects/x", map[string]string{"input.txt": "1 2"}, "3\n"); e == nil {
-		t.Fatal("project fixture")
 	}
 }

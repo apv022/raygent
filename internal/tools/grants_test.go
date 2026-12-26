@@ -35,12 +35,36 @@ func TestParseGrants(t *testing.T) {
 	}
 }
 
-func TestGrantToolsAreNeverShellOrFiles(t *testing.T) {
-	s := NewSet(Config{})
+// The run grant's shell and file tools work in the Workbox and nowhere else: without one they
+// refuse, and never fall back to this machine's files.
+func TestGrantToolsStayInTheWorkbox(t *testing.T) {
+	s := NewSet(Config{AgentDir: agentDir(t)})
+	var boxes []string
 	for _, tl := range s.ForGrants(GrantNames) {
-		switch tl.Def().Name {
-		case "shell", "read", "write", "edit", "list", "fetch", "sol", "sol_call", "sol_actions", "delegate":
-			t.Errorf("grant tool %s is a node tool", tl.Def().Name)
+		name := tl.Def().Name
+		b, ok := tl.(boxed)
+		if !ok {
+			switch name {
+			case "shell", "process", "read", "search", "write", "edit", "patch", "list", "fetch", "sol", "sol_call", "sol_actions", "delegate":
+				t.Errorf("grant tool %s is a node tool", name)
+			}
+			continue
+		}
+		boxes = append(boxes, name)
+		if b.where().host() {
+			t.Errorf("%s works on the host", name)
+		}
+	}
+	if got := strings.Join(boxes, ","); got != "shell,process,read,search,edit,write,patch" {
+		t.Error(got)
+	}
+	for name, args := range map[string]string{"read": `{"path":"/etc/hostname"}`, "search": `{"pattern":"x","path":"/etc"}`, "write": `{"path":"/tmp/raygent-never","content":"x"}`, "shell": `{"command":"true"}`} {
+		p, err := s.Lookup(name, true).Prepare(&Session{}, args)
+		if err != nil || !p.Folder {
+			t.Fatal(name, err)
+		}
+		if r := p.Run(t.Context()); !r.IsError || !strings.Contains(r.Output, "no runner") {
+			t.Errorf("%s: %+v", name, r)
 		}
 	}
 }
@@ -61,7 +85,7 @@ func TestWebReadReportsFailuresAccurately(t *testing.T) {
 		c.Close()
 	}))
 	defer reset.Close()
-	tl := NewSet(Config{Web: WebConfig{AllowLocal: []string{"127.0.0.1"}}}).Lookup("web_read")
+	tl := NewSet(Config{Web: WebConfig{AllowLocal: []string{"127.0.0.1"}}}).Lookup("web_read", true)
 
 	_, err := tl.Prepare(nil, `{"url":"http://example.com/page"}`)
 	if err == nil || !strings.Contains(err.Error(), "https-only policy") || !strings.Contains(err.Error(), "not requested") {

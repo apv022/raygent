@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -225,18 +224,6 @@ func (bt batchTool) Prepare(_ *tools.Session, args string) (*tools.Prepared, err
 	return p, nil
 }
 
-// batchAccess names the tool whose access level a call needs: a batch that touches files
-// counts as the shell it uses.
-func batchAccess(name, rule string, chat bool) string {
-	switch {
-	case name != "batch" || rule != "shell":
-		return name
-	case chat:
-		return "run"
-	}
-	return "shell"
-}
-
 func (a *Agent) startBatch(ctx context.Context, s *session, in batchArgs) (string, error) {
 	spec := batchSpec{ID: "b" + randomHex(3), Mode: "run", Key: in.Key, Instructions: in.Instructions, Schema: in.OutputSchema,
 		ItemField: in.ItemField, ItemWhen: in.ItemWhen, Workers: min(in.Workers, maxBatchWorkers), Role: config.RoleCheap}
@@ -254,9 +241,7 @@ func (a *Agent) startBatch(ctx context.Context, s *session, in batchArgs) (strin
 		from string
 		to   *string
 	}{{in.Source, &spec.Source}, {in.Results, &spec.Results}, {in.ItemFile, &spec.ItemFile}} {
-		if *p.to, err = a.absPath(ctx, s, p.from); err != nil {
-			return "", err
-		}
+		*p.to = a.absPath(s, p.from)
 	}
 	b := &batch{a: a, s: s, spec: spec, ledger: map[string]batchLine{}, dir: filepath.Join(a.state, "batches", spec.ID)}
 	if spec.Mode == "track" {
@@ -942,10 +927,8 @@ func (a *Agent) shell(ctx context.Context, s *session, script string) (string, e
 	if t == nil {
 		return "", errors.New("this chat has no shell any more")
 	}
-	if s.info.Mode == ModeChat && a.access != nil {
-		if mode, _ := a.accessMode(); mode == AccessOff {
-			return "", errors.New("file access was revoked")
-		}
+	if err := a.boxAllowed(s); err != nil {
+		return "", err
 	}
 	args := map[string]any{"command": script}
 	if t.Def().Name == "run" {
@@ -965,74 +948,46 @@ func (a *Agent) shell(ctx context.Context, s *session, script string) (string, e
 	return res.Output, nil
 }
 
-// absPath fixes a path as the shell sees it now, so later commands mean the same file.
-func (a *Agent) absPath(ctx context.Context, s *session, p string) (string, error) {
-	if p == "" || path.IsAbs(p) {
-		return p, nil
+// boxAllowed reports whether the session's files may be used right now.
+func (a *Agent) boxAllowed(s *session) error {
+	if s.info.Mode == ModeChat && a.access != nil {
+		if mode, _ := a.accessMode(); mode == AccessOff {
+			return errors.New("file access was revoked")
+		}
 	}
-	if t := a.shellTool(s); t != nil && t.Def().Name == "run" {
-		return path.Join("/work", p), nil // Chat commands start in a scratch folder
-	}
-	out, err := a.shell(ctx, s, `printf 'PWD:%s:END' "$(pwd)"`)
-	if err != nil {
-		return "", err
-	}
-	_, after, _ := strings.Cut(out, "PWD:")
-	dir, _, ok := strings.Cut(after, ":END")
-	if !ok || !path.IsAbs(dir) {
-		return "", errors.New("the working folder could not be read")
-	}
-	return path.Join(dir, p), nil
+	return nil
 }
 
-// readFile reads a file through the shell, in encoded pieces so no output limit or
-// formatting of the shell tool can change it.
+// absPath fixes a path as the shell sees it now, so later commands mean the same file.
+func (a *Agent) absPath(s *session, p string) string {
+	if p == "" || path.IsAbs(p) {
+		return p
+	}
+	dir := a.tools.ShellFolder(s.tsess, s.info.Mode == ModeChat)
+	if s.info.Mode == ModeChat && (dir == "/scratch" || strings.HasPrefix(dir, "/scratch/")) {
+		dir = "/work" // a new chat starts in scratch, but means the owner's files
+	}
+	return path.Join(dir, p)
+}
+
+// readFile reads a whole file where the session's shell works.
 func (a *Agent) readFile(ctx context.Context, s *session, p string) ([]byte, error) {
-	out, err := a.shell(ctx, s, fmt.Sprintf(`if [ -f %[1]s ]; then printf 'SIZE:%%s:END' "$(($(wc -c < %[1]s)))"; else printf 'SIZE:none:END'; fi`, quote(p)))
-	if err != nil {
+	if err := a.boxAllowed(s); err != nil {
 		return nil, err
 	}
-	_, after, _ := strings.Cut(out, "SIZE:")
-	num, _, _ := strings.Cut(after, ":END")
-	size, err := strconv.Atoi(strings.TrimSpace(num))
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", p, os.ErrNotExist)
-	}
-	if size > maxBatchSource {
-		return nil, fmt.Errorf("%s has %d bytes; at most %d. Split it, or keep only the fields that matter", p, size, maxBatchSource)
-	}
-	data := make([]byte, 0, size)
-	for len(data) < size {
-		out, err := a.shell(ctx, s, fmt.Sprintf("printf B64:; tail -c +%d %s | head -c %d | base64 | tr -d '\\n'; printf :END", len(data)+1, quote(p), readPiece))
-		if err != nil {
-			return nil, err
-		}
-		_, after, _ := strings.Cut(out, "B64:")
-		enc, _, ok := strings.Cut(after, ":END")
-		piece, err := base64.StdEncoding.DecodeString(enc)
-		if !ok || err != nil || len(piece) == 0 {
-			return nil, fmt.Errorf("reading %s through the shell failed at byte %d", p, len(data))
-		}
-		data = append(data, piece...)
-	}
-	return data, nil
+	ctx, stop := context.WithTimeout(ctx, shellPatience)
+	defer stop()
+	return a.tools.ReadRaw(ctx, s.tsess, s.info.Mode == ModeChat, p, maxBatchSource)
 }
 
-// writeFile replaces a file through the shell, whole or not at all.
+// writeFile replaces a file there, whole or not at all.
 func (a *Agent) writeFile(ctx context.Context, s *session, p string, data []byte) error {
-	tmp := path.Join(path.Dir(p), "."+path.Base(p)+".part")
-	if _, err := a.shell(ctx, s, fmt.Sprintf("mkdir -p %s && : > %s", quote(path.Dir(p)), quote(tmp))); err != nil {
+	if err := a.boxAllowed(s); err != nil {
 		return err
 	}
-	for len(data) > 0 {
-		n := min(len(data), writePiece)
-		if _, err := a.shell(ctx, s, fmt.Sprintf("printf %%s '%s' | base64 -d >> %s", base64.StdEncoding.EncodeToString(data[:n]), quote(tmp))); err != nil {
-			return err
-		}
-		data = data[n:]
-	}
-	_, err := a.shell(ctx, s, fmt.Sprintf("mv %s %s", quote(tmp), quote(p)))
-	return err
+	ctx, stop := context.WithTimeout(ctx, shellPatience)
+	defer stop()
+	return a.tools.WriteRaw(ctx, s.tsess, s.info.Mode == ModeChat, p, data)
 }
 
 // ---- Items and results ----

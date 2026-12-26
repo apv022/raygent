@@ -73,59 +73,94 @@ func (c *Core) endProc(s *session, p *proc, state string, code int) {
 	c.emit(s, core.Event{Type: core.EvNotice, Notice: &n})
 }
 
-// Processes implements core.ProcessController.
-func (c *Core) Processes(_ context.Context, q core.ProcessRequest) (core.ProcessView, error) {
+var (
+	_ core.ProcessKeeper = (*Core)(nil)
+	_ core.ProcessTyper  = (*Core)(nil)
+)
+
+// Processes implements core.ProcessKeeper.
+func (c *Core) Processes(_ context.Context, id core.SessionID) ([]core.ProcessInfo, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	var v core.ProcessView
-	if q.Op == "list" {
-		for id, s := range c.sessions {
-			if q.Session != "" && q.Session != id {
-				continue
-			}
-			for _, p := range s.procs {
-				v.Processes = append(v.Processes, core.SessionProcess{ProcessInfo: p.info, Session: id})
-			}
-		}
-		return v, nil
-	}
-	s, ok := c.sessions[q.Session]
+	s, ok := c.sessions[id]
 	if !ok {
-		return v, ErrNotFound
+		return nil, ErrNotFound
 	}
-	var p *proc
-	for _, x := range s.procs {
-		if x.info.ID == q.ID {
-			p = x
-		}
+	out := []core.ProcessInfo{}
+	for _, p := range s.procs {
+		out = append(out, p.info)
 	}
-	if p == nil {
-		return v, errors.New("that process is gone")
-	}
-	if q.Op != "read" && p.info.State != "running" {
-		return v, errors.New("that process has already ended")
-	}
-	switch q.Op {
-	case "read":
-		v.LogChunk = chunk(p.log, q.After, q.Max)
-	case "input":
-		if !p.info.PTY {
-			return v, errors.New("this process takes no input")
-		}
-		p.log += strings.NewReplacer("\r", "\r\n").Replace(q.Input)
-		if strings.HasSuffix(q.Input, "\r") || strings.HasSuffix(q.Input, "\n") {
-			if strings.TrimSpace(q.Input) == "exit()" {
-				c.endProc(s, p, "exited", 0)
-			} else {
-				p.log += fmt.Sprintf("'%s'\r\n>>> ", strings.TrimSpace(q.Input))
+	return out, nil
+}
+
+// find is called with c.mu held.
+func (c *Core) find(id core.SessionID, process string) (*session, *proc, error) {
+	if s := c.sessions[id]; s != nil {
+		for _, p := range s.procs {
+			if p.info.ID == process {
+				return s, p, nil
 			}
 		}
-	case "interrupt":
-		p.log += "^C\n"
-		c.endProc(s, p, "exited", 130)
-	case "stop":
+	}
+	return nil, nil, core.ErrNoProcess
+}
+
+// ProcessLog implements core.ProcessKeeper.
+func (c *Core) ProcessLog(_ context.Context, id core.SessionID, q core.ProcessQuery) (core.ProcessLog, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, p, err := c.find(id, q.ID)
+	if err != nil {
+		return core.ProcessLog{}, err
+	}
+	from := q.After
+	if from == 0 {
+		from = -32 << 10
+	} else if from < 0 {
+		from = 0
+	}
+	l := core.CutLog(p.log, from, 64<<10)
+	return core.ProcessLog{Process: p.info, Text: l.Text, Next: l.Next, Cut: l.From > 0 && q.After == 0}, nil
+}
+
+// StopProcess implements core.ProcessKeeper.
+func (c *Core) StopProcess(_ context.Context, id core.SessionID, process string) (core.ProcessInfo, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s, p, err := c.find(id, process)
+	if err != nil {
+		return core.ProcessInfo{}, err
+	}
+	if p.info.State == "running" {
 		c.endProc(s, p, "killed", 143)
 	}
-	v.Processes = []core.SessionProcess{{ProcessInfo: p.info, Session: q.Session}}
-	return v, nil
+	return p.info, nil
+}
+
+// TypeProcess implements core.ProcessTyper.
+func (c *Core) TypeProcess(_ context.Context, id core.SessionID, process, input string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s, p, err := c.find(id, process)
+	switch {
+	case err != nil:
+		return err
+	case p.info.State != "running":
+		return errors.New("that command has already ended")
+	case input == "\x03":
+		p.log += "^C\n"
+		c.endProc(s, p, "exited", 130)
+		return nil
+	case !p.info.PTY:
+		return errors.New("this command takes no input")
+	}
+	p.log += strings.ReplaceAll(input, "\r", "\n")
+	if strings.HasSuffix(input, "\r") {
+		if strings.TrimSpace(input) == "exit()" {
+			c.endProc(s, p, "exited", 0)
+		} else {
+			p.log += fmt.Sprintf("'%s'\n>>> ", strings.TrimSpace(input))
+		}
+	}
+	return nil
 }

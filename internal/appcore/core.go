@@ -741,6 +741,48 @@ func (h *hotCore) Resume(ctx context.Context, id core.SessionID) error {
 	return h.Prompt(ctx, id, "Continue.")
 }
 
+// The owner's controls over commands and full outputs go to the core that holds the chat.
+var (
+	_ core.ProcessKeeper = (*hotCore)(nil)
+	_ core.ProcessTyper  = (*hotCore)(nil)
+	_ core.ToolLogger    = (*hotCore)(nil)
+)
+
+func (h *hotCore) Processes(ctx context.Context, id core.SessionID) ([]core.ProcessInfo, error) {
+	if c, ok := h.cur().(core.ProcessKeeper); ok {
+		return c.Processes(ctx, id)
+	}
+	return nil, core.ErrNoControl
+}
+
+func (h *hotCore) ProcessLog(ctx context.Context, id core.SessionID, q core.ProcessQuery) (core.ProcessLog, error) {
+	if c, ok := h.cur().(core.ProcessKeeper); ok {
+		return c.ProcessLog(ctx, id, q)
+	}
+	return core.ProcessLog{}, core.ErrNoControl
+}
+
+func (h *hotCore) StopProcess(ctx context.Context, id core.SessionID, process string) (core.ProcessInfo, error) {
+	if c, ok := h.cur().(core.ProcessKeeper); ok {
+		return c.StopProcess(ctx, id, process)
+	}
+	return core.ProcessInfo{}, core.ErrNoControl
+}
+
+func (h *hotCore) TypeProcess(ctx context.Context, id core.SessionID, process, input string) error {
+	if c, ok := h.cur().(core.ProcessTyper); ok {
+		return c.TypeProcess(ctx, id, process, input)
+	}
+	return core.ErrNoControl
+}
+
+func (h *hotCore) ToolLog(ctx context.Context, id core.SessionID, call string, after int64, maxBytes int) (core.LogChunk, error) {
+	if c, ok := h.cur().(core.ToolLogger); ok {
+		return c.ToolLog(ctx, id, call, after, maxBytes)
+	}
+	return core.LogChunk{}, core.ErrNoControl
+}
+
 var _ core.OfferController = (*hotCore)(nil)
 
 // AcceptOffer and DeclineOffer forward to the core that holds the chat, local or remote.

@@ -89,9 +89,6 @@ func ApprovalScope(name, args string, p *Prepared, effect Effect) Scope {
 	}
 	switch p.Rule.Tool {
 	case "shell":
-		if len(raw["file"]) > 0 && string(raw["file"]) != "null" {
-			return Scope{Parts: []string{"edit files"}, Label: "file edits in this folder"}
-		}
 		script := ShellText(args)
 		if script == "" {
 			return one(name)
@@ -164,16 +161,21 @@ func ApprovalScope(name, args string, p *Prepared, effect Effect) Scope {
 	return one(name + " " + effect.String())
 }
 
-// ShellText is the script a shell-like call would run, "" when it has none.
+// ShellText is the script a shell-like call would run, "" when it has none. What a call types
+// into a command counts: `bash` with a script as its input runs that script.
 func ShellText(args string) string {
-	var in struct{ Command, Script, Cmd, Input any }
+	var in struct{ Command, Script, Cmd, Input, Stdin any }
 	if json.Unmarshal([]byte(args), &in) != nil {
 		return ""
 	}
+	stdin, _ := in.Stdin.(string)
 	for _, v := range []any{in.Command, in.Script, in.Cmd, in.Input} {
 		switch v := v.(type) {
 		case string:
 			if strings.TrimSpace(v) != "" {
+				if stdin != "" {
+					v += " <<'RAYGENT_STDIN'\n" + stdin + "\nRAYGENT_STDIN\n"
+				}
 				return v
 			}
 		case []any:

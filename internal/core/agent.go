@@ -40,6 +40,7 @@ import (
 	"github.com/apv022/raygent/internal/artifact"
 	"github.com/apv022/raygent/internal/config"
 	"github.com/apv022/raygent/internal/llm"
+	"github.com/apv022/raygent/internal/proc"
 	"github.com/apv022/raygent/internal/redact"
 	"github.com/apv022/raygent/internal/rules"
 	"github.com/apv022/raygent/internal/sandbox"
@@ -189,7 +190,9 @@ type Agent struct {
 	metrics    *metrics
 	arts       *artifact.Store // where replies' artifacts are saved; nil: the format isn't offered
 	ctx        context.Context // ends at Close; parent of every task
-	stop       context.CancelFunc
+	stop       context.CancelCauseFunc
+	procs      *proc.Manager  // nil where no command can run
+	procDir    string         // a one-shot's own list of commands
 	wg         sync.WaitGroup // running tasks
 	mu         sync.Mutex
 	sessions   map[SessionID]*session
@@ -276,18 +279,28 @@ func New(o Options) (*Agent, error) {
 	}
 	tc := o.Tools
 	tc.Web.Redactor = a.red
+	a.ctx, a.stop = context.WithCancelCause(context.Background())
+	a.resumes = o.ResumeInterrupted
+	if a.resumes {
+		a.lockState()
+	}
+	if (o.Sandbox != nil || tc.Runner != nil) && proc.Supported() {
+		if a.procs, err = a.openProcesses(); err != nil {
+			return nil, fmt.Errorf("commands: %w", err)
+		}
+	}
+	tc.Procs = a.procs
 	tc.AgentDir, tc.StateDir, tc.Sandbox, tc.Delegate = dir, state, o.Sandbox, o.Delegate
 	tc.Fetch.DenyHosts = append(append([]string(nil), tc.Fetch.DenyHosts...), modelHosts(o.Config)...)
 	a.tools = tools.NewSet(tc)
 	a.toolCfg = tc
 	a.approvals = openApprovals(state)
 	a.metrics = newMetrics(filepath.Join(state, "metrics"), a.now)
-	a.ctx, a.stop = context.WithCancel(context.Background())
 	if err := a.loadSessions(); err != nil {
 		return nil, err
 	}
-	a.resumes = o.ResumeInterrupted
-	if a.resumes {
+	a.reattach()
+	if a.stateLock != nil {
 		a.resumeInterrupted()
 	}
 	return a, nil
@@ -357,8 +370,13 @@ func modelHosts(c *config.Config) []string {
 
 // Close cancels every running task and waits for them to end.
 func (a *Agent) Close() error {
-	a.stop()
+	why := context.Canceled
+	if a.stateLock != nil {
+		why = tools.ErrClosing // commands go on, and the next start finds them
+	}
+	a.stop(why)
 	a.wg.Wait()
+	a.closeProcesses()
 	if a.stateLock != nil {
 		defer a.stateLock.Close()
 	}
@@ -704,6 +722,14 @@ func (a *Agent) Delete(ctx context.Context, id SessionID) error {
 		}
 		if err := projects.Remove(ctx, string(id), project); err != nil {
 			return err
+		}
+	}
+	if a.procs != nil {
+		stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		err := a.procs.Forget(stop, string(id))
+		cancel()
+		if err != nil {
+			a.log.Warn("commands of a deleted chat", "session", id, "err", err)
 		}
 	}
 	removed = true

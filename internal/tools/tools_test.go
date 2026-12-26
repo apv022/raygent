@@ -7,13 +7,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/apv022/raygent/internal/sandbox"
+	"github.com/apv022/raygent/internal/proc/proctest"
 )
 
 // agentDir makes a resolved agent directory with a workspace.
@@ -101,7 +100,7 @@ func TestFileTools(t *testing.T) {
 		t.Fatalf("write: %+v %+v", res, p.Rule)
 	}
 	res, _ = run(t, s, sess, "read", map[string]any{"path": "notes/a.txt", "offset": 2, "limit": 2})
-	if res.Output != "two\nthree\n" {
+	if !strings.HasPrefix(res.Output, "2: two\n3: three\n[lines 2 to 3 of 4") {
 		t.Fatalf("read range: %q", res.Output)
 	}
 	res, _ = run(t, s, sess, "edit", map[string]any{"path": "notes/a.txt", "old": "three", "new": "3"})
@@ -109,11 +108,11 @@ func TestFileTools(t *testing.T) {
 		t.Fatalf("edit: %s", res.Output)
 	}
 	res, _ = run(t, s, sess, "read", map[string]any{"path": "notes/a.txt"})
-	if res.Output != "one\ntwo\n3\nfour\n" {
+	if res.Output != "1: one\n2: two\n3: 3\n4: four\n" {
 		t.Fatalf("after edit: %q", res.Output)
 	}
 	run(t, s, sess, "write", map[string]any{"path": "dup.txt", "content": "x x"})
-	if res, _ = run(t, s, sess, "edit", map[string]any{"path": "dup.txt", "old": "x", "new": "y"}); !res.IsError || !strings.Contains(res.Output, "2 times") {
+	if res, _ = run(t, s, sess, "edit", map[string]any{"path": "dup.txt", "old": "x", "new": "y"}); !res.IsError || !strings.Contains(res.Output, "2 places") {
 		t.Fatalf("ambiguous edit: %+v", res)
 	}
 	if res, _ = run(t, s, sess, "edit", map[string]any{"path": "dup.txt", "old": "zz", "new": "y"}); !res.IsError {
@@ -132,6 +131,8 @@ func TestFloors(t *testing.T) {
 		{"edit", "../sessions/a/b.log"},
 		{"read", secrets},
 		{"read", "/run/secrets/raygent"},
+		{"read", "../sessions/a/b.log"},
+		{"read", "../rules/x.toml"},
 	} {
 		args := map[string]any{"path": c.path, "content": "x", "old": "a", "new": "b"}
 		if c.tool == "read" {
@@ -161,44 +162,6 @@ func TestWriteDoesNotFollowLateSymlink(t *testing.T) {
 	}
 }
 
-// hostRunner runs commands with the host's /bin/sh, mapping the sandbox's
-// working directory onto a temp dir. Only for testing the shell tool's plumbing.
-type hostRunner struct{ calls []sandbox.Request }
-
-func (h *hostRunner) Run(ctx context.Context, r sandbox.Request) (sandbox.Result, error) {
-	h.calls = append(h.calls, r)
-	c := exec.CommandContext(ctx, "/bin/sh", "-c", r.Command)
-	c.Dir = r.Dir
-	out, err := c.CombinedOutput()
-	res := sandbox.Result{Output: out}
-	var ee *exec.ExitError
-	if errors.As(err, &ee) {
-		res.ExitCode = ee.ExitCode()
-	}
-	return res, nil
-}
-
-func (h *hostRunner) Status() sandbox.Status { return sandbox.Status{Available: true} }
-
-func TestShellKeepsWorkingDir(t *testing.T) {
-	start := t.TempDir()
-	os.Mkdir(filepath.Join(start, "sub"), 0o755)
-	r := &hostRunner{}
-	s := NewSet(Config{AgentDir: agentDir(t), Sandbox: r, ShellDir: start})
-	sess := s.NewSession("s1", nil)
-	res, _ := run(t, s, sess, "shell", map[string]any{"command": "cd sub && echo hi # comment"})
-	if res.Output != "hi\n" || res.IsError {
-		t.Fatalf("output %q", res.Output)
-	}
-	res, _ = run(t, s, sess, "shell", map[string]any{"command": "pwd; exit 3"})
-	if !strings.Contains(res.Output, "/sub") || !strings.Contains(res.Output, "[exit code 3]") {
-		t.Fatalf("second call: %q", res.Output)
-	}
-	if r.calls[1].Dir != filepath.Join(start, "sub") || r.calls[1].Session != "s1" {
-		t.Fatalf("request: %+v", r.calls[1])
-	}
-}
-
 func TestShellOfferedOnlyWhenAvailable(t *testing.T) {
 	names := func(s *Set) string {
 		var n []string
@@ -207,24 +170,17 @@ func TestShellOfferedOnlyWhenAvailable(t *testing.T) {
 		}
 		return strings.Join(n, ",")
 	}
-	if got := names(NewSet(Config{AgentDir: "/a"})); got != "read,list,write,edit,fetch,sol" {
+	if got := names(NewSet(Config{AgentDir: "/a"})); got != "read,search,edit,write,patch,fetch,sol" {
 		t.Fatalf("no sandbox: %s", got)
 	}
-	if got := names(NewSet(Config{AgentDir: "/a", Sandbox: downRunner{}})); strings.Contains(got, "shell") {
+	if got := names(NewSet(Config{AgentDir: "/a", Sandbox: &proctest.Place{Down: errors.New("no namespaces")}})); got != "fetch,sol" {
 		t.Fatalf("unavailable sandbox: %s", got)
 	}
 	del := func(context.Context, DelegateRequest) (DelegateResult, error) { return DelegateResult{}, nil }
-	if got := names(NewSet(Config{AgentDir: "/a", Sandbox: &hostRunner{}, Delegate: del})); got != "shell,read,list,write,edit,fetch,sol,delegate" {
+	if got := names(NewSet(Config{AgentDir: "/a", Sandbox: &proctest.Place{}, Delegate: del})); got != "shell,process,read,search,edit,write,patch,fetch,sol,delegate" {
 		t.Fatalf("full: %s", got)
 	}
 }
-
-type downRunner struct{}
-
-func (downRunner) Run(context.Context, sandbox.Request) (sandbox.Result, error) {
-	return sandbox.Result{}, errors.New("down")
-}
-func (downRunner) Status() sandbox.Status { return sandbox.Status{Reason: "no namespaces"} }
 
 func TestFetch(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -326,7 +282,7 @@ func TestList(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(ws, "a.txt"), []byte("hello"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	p, err := (&listTool{cfg: Config{AgentDir: dir}}).Prepare(&Session{}, `{}`)
+	p, err := NewSet(Config{AgentDir: dir}).Lookup("list", false).Prepare(&Session{}, `{}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,22 +291,5 @@ func TestList(t *testing.T) {
 	}
 	if out := p.Run(context.Background()).Output; out != "a.txt  5\nsub/\n" {
 		t.Fatalf("%q", out)
-	}
-}
-
-// A starting folder is not confinement for an explicitly enabled Coder host shell.
-func TestCoderHostFolderBoundary(t *testing.T) {
-	home := t.TempDir()
-	drive := filepath.Join(home, "SolDrive")
-	if err := os.Mkdir(drive, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(home, "sibling"), []byte("synthetic"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	s := NewSet(Config{AgentDir: agentDir(t), Sandbox: &sandbox.Host{Workspace: drive}, ShellDir: drive})
-	res, _ := run(t, s, s.NewSession("coder", nil), "shell", map[string]any{"command": "pwd; cat ../sibling"})
-	if res.IsError || !strings.Contains(res.Output, "/SolDrive\nsynthetic") {
-		t.Fatalf("%+v", res)
 	}
 }

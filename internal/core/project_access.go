@@ -70,6 +70,7 @@ func (a *Agent) projectAccess(ctx context.Context, set AccessMode) (AccessState,
 		}
 		stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer cancel()
+		_ = a.stopProcesses(stop, id, "stopped because access was narrowed")
 		if p.StopTask(stop, string(id), s.info.Project) != nil {
 			return AccessState{}, errors.New("project level saved, container stop unconfirmed. Check this runner and retry revocation")
 		}

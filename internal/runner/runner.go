@@ -1,9 +1,7 @@
-// Package runner runs Python and approved utilities for the `run` grant inside the host's
-// workbox: one named, persistent, rootless Podman container per execution host (TASKS.md "Beta
-// 8 priority: persistent sandboxed workbox"). It is reused across conversations and restarts
-// (no --rm), so installed packages, caches and Python environments survive a stop/start; a job
-// is a `podman exec` in it, and cancelling ends the job, not the workbox. Reset removes and
-// recreates it.
+// Package runner is the containers commands run in: the Chat Workbox (one persistent, rootless
+// Podman container per execution host, reused across conversations and restarts) and one
+// container per Coder project. internal/proc runs the commands: this package creates, checks and
+// starts the container and joins the keeper inside it (box.go).
 //
 // Chat v2 uses the protected drive layout and separate offline read view in layout.go.
 // Coder uses only a project bind. Legacy v1 retains its original Workspace.
@@ -14,50 +12,27 @@ package runner
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/apv022/raygent/internal/proc"
 )
 
-// Job is one run in the workbox.
-type Job struct {
-	// Language is "python" (the script runs with python3) or "sh" (an approved utility line).
-	Language string
-	Script   string
-	// Files are extra input files placed beside the script, name -> content.
-	Files   map[string]string
-	Timeout time.Duration
-	// Project is an optional subfolder of the work directory the job runs in (a relative path,
-	// no "..", no hidden or job-internal folders, no links). Empty: the job's own folder.
-	Project string
-	// ReadOnly runs the job in the Workbox v2's read-only view (/work and /scratch read-only,
-	// read-only root filesystem, no network). The caller sets it only for a provable read.
-	ReadOnly bool
-}
-
-// Result is a finished job.
-type Result struct {
-	Output   string
-	ExitCode int
-	TimedOut bool
-	// Dir is the job's folder under the work directory, where its script and files stay.
-	Dir string
-}
-
-// Runner runs jobs.
+// Runner is the Chat Workbox.
 type Runner interface {
-	// Status is nil when jobs can run, else why not (the exact error).
+	// Status is nil when commands can run, else why not (the exact error).
 	Status(ctx context.Context) error
-	Run(ctx context.Context, j Job) (Result, error)
+	// Box is where commands run now. It checks access and the protected folders first.
+	Box(ctx context.Context, session string) (proc.Box, error)
+	// Mount is the folder of this machine seen at /work, "" when there is none.
+	Mount(session string) string
 }
 
 // ErrUnavailable wraps every "can't run here" answer.
@@ -88,6 +63,9 @@ type Podman struct {
 	compat          atomic.Bool // A never-started legacy Chat container still occupies the old name.
 	requireExisting bool
 	containerID     string
+	masks           [2][]mount // the protected mounts as last verified: read-write box, read view
+	walked          time.Time  // when the drive was last compared with them
+	ensured         [2]time.Time
 	project         string // Expected identity of an existing Coder project, never created implicitly.
 	mu              sync.Mutex
 	status          error
@@ -217,33 +195,6 @@ func (p *Podman) CreateArgs() []string {
 		p.image(), "sleep", "infinity")
 }
 
-// ExecArgs run a job that lives in /work/<rel> (exported for tests).
-func (p *Podman) ExecArgs(rel string, j Job) []string {
-	cmd := []string{"python3", "main.py"}
-	if j.Language == "sh" {
-		cmd = []string{"sh", "main.sh"}
-	}
-	base := "/work/"
-	if p.Layout != nil {
-		base = "/scratch/"
-	}
-	wd := base + rel
-	if j.Project != "" {
-		// Run in the project folder; the script itself stays in its job folder.
-		cmd[1] = base + rel + "/" + cmd[1]
-		wd = "/work/" + j.Project
-	}
-	name := p.name()
-	if p.Layout != nil && j.ReadOnly {
-		name = p.readName()
-	}
-	args := []string{"exec", "-i", "--workdir", wd}
-	if p.Layout != nil {
-		args = append(args, "--env", "JOB_DIR="+base+rel)
-	}
-	return append(append(args, name), cmd...)
-}
-
 // ensure creates the workbox if it doesn't exist and starts it if it is stopped. p.mu held.
 func (p *Podman) ensureLocked(ctx context.Context) error {
 	if p.Layout != nil {
@@ -322,7 +273,7 @@ func (p *Podman) ensureLocked(ctx context.Context) error {
 func (p *Podman) Reset(ctx context.Context) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.status, p.ready = nil, false
+	p.status, p.ready, p.masks, p.ensured = nil, false, [2][]mount{}, [2]time.Time{}
 	if err := p.statusLocked(ctx); err != nil {
 		return err
 	}
@@ -337,8 +288,6 @@ func (p *Podman) Reset(ctx context.Context) error {
 	return nil
 }
 
-var safeName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
-
 // Recheck after acquiring the same lock used by Stop, so a queued job cannot
 // restart a revoked Workbox. Never take that lock while holding the access lock.
 type accessCheckKey struct{}
@@ -352,152 +301,6 @@ func checkAccess(ctx context.Context) error {
 	}
 	if check, ok := ctx.Value(accessCheckKey{}).(func() error); ok {
 		return check()
-	}
-	return nil
-}
-
-// Run stages scripts in private runner scratch for v2 and in .raygent-jobs for v1.
-func (p *Podman) Run(ctx context.Context, j Job) (Result, error) {
-	switch j.Language {
-	case "", "python":
-		j.Language = "python"
-	case "sh":
-	default:
-		return Result{}, fmt.Errorf("language %q is not offered (python or sh)", j.Language)
-	}
-	main := "main.py"
-	if j.Language == "sh" {
-		main = "main.sh"
-	}
-	for name := range j.Files {
-		if !safeName.MatchString(name) || name == main {
-			return Result{}, fmt.Errorf("file name %q is not allowed", name)
-		}
-	}
-	project, err := cleanProject(j.Project)
-	if err != nil {
-		return Result{}, err
-	}
-	j.Project = project
-	if err := p.allowedProject(project); err != nil {
-		return Result{}, err
-	}
-	if j.ReadOnly && (p.Layout == nil || j.Project != "" || len(j.Files) > 0 || j.Language != "sh") {
-		return Result{}, errors.New("a read-only job is a plain sh line in the Workbox v2")
-	}
-	p.mu.Lock()
-	if err := checkAccess(ctx); err != nil {
-		p.mu.Unlock()
-		return Result{}, err
-	}
-	if p.Layout != nil && j.ReadOnly {
-		err = p.ensureLayoutLocked(ctx, true)
-	} else {
-		err = p.ensureLocked(ctx)
-	}
-	if err == nil {
-		err = checkAccess(ctx)
-	}
-	p.mu.Unlock()
-	if err != nil {
-		return Result{}, err
-	}
-	if j.Project != "" {
-		if err := p.makeProject(j.Project); err != nil {
-			return Result{}, err
-		}
-	}
-	b := make([]byte, 4)
-	_, _ = rand.Read(b)
-	jobs, prefix := p.WorkDir, ".raygent-jobs"
-	if p.Layout != nil {
-		p.pruneJobs()
-		jobs, prefix = p.Layout.Scratch, "jobs"
-	}
-	rel := filepath.ToSlash(filepath.Join(prefix, time.Now().UTC().Format("20060102-150405")+"-"+hex.EncodeToString(b)))
-	root, err := os.OpenRoot(jobs)
-	if err != nil {
-		return Result{}, err
-	}
-	defer root.Close()
-	if err := root.MkdirAll(rel, 0o755); err != nil {
-		return Result{}, err
-	}
-	if err := root.WriteFile(filepath.Join(rel, main), []byte(j.Script), 0o644); err != nil {
-		return Result{}, err
-	}
-	for name, body := range j.Files {
-		if err := root.WriteFile(filepath.Join(rel, name), []byte(body), 0o644); err != nil {
-			return Result{}, err
-		}
-	}
-	if j.Timeout <= 0 {
-		j.Timeout = 2 * time.Minute
-	}
-	ctx, cancel := context.WithTimeout(ctx, j.Timeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, p.bin(), p.ExecArgs(rel, j)...)
-	cmd.Env = append(os.Environ(), p.Env...)
-	var out cappedOutput
-	cmd.Stdout, cmd.Stderr = &out, &out
-	if err := checkAccess(ctx); err != nil {
-		return Result{}, err
-	}
-	err = cmd.Run()
-	r := Result{Output: string(out), Dir: rel}
-	var ee *exec.ExitError
-	switch {
-	case ctx.Err() == context.DeadlineExceeded:
-		r.TimedOut, r.ExitCode = true, -1
-	case errors.As(err, &ee):
-		r.ExitCode = ee.ExitCode()
-	case err != nil:
-		return r, err
-	}
-	return r, nil
-}
-
-// cleanProject validates a project subfolder: relative, plain names, at most 4 levels, nothing
-// hidden (so never .raygent-jobs or .home) and no "..".
-func cleanProject(p string) (string, error) {
-	p = strings.Trim(strings.TrimSpace(p), "/")
-	if p == "" {
-		return "", nil
-	}
-	parts := strings.Split(p, "/")
-	if len(parts) > 4 {
-		return "", fmt.Errorf("project %q is nested too deep", p)
-	}
-	for _, c := range parts {
-		if !safeName.MatchString(c) || strings.HasPrefix(c, ".") {
-			return "", fmt.Errorf("project %q: folder names are plain letters, digits, dot-inside, dash or underscore", p)
-		}
-	}
-	return strings.Join(parts, "/"), nil
-}
-
-// makeProject creates the project folder inside the work directory, refusing any link on the
-// way (the folder syncs, so a peer could have planted one to point outside it).
-func (p *Podman) makeProject(rel string) error {
-	root, err := os.OpenRoot(p.WorkDir)
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	cur := ""
-	for _, c := range strings.Split(rel, "/") {
-		cur = filepath.Join(cur, c)
-		fi, err := root.Lstat(cur)
-		switch {
-		case os.IsNotExist(err):
-			if err := root.Mkdir(cur, 0o755); err != nil {
-				return err
-			}
-		case err != nil:
-			return err
-		case fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir():
-			return fmt.Errorf("project %q: %s is not a plain folder", rel, c)
-		}
 	}
 	return nil
 }

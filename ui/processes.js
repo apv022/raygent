@@ -56,7 +56,7 @@ let timer = 0;
 
 function openPane(c) {
   clearTimeout(timer);
-  state.canvas = { ...c, text: '', from: 0, next: null, size: 0, error: '', busy: false };
+  state.canvas = { ...c, text: '', from: 0, next: null, size: 0, error: '' };
   showCanvas();
   $('canvas-body').replaceChildren();
   renderPane();
@@ -70,48 +70,40 @@ export function openProcess(session, id) {
 }
 
 /** openLog shows the whole saved output of one tool call. */
-export function openLog(session, call, title, running = false) { openPane({ log: { session, call, title, running } }); }
+export function openLog(session, call, title) { openPane({ log: { session, call, title } }); }
 
 const paneOf = () => (state.canvas?.proc || state.canvas?.log ? state.canvas : null);
 
 async function poll() {
   const c = paneOf();
   if (!c) return;
-  const p = c.proc;
+  const p = c.proc, first = c.next === null, at = c.next;
   try {
-    const first = c.next === null;
-    const r = p ? await processes.read(p.session, p.id, first ? -65536 : c.next) : await toolLog(c.log.session, c.log.call, first ? -65536 : c.next);
-    if (paneOf() !== c) return;
-    if (first) c.from = r.from || 0;
+    const r = p ? await processes.read(p.session, p.id, c.next ?? 0) : await toolLog(c.log.session, c.log.call, first ? -65536 : c.next);
+    if (paneOf() !== c || c.next !== at) return;
+    if (first) c.from = r.from || (r.cut ? 1 : 0);
     if (r.text) c.text = tailOf(c.text + r.text, KEEP);
-    c.next = r.next ?? c.next ?? 0;
-    c.size = r.size || c.next;
+    c.next = r.next || at || 0;
     c.error = '';
-    const now = r.processes?.[0];
-    if (p && now) { Object.assign(p, now); known.set(p.session + '/' + p.id, p); }
+    if (r.process) { Object.assign(p, r.process); known.set(p.session + '/' + p.id, p); }
+    c.size = p ? p.bytes || 0 : r.size || 0;
   } catch (e) {
     if (paneOf() !== c) return;
     c.error = e.message;
     if (e.missing) { renderPane(); return; }
   }
   renderPane();
-  const live = p ? p.state === 'running' : c.log.running && state.tl.running;
-  if (live || (c.next < c.size)) timer = setTimeout(poll, c.next < c.size ? 0 : document.hidden ? 4000 : 700);
+  // Read on without a pause while there is more, else look again while it runs.
+  const more = c.next > (at || 0) && c.next < c.size;
+  if (more || p?.state === 'running') timer = setTimeout(poll, more ? 0 : document.hidden ? 4000 : 700);
 }
 
-async function earlier() {
+function fromStart() {
   const c = paneOf();
-  if (!c || !c.from) return;
-  const to = c.from, at = Math.max(0, to - 131072), p = c.proc;
-  try {
-    const r = p ? await processes.read(p.session, p.id, at, to - at) : await toolLog(c.log.session, c.log.call, at, to - at);
-    if (paneOf() !== c) return;
-    c.text = r.text.slice(0, to - at) + c.text;
-    c.from = at;
-    const out = $('canvas-body').querySelector('.pane-out'), h = out.scrollHeight;
-    renderPane();
-    out.scrollTop += out.scrollHeight - h;
-  } catch (e) { fail(e); }
+  if (!c) return;
+  clearTimeout(timer);
+  Object.assign(c, { text: '', from: 0, next: c.proc ? -1 : 0 });
+  poll();
 }
 
 export function renderPane() {
@@ -127,13 +119,13 @@ export function renderPane() {
         <button type="button" class="mini" data-pane="interrupt" title="Send Ctrl+C">Interrupt</button>
         <button type="button" class="mini mini-no" data-pane="stop">Stop</button>
         <button type="button" class="icon-btn" data-pane="copy" aria-label="Copy the output"><sol-icon name="copy"></sol-icon></button></div>
-      <button type="button" class="linkish pane-more" data-pane="earlier" hidden>Show earlier output</button>
+      <button type="button" class="linkish pane-more" data-pane="earlier" hidden>Show from the start</button>
       <pre class="term pane-out" tabindex="0" aria-label="Output"></pre>
       <form class="pane-in" autocomplete="off" hidden><span class="pane-keys"></span><input name="line" aria-label="Type into the process" placeholder="Type and press Enter" spellcheck="false" autocapitalize="none" enterkeyhint="send"><button type="submit" class="mini mini-go">Send</button></form></div>`);
     render(body.querySelector('.pane-keys'), html`${[['Tab', '\t', 'Tab'], ['↑', '\x1b[A', 'Up'], ['Esc', '\x1b', 'Escape'], ['^D', '\x04', 'Control D']].map(([t, k, n]) => html`<button type="button" class="key" data-key-in="${encodeURIComponent(k)}" aria-label="${n}">${t}</button>`)}`);
   }
   const $s = body.querySelector('.pane-state');
-  render($s, c.error ? html`<span class="t-err">${c.error}</span>` : p ? html`<span class="dot ${running ? 'dot-ok' : p.exit_code ? 'dot-bad' : ''}" aria-hidden="true"></span>${procState(p)}` : html`${fileSize(c.size)}${c.log.running && state.tl.running ? ' so far' : ''}`);
+  render($s, c.error ? html`<span class="t-err">${c.error}</span>` : p ? html`<span class="dot ${running ? 'dot-ok' : p.exit_code ? 'dot-bad' : ''}" aria-hidden="true"></span>${procState(p)}` : html`${fileSize(c.size)}`);
   for (const b of body.querySelectorAll('[data-pane="interrupt"], [data-pane="stop"]')) b.hidden = !running;
   body.querySelector('.pane-in').hidden = !(running && p.pty);
   body.querySelector('.pane-more').hidden = !c.from;
@@ -173,15 +165,15 @@ $('canvas-body').addEventListener('click', (e) => {
 async function act(what) {
   const c = paneOf();
   if (!c) return;
-  if (what === 'earlier') { earlier(); return; }
+  if (what === 'earlier') { fromStart(); return; }
   if (what === 'copy') {
     try { await navigator.clipboard.writeText(ansi(c.text).text); toast('Copied.'); } catch { toast('Copy is not available here', { kind: 'error' }); }
     return;
   }
+  const p = c.proc;
   try {
-    const v = await processes[what](c.proc.session, c.proc.id);
-    const now = v.processes?.find((x) => x.id === c.proc.id);
-    if (now) Object.assign(c.proc, now);
+    if (what === 'interrupt') await processes.input(p.session, p.id, '\x03');
+    else { const v = await processes.stop(p.session, p.id); if (v.process) Object.assign(p, v.process); }
     clearTimeout(timer);
     poll();
     renderHead();

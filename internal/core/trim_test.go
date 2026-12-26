@@ -2,8 +2,6 @@ package core
 
 import (
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -89,17 +87,15 @@ func TestContextWindowOfAModel(t *testing.T) {
 
 // A cut result can be read again in full.
 func TestResultReadGivesTheWholeResultBack(t *testing.T) {
-	dir := t.TempDir()
 	noise := strings.Repeat("line of output\n", 6000)
-	os.WriteFile(filepath.Join(dir, "big.txt"), []byte(noise+"needle here\n"+noise), 0o644)
 	sc := &script{steps: []func(llm.Request) llm.Response{
-		call(tc("r1", "read", map[string]any{"path": filepath.Join(dir, "big.txt"), "limit": 100000})),
+		call(tc("r1", "sol", map[string]any{"args": []string{"drive", "ls"}})),
 		call(tc("r2", "result_read", map[string]any{"call_id": "r1", "grep": "needle"})),
 		call(tc("r3", "result_read", map[string]any{"call_id": "r1", "offset": 5990, "limit": 20})),
 		call(tc("r4", "result_read", map[string]any{"call_id": "../../x"})),
 		say("found it"),
 	}}
-	a := newAgent(t, sc, allowAll)
+	a := solAgent(t, sc, noise+"needle here\n"+noise)
 	if _, _, err := run(t, a, "what is in it?"); err != nil {
 		t.Fatal(err)
 	}

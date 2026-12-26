@@ -84,7 +84,7 @@
   --rule: var(--separator); --beam: var(--tint); --on-beam: var(--on-tint, #111);
   --beam-soft: color-mix(in srgb, var(--tint) 18%, var(--surface));
 }
-:root[data-appearance="sol"][data-theme="dark"] { --paper: #000; --card: #000; --raise: #161616; }
+:root[data-appearance="sol"][data-theme="dark"] { --paper: #000; --card: #000; --raise: #161616; --beam: var(--tint); --on-beam: var(--on-tint, #111); --beam-soft: color-mix(in srgb, var(--tint) 18%, #000); }
 :root[data-reply-font="serif"] { --reply: var(--serif); }
 
 /* ---------- base ---------- */
@@ -161,7 +161,7 @@ textarea { line-height: 1.5; }
 .fold-body { display: grid; gap: 12px; padding-top: 10px; }
 
 /* ---------- the frame ---------- */
-.raygent { display: grid; grid-template-columns: var(--side-w, 264px) minmax(0, 1fr); height: 100vh; height: 100dvh; height: var(--app-h, 100dvh); overflow: hidden; }
+.raygent { display: grid; grid-template-columns: var(--side-w, 272px) minmax(0, 1fr); height: 100vh; height: 100dvh; height: var(--app-h, 100dvh); overflow: hidden; }
 #main { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--card); }
 #chat, .page { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
 .scrim { position: fixed; inset: 0; z-index: 44; background: rgb(0 0 0 / .45); }

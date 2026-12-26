@@ -16,7 +16,7 @@ export const $mm = $('model-menu');
 export const models = { list: null, current: '', error: '', sel: 0, picker: null }; // picker: null for the chat chip, else { role, form, anchor } of a settings form
 async function openModelMenu() {
   const session = state.cur;
-  if (state.libChat) { openSettings('models'); return; }
+  if (state.libChat) { openSettings('model'); return; }
   models.picker = null;
   Object.assign(models, { session, sel: 0, list: null, error: '', current: '', effort: '', efforts: [] });
   placeModelMenu($('model-chip'), false);
@@ -163,7 +163,7 @@ $('model-filter').addEventListener('keydown', (e) => {
 });
 
 $('model-list').addEventListener('click', (e) => {
-  if (e.target.closest('[data-model-settings]')) { $mm.hidden = true; openSettings('models'); return; }
+  if (e.target.closest('[data-model-settings]')) { $mm.hidden = true; openSettings('model'); return; }
   if (e.target.closest('[data-picker-refresh]')) { if (models.picker) refreshCatalog(models.picker.role, models.picker.form, true); return; }
   if (e.target.closest('[data-picker-manual]')) { if (models.picker) { const f = models.picker.form; $mm.hidden = true; models.picker = null; setManual(f, true); } return; }
   const b = e.target.closest('[data-model]');

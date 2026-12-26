@@ -111,11 +111,8 @@ func (a *Agent) goOnLocked(s *session, why, text string) {
 }
 
 // resumeInterrupted picks up the tasks a restart cut off, newest first. Only the process that
-// holds the state directory's lock does so: another one may be running those chats right now.
+// holds the state directory's lock may call it: another one may be running those chats now.
 func (a *Agent) resumeInterrupted() {
-	if !a.lockState() {
-		return
-	}
 	list, _ := a.Sessions(context.Background())
 	n := 0
 	for _, info := range list {

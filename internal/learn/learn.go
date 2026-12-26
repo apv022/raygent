@@ -587,7 +587,7 @@ func (l *Learner) SaveDraft(d Draft) (Saved, error) {
 			return Saved{}, errors.New("a tested script uses only run, without recipe steps")
 		}
 		d.Tools = []string{"run"}
-		body += "\n\n## Workbox script (" + d.ScriptLanguage + ")\nUse run with files.input.txt and this source. Check current permissions and effects first.\n\n```" + d.ScriptLanguage + "\n" + d.Script + "\n```"
+		body += "\n\n## Workbox script (" + d.ScriptLanguage + ")\nSave this source and the input as input.txt in a new folder of the Workbox and run it there with shell. Check current permissions and effects first.\n\n```" + d.ScriptLanguage + "\n" + d.Script + "\n```"
 		if len(body) > maxSkillBody {
 			return Saved{}, errors.New("combined procedure and source exceed 6144 bytes")
 		}

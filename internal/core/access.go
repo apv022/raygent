@@ -186,6 +186,9 @@ func (a *Agent) SetChatAccess(ctx context.Context, mode string) (AccessState, er
 		}
 	}
 	a.chatAccessChanged(narrowed)
+	if narrowed {
+		a.stopChatProcesses(context.WithoutCancel(ctx), "stopped because Chat access was narrowed")
+	}
 	if narrowed && a.access.Tighten != nil {
 		if err := a.access.Tighten(context.WithoutCancel(ctx)); err != nil {
 			return AccessState{}, fmt.Errorf("level saved, but stopping running jobs is unconfirmed. Retry revocation: %w", err)
@@ -209,9 +212,4 @@ func (a *Agent) chatAccessChanged(narrowed bool) {
 		}
 		s.mu.Unlock()
 	}
-}
-
-// workboxTool reports whether a Chat tool uses the Workbox (the grant AccessOff revokes).
-func workboxTool(name string) bool {
-	return name == "run" || name == "preview_start" || name == "preview_stop"
 }

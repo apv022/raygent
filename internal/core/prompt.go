@@ -34,7 +34,7 @@ const voiceRule = "- A message that ends with the line " + VoiceTag + " was spok
 
 // promptVersion rises when the instructions below change in a way older chats should get.
 // Their prefix is rebuilt once, with the owner's next message (refreshPromptLocked).
-const promptVersion = 2
+const promptVersion = 3
 
 // workRules is how Raygent works, in every session that has tools. It names cases: models
 // follow "this kind of request means that" better than general advice to persist.
@@ -71,7 +71,7 @@ func (a *Agent) systemFor(s *session) string {
 
 // coderTools are parts of one ability: a session that was given the shell gets the newer ones
 // too when its prefix is rebuilt. Everything else stays exactly as the session had it.
-var coderTools = map[string]bool{"shell": true, "process": true, "read": true, "write": true, "edit": true, "patch": true, "apply_patch": true, "search": true, "list": true}
+var coderTools = map[string]bool{"shell": true, "process": true, "read": true, "search": true, "edit": true, "write": true, "patch": true}
 
 // refreshPromptLocked rebuilds the prefix of a chat from an older version, once, when the
 // owner writes to it again. The mode, grants and project stay. s.mu must be held.
@@ -93,7 +93,7 @@ func (a *Agent) refreshPromptLocked(s *session) {
 		var ts []tools.Tool
 		for _, t := range a.toolsFor(s.info.Mode, s.info.Grants) {
 			name := t.Def().Name
-			if had[name] || coderTools[name] && (s.info.ChatParent == "" || name == "process") {
+			if had[name] || coderTools[name] {
 				ts = append(ts, t)
 			}
 		}
@@ -144,19 +144,16 @@ func (a *Agent) buildSystem(ctx context.Context, m Mode, ts []tools.Tool, dispat
 		if has["delegate"] {
 			b.WriteString("- There is no shell on this node. To run commands, delegate the step to a node that has one.\n")
 		} else {
-			b.WriteString("- There is no shell on this node: use list, read, write and edit for files. The owner can turn the shell on in Settings.\n")
+			b.WriteString("- There is no shell on this node: use read, search, edit, write and patch for files. The owner can turn the shell on in Settings.\n")
 		}
 	}
 	if dispatched {
-		b.WriteString("- Only the reviewed project brief and project shell are available. Do not read or write personal memory or skills.\n")
+		b.WriteString("- Only the reviewed project brief, the project's shell and its files are available. Do not read or write personal memory or skills. Background commands stop when this task ends: wait for the ones that matter with process.\n")
 	} else {
 		b.WriteString(`Procedures live in skills/ (index below).
 `)
 		b.WriteString(`- About yourself, when asked: you are Raygent (github.com/apv022/raygent). Your model and key are set in the UI (the info button) or in agent/config.toml; your permissions are in agent/rules/ (raygent rules explain shows why a call is allowed or denied); you learn memory/ and skills/ after each task, which the owner reviews under "Memory & skills". Do not guess about your own setup beyond this.
 `)
-	}
-	if !dispatched {
-		b.WriteString(butlerPrompt(ts))
 	}
 	if md := readCapped(filepath.Join(a.dir, "AGENT.md"), agentMDLimit); md != "" && !learn.Sensitive(md) && (a.red == nil || a.red.String(md) == md) {
 		b.WriteString("\n## Owner's standing instructions (AGENT.md)\n\n")
@@ -214,7 +211,7 @@ func (a *Agent) chatSystem(ts []tools.Tool) string {
 			if t.Def().Name == "memory" {
 				b.WriteString("- For goals or daily planning use skill_read owner-goals. If recall fails, say what is missing.\n")
 			}
-			if t.Def().Name == "run" {
+			if t.Def().Name == "shell" {
 				hasRun = true
 			}
 		}
@@ -239,7 +236,6 @@ func (a *Agent) chatSystem(ts []tools.Tool) string {
 	if a.arts != nil {
 		b.WriteString(artifactRules)
 	}
-	b.WriteString(butlerPrompt(ts))
 	if md := readCapped(filepath.Join(a.dir, "AGENT.md"), agentMDLimit); md != "" && !learn.Sensitive(md) && (a.red == nil || a.red.String(md) == md) {
 		b.WriteString("\n## Owner's standing instructions (AGENT.md)\n\n")
 		b.WriteString(md)
@@ -266,10 +262,10 @@ func (a *Agent) chatSystem(ts []tools.Tool) string {
 }
 
 // chatShellRule marks a prefix that offers the shell (UseChatTools looks for it).
-const chatShellRule = "- You have a shell via run on the selected runner. Use language sh for commands or python for scripts. Look in /work for what you need before you assume it is missing. Report real exit statuses.\n"
+const chatShellRule = "- You have a shell on the selected runner, in a container of its own. Look in /work for what you need before you assume it is missing. Report real exit statuses.\n"
 
 // privateFilesRule keeps private file questions on the runner (docs/CHAT-ACCESS.md).
-const privateFilesRule = "- The owner's files (\"my SolDrive\", folders) are under /work: look there with run (e.g. find /work -mindepth 1 -maxdepth 1 -type d ! -name '.*' | wc -l), never with web search. If run is missing, refused or fails, say exactly what; never ask the owner to paste a listing.\n"
+const privateFilesRule = "- The owner's files (\"my SolDrive\", folders) are under /work: look there with the shell (e.g. find /work -mindepth 1 -maxdepth 1 -type d ! -name '.*' | wc -l), never with web search. If the shell is missing, refused or fails, say exactly what; never ask the owner to paste a listing.\n"
 
 // chatGrantRules are the rules of a Chat the owner gave some tools.
 const chatGrantRules = `Chat rules:

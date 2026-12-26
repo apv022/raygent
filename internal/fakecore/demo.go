@@ -550,15 +550,5 @@ func (c *Core) ToolLog(_ context.Context, id core.SessionID, callID string, afte
 			}
 		}
 	}
-	return chunk(out.String(), after, maxBytes), nil
-}
-
-func chunk(log string, after int64, maxBytes int) core.LogChunk {
-	size := int64(len(log))
-	if after < 0 {
-		after = max(0, size+after)
-	}
-	after = min(after, size)
-	end := min(size, after+int64(maxBytes))
-	return core.LogChunk{Text: log[after:end], From: after, Next: end, Size: size}
+	return core.CutLog(out.String(), after, maxBytes), nil
 }
