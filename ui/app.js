@@ -10,6 +10,7 @@ import {
   Catalogs, pickerOptions, normBase, libraryTimeline, libraryPrompt, webLinks, publicLink,
 } from '/lib.js';
 import { dictation } from '/dictation.js';
+import { LiveCall } from '/live.js';
 import { CallAudio } from '/voice-audio.js';
 import { ReadAloud } from '/read-aloud.js';
 import { planningPanel } from '/planning.js';
@@ -1503,6 +1504,82 @@ function setLevel(rms) {
   $('call-avatar').style.setProperty('--level', String(v));
 }
 
+let live, lastLive;
+const liveSelected = () => localStorage.getItem('raygent.callProvider') === 'live';
+const canDispatch = () => state.cur && info() && !info().archived && !state.libChat && curMode() === 'chat' && !linkedCoder(state.cur);
+$('live-back').onclick = () => $('live-dialog').close();
+$('live-local').onclick = () => {
+  $('live-dialog').close();
+  if (!voice.on && !phoneCall && !dictating.active) startCall();
+};
+$('live-start').onclick = () => {
+  $('live-dialog').close();
+  if (!liveSelected() || voice.on || phoneCall || dictating.active || document.hidden) return;
+  if (!isSecureContext || !navigator.mediaDevices?.getUserMedia || !globalThis.RTCPeerConnection)
+    return toast('Live needs HTTPS or localhost and WebRTC. Choose local voice in Settings.');
+  reader.stop();
+  const session = new LiveCall(() => {
+    if (live !== session) return;
+    if (session.stopped) { endCall(); return; }
+    voice.phase = session.ready ? 'live' : 'starting';
+    renderCall();
+  }, message => {
+    if (live === session) endCall();
+    if (message) toast(message);
+  });
+  lastLive = {fragments:session.fragments};
+  live = session;
+  Object.assign(voice, {on:true, phase:'starting', muted:false, waiting:false, session:state.cur});
+  renderCall();
+  session.start();
+};
+
+function livePanel() {
+  const child = linkedCoder(voice.session);
+  if (child) live.job = child.id;
+  const status = child?.coder_status;
+  const pending = !!live.request && !live.job;
+  $('call-mute').disabled = !live.ready || !!live.muting;
+  const activity = live.muting ? 'Updating mic…' : voice.muted ? 'Muted' :
+    Date.now() - live.heardAt < 900 ? 'Hearing you' : 'Listening';
+  $('call-phase').textContent = 'GPT-Live · ' + (live.ready ? activity : 'Connecting') + ' · ' + live.seconds + '/300 s';
+  $('call-heard').textContent = live.input ? 'You · ' + live.input.slice(-160) : '';
+  $('live-output').textContent = live.output ? 'Live · ' + live.output.slice(-160) : '';
+  const idle = Math.floor((performance.now() - live.lastActivity) / 1000);
+  $('call-note').textContent = idle >= 70 ? 'Idle · closing in ' + (90 - idle) + ' s. Speak to continue.' :
+    '$0.05/min even muted · End keeps Coder running';
+  $('live-review').hidden = !pending || !canDispatch() || !live.input.trim() || startingCoders.has(state.cur);
+  $('live-cancel').hidden = !child || !['running','confirming'].includes(status);
+  const wantsStop = /\bstop that job[.!?\s]*$/i.test(live.input);
+  $('live-cancel').disabled = !!live.cancelling;
+  $('live-cancel').textContent = live.cancelling ? 'Cancellation requested…' :
+    wantsStop ? 'Confirm · cancel Coder task' : 'Cancel Coder task';
+  $('live-task').textContent = child ? 'Linked Coder · ' + status :
+    live.job ? 'Check Coder in history for the latest status.' :
+    pending ? (canDispatch() ? 'Review the spoken request before starting work.' : 'Use an existing owner Chat without a linked task to start Coder.') : '';
+  if (child) live.status(status);
+  else if (pending) live.status('review');
+}
+$('live-review').onclick = () => {
+  if (live?.request && canDispatch() && live.input.trim()) reviewCoder(state.cur, live);
+};
+$('dispatch-end').onclick = () => endCall();
+$('live-cancel').onclick = async () => {
+  const child = live && linkedCoder(voice.session);
+  if (!child || !['running','confirming'].includes(child.coder_status)) return;
+  const session = live;
+  if (session.cancelling || session.job !== child.id) return;
+  session.cancelling = true;
+  session.lastActivity = performance.now();
+  renderCall();
+  try { await call('raygent.cancel', {session:child.id}); }
+  catch (e) {
+    session.cancelling = false;
+    if (live === session) renderCall();
+    fail(e);
+  }
+};
+
 function renderCall() {
   dictating.syncCall();
   const box = $('call');
@@ -1524,7 +1601,10 @@ function renderCall() {
   bg.disabled = !!voice.backgroundPending;
   bg.setAttribute('aria-pressed', String(!!voice.background));
   bg.textContent = voice.background ? 'Background on' : voice.backgroundPending ? 'Connecting…' : 'Keep call in background';
-  $app.dataset.callView = voice.focus ? 'focus' : 'bar';
+  $('live-panel').hidden = !live;
+  $('call-sounds').hidden = $('call-view').hidden = !!live;
+  if (live) { bg.hidden = true; livePanel(); }
+  $app.dataset.callView = !live && voice.focus ? 'focus' : 'bar';
   $('call-view').setAttribute('aria-pressed', String(voice.focus));
   $('call-view').textContent = voice.focus ? 'Show chat' : 'Focus';
   if (voice.phase !== 'listening') setLevel(0);
@@ -1647,6 +1727,12 @@ globalThis.raygentBackgroundReady = ok => {
   renderCall();
 };
 function endCall() {
+  if (live) {
+    const closing = live;
+    live = null;
+    if (dispatch?.live === closing) { dispatch = null; $('dispatch-dialog').close(); }
+    closing.stop();
+  }
   stopBackgroundVoice();
   stopWorkingCue();
   abortVoiceRequest();
@@ -1657,13 +1743,14 @@ function endCall() {
 globalThis.addEventListener('pagehide', () => { if (voice.on) endCall(); });
 document.addEventListener('visibilitychange', () => {
   if (!voice.on) return;
+  if (live) { if (document.hidden) endCall(); return; }
   if (document.hidden && globalThis.RaygentAndroid && !voice.background) endCall();
   else if (!document.hidden && voice.audio.ctx.state === 'suspended') voice.audio.ctx.resume().catch(() => {});
 });
 // The native app calls this when it goes to the background.
 globalThis.raygentEndVoice = () => {
   dictating.discard();
-  if (voice.on && (voice.nativeCall || voice.phase !== 'starting')) endCall();
+  if (voice.on && (live || voice.nativeCall || voice.phase !== 'starting')) endCall();
 };
 
 function listen(echo = '') {
@@ -2011,6 +2098,13 @@ $('voice').addEventListener('click', async () => {
   if (dictating.active) return;
   if (voice.on) { endCall(); return; }
   if (phoneCall) { $('phone-stop').focus(); return; }
+  if (liveSelected()) {
+    $('live-scope').textContent = canDispatch() ? 'Project work available in this Chat after approval.' :
+      linkedCoder(state.cur) ? 'This Chat already has a linked Coder task. Live will report its status.' :
+      'Conversation only. Open an existing owner Chat to delegate project work.';
+    $('live-dialog').show();
+    return;
+  }
   if (globalThis.RaygentAndroid?.startPhoneCall && !state.cur && curMode() === 'chat') {
     await loadSettings(false);
     if (state.cur || dictating.active || voice.on || phoneCall || curMode() !== 'chat') return;
@@ -2041,6 +2135,7 @@ $('call-sounds').addEventListener('click', () => {
 });
 $('call-mute').addEventListener('click', () => {
   voice.muted = !voice.muted;
+  if (live) { live.mute(voice.muted); renderCall(); return; }
   if (voice.muted) {
     voice.audio?.pause();
     if (voice.phase === 'listening' || voice.phase === 'transcribing') { abortVoiceRequest(); listen(); }
@@ -2450,6 +2545,7 @@ $('runner-chip').addEventListener('click', async () => {
 function showStatus() { openSettings(); }
 
 async function openSettings() {
+  if (live) endCall();
   dictating.discard();
   closeDrawer(false);
   closeCanvas();
@@ -2902,6 +2998,13 @@ function renderSettings() {
     ${runnerPanel(st, s)}
     ${st.sol && (!st.client_only || st.host) ? html`<section class="sec" data-daily>Checking daily planning…</section>` : ""}
     <section class="sec">
+      <h2>Voice calls</h2>
+      <select class="select" data-call-provider aria-label="Voice call provider">
+        <option value="local">Local · Whisper and selected voice</option>
+        <option value="live">OpenAI · GPT-Live 1.2</option>
+      </select>
+      <p class="why">Live sends audio to OpenAI using this device’s main OpenAI API key. $0.05/min, 15 seconds billed at setup, five-minute timer. Backend work costs extra. Foreground only.</p>
+      <details id="live-history" hidden><summary>Last Live transcript on this page</summary><pre class="item-body"></pre></details>
       <h2>Speaking voice</h2>
       <select class="select" data-speech aria-label="Speaking voice">
         <option value="piper">Piper · default</option>
@@ -3062,6 +3165,16 @@ function speechSetup(picker, note, controls) {
 function afterSettingsRender() {
   const daily = $('settings-body').querySelector('[data-daily]');
   if (daily) planningPanel(daily, state.settings);
+  const provider = $('settings-body').querySelector('[data-call-provider]');
+  if (provider) {
+    provider.value = liveSelected() ? 'live' : 'local';
+    provider.onchange = () => localStorage.setItem('raygent.callProvider', provider.value);
+    if (lastLive?.fragments.length) {
+      $('live-history').hidden = false;
+      $('live-history').querySelector('pre').textContent = lastLive.fragments.map(f =>
+        Math.floor(f.start / 1000) + 's ' + (f.speaker === 'input' ? 'You' : 'Live') + ' · ' + f.text).join('\n');
+    }
+  }
   const picker = $('settings-body').querySelector('[data-speech]');
   if (picker) {
     const note = $('settings-body').querySelector('[data-speech-note]');
@@ -3426,18 +3539,24 @@ function coderProposal() {
   return null;
 }
 let dispatch;
-async function reviewCoder(chat) {
+async function reviewCoder(chat, source = null) {
   if (!state.settings) await loadSettings(false);
   if (!state.settings || chat !== state.cur) return;
   const device = state.settings.host || '';
   if (state.settings.client_only && !device) return fail(new Error('Select a runner in Settings.'));
   const reply = turns(state.tl.items).at(-1)?.parts.filter(p => p.kind === 'assistant').map(p => p.text).join('\n').trim() || '';
   const [name, ...lines] = reply.split('\n');
-  dispatch = {chat, device};
+  if (source && (live !== source || !canDispatch())) return;
+  dispatch = {chat, device, live:source};
+  $('dispatch-end').hidden = !source;
   $('dispatch-runner').textContent = 'Chat runner · ' + (device ? (state.settings.host_name || device) : 'This device');
   const proposal = coderProposal();
   $('dispatch-name').value = proposal?.name || name.slice(0, 120);
   $('dispatch-brief').value = proposal?.brief || (lines.join('\n').trim() || reply).slice(0, 7000);
+  if (source) {
+    $('dispatch-name').value = 'Voice request';
+    $('dispatch-brief').value = source.input.slice(-7000);
+  }
   $('dispatch-project').value = '';
   resetDispatch();
   $('dispatch-dialog').show();
@@ -3459,6 +3578,7 @@ $('dispatch-form').onsubmit = async e => {
   button.disabled = true;
   $('dispatch-error').hidden = true;
   try {
+    if (d.live && (d.live !== live || !canDispatch())) throw new Error('Call or project context changed.');
     if (!name || !brief || !path) throw new Error('Enter a project, name and instructions.');
     if (state.cur !== d.chat || d.device !== (state.settings?.host || '')) throw new Error('Runner or Chat changed. Reopen this dialog.');
     if (!d.checked) {
@@ -3479,6 +3599,11 @@ $('dispatch-form').onsubmit = async e => {
     renderHead();
     const out = await admitSend('coder.' + d.chat, JSON.stringify(task),
       request_id => folderRequest({...task, request_id}, '/api/chat-coder'));
+    if (live && live === d.live && out.session) {
+      live.job = out.session;
+      live.status(linkedCoder(d.chat)?.coder_status || out.status);
+      renderCall();
+    }
     startingCoders.delete(d.chat);
     if (d.chat === state.cur && !linkedCoder(d.chat)) {
       render($('coder-bar'), html`<span role="status">Coder · ${out.status} · ${out.session}</span>`);

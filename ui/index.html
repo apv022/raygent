@@ -73,6 +73,12 @@
           <div id="call-avatar" class="call-avatar"><span class="call-ring"></span><span class="call-ring call-ring-2"></span><img id="call-face" class="call-face" src="/icon.svg" alt=""></div>
         </div>
         <p id="call-heard" class="call-line"></p>
+        <div id="live-panel" hidden>
+          <p class="call-line" id="live-output"></p>
+          <p class="why" role="status" id="live-task"></p>
+          <button type="button" class="mini" id="live-review" hidden>Review in Coder</button>
+          <button type="button" class="mini mini-danger" id="live-cancel" hidden>Cancel Coder task</button>
+        </div>
         <p id="call-note" class="why call-note"></p>
       </section>
       <aside id="canvas" class="canvas" aria-label="Canvas" hidden>
@@ -156,8 +162,17 @@
     <button class="mini" id="native-stop" type="button" disabled>Request stop</button></div>
   </form>
 </sol-dialog>
+<sol-dialog id="live-dialog" heading="Start a paid OpenAI call?">
+  <div class="coder-form">
+    <p>GPT-Live 1.2 sends your microphone audio to OpenAI. $0.05/min including muted time. The first 15 seconds are billed at setup. Five-minute timer, about $0.25 for voice. Backend work costs extra.</p>
+    <p class="why">Stay on this screen. Live closes after 90 seconds idle. End stops voice only. Coder requires separate approval and continues after you hang up. Only task status returns to Live. Captions stay in this page until the next call.</p>
+    <p id="live-scope"></p>
+    <div class="row-actions"><button id="live-back" class="mini">Cancel</button><button id="live-local" class="mini">Use local once</button><button id="live-start" class="mini mini-go">Start paid call</button></div>
+  </div>
+</sol-dialog>
 <sol-dialog id="dispatch-dialog" heading="Run Coder in background">
   <form id="dispatch-form" class="coder-form" autocomplete="off">
+    <button type="button" class="mini" id="dispatch-end" hidden>End Live call</button>
     <p id="dispatch-runner" class="why"></p>
     <label class="cf-field">Existing project on this runner<input id="dispatch-project" required spellcheck="false" placeholder="~/code/myproject"></label>
     <label class="cf-field">Task name<input id="dispatch-name" required maxlength="120"></label>

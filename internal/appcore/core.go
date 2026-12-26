@@ -911,3 +911,8 @@ func (h *hotCore) ChatControl(ctx context.Context, id core.SessionID, op, name s
 	}
 	return c.ChatControl(ctx, id, op, name)
 }
+
+// CreateLive uses the owner device's main credential, never a runner credential.
+func (h *hotCore) CreateLive(ctx context.Context, offer string) (string, error) {
+	return cli.CreateLive(ctx, h.paths, offer)
+}

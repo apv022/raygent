@@ -1,0 +1,96 @@
+<!doctype html>
+<!-- Local paired fixture. Only the provider is stubbed in the page. -->
+<iframe src="/" width="1100" height="800"></iframe>
+<script type="module">
+const report = result => fetch('/live-result?result=' + encodeURIComponent(result));
+const frame = document.querySelector('iframe'), w = frame.contentWindow;
+const el = id => frame.contentDocument.getElementById(id);
+const wait = async (fn, message) => {
+  for (let n=0; n<250; n++) {
+    if (fn()) return;
+    await new Promise(resolve=>setTimeout(resolve,40));
+  }
+  throw new Error(message);
+};
+try {
+  await wait(()=>el('model-chip')?.textContent.trim(),'load');
+  el('text').value = 'proposal';
+  el('text').dispatchEvent(new w.Event('input',{bubbles:true}));
+  el('send').click();
+  await wait(()=>frame.contentDocument.querySelector('[data-review-coder]'),'owner Chat');
+  const parentURL = w.location.href;
+  const messages = [];
+  let admissions = 0, cancellations = 0, closed = false;
+  const emit = e => channel.onmessage({data:JSON.stringify(e)});
+  const channel = {
+    readyState:'open',
+    send(data) {
+      const msg = JSON.parse(data);
+      messages.push(msg);
+      if (msg.type === 'session.close') emit({type:'session.closed',usage:{seconds:2}});
+    },
+    close(){ closed = true; },
+  };
+  Object.defineProperty(w.navigator,'mediaDevices',{value:{getUserMedia:async()=>({
+    getTracks:()=>[],getAudioTracks:()=>[{}],
+  })}});
+  w.RTCPeerConnection = class {
+    iceGatheringState = 'complete';
+    localDescription = {sdp:'fixture'};
+    createDataChannel(){return channel;}
+    addTrack(){}
+    createOffer(){}
+    setLocalDescription(){}
+    setRemoteDescription(){emit({type:'session.started'});}
+    close(){}
+  };
+  const original = w.fetch.bind(w);
+  w.fetch = async (path,options) => {
+    if (path === '/api/voice/live') return Response.json({sdp:'answer'});
+    if (path === '/api/chat-coder') admissions++;
+    if (options?.body?.includes?.('raygent.cancel')) cancellations++;
+    return original(path,options);
+  };
+  w.localStorage.setItem('raygent.callProvider','live');
+  const start = async () => {
+    el('voice').click();
+    el('live-start').click();
+    await wait(()=>el('call-phase').textContent.includes('Listening'),'Live startup');
+  };
+  await start();
+  const ask = {type:'session.delegation.created',event_id:'d',delegation:{target:'client',id:'item_1'}};
+  emit({type:'session.input_transcript.delta',event_id:'1',delta:'Run checks',start_ms:0,end_ms:300});
+  emit(ask);
+  el('live-review').click();
+  await wait(()=>el('dispatch-brief').value === 'Run checks','review');
+  el('dispatch-name').value = 'Patch fixture';
+  el('dispatch-project').value = new URL(location.href).searchParams.get('project');
+  el('dispatch-submit').click();
+  await wait(()=>el('dispatch-submit').textContent.includes('Approve'),'project scope');
+  if (admissions) throw new Error('premature start');
+  el('dispatch-submit').click();
+  await wait(()=>el('coder-bar').textContent.includes('running'),'paired admission');
+  emit({...ask,event_id:'duplicate'});
+  emit({type:'session.output_transcript.delta',event_id:'2',delta:'Checking',start_ms:300,end_ms:600});
+  emit({type:'session.input_transcript.delta',event_id:'3',delta:' wait',start_ms:400,end_ms:650});
+  if (!el('live-output').textContent.includes('Checking') || !el('call-heard').textContent.includes('wait')) throw new Error('no overlap');
+  el('call-end').click();
+  if (!closed || cancellations || admissions !== 1 || w.location.href !== parentURL) throw new Error('hangup side effect');
+  await start();
+  await wait(()=>!el('live-cancel').hidden,'reattach running child');
+  channel.onclose();
+  await wait(()=>el('call').hidden,'unexpected disconnect');
+  if (cancellations || admissions !== 1) throw new Error('disconnect affected Coder');
+  await start();
+  await wait(()=>!el('live-cancel').hidden,'recover after channel loss');
+  if (!(await fetch('/live-running')).ok) throw new Error('job no longer running before cancellation');
+  emit({type:'session.input_transcript.delta',event_id:'4',delta:'Stop that job.',start_ms:100,end_ms:650});
+  emit({...ask,event_id:'5',delegation:{target:'client',id:'item_2'}});
+  if (!el('live-cancel').textContent.includes('Confirm') || cancellations) throw new Error('missing cancellation review');
+  el('live-cancel').click();
+  await wait(()=>messages.some(m=>m.type==='session.commentary.append' && m.delegation_id==='item_2' && m.content.includes('cancelled')),'verified cancellation');
+  if (admissions !== 1 || messages.some(m=>m.content?.includes('/work'))) throw new Error('replay or disclosure');
+  el('call-end').click();
+  await report('PASS paired approval, duplex, hangup, channel loss, reconnect, spoken stop review and confirmed cancellation');
+} catch(e) { await report(String(e)); }
+</script>

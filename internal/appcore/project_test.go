@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -57,6 +58,7 @@ func projectStart(t *testing.T, legacy bool) {
 		t.Fatal(err)
 	}
 	dispatchStarted := make(chan struct{}, 1)
+	dispatchCancelled := make(chan struct{}, 1)
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var q struct {
 			Messages []struct{ Role, Content string }
@@ -95,7 +97,11 @@ func projectStart(t *testing.T, legacy bool) {
 			}
 			select {
 			case <-r.Context().Done():
-			case <-time.After(20 * time.Second):
+				select {
+				case dispatchCancelled <- struct{}{}:
+				default:
+				}
+			case <-time.After(45 * time.Second):
 			}
 			return
 		}
@@ -265,7 +271,8 @@ func projectStart(t *testing.T, legacy bool) {
 		if _, e := os.Stat(project + "/output"); !os.IsNotExist(e) {
 			t.Fatal("ran without Podman")
 		}
-		if os.Getenv("RAYGENT_TEST_DISPATCH_BROWSER") == "1" {
+		live := os.Getenv("RAYGENT_TEST_LIVE_BROWSER") == "1"
+		if live || os.Getenv("RAYGENT_TEST_DISPATCH_BROWSER") == "1" {
 			simulatedPodman(t, project)
 			manifest, err := sol.ParseManifest(raygent.ManifestJSON)
 			if err != nil {
@@ -273,7 +280,25 @@ func projectStart(t *testing.T, legacy bool) {
 			}
 			me.Install(manifest, app.Handler())
 			bridge := http.StripPrefix("/_sol", memsol.NewServer(networkFixture))
+			result := make(chan string, 1)
 			browser := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if live && r.URL.Path == "/live-fixture" {
+					http.ServeFile(w, r, "../../scripts/live-dispatch.html")
+					return
+				}
+				if live && r.URL.Path == "/live-running" {
+					if len(dispatchStarted) != 1 || len(dispatchCancelled) != 0 {
+						http.Error(w, "unexpected job state", 409)
+					}
+					return
+				}
+				if live && r.URL.Path == "/live-result" {
+					select {
+					case result <- r.URL.Query().Get("result"):
+					default:
+					}
+					return
+				}
 				if strings.HasPrefix(r.URL.Path, "/_sol/v1/") {
 					r.Header.Set("Authorization", "Bearer "+api.Token())
 					bridge.ServeHTTP(w, r)
@@ -285,6 +310,20 @@ func projectStart(t *testing.T, legacy bool) {
 				app.Handler().ServeHTTP(w, r)
 			}))
 			defer browser.Close()
+			if live {
+				runVoiceBrowser(t, browser.URL+"/live-fixture?project="+url.QueryEscape(project), result)
+				select {
+				case <-dispatchStarted:
+					select {
+					case <-dispatchCancelled:
+					case <-time.After(3 * time.Second):
+						t.Fatal("cancellation did not reach the runner provider")
+					}
+				default:
+					t.Fatal("no Coder request reached the backend")
+				}
+				return
+			}
 			cmd := exec.CommandContext(ctx, "python3", "../../scripts/dispatch-browser.py", browser.URL, project)
 			if b, e := cmd.CombinedOutput(); e != nil {
 				t.Fatalf("browser: %v %s", e, b)

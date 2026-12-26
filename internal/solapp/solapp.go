@@ -139,6 +139,7 @@ type Config struct {
 
 // App is one running Raygent Sol app.
 type App struct {
+	live     liveGate
 	api      sol.API // nil in tests that do not need Sol
 	cfg      Config
 	manifest *sol.Manifest
@@ -215,6 +216,7 @@ func (a *App) buildHandler() http.Handler {
 	mux.HandleFunc("POST /api/chat-access", a.chatAccess)
 	mux.HandleFunc("POST /api/project-folder", a.projectFolder)
 	mux.HandleFunc("POST /api/chat-coder", a.chatCoder)
+	mux.HandleFunc("POST /api/voice/live", a.liveOffer)
 	mux.HandleFunc("GET /api/voice/status", a.handleVoice)
 	mux.HandleFunc("POST /api/voice/transcribe", a.handleVoice)
 	mux.HandleFunc("POST /api/voice/speak", a.handleVoice)

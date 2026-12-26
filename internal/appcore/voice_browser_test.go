@@ -82,9 +82,14 @@ func TestPairedVoiceBrowser(t *testing.T) {
 	})
 	server := httptest.NewServer(mux)
 	defer server.Close()
+	runVoiceBrowser(t, server.URL+"/start", result)
+}
+
+func runVoiceBrowser(t *testing.T, url string, result <-chan string) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, os.Getenv("SOL_BROWSER"), "--headless=new", "--no-sandbox", "--disable-gpu", "--use-fake-device-for-media-stream", "--autoplay-policy=no-user-gesture-required", "--user-data-dir="+t.TempDir(), server.URL+"/start")
+	cmd := exec.CommandContext(ctx, os.Getenv("SOL_BROWSER"), "--headless=new", "--no-sandbox", "--disable-gpu", "--use-fake-device-for-media-stream", "--autoplay-policy=no-user-gesture-required", "--user-data-dir="+t.TempDir(), url)
 	// Let Chromium stop its profile writers before TempDir cleanup.
 	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
 	cmd.WaitDelay = 5 * time.Second

@@ -1,5 +1,10 @@
 # TASKS.md
 
+## Optional paid voice
+
+- [x] Add [GPT-Live foreground calls](docs/GPT-LIVE.md) with server-side main API credentials, explicit metered start, duplex captions and approved background Coder handoff. Preserve local voice by default.
+- [ ] With separate paid-test approval, verify Live access, actual usage and close events. Check Android WebView, headset echo and physical paired project execution before release.
+
 ## Daily-assistant reliability
 
 - [x] Keep shell arguments optional in Responses. In dedicated Coder only, recognize the exact empty read placeholder alongside a command. Reject mixed file actions and stop after three consecutive rounds of invalid shell arguments. Exercise the real offline project mount through paired Sol and both transports with synthetic files using `RAYGENT_TEST_CODER_PODMAN=1 go test -race -count=1 ./internal/cli -run TestProjectShellProtocols` with rootless Podman and the cached Coder image.
