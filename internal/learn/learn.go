@@ -46,6 +46,8 @@ const (
 type Model struct {
 	Client llm.Client
 	Name   string
+	// Local is true for a model on the owner's own computers, which may need many minutes.
+	Local bool
 }
 
 // Learner learns from finished tasks in an agent directory.

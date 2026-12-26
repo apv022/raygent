@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/apv022/raygent/internal/llm"
 )
@@ -158,5 +159,25 @@ func TestSkillFoldersImportEditDisableRemove(t *testing.T) {
 	}
 	if _, err := l.Import(ctx, "Downloads/pdf-tools"); err == nil {
 		t.Fatal("imported a link")
+	}
+}
+
+type timed struct{ left time.Duration }
+
+func (c *timed) Stream(ctx context.Context, _ llm.Request, _ func(llm.Event)) (*llm.Response, error) {
+	end, _ := ctx.Deadline()
+	c.left = time.Until(end)
+	return &llm.Response{Message: llm.Message{Content: `{}`}}, nil
+}
+
+// A model on the owner's own hardware can need longer than two minutes to read finished work.
+func TestAModelAtHomeGetsItsTimeToLearn(t *testing.T) {
+	for _, local := range []bool{false, true} {
+		c, l := &timed{}, fixed(t)
+		l.Model = func() (Model, error) { return Model{Client: c, Name: "m", Local: local}, nil }
+		l.Observe(t.Context(), Finished{Session: "s", Owner: []string{"remember my accountant is Priya"}, Transcript: "..", Done: true})
+		if long := c.left > 10*time.Minute; long != local {
+			t.Fatalf("local %v: %v to answer", local, c.left)
+		}
 	}
 }

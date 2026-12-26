@@ -244,6 +244,11 @@ func (l *Learner) Draft(ctx context.Context, transcript string) (string, error) 
 	return slug(p.Skill.Name), l.sight(p.Skill.Name, p.Skill.Description, p.Skill.Body, true)
 }
 
+const (
+	askTimeout   = 2 * time.Minute
+	localTimeout = 15 * time.Minute // reading the work alone can take minutes on the owner's own hardware
+)
+
 func (l *Learner) ask(ctx context.Context, f Finished, skill string) (*proposal, error) {
 	transcript := f.Transcript
 	if l.Redactor != nil {
@@ -294,7 +299,11 @@ func (l *Learner) ask(ctx context.Context, f Finished, skill string) (*proposal,
 	if sk == "" {
 		sk = "(none)"
 	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	wait := askTimeout
+	if m.Local {
+		wait = localTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	resp, err := m.Client.Stream(ctx, llm.Request{Model: m.Name, MaxTokens: 2000, Messages: []llm.Message{
 		{Role: llm.RoleUser, Content: fmt.Sprintf(learnPrompt, skill, mem, sk) + transcript},
