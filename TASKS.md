@@ -2,6 +2,8 @@
 
 ## Optional paid voice
 
+- [x] Bind paid WebRTC setup to the displayed runner. Verify Sol administrator rights at both ends before exchanging SDP and keep the API credential on the runner. Test wrong destinations, unauthorized peers and runner-wide cooldown with a mock provider.
+
 - [x] Add [GPT-Live foreground calls](docs/GPT-LIVE.md) with server-side main API credentials, explicit metered start, duplex captions and approved background Coder handoff. Preserve local voice by default.
 - [ ] With separate paid-test approval, verify Live access, actual usage and close events. Check Android WebView, headset echo and physical paired project execution before release.
 

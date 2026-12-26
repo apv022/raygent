@@ -14,7 +14,7 @@ type liveCore struct {
 	calls int
 }
 
-func (c *liveCore) CreateLive(context.Context, string) (string, error) {
+func (c *liveCore) CreateLive(context.Context, string, string) (string, error) {
 	c.calls++
 	return "answer", nil
 }

@@ -177,6 +177,12 @@ func serveConn(ctx context.Context, c core.Core, conn net.Conn, caller sol.Calle
 		}
 		return
 	}
+	if req.M == liveCapability {
+		if host, ok := c.(liveHost); ok {
+			receiveLive(ctx, conn, br, host, caller, req.Device)
+		}
+		return
+	}
 	if req.M == ModelCapability {
 		if host, ok := c.(ModelHost); ok {
 			receiveModel(ctx, conn, br, host, caller, req.Device)

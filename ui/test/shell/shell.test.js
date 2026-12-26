@@ -2291,6 +2291,12 @@ test('Live WebRTC overlaps captions, requires project approval and hangs up inde
   const ctx = new a.w.AudioContext(), peer = new a.w.RTCPeerConnection();
   const mic = ctx.createMediaStreamDestination().stream;
   let events, offers = 0, inbound = false;
+  // Scripted clicks do not grant autoplay permission. Observe delivery to
+  // the playback sink without changing the browser's global audio policy.
+  a.w.Audio = class {
+    async play() { inbound = !!this.srcObject.getAudioTracks().length; }
+    pause() { inbound = false; }
+  };
   Object.defineProperty(a.w.navigator,'mediaDevices',{configurable:true,value:{
     getUserMedia:async () => mic,
   }});
@@ -2318,7 +2324,6 @@ test('Live WebRTC overlaps captions, requires project approval and hangs up inde
       assert.equal(answer.sdp,'fixture');
       const reply = ctx.createMediaStreamDestination().stream;
       this.ontrack({streams:[reply]});
-      inbound = true;
       emit({type:'session.started'});
     }
     close() { peer.close(); }
@@ -2326,7 +2331,8 @@ test('Live WebRTC overlaps captions, requires project approval and hangs up inde
   a.w.fetch = async (url, opts) => {
     if (url === '/api/voice/live') {
       offers++;
-      const {paid,sdp} = JSON.parse(opts.body);
+      const {paid,sdp,device} = JSON.parse(opts.body);
+      assert.equal(typeof device,'string');
       assert.ok(paid && !sdp.includes('m=video'));
       assert.ok(!opts.headers.Authorization);
       assert.ok(sdp.includes('m=audio ') && sdp.includes('m=application '));
@@ -2379,6 +2385,7 @@ test('Live WebRTC overlaps captions, requires project approval and hangs up inde
     click(a,'#call-end');
     await until(() => sent.some(s => s.type === 'session.close'),'graceful hangup');
     assert.equal(mic.getAudioTracks()[0].readyState,'ended');
+    assert.ok(!inbound);
     assert.equal(offers,1);
     assert.equal(requests.length,1);
     assert.ok(requests[0].approved && requests[0].request_id);

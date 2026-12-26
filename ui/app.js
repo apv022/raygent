@@ -1504,7 +1504,7 @@ function setLevel(rms) {
   $('call-avatar').style.setProperty('--level', String(v));
 }
 
-let live, lastLive;
+let live, lastLive, liveDevice;
 const liveSelected = () => localStorage.getItem('raygent.callProvider') === 'live';
 const canDispatch = () => state.cur && info() && !info().archived && !state.libChat && curMode() === 'chat' && !linkedCoder(state.cur);
 $('live-back').onclick = () => $('live-dialog').close();
@@ -1515,6 +1515,7 @@ $('live-local').onclick = () => {
 $('live-start').onclick = () => {
   $('live-dialog').close();
   if (!liveSelected() || voice.on || phoneCall || dictating.active || document.hidden) return;
+  if (!state.settings || (state.settings.host || '') !== liveDevice) return toast('Runner changed. Reopen Live to confirm.');
   if (!isSecureContext || !navigator.mediaDevices?.getUserMedia || !globalThis.RTCPeerConnection)
     return toast('Live needs HTTPS or localhost and WebRTC. Choose local voice in Settings.');
   reader.stop();
@@ -1531,7 +1532,7 @@ $('live-start').onclick = () => {
   live = session;
   Object.assign(voice, {on:true, phase:'starting', muted:false, waiting:false, session:state.cur});
   renderCall();
-  session.start();
+  session.start(liveDevice);
 };
 
 function livePanel() {
@@ -2099,6 +2100,12 @@ $('voice').addEventListener('click', async () => {
   if (voice.on) { endCall(); return; }
   if (phoneCall) { $('phone-stop').focus(); return; }
   if (liveSelected()) {
+    if (!state.settings) await loadSettings(false);
+    if (!state.settings || voice.on || phoneCall || dictating.active || document.hidden) return;
+    liveDevice = state.settings.host || '';
+    if (!liveDevice && state.settings.client_only) return toast('Choose a paired runner first.');
+    $('live-runner').textContent = 'Using the main OpenAI API key on ' +
+      (liveDevice ? state.settings.host_name || liveDevice : 'this device') + '.';
     $('live-scope').textContent = canDispatch() ? 'Project work available in this Chat after approval.' :
       linkedCoder(state.cur) ? 'This Chat already has a linked Coder task. Live will report its status.' :
       'Conversation only. Open an existing owner Chat to delegate project work.';
@@ -3003,7 +3010,7 @@ function renderSettings() {
         <option value="local">Local · Whisper and selected voice</option>
         <option value="live">OpenAI · GPT-Live 1.2</option>
       </select>
-      <p class="why">Live sends audio to OpenAI using this device’s main OpenAI API key. $0.05/min, 15 seconds billed at setup, five-minute timer. Backend work costs extra. Foreground only.</p>
+      <p class="why">Live sends audio to OpenAI using the selected runner’s main OpenAI API key. $0.05/min, 15 seconds billed at setup, five-minute timer. Backend work costs extra. Foreground only.</p>
       <details id="live-history" hidden><summary>Last Live transcript on this page</summary><pre class="item-body"></pre></details>
       <h2>Speaking voice</h2>
       <select class="select" data-speech aria-label="Speaking voice">
@@ -3546,7 +3553,7 @@ async function reviewCoder(chat, source = null) {
   if (state.settings.client_only && !device) return fail(new Error('Select a runner in Settings.'));
   const reply = turns(state.tl.items).at(-1)?.parts.filter(p => p.kind === 'assistant').map(p => p.text).join('\n').trim() || '';
   const [name, ...lines] = reply.split('\n');
-  if (source && (live !== source || !canDispatch())) return;
+  if (source && (live !== source || device !== liveDevice || !canDispatch())) return;
   dispatch = {chat, device, live:source};
   $('dispatch-end').hidden = !source;
   $('dispatch-runner').textContent = 'Chat runner · ' + (device ? (state.settings.host_name || device) : 'This device');

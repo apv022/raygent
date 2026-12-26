@@ -12,7 +12,7 @@ export class LiveCall {
     this.seconds = 0;
   }
 
-  async start() {
+  async start(device) {
     this.timeout = setTimeout(() => this.stop('Live setup timed out.'), 30000);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -53,7 +53,7 @@ export class LiveCall {
       const response = await fetch('/api/voice/live', {
         method:'POST', redirect:'error', cache:'no-store', signal:this.controller.signal,
         headers:{'Content-Type':'application/json','X-Raygent-Settings':'access'},
-        body:JSON.stringify({sdp:pc.localDescription.sdp, paid:true}),
+        body:JSON.stringify({sdp:pc.localDescription.sdp, paid:true, device}),
       });
       if (!response.ok) {
         const reason = [400,403,409,429,502].includes(response.status) ? (await response.text()).slice(0,160) : 'Live unavailable.';

@@ -54,6 +54,7 @@ try {
   w.localStorage.setItem('raygent.callProvider','live');
   const start = async () => {
     el('voice').click();
+    await wait(()=>el('live-runner').textContent.includes('Lab'),'selected Live runner');
     el('live-start').click();
     await wait(()=>el('call-phase').textContent.includes('Listening'),'Live startup');
   };

@@ -23,19 +23,20 @@ func (a *App) liveOffer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h, ok := a.cfg.Core.(interface {
-		CreateLive(context.Context, string) (string, error)
+		CreateLive(context.Context, string, string) (string, error)
 	})
 	if !ok {
 		http.Error(w, "Live unavailable on this device.", 409)
 		return
 	}
 	var q struct {
-		SDP  string `json:"sdp"`
-		Paid bool   `json:"paid"`
+		Device string `json:"device"`
+		SDP    string `json:"sdp"`
+		Paid   bool   `json:"paid"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 	dec.DisallowUnknownFields()
-	if dec.Decode(&q) != nil || dec.Decode(new(any)) != io.EOF || !q.Paid || !audioOffer(q.SDP) {
+	if dec.Decode(&q) != nil || dec.Decode(new(any)) != io.EOF || !q.Paid || !ValidLiveOffer(q.SDP) {
 		http.Error(w, "Confirm an audio-only Live call.", 400)
 		return
 	}
@@ -47,7 +48,7 @@ func (a *App) liveOffer(w http.ResponseWriter, r *http.Request) {
 	}
 	a.live.next = time.Now().Add(30 * time.Second)
 	a.live.mu.Unlock()
-	answer, err := h.CreateLive(r.Context(), q.SDP)
+	answer, err := h.CreateLive(r.Context(), q.Device, q.SDP)
 	if err != nil {
 		http.Error(w, err.Error(), 502)
 		return
@@ -56,7 +57,8 @@ func (a *App) liveOffer(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]string{"sdp": answer})
 }
 
-func audioOffer(s string) bool {
+// ValidLiveOffer restricts both local and paired negotiation to microphone and events.
+func ValidLiveOffer(s string) bool {
 	if !strings.HasPrefix(s, "v=0\r\n") {
 		return false
 	}

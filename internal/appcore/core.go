@@ -47,8 +47,10 @@ type hotCore struct {
 	arts         *artifact.Store
 
 	settingsMu sync.Mutex
+	liveNext   time.Time // protected by settingsMu
 	mu         sync.RWMutex
 	remoteOn   string // the device whose agent this one uses; "" runs its own
+	liveDevice string // exact remote client destination, including a displayed automatic selection
 	phoneHost  string // explicit device ID associated with the installed remote client
 	c          core.Core
 	built      *cli.BuiltCore
@@ -163,6 +165,7 @@ func (h *hotCore) Rebuild() error {
 				_ = h.built.Agent.Close()
 			}
 			h.c, h.built, h.err, h.remoteOn = client, nil, nil, st.HostName
+			h.liveDevice = st.Host
 			h.phoneHost = ""
 			if !st.HostAuto && !st.Local {
 				h.phoneHost = st.Host
@@ -910,9 +913,4 @@ func (h *hotCore) ChatControl(ctx context.Context, id core.SessionID, op, name s
 		return core.ChatResult{}, errors.New("chat controls unavailable on the selected runner")
 	}
 	return c.ChatControl(ctx, id, op, name)
-}
-
-// CreateLive uses the owner device's main credential, never a runner credential.
-func (h *hotCore) CreateLive(ctx context.Context, offer string) (string, error) {
-	return cli.CreateLive(ctx, h.paths, offer)
 }
