@@ -210,9 +210,18 @@ func (s *session) approvedLocked(t *task, mode AccessMode, scope tools.Scope) bo
 // confirmLater answers an approval that an unattended run left behind. Allowing it tells the
 // conversation to do the skipped step now, as the owner's own message.
 func (a *Agent) confirmLater(ctx context.Context, s *session, confirmID string, ans Answer) error {
+	s.mu.Lock()
+	busy := s.task != nil && s.task.job != nil
+	s.mu.Unlock()
+	if busy && ans != AnswerDeny {
+		return errScheduledTurn // the question stays
+	}
 	w, ok := a.approvals.take(s.info.ID, confirmID)
 	if !ok {
 		return ErrNoConfirm
+	}
+	if w.Confirm.OnceOnly && ans != AnswerDeny {
+		ans = AnswerOnce
 	}
 	s.mu.Lock()
 	a.logEntry(s, entry{Type: entConfirmed, ConfirmID: confirmID, Answer: ans})
@@ -235,5 +244,16 @@ func (a *Agent) confirmLater(ctx context.Context, s *session, confirmID string, 
 			return fmt.Errorf("saving the approval: %w", err)
 		}
 	}
-	return a.Prompt(ctx, s.info.ID, fmt.Sprintf("I approve the step you had to skip while I was away: %s. Do it now, then report.\nThe call was %s %s", w.Scope.Label, w.Confirm.Call.Tool, w.Confirm.Call.Arguments))
+	err := a.Prompt(ctx, s.info.ID, fmt.Sprintf("I approve the step you had to skip while I was away: %s. Do it now, then report.\nThe call was %s %s", w.Scope.Label, w.Confirm.Call.Tool, w.Confirm.Call.Arguments))
+	if err != nil { // the step did not start, so the question is open again
+		a.approvals.wait(w)
+		s.mu.Lock()
+		for _, p := range w.Scope.Parts {
+			delete(s.approvedLater, p)
+		}
+		a.logEntry(s, entry{Type: entConfirm, Confirm: &w.Confirm})
+		s.emitLocked(Event{Type: EvConfirm, Confirm: &w.Confirm})
+		s.mu.Unlock()
+	}
+	return err
 }

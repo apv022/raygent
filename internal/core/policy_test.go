@@ -280,3 +280,74 @@ func TestOwnerAnswersASkippedStep(t *testing.T) {
 		}
 	}
 }
+
+// The owner's own rule asks also when the same kind of call was allowed at the access level's
+// question, and an answer to the rule covers that rule.
+func TestARuleAsksDespiteAnOlderAnswer(t *testing.T) {
+	put := func(id, path string) llm.ToolCall {
+		return tc(id, "write", map[string]string{"path": path, "content": "x"})
+	}
+	taxes := func(c rules.Call, _ rules.Session) rules.Decision {
+		if strings.Contains(c.Path, "taxes") {
+			return rules.Decision{Action: rules.Confirm, Rules: []string{"taxes"}, Reason: "my taxes"}
+		}
+		return rules.Decision{Action: rules.Allow}
+	}
+	sc := &script{steps: []func(llm.Request) llm.Response{call(put("a", "a.txt")), call(put("b", "taxes.txt")), call(put("c", "taxes.txt")), say("done")}}
+	a := newAgent(t, sc, taxes)
+	if err := a.approvals.grant("terminal", AccessFull, []string{"edit files"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	info, err := a.Start(t.Context(), NewSession{Prompt: "write them"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	asks := 0
+	ch, _ := a.Events(t.Context(), info.ID, 0)
+	for ev := range ch {
+		if ev.Type == EvConfirm {
+			asks++
+			_ = a.Confirm(t.Context(), info.ID, ev.Confirm.ID, AnswerTask)
+		}
+		if ev.Type == EvDone {
+			break
+		}
+	}
+	if asks != 1 {
+		t.Fatalf("the rule asked %d times, want once", asks)
+	}
+}
+
+// A yes that cannot start the step now must not use the question up.
+func TestAWaitingApprovalSurvivesABusyChat(t *testing.T) {
+	gate := make(chan struct{})
+	sc := &script{steps: []func(llm.Request) llm.Response{say("ready"), say("scheduled work done"), say("did it")}}
+	a := newAgent(t, sc, allowAll)
+	info, _, _ := run(t, a, "hello")
+	a.approvals.wait(waitingApproval{Session: info.ID, Scope: tools.Scope{Parts: []string{"p"}, Label: "p"}, Confirm: ConfirmInfo{ID: "c", OnceOnly: true}})
+	sc.mu.Lock()
+	sc.gate = gate
+	sc.mu.Unlock()
+	s, _ := a.owned(info.ID)
+	j := &scheduled{text: "work", id: "run", result: make(chan jobs.Result, 1)}
+	s.mu.Lock()
+	a.startTaskLocked(s, []followUp{{job: j}})
+	s.mu.Unlock()
+	if err := a.Confirm(t.Context(), info.ID, "c", AnswerAlways); err == nil {
+		t.Fatal("answered during a scheduled run")
+	}
+	if n := len(a.approvals.waitingFor(info.ID)); n != 1 {
+		t.Fatalf("%d questions left", n)
+	}
+	close(gate)
+	<-j.result
+	if err := a.Confirm(t.Context(), info.ID, "c", AnswerAlways); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.approvals.list("terminal")) != 0 {
+		t.Fatal("an answer about a secret was kept for good")
+	}
+	if out, err := a.Wait(t.Context(), info.ID); err != nil || out != "did it" {
+		t.Fatal(out, err)
+	}
+}

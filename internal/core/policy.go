@@ -17,7 +17,7 @@ type policyInput struct {
 	Folder bool
 	// FirstLook is set for folder calls on a SolDrive whose owner has not chosen a level yet.
 	FirstLook bool
-	Effect tools.Effect
+	Effect    tools.Effect
 	// NoRule marks the engine's own bookkeeping (skills, the clock, plans, schedules).
 	NoRule bool
 	// Review is the tool's own question about a call worth a second look.
