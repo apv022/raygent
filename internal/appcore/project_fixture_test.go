@@ -65,13 +65,15 @@ func TestScheduledProjectFixture(t *testing.T) {
 			Input        json.RawMessage
 		}
 		json.Unmarshal(raw, &q)
-		if strings.Contains(q.Instructions, "Active owner schedule") {
+		if bytes.Contains(q.Input, []byte("Active owner schedule")) {
 			switch wakes.Add(1) {
 			case 1:
 				var fields struct {
 					Key string `json:"event_sha256"`
 				}
-				data := q.Instructions[strings.LastIndex(q.Instructions, "\n")+1:]
+				text := strings.NewReplacer(`\n`, "\n", `\"`, `"`).Replace(string(q.Input))
+				text = text[:strings.LastIndex(text, "\n[end of runner state]")]
+				data := text[strings.LastIndex(text, "\n")+1:]
 				var d struct{ Event jobs.Event }
 				if json.Unmarshal(dataBytes, &d) != nil || json.Unmarshal([]byte(data), &fields) != nil || fields.Key != fmt.Sprintf("%x", sha256.Sum256([]byte(d.Event.ID))) || !strings.Contains(data, `"failures":1`) {
 					t.Error("missing digest or partial failure")

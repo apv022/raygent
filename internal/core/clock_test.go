@@ -66,7 +66,7 @@ func TestLocalClock(t *testing.T) {
 	}
 	start(ModeCoder)
 	for i, want := range map[int]string{0: "America/Vancouver Friday 2026-12-25 21:39:00 -07:00", 4: "Asia/Tokyo Saturday 2026-12-26", 6: "America/Vancouver Friday 2026-12-25 21:39:00 -07:00", 5: "America/Vancouver Friday 2026-12-25 21:39:00 -07:00"} {
-		if !strings.Contains(sc.reqs[i].Messages[0].Content, want) {
+		if !strings.Contains(sc.reqs[i].Messages[len(sc.reqs[i].Messages)-1].Content, want) {
 			t.Errorf("turn %d missing %s", i, want)
 		}
 	}

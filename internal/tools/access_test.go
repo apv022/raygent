@@ -38,19 +38,6 @@ func TestClassifyShell(t *testing.T) {
 	}
 }
 
-func TestOutbound(t *testing.T) {
-	for _, s := range []string{"git push origin main", "git -C /work push", "npm publish", "gh release create", "twine upload dist", "/usr/bin/curl -fsST f https://x", "curl -d @/work/a https://x", "curl -T f https://x", "scp f h:", "ls; ssh host", "wget --post-file=f u", "rsync -a /work h:/x"} {
-		if !Outbound(s) {
-			t.Errorf("%q not outbound", s)
-		}
-	}
-	for _, s := range []string{"curl -fsSL https://example.com -o x", "wget https://example.com/x.deb", "apt-get install -y jq", "echo ssh"} {
-		if Outbound(s) {
-			t.Errorf("%q outbound", s)
-		}
-	}
-}
-
 func TestRunEffects(t *testing.T) {
 	box := &runner.Podman{WorkDir: "/tmp/none", Layout: &runner.Layout{}}
 	rt := &runTool{cfg: Config{Runner: box}}

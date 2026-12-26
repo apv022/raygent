@@ -211,6 +211,8 @@ func TestPlanErrorsNeverFallBack(t *testing.T) {
 	if _, err := ask(c, "gpt-test"); !errors.As(err, &pe) || pe.Code != "subscription_sharing_usage_limit_exceeded" || pe.Status != 429 {
 		t.Fatalf("quota: %v", err)
 	}
+	c.MaxRetries = 1 // passing trouble is retried, with the same model
+	c.Sleep = func(context.Context, time.Duration) error { return nil }
 	m.Set(func(s *chatgptmock.Server) { s.Quota, s.Unavailable = false, true })
 	if _, err := ask(c, "gpt-test"); !errors.As(err, &pe) || pe.Code != "subscription_sharing_usage_unavailable" {
 		t.Fatalf("unavailable: %v", err)
@@ -220,8 +222,8 @@ func TestPlanErrorsNeverFallBack(t *testing.T) {
 			t.Fatalf("a call went to another model: %v", b["model"])
 		}
 	}
-	if n := len(m.Snapshot().Responses); n != 3 {
-		t.Fatalf("%d calls, want exactly 3 (no retries, no fallback)", n)
+	if n := len(m.Snapshot().Responses); n != 4 {
+		t.Fatalf("%d calls, want exactly 4 (one retry of the passing failure, no fallback)", n)
 	}
 }
 

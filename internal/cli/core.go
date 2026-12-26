@@ -1,9 +1,9 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/apv022/raygent/internal/chatgpt"
@@ -24,6 +24,7 @@ import (
 	"github.com/apv022/raygent/internal/core"
 	"github.com/apv022/raygent/internal/learn"
 	"github.com/apv022/raygent/internal/llm"
+	"github.com/apv022/raygent/internal/llm/openai"
 	"github.com/apv022/raygent/internal/localcli"
 	"github.com/apv022/raygent/internal/logx"
 	"github.com/apv022/raygent/internal/preview"
@@ -55,6 +56,8 @@ type CoreOptions struct {
 	// Log receives the process log; nil discards.
 	Log     io.Writer
 	Verbose bool
+	// NoResume leaves work that a restart cut off alone, for one-shot commands.
+	NoResume bool
 }
 
 // BuiltCore is a running agent and what was used to build it.
@@ -149,10 +152,12 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 
 	var mu sync.Mutex
 	cache := map[string]core.Model{}
+	var sizes windows
 	models := func(role string) (core.Model, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		if m, ok := cache[role]; ok {
+			m.ContextWindow = m.Window(m.Name)
 			return m, nil
 		}
 		c, mc, err := l.model(role)
@@ -161,14 +166,36 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 		}
 		// Bind any saved selection to this provider, transport, and endpoint without
 		// putting endpoint text or credentials in the session log.
-		scope := sha256.Sum256([]byte(strings.Join([]string{mc.Provider, mc.API, mc.BaseURL, mc.Issuer}, "\x00")))
-		m := core.Model{Client: c, Name: mc.Model, MaxTokens: mc.MaxTokens, EffortScope: fmt.Sprintf("%x", scope)}
+		scope := fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join([]string{mc.Provider, mc.API, mc.BaseURL, mc.Issuer}, "\x00"))))
+		rc := &roleClient{Client: c, log: l.log, learn: func(model string, n int) { sizes.learn(scope, model, n) }}
+		if mc.Fallback != "" && role != mc.Fallback {
+			rc.fallback = func() (llm.Client, config.ModelConfig, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				return l.model(mc.Fallback)
+			}
+		}
+		key := ""
+		switch o := c.(type) {
+		case *openai.Client:
+			key = o.APIKey
+		case *chatgpt.Client:
+			key = o.Key
+		}
+		window := func(model string) int { return sizes.of(scope, mc, model) }
+		rc.grown = func(model string) {
+			if window(model) == 0 {
+				sizes.ask(scope, func(ctx context.Context) map[string]int { return askWindows(ctx, c, mc, key, model) })
+			}
+		}
+		m := core.Model{Client: rc, Name: mc.Model, MaxTokens: mc.MaxTokens, EffortScope: scope, Window: window}
 		cache[role] = m
+		m.ContextWindow = window(m.Name)
 		return m, nil
 	}
 
 	// The one sign-in the model calls and Settings share (made here, not on the first call).
-	for _, role := range []string{config.RoleMain, config.RoleCheap} {
+	for _, role := range []string{config.RoleMain, config.RoleCheap, config.RoleCompaction} {
 		if m, err := l.cfg.Model(role); err == nil && m.Provider == config.ProviderChatGPT {
 			l.chatgptAuth(m.Issuer)
 			break
@@ -199,17 +226,22 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 	}
 	catalog := func(ctx context.Context) ([]llm.ModelChoice, error) {
 		mu.Lock()
-		defer mu.Unlock()
-		return l.catalogFor(ctx, config.RoleMain) // same credentials as model calls
+		c, mc, err := l.model(config.RoleMain) // same credentials as model calls
+		mu.Unlock()
+		if err != nil {
+			return nil, err
+		}
+		return catalogOf(ctx, c, mc)
 	}
 	b.listModels = func(ctx context.Context) ([]string, error) {
 		choices, err := catalog(ctx)
 		return modelIDs(choices), err
 	}
-	b.Learner = &learn.Learner{Redactor: l.red, Dir: l.paths.AgentDir, StateDir: l.paths.StateDir, AutoApprove: o.Auto, Log: l.log, Model: func() (learn.Model, error) {
-		m, err := models(config.RoleCheap)
-		return learn.Model{Client: m.Client, Name: m.Name}, err
-	}}
+	b.Learner = &learn.Learner{Redactor: l.red, Dir: l.paths.AgentDir, StateDir: l.paths.StateDir, AutoApprove: o.Auto, Log: l.log, Wait: 5 * time.Minute, ImportRoot: config.SolDrive(),
+		SkillsFromWork: func() string { return LoadSettings(o.Paths).SkillsFromWork }, Model: func() (learn.Model, error) {
+			m, err := models(config.RoleCheap)
+			return learn.Model{Client: m.Client, Name: m.Name}, err
+		}}
 	var dec rules.Decider = eng
 	if o.Auto {
 		dec = autoDecider{eng}
@@ -228,9 +260,15 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 		Logger:           l.log,
 		Artifacts:        o.Artifacts,
 		AfterTask: func(ctx context.Context, d core.TaskDone) {
-			b.Learner.AfterTask(ctx, d.Transcript, d.Tainted, d.Failed)
+			b.Learner.Observe(ctx, d.Finished())
 		},
 		OnRead: b.Learner.Read,
+
+		ResumeInterrupted: !o.NoResume && l.cfg.Limits.ResumesInterrupted(),
+		Butler: func() core.ButlerSettings {
+			st := LoadSettings(o.Paths)
+			return core.ButlerSettings{Offers: st.Offers, PerDay: st.OffersPerDay}
+		},
 		SaveApproval: func(ap core.Approval) error {
 			return eng.SaveApproval(ap.Call.Tool, rules.ExactMatch(ap.Call))
 		},
@@ -250,6 +288,7 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 	}
 	opts.Tools.WorkDir = ResolveWorkDir(o.Paths, o.WorkDir)
 	opts.Tools.Skills = b.Learner
+	opts.Tools.MCP = l.mcpServers()
 	// Chat's Workbox v2: the runner's SolDrive root at /work, protected paths, runner-local
 	// home and scratch, and the owner's Chat access level (docs/CHAT-ACCESS.md). The v1 box on
 	// SolDrive/Raygent/Workspace is left as it is.
@@ -267,15 +306,16 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 	}
 	if o.Sol != nil {
 		link := o.Sol
-		// Auto mode: Sol actions run as the owner through `sol do` (no inbox approval), where
-		// this device has the sol command. Otherwise Sol asks the owner for each change.
+		// Auto mode: routine edits run as the owner through `sol do` where this device has the sol
+		// command. An agent key the owner made does the same within its scopes, in any mode.
+		// Everything else is asked about by Sol (sollink.Route).
 		link.Direct = o.Auto && sollink.HasSolCommand()
 		opts.Tools.Sol = link
-		opts.SolIndex = func(ctx context.Context) string {
-			ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		go func() { // look around now, so the first chat does not wait
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			return link.Index(ctx)
-		}
+			link.Env(ctx)
+		}()
 		opts.Notify = func(kind, chat, event string, duration time.Duration) {
 			st := LoadSettings(o.Paths)
 			if !st.Notify || (kind == "done" && duration <= 45*time.Second && st.NotifyDevice == "") {
@@ -341,6 +381,11 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 		return nil, err
 	}
 	b.Agent = a
+	b.Learner.OnDraft = func(session string, k learn.Skill) {
+		if err := a.OfferSkill(core.SessionID(session), k.Name, k.Description, k.Revision); err != nil {
+			l.log.Info("skill draft waits in Memory & skills", "skill", k.Name, "why", err)
+		}
+	}
 	return b, nil
 }
 
@@ -396,6 +441,7 @@ func cmdRun(ctx context.Context, g globals, args []string, env Env) error {
 	} else if o.WorkDir != "" {
 		return fmt.Errorf("Coder Workbox starts in /work. Put the project in Workspace before running without a host directory override")
 	}
+	o.NoResume = true // one shot: leave the work of other chats alone
 	b, err := BuildCore(o)
 	if err != nil {
 		return err
@@ -571,43 +617,42 @@ func modelIDs(choices []llm.ModelChoice) []string {
 }
 
 func modelCatalog(ctx context.Context, base, key string) ([]llm.ModelChoice, error) {
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(base, "/")+"/models", nil)
-	if err != nil {
-		return nil, err
-	}
-	if key != "" {
-		req.Header.Set("Authorization", "Bearer "+key)
-	}
-	resp, err := llm.DoAPIRequest(http.DefaultClient, req)
-	if err != nil {
-		return nil, fmt.Errorf("listing models: %w", err)
-	}
-	defer resp.Body.Close()
-	switch resp.StatusCode {
-	case http.StatusOK:
-	case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
-		return nil, fmt.Errorf("%w (%s answered %s)", llm.ErrListUnsupported, req.URL.Host, resp.Status)
-	case http.StatusUnauthorized, http.StatusForbidden:
-		return nil, fmt.Errorf("%w (%s answered %s)", llm.ErrListAuth, req.URL.Host, resp.Status)
-	default:
-		return nil, fmt.Errorf("listing models: %s answered %s", req.URL.Host, resp.Status)
-	}
 	var out struct {
-		Data   []llm.ModelChoice `json:"data"`
+		Data []struct {
+			llm.ModelChoice
+			// How the servers that say so name the context window: OpenRouter, vLLM, Mistral
+			// and Groq, and llama.cpp with the size it was started with.
+			Length   int `json:"context_length"`
+			MaxModel int `json:"max_model_len"`
+			MaxCtx   int `json:"max_context_length"`
+			Meta     struct {
+				N int `json:"n_ctx"`
+			} `json:"meta"`
+		} `json:"data"`
 		Models []struct {
 			Name string `json:"name"`
 		} `json:"models"` // Ollama's native shape, just in case
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&out); err != nil {
-		return nil, fmt.Errorf("listing models: %w", err)
+	err := llm.GetModels(ctx, http.DefaultClient, strings.TrimRight(base, "/")+"/models", func(r *http.Request) {
+		if key != "" {
+			r.Header.Set("Authorization", "Bearer "+key)
+		}
+	}, &out)
+	if err != nil {
+		return nil, err
 	}
-	for _, m := range out.Models {
-		out.Data = append(out.Data, llm.ModelChoice{ID: m.Name})
+	var list []llm.ModelChoice
+	for _, m := range out.Data {
+		m.Window = cmp.Or(m.Window, m.Length, m.MaxModel, m.Meta.N, m.MaxCtx)
+		list = append(list, m.ModelChoice)
 	}
-	sort.SliceStable(out.Data, func(i, j int) bool { return out.Data[i].ID < out.Data[j].ID })
-	return out.Data, nil
+	if len(out.Data) == 0 {
+		for _, m := range out.Models {
+			list = append(list, llm.ModelChoice{ID: m.Name})
+		}
+	}
+	sort.SliceStable(list, func(i, j int) bool { return list[i].ID < list[j].ID })
+	return list, nil
 }
 
 // apiCatalog fills a small, exact-ID fallback only for OpenAI's official API.

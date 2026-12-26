@@ -1,0 +1,394 @@
+package tools
+
+import "strings"
+
+// A small lenient shell reader. ClassifyShell proves that a script only reads and gives up on
+// anything unusual. This one never gives up: it finds the commands a script starts, through
+// pipes, lists, control words, substitutions, here-documents and wrappers such as sudo or
+// `sh -c`, so that "does this send something away" looks at commands and their arguments and
+// never at words inside a message or a path. It does not run or expand anything.
+
+// shellCommand is one simple command of a script.
+type shellCommand struct {
+	args    []string // the command and its arguments, unquoted, wrappers removed
+	reads   bool     // an argument is built from a command that reads files or the environment
+	code    string   // inline program text for an interpreter: -c text or a here-document
+	literal []string // args before wrappers were removed
+}
+
+type scanWord struct {
+	text   string
+	quoted bool
+	subs   []string // scripts inside $( ) and backticks
+}
+
+const maxScanDepth = 6
+
+// scanShell lists the commands of script, including those nested in substitutions and shells.
+func scanShell(script string) []shellCommand { return scanDepth(script, 0) }
+
+func scanDepth(script string, depth int) []shellCommand {
+	if depth > maxScanDepth {
+		return nil
+	}
+	var out []shellCommand
+	for _, seg := range scanSegments(script) {
+		var c shellCommand
+		for _, w := range seg.words {
+			c.args = append(c.args, w.text)
+			for _, sub := range w.subs {
+				inner := scanDepth(sub, depth+1)
+				out = append(out, inner...)
+				for _, ic := range inner {
+					if len(ic.args) > 0 && fileReaders[base(ic.args[0])] {
+						c.reads = true
+					}
+				}
+			}
+		}
+		c.literal = c.args
+		c.args = unwrap(c.args)
+		c.code = strings.Join(seg.docs, "\n")
+		if len(c.args) == 0 {
+			continue
+		}
+		switch base(c.args[0]) {
+		case "sh", "bash", "dash", "zsh", "ash", "ksh":
+			body := c.code
+			for i := 1; i < len(c.args); i++ {
+				if a := c.args[i]; strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.Contains(a, "c") && i+1 < len(c.args) {
+					body = c.args[i+1]
+					break
+				}
+			}
+			if body != "" {
+				out = append(out, scanDepth(body, depth+1)...)
+			}
+		case "eval":
+			out = append(out, scanDepth(strings.Join(c.args[1:], " "), depth+1)...)
+			continue
+		case "find":
+			for i, a := range c.args {
+				if (a == "-exec" || a == "-execdir" || a == "-ok" || a == "-okdir") && i+1 < len(c.args) {
+					if rest := unwrap(c.args[i+1:]); len(rest) > 0 {
+						out = append(out, shellCommand{args: rest, literal: rest, reads: true})
+					}
+				}
+			}
+		default:
+			for i := 1; i+1 < len(c.args); i++ {
+				if c.args[i] == "-c" || c.args[i] == "-e" {
+					c.code += "\n" + c.args[i+1]
+				}
+			}
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// fileReaders produce file or environment content when used inside $( ).
+var fileReaders = map[string]bool{"cat": true, "base64": true, "env": true, "printenv": true, "tar": true, "xxd": true, "od": true,
+	"head": true, "tail": true, "gzip": true, "zip": true, "sed": true, "awk": true, "grep": true, "jq": true, "openssl": true, "gpg": true, "pass": true, "find": true}
+
+func base(s string) string {
+	if i := strings.LastIndexByte(s, '/'); i >= 0 {
+		return s[i+1:]
+	}
+	return s
+}
+
+func isAssignment(s string) bool {
+	i := strings.IndexByte(s, '=')
+	if i <= 0 {
+		return false
+	}
+	for j, r := range s[:i] {
+		if r != '_' && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (j == 0 || r < '0' || r > '9') {
+			return false
+		}
+	}
+	return true
+}
+
+// unwrap drops assignments, control words and commands that only start another command.
+func unwrap(a []string) []string {
+	skipFlags := func(rest []string, withValue string) []string {
+		for len(rest) > 0 && strings.HasPrefix(rest[0], "-") && rest[0] != "-" {
+			f := rest[0]
+			rest = rest[1:]
+			if f == "--" {
+				break
+			}
+			if len(f) == 2 && strings.Contains(withValue, f[1:]) && len(rest) > 0 {
+				rest = rest[1:]
+			}
+		}
+		return rest
+	}
+	for len(a) > 0 {
+		switch {
+		case isAssignment(a[0]):
+			a = a[1:]
+			continue
+		}
+		switch base(a[0]) {
+		case "if", "then", "elif", "else", "while", "until", "do", "!", "{", "time", "exec", "nohup", "command", "builtin", "setsid", "stdbuf", "chronic", "unbuffer":
+			a = skipFlags(a[1:], "oea")
+		case "sudo", "doas":
+			a = skipFlags(a[1:], "ugCpTRDhr")
+		case "nice", "ionice":
+			a = skipFlags(a[1:], "ncp")
+		case "env":
+			a = skipFlags(a[1:], "uCS")
+		case "xargs":
+			a = skipFlags(a[1:], "nPILsdaE")
+		case "timeout":
+			a = skipFlags(a[1:], "ks")
+			if len(a) > 0 {
+				a = a[1:] // the duration
+			}
+		default:
+			return a
+		}
+	}
+	return nil
+}
+
+type scanSegment struct {
+	words []scanWord
+	docs  []string // here-document bodies and here-strings
+}
+
+func scanSegments(script string) []scanSegment {
+	r := []rune(script)
+	var segs []scanSegment
+	var cur scanSegment
+	var word strings.Builder
+	var subs []string
+	in, quoted := false, false
+	type doc struct {
+		end   string
+		strip bool
+		seg   int
+	}
+	var pending []doc
+	skipNext := false // the next word is a redirection target
+	hereString := false
+	endWord := func() {
+		if in {
+			switch {
+			case hereString:
+				cur.docs = append(cur.docs, word.String())
+			case skipNext && len(subs) == 0:
+			default:
+				cur.words = append(cur.words, scanWord{word.String(), quoted, subs})
+			}
+			skipNext, hereString = false, false
+		}
+		word.Reset()
+		subs = nil
+		in, quoted = false, false
+	}
+	endSeg := func() {
+		endWord()
+		skipNext = false
+		if len(cur.words) > 0 || len(cur.docs) > 0 {
+			segs = append(segs, cur)
+		}
+		cur = scanSegment{}
+	}
+	// substitution reads a $( ) or backtick body starting after the opener.
+	paren := func(i int) (string, int) {
+		depth, start := 1, i
+		for ; i < len(r); i++ {
+			switch r[i] {
+			case '\\':
+				i++
+			case '\'':
+				for i++; i < len(r) && r[i] != '\''; i++ {
+				}
+			case '(':
+				depth++
+			case ')':
+				if depth--; depth == 0 {
+					return string(r[start:i]), i
+				}
+			}
+		}
+		return string(r[start:min(i, len(r))]), len(r)
+	}
+	tick := func(i int) (string, int) {
+		start := i
+		for ; i < len(r) && r[i] != '`'; i++ {
+			if r[i] == '\\' {
+				i++
+			}
+		}
+		return string(r[start:min(i, len(r))]), i
+	}
+	for i := 0; i < len(r); i++ {
+		c := r[i]
+		at := func(n int) rune {
+			if i+n < len(r) {
+				return r[i+n]
+			}
+			return 0
+		}
+		switch {
+		case c == '\\':
+			if at(1) == '\n' {
+				i++
+				continue
+			}
+			if at(1) != 0 {
+				word.WriteRune(at(1))
+				in, quoted = true, true
+				i++
+			}
+		case c == '\'':
+			for i++; i < len(r) && r[i] != '\''; i++ {
+				word.WriteRune(r[i])
+			}
+			in, quoted = true, true
+		case c == '"':
+			in, quoted = true, true
+			for i++; i < len(r) && r[i] != '"'; i++ {
+				switch {
+				case r[i] == '\\' && i+1 < len(r):
+					i++
+					word.WriteRune(r[i])
+				case r[i] == '$' && i+1 < len(r) && r[i+1] == '(':
+					s, end := paren(i + 2)
+					subs = append(subs, s)
+					i = end
+				case r[i] == '`':
+					s, end := tick(i + 1)
+					subs = append(subs, s)
+					i = end
+				default:
+					word.WriteRune(r[i])
+				}
+			}
+		case c == '$' && at(1) == '(' && at(2) != '(':
+			s, end := paren(i + 2)
+			subs = append(subs, s)
+			in = true
+			i = end
+		case (c == '<' || c == '>') && at(1) == '(':
+			s, end := paren(i + 2)
+			subs = append(subs, s)
+			in = true
+			i = end
+		case c == '`':
+			s, end := tick(i + 1)
+			subs = append(subs, s)
+			in = true
+			i = end
+		case c == '#' && !in:
+			for i < len(r) && r[i] != '\n' {
+				i++
+			}
+			i--
+		case c == ' ' || c == '\t' || c == '\r':
+			endWord()
+		case c == '\n':
+			// Here-documents that this line opened: their bodies belong to their commands.
+			endWord()
+			if len(pending) > 0 {
+				endSegIndex := len(segs)
+				if len(cur.words) > 0 || len(cur.docs) > 0 {
+					segs = append(segs, cur)
+				}
+				cur = scanSegment{}
+				for _, d := range pending {
+					var body []string
+					for i+1 <= len(r) {
+						i++
+						start := i
+						for i < len(r) && r[i] != '\n' {
+							i++
+						}
+						if start >= len(r) {
+							break
+						}
+						line := string(r[start:i])
+						test := line
+						if d.strip {
+							test = strings.TrimLeft(line, "\t")
+						}
+						if test == d.end {
+							break
+						}
+						body = append(body, line)
+					}
+					idx := min(d.seg, endSegIndex)
+					if idx < len(segs) {
+						segs[idx].docs = append(segs[idx].docs, strings.Join(body, "\n"))
+					}
+				}
+				pending = nil
+				i-- // the loop's own step lands on the newline or the end
+				if i+1 < len(r) && r[i+1] == '\n' {
+					i++
+				}
+				continue
+			}
+			endSeg()
+		case c == ';' || c == '|' || c == '&':
+			if c == '&' && at(1) == '>' { // &> file
+				endWord()
+				i++
+				if at(1) == '>' {
+					i++
+				}
+				skipNext = true
+				continue
+			}
+			endSeg()
+		case c == '(' || c == ')':
+			endSeg()
+		case c == '<' || c == '>':
+			// A file descriptor before the operator is not an argument.
+			if in && !quoted && strings.Trim(word.String(), "0123456789") == "" {
+				word.Reset()
+				in = false
+			}
+			endWord()
+			switch {
+			case c == '<' && at(1) == '<' && at(2) == '<':
+				i += 2
+				hereString = true
+			case c == '<' && at(1) == '<':
+				i++
+				d := doc{seg: len(segs)}
+				if at(1) == '-' {
+					d.strip = true
+					i++
+				}
+				for at(1) == ' ' || at(1) == '\t' {
+					i++
+				}
+				var end strings.Builder
+				for i+1 < len(r) && !strings.ContainsRune(" \t\n;|&<>()", r[i+1]) {
+					i++
+					if r[i] != '\'' && r[i] != '"' && r[i] != '\\' {
+						end.WriteRune(r[i])
+					}
+				}
+				d.end = end.String()
+				pending = append(pending, d)
+			default:
+				for at(1) == '>' || at(1) == '&' || at(1) == '|' {
+					i++
+				}
+				skipNext = true
+			}
+		default:
+			word.WriteRune(c)
+			in = true
+		}
+	}
+	endSeg()
+	return segs
+}

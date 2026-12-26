@@ -88,6 +88,9 @@ func TestClientDiscoversRunnerAndKeepsExplicitChoice(t *testing.T) {
 	if _, err := h.Start(ctx, core.NewSession{Prompt: "hi", Origin: core.OriginClient}); err != nil {
 		t.Fatal(err)
 	}
+	if r := h.Status(ctx).Runner; r.ID != laptop.ID || r.Name != laptop.Name || r.Local || r.Choice != "automatic" || r.Changed != "" {
+		t.Fatalf("runner %+v", r)
+	}
 	devs := h.devices()
 	states := map[any]any{}
 	for _, d := range devs {
@@ -103,6 +106,14 @@ func TestClientDiscoversRunnerAndKeepsExplicitChoice(t *testing.T) {
 	}
 	if st := cli.LoadSettings(paths); st.Host != tablet.ID || st.HostAuto {
 		t.Fatalf("explicit choice: %+v", st)
+	}
+	if r := h.Status(ctx).Runner; r.ID != tablet.ID || r.Choice != "owner" || r.State != remote.StateNoApp || !strings.Contains(r.Reason, "tablet") || !strings.Contains(r.Reason, "Nothing runs on this device") {
+		t.Fatalf("chosen runner %+v", r)
+	}
+	// Even an automatic change is said out loud.
+	h.noteMove("laptop", "homelab")
+	if r := h.Status(ctx).Runner; !strings.Contains(r.Changed, "homelab instead of laptop") {
+		t.Fatalf("runner %+v", r)
 	}
 	_, err = h.Start(ctx, core.NewSession{Prompt: "hi", Origin: core.OriginClient})
 	if err == nil || !strings.Contains(err.Error(), "not installed on tablet") || strings.Contains(err.Error(), "stream") {
