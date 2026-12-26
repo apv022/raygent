@@ -112,6 +112,7 @@ type task struct {
 	gate     gate
 	earlier  string // what the owner had asked for when a newer message of theirs came in the middle
 	repeated map[string]*repeat
+	refused  int // calls in a row refused because they only repeat an earlier one
 	okCalls  int // calls that worked, the engine's own tools aside
 	outcome  Outcome
 

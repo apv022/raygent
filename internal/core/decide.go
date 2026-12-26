@@ -59,6 +59,9 @@ func (a *Agent) runCall(ctx context.Context, s *session, t *task, c llm.ToolCall
 	}
 	s.mu.Lock()
 	stuck := t.stuckLocked(ToolCallInfo{Tool: c.Name, Arguments: c.Arguments})
+	if stuck != "" {
+		t.refused++
+	}
 	s.mu.Unlock()
 	if stuck != "" && d.Action != rules.Deny {
 		return a.reject(s, info, stuck)

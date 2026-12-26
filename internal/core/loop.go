@@ -18,6 +18,7 @@ import (
 )
 
 const (
+	maxRefused  = 6 // refused repetitions in a row, with nothing else tried, pause the task
 	repeatLimit = 3 // consecutive rounds of invalid shell arguments end the task
 	warnRepeats = 3 // the same call with the same result: tell the model
 	stopRepeats = 5 // and from here refuse to run it again until something changes
@@ -284,9 +285,11 @@ func (a *Agent) drainQueue(s *session) {
 
 func (a *Agent) checkLimits(s *session, t *task) error {
 	s.mu.Lock()
-	used := t.tokens
+	used, refused := t.tokens, t.refused
 	s.mu.Unlock()
 	switch {
+	case refused >= maxRefused:
+		return fmt.Errorf("%w: the model asked for the same call again and again, and it changes nothing", ErrLimit)
 	case t.iterations >= a.limits.MaxIterations:
 		return fmt.Errorf("%w: %d model calls in one task", ErrLimit, a.limits.MaxIterations)
 	case used >= a.limits.MaxTaskTokens:
@@ -660,6 +663,7 @@ func (t *task) afterCallLocked(c ToolCallInfo, out string, failed, changed bool)
 func (a *Agent) execute(ctx context.Context, s *session, t *task, info ToolCallInfo, args string, di *DecisionInfo, d rules.Decision, run func(context.Context) tools.Result) string {
 	s.mu.Lock()
 	t.toolCalls++
+	t.refused = 0
 	err := a.writeEntry(s, entry{Type: entStarted, Call: &info, Decision: di})
 	if err == nil {
 		s.emitLocked(Event{Type: EvToolStart, Call: &info, Decision: di})
