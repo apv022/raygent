@@ -163,6 +163,67 @@ func TestOvernight(t *testing.T) {
 	if e != nil || second.ScheduleNotice == info.ScheduleNotice {
 		t.Fatal("morning notice missing")
 	}
+	// The newer owner API, from the phone's interface, a paired device, the terminal and Sol.
+	auto := func(agent string, want int, act jobs.Action) jobs.Automations {
+		t.Helper()
+		b, _ := json.Marshal(act)
+		req := httptest.NewRequest("POST", "/api/automations", bytes.NewReader(b))
+		for k, v := range map[string]string{"Sol-Self": "1", "Sol-Agent": agent, "Sol-Device": phone.ID, "Sol-Person": me.ID, "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin", "X-Raygent-Settings": "access", "X-Raygent-Zone": "Asia/Tokyo"} {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		app.Handler().ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("%s: %d %s", act.Op, rec.Code, rec.Body.String())
+		}
+		var out jobs.Automations
+		if want == 200 && json.Unmarshal(rec.Body.Bytes(), &out) != nil {
+			t.Fatal("bad answer")
+		}
+		return out
+	}
+	auto("agent", 403, jobs.Action{Op: "list"})
+	auto("", 409, jobs.Action{Op: "pause", ID: "nothing"})
+	made := auto("", 200, jobs.Action{Op: "create", Session: string(s.ID), Spec: &jobs.Spec{Kind: "reminder", Text: "Water the plants", Every: "day at 7:00"}})
+	if len(made.Automations) != 1 || made.Automations[0].Trigger.Zone != "Asia/Tokyo" || made.Automations[0].Next.UTC().Hour() != 22 {
+		t.Fatalf("%+v", made)
+	}
+	if all := auto("", 200, jobs.Action{Op: "list"}); len(all.Automations) != 3 || all.Automations[0].SessionTitle == "" {
+		t.Fatalf("%+v", all)
+	}
+	if _, err := runner.ReceiveAutomations(ctx, sol.Caller{Self: true, Person: me.ID, Device: "unpaired"}, jobs.Action{Op: "list", Device: host.ID}); err == nil {
+		t.Fatal("unpaired")
+	}
+	terminal := func(want string, args ...string) {
+		t.Helper()
+		var out bytes.Buffer
+		if code := cli.Run(ctx, append([]string{"schedules"}, args...), cli.Env{Stdout: &out, Stderr: &out}); code != 0 || !strings.Contains(out.String(), want) {
+			t.Fatalf("schedules %v: %d %s", args, code, out.String())
+		}
+	}
+	terminal("every day at 07:00")
+	terminal("Paused.", "pause", made.ID)
+	terminal(`"state":"paused"`, "history", made.ID, "--json")
+	solCall := func(want int, action, args string) string {
+		t.Helper()
+		req := httptest.NewRequest("POST", "/_sol/actions/"+action, strings.NewReader(args))
+		for k, v := range map[string]string{"Sol-Self": "1", "Sol-Agent": "helper", "Sol-Device": phone.ID, "Sol-Person": me.ID, "Content-Type": "application/json"} {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		app.Handler().ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("%s: %d %s", action, rec.Code, rec.Body.String())
+		}
+		return rec.Body.String()
+	}
+	if got := solCall(200, "raygent.schedules", `{}`); strings.Count(got, `"trigger"`) != 3 {
+		t.Fatal(got)
+	}
+	solCall(400, "raygent.schedules", `{"op":"delete","id":"`+made.ID+`"}`)
+	if got := solCall(200, "raygent.schedule", `{"op":"delete","id":"`+made.ID+`"}`); !strings.Contains(got, "Deleted.") {
+		t.Fatal(got)
+	}
 	for deadline := time.Now().Add(3 * time.Second); ; {
 		rows, e := api.Inbox(ctx)
 		count := 0
