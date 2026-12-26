@@ -55,6 +55,9 @@ func TestChatAccessEndpoint(t *testing.T) {
 			h[k] = v
 		}
 		change(h)
+		if code, _ := e.do(t, "POST", "/api/chat-access?project=task", `{"mode":"full","revision":"fixture"}`, h); code != 403 || lc.mode != "changes" {
+			t.Fatal(name, code)
+		}
 		if code, _ := e.do(t, "POST", "/api/chat-access", `{"mode":"full"}`, h); code != 403 || lc.mode != "changes" {
 			t.Fatalf("%s: %d, mode %s", name, code, lc.mode)
 		}

@@ -68,6 +68,7 @@ func (m AccessMode) rank() int {
 
 // AccessState is what the Chat access panel shows: the runner, what is mounted, the level.
 type AccessState struct {
+	Project   SessionID  `json:"project,omitempty"`
 	Revision  string     `json:"revision"`
 	Node      string     `json:"node"`
 	Mode      AccessMode `json:"mode"`
@@ -134,6 +135,9 @@ func (a *Agent) accessLocked() AccessState {
 }
 
 func (a *Agent) ChatAccess(ctx context.Context) (AccessState, error) {
+	if AccessProject(ctx) != "" {
+		return a.projectAccess(ctx, "")
+	}
 	if a.access == nil {
 		return AccessState{}, errNoAccess
 	}
@@ -147,6 +151,13 @@ func (a *Agent) ChatAccess(ctx context.Context) (AccessState, error) {
 }
 
 func (a *Agent) SetChatAccess(ctx context.Context, mode string) (AccessState, error) {
+	if AccessProject(ctx) != "" {
+		m, e := ParseAccess(mode)
+		if e != nil {
+			return AccessState{}, e
+		}
+		return a.projectAccess(ctx, m)
+	}
 	if a.access == nil || a.access.Save == nil {
 		return AccessState{}, errNoAccess
 	}
@@ -206,14 +217,20 @@ func workboxTool(name string) bool {
 // accessDecision is the level's answer for one call: allow, confirm or deny, with the reason
 // the owner and the model see.
 func accessDecision(m AccessMode, tool string, e tools.Effect) rules.Decision {
-	label := AccessLabels[m]
+	label := "Chat access " + AccessLabels[m]
+	if tool == "shell" {
+		label = "Project access " + AccessLabels[m]
+	}
 	what := map[tools.Effect]string{
 		tools.EffectRead:     "it reads",
 		tools.EffectChange:   "it may change files or state",
 		tools.EffectExternal: "it may publish, share or send data to someone else",
 	}[e]
-	allow := rules.Decision{Action: rules.Allow, Reason: "Chat access " + label + ": " + what}
-	ask := rules.Decision{Action: rules.Confirm, Reason: "Chat access " + label + ": " + what + ", so it waits for the owner"}
+	allow := rules.Decision{Action: rules.Allow, Reason: label + ": " + what}
+	ask := rules.Decision{Action: rules.Confirm, Reason: label + ": " + what + ", so it waits for the owner"}
+	if tool == "shell" && m == AccessOff {
+		return rules.Decision{Action: rules.Deny, Reason: "project shell access revoked"}
+	}
 	if workboxTool(tool) && m == AccessOff {
 		return rules.Decision{Action: rules.Deny, Reason: "the owner revoked Chat file access on this runner: nothing was run. Say that file access is revoked and that the owner can choose an access level in Chat"}
 	}

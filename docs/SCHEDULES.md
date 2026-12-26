@@ -4,7 +4,11 @@ Open the existing Chat or dedicated Coder task on the intended Sol runner.
 In **Settings → Schedules & hooks**, check the title and runner. Enter fixed
 instructions, an IANA time zone, a daily starts limit and exactly one trigger.
 Save disabled. Check the model, runner, project, prompt and budget before
-selecting **Enable paid or local runs**. A remote controller must be a paired
+selecting **Enable paid or local runs**. That one action authorizes
+the fixed instructions to run with the conversation's current permissions.
+Upgrade both ends first. Schedules enabled under v0.3.30 pause once on
+upgrade for review. Pending work is cleared and prior event receipts stay
+recorded. Check the log before deciding whether to start a missed task. A remote controller must be a paired
 Sol administrator. A switched runner never takes over the job. Return to
 the original runner to pause it. Pause stops outstanding work and prevents
 future runs. Cancel affects only pending or active work. To edit, pause first.
@@ -39,8 +43,11 @@ under the owner's OS identity is trusted host code. Never mount a socket,
 runner configuration or hook credentials in a project container.
 
 Input is at most 8192 bytes. Event IDs use 1–128 ASCII letters, digits,
-period, underscore, colon or hyphen. Raygent stores their digests. Only
-counts reach the model as explicitly untrusted data. Supply up to twelve
+period, underscore, colon or hyphen. Raygent stores their digests. The
+model receives `event_sha256` (lowercase SHA-256 hex of the complete ID)
+and a `counts` object as explicitly untrusted data. Use random opaque IDs.
+An application can look up that digest locally for exact event membership.
+Never substitute the newest event if a match is missing. Supply up to twelve
 decimal strings (0–1000000000) under count, total, ok, failed, failures,
 errors, new, updated, closed, filtered, duplicates, skipped, pending,
 completed or warnings. No free text, command, prompt or target is accepted
@@ -52,16 +59,22 @@ The same conversation receives a scheduled notice, an assistant answer
 and a per-browser unread indicator. Enable existing Inbox notifications
 for generic completion, failure or approval alerts. Delivery depends on
 Sol connectivity. No alternate identity or user message is created.
-A model request includes existing history. Use a local model for private
-history. Never put secrets in prompts. Scheduled Chat has no tools. In
-dedicated Coder only the project's shell tool is offered. Rules still
-apply with schedule origin and untrusted input. Even in Auto mode, every
-permitted project operation requires separate owner confirmation. No
-background access to other tools, automatic approval, submissions or
-learning is granted. Leaving an approval unanswered can time out the run.
-For a fully unattended report, explicitly request a summary from the counts
-and prior conversation alone. A separate morning schedule can summarize
-completed work and open questions. It cannot inspect new files on its own.
+Model requests can include conversation history and tool outputs. Choose
+a local model for private work or authorize that disclosure to your provider.
+Keep secrets out of prompts.
+
+The runner starts the usual conversation turn. Chat uses its existing
+Workbox and grants. Dedicated Coder uses the same project, shell, access
+level and network as a manual turn. Changing those permissions affects
+scheduled work too. Enabling a schedule grants no additional tool or host
+access. Explicit schedule restrictions still apply. A new turn starts with
+fresh per-task approvals. If a command normally needs approval, it waits
+and can time out. The owner can revoke access or pause the job.
+
+A hook reports as soon as the turn finishes. For a separate morning recap
+use a second daily schedule asking for the previous results. Instructions
+such as “draft only” guide the model. They cannot prevent a tool already
+authorized by the owner from making changes.
 
 ## Recovery and limits
 

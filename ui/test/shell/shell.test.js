@@ -267,6 +267,15 @@ for (const [w, h] of [[360, 740], [1440, 900]]) {
     assert.ok(/Dedicated container/.test(a.$('#coder-bar .cb-access').textContent));
     assert.ok(a.$('#coder-bar').textContent.includes('~/code/demo'));
     assert.ok(/Nothing runs until you send/.test(a.$('#coder-bar').textContent));
+    await until(() => a.$('#access-chip').textContent === 'Project rules','draft access');
+    reachable(a, '#access-chip');
+    click(a, '#access-chip');
+    await until(() => a.$('[data-access=changes]'), 'choose before first prompt');
+    await settled(a, "#access-dialog dialog");
+    assert.equal(a.$('#access-root').textContent,'~/code/demo');
+    click(a,'[data-access=changes]');
+    click(a,'#access-apply');
+    await until(() => a.$('#access-chip').textContent === 'Ask before changes','draft saved');
     assert.equal(await sessions(), before, 'nothing started');
     noSideScroll(a);
     reachable(a, '#send');
@@ -2115,7 +2124,31 @@ for (const width of [320, 360, 390, 1440]) test(`${width}: compact Chat access, 
   a.d.documentElement.style.removeProperty('font-size');
   noSideScroll(a);
   a.$('#app').dataset.mode = 'coder';
-  await until(() => chip.hidden, 'hidden in Coder');
+  await until(() => chip.hidden, 'no project selected');
+  let level = 'changes';
+  const original = a.w.fetch.bind(a.w);
+  a.w.fetch = async (url,opts) => {
+    if (url !== '/api/chat-access?project=test-task') return original(url,opts);
+    if (opts.method === 'POST') {
+      const q=JSON.parse(opts.body);
+      assert.equal(q.revision, 'fixture-'+level);
+      level=q.mode;
+    }
+    return Response.json({project:'test-task', mode:level, revision:'fixture-'+level, available:true, root:'/tmp/fixture', node:'runner'});
+  };
+  a.$('#app').dataset.accessTask='test-task';
+  await until(() => !chip.hidden && chip.textContent === 'Ask before changes','bound project');
+  reachable(a,'#access-chip');
+  for (const next of ['full','ask','changes']) {
+    click(a,'#access-chip');
+    await until(() => dialog.open && a.$('[data-access=full]'),'Coder options');
+    assert.equal(a.$('#access-root').textContent,'/tmp/fixture');
+    assert.equal(a.$('#access-node').textContent,'runner');
+    click(a,'[data-access='+next+']');
+    click(a,next==='full'?'#access-full-yes':'#access-apply');
+    await until(() => !dialog.open && level===next,'saved project access');
+    noSideScroll(a);
+  }
 });
 
 test('Chat access rejects stale confirmation and reports failed updates without replaying them', async () => {
@@ -2434,6 +2467,7 @@ for (const host of ['', 'anchor']) test('owner saves a disabled schedule then en
   a.$('[data-job="enable"]').click();
   await until(()=>enabled,'enabled');
   assert.equal(enabled.Revision,'token');
+  assert.equal(enabled.SessionTools,true);
   assert.equal(enabled.Device,host);
   noSideScroll(a);
 });

@@ -10,6 +10,7 @@ import (
 
 	"github.com/apv022/raygent/internal/llm"
 	"github.com/apv022/raygent/internal/rules"
+	"github.com/apv022/raygent/internal/runner"
 	"github.com/apv022/raygent/internal/tools"
 )
 
@@ -27,10 +28,11 @@ type session struct {
 	startID, startDigest string // immutable once published
 	a                    *Agent
 
-	mu   sync.Mutex
-	info SessionInfo
-	term int
-	log  *sessionLog
+	mu         sync.Mutex
+	info       SessionInfo
+	term       int
+	projectRev string
+	log        *sessionLog
 
 	// The fixed prompt prefix.
 	system string
@@ -176,10 +178,7 @@ func (s *session) subscribe(ctx context.Context, after int64) <-chan Event {
 func (s *session) rulesSession() rules.Session {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.task != nil && s.task.job != nil {
-		return rules.Session{Tainted: true, Origin: string(OriginSchedule), Node: s.a.node}
-	}
-	return rules.Session{Tainted: s.info.Tainted, Origin: string(s.info.Origin), Node: s.a.node}
+	return rules.Session{Tainted: s.info.Tainted, Origin: string(s.info.Origin), Node: s.a.node, Scheduled: s.task != nil && s.task.job != nil}
 }
 
 // tainted reports the current taint, for tools.
@@ -228,6 +227,12 @@ func (a *Agent) newSession(ctx context.Context, ns NewSession) (*session, error)
 	if err != nil {
 		return nil, err
 	}
+	if ns.ProjectAccess != "" {
+		_, ok := a.toolCfg.Sandbox.(*runner.Projects)
+		if _, valid := AccessLabels[ns.ProjectAccess]; !valid || !ok || ns.Project == "" || ns.Dispatch != nil || mode != ModeCoder {
+			return nil, errors.New("choose an access level on a dedicated Coder project")
+		}
+	}
 	grants, err := tools.ParseGrants(ns.Grants)
 	if err != nil {
 		return nil, err
@@ -237,14 +242,14 @@ func (a *Agent) newSession(ctx context.Context, ns NewSession) (*session, error)
 		a:    a,
 		term: 1,
 		info: SessionInfo{
-			StreamEpoch: randomHex(16),
-			ID:          newID(a.node),
-			Title:       a.red.String(title(ns.Prompt)),
-			Owner:       a.node,
-			Origin:      ns.Origin,
-			Mode:        mode,
-			Grants:      grants,
-			State:       StateIdle,
+			StreamEpoch: randomHex(16), ProjectAccess: ns.ProjectAccess,
+			ID:     newID(a.node),
+			Title:  a.red.String(title(ns.Prompt)),
+			Owner:  a.node,
+			Origin: ns.Origin,
+			Mode:   mode,
+			Grants: grants,
+			State:  StateIdle,
 			// Replies are parsed for artifacts only in sessions that were offered the format.
 			Artifacts: a.arts != nil,
 			Tainted:   ns.Tainted,

@@ -40,6 +40,8 @@ func TestProjectShellProtocols(t *testing.T) {
 	for _, api := range []string{"responses", "chat"} {
 		t.Run(api, func(t *testing.T) {
 			var calls atomic.Int32
+			var args atomic.Value
+			args.Store(projectShellArgs)
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				raw, _ := io.ReadAll(r.Body)
 				var q struct{ Tools []map[string]any }
@@ -76,7 +78,7 @@ func TestProjectShellProtocols(t *testing.T) {
 					w.WriteHeader(400)
 					return
 				}
-				if n == 2 {
+				if n == 2 && args.Load() == projectShellArgs {
 					for _, s := range []string{"/work", "fixture instructions", "fixture overview", "me/note"} {
 						if !strings.Contains(string(raw), s) {
 							t.Errorf("missing shell output %s", s)
@@ -85,14 +87,14 @@ func TestProjectShellProtocols(t *testing.T) {
 				}
 				if api == "responses" {
 					if n == 1 {
-						fmt.Fprintf(w, `data: {"type":"response.output_item.done","item":{"type":"function_call","call_id":"call_1","name":"shell","arguments":%q}}`+"\n\n", projectShellArgs)
+						fmt.Fprintf(w, `data: {"type":"response.output_item.done","item":{"type":"function_call","call_id":"call_1","name":"shell","arguments":%q}}`+"\n\n", args.Load().(string))
 					} else {
 						fmt.Fprint(w, `data: {"type":"response.output_text.delta","delta":"done"}`+"\n\n")
 					}
 					fmt.Fprint(w, `data: {"type":"response.completed","response":{}}`+"\n\n")
 				} else {
 					if n == 1 {
-						fmt.Fprintf(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"shell","arguments":%q}}]},"finish_reason":"tool_calls"}]}`+"\n\n", projectShellArgs)
+						fmt.Fprintf(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"shell","arguments":%q}}]},"finish_reason":"tool_calls"}]}`+"\n\n", args.Load().(string))
 					} else {
 						fmt.Fprint(w, `data: {"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}`+"\n\n")
 					}
@@ -130,7 +132,8 @@ func TestProjectShellProtocols(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			agent, err := core.New(core.Options{Node: "runner", AgentDir: p.AgentDir, StateDir: p.StateDir, Models: func(string) (core.Model, error) { return core.Model{Client: c, Name: m.Model}, nil }, Decider: fixtureShellRules{}, Sandbox: box, Tools: cfg})
+			options := core.Options{Node: "runner", AgentDir: p.AgentDir, StateDir: p.StateDir, Models: func(string) (core.Model, error) { return core.Model{Client: c, Name: m.Model}, nil }, Decider: fixtureShellRules{}, Sandbox: box, Tools: cfg}
+			agent, err := core.New(options)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -140,7 +143,7 @@ func TestProjectShellProtocols(t *testing.T) {
 			me.OnDial("raygent", func(conn net.Conn, who sol.Caller, _ string) { remote.ServeConn(t.Context(), agent, conn, who) })
 			id := me.Devices[0].ID
 			peer := remote.NewClient(remote.Dialer(phone.Client("raygent"), me.ID, id), "runner")
-			s, err := peer.Start(t.Context(), core.NewSession{Mode: core.ModeCoder, Origin: core.OriginClient, Project: dir, ProjectDevice: id, Prompt: "Read AGENTS.md and README.md"})
+			s, err := peer.Start(t.Context(), core.NewSession{Mode: core.ModeCoder, Origin: core.OriginClient, Project: dir, ProjectDevice: id, ProjectAccess: core.AccessFull, Prompt: "Read AGENTS.md and README.md"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -155,8 +158,7 @@ func TestProjectShellProtocols(t *testing.T) {
 			if got, err := peer.Wait(t.Context(), s.ID); err != nil || got != "done" || calls.Load() != 2 || s.ProjectNetwork != "none" {
 				t.Fatalf("result %q, calls %d, network %q, err %v", got, calls.Load(), s.ProjectNetwork, err)
 			}
-			// Repeat as a scheduled turn. Even this fixture's unconditional allow
-			// decider cannot bypass the owner's one-operation review.
+			// Same project shell, same owner grants and no synthetic approval.
 			calls.Store(0)
 			target, e := agent.ScheduleTarget(string(s.ID), "Review the synthetic pass")
 			if e != nil {
@@ -166,7 +168,7 @@ func TestProjectShellProtocols(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), 75*time.Second)
 			defer cancel()
 			stream, e := peer.Events(ctx, s.ID, 0)
 			if e != nil {
@@ -177,30 +179,159 @@ func TestProjectShellProtocols(t *testing.T) {
 				if ev.Type == core.EvUser {
 					ownerMessages++
 				}
-				if ev.Type != core.EvConfirm {
-					continue
+				if ev.Type == core.EvConfirm {
+					t.Fatal("unexpected approval")
 				}
-				if !ev.Confirm.OnceOnly || ownerMessages != 1 {
-					t.Fatal("expected one-time review without a new user prompt")
-				}
-				if e := peer.Prompt(ctx, s.ID, "do not merge this"); e == nil {
-					t.Fatal("overlap")
-				}
-				if e := peer.Confirm(ctx, s.ID, ev.Confirm.ID, core.AnswerOnce); e != nil {
-					t.Fatal(e)
-				}
-				select {
-				case status := <-run.Done:
-					if status != "completed" || calls.Load() != 2 {
-						t.Fatal(status)
+				if ev.Type == "schedule_notice" {
+					select {
+					case status := <-run.Done:
+						if status != "completed" || calls.Load() != 2 || ownerMessages != 1 {
+							t.Fatal(status, calls.Load(), ownerMessages)
+						}
+					case <-ctx.Done():
+						t.Fatal(ctx.Err())
 					}
-				case <-ctx.Done():
-					t.Fatal(ctx.Err())
+					if api == "responses" {
+						ac := core.WithProjectAccess(ctx, s.ID)
+						checkProjectLevels(t, ac, agent, peer, s, ev.Seq, &calls, &args)
+						if err := agent.Close(); err != nil {
+							t.Fatal(err)
+						}
+						fresh, err := core.New(options)
+						if err != nil {
+							t.Fatal(err)
+						}
+						defer fresh.Close()
+						if st, err := fresh.ChatAccess(ac); err != nil || st.Mode != core.AccessOff {
+							t.Fatal("lost revocation", st, err)
+						}
+					}
+					return
 				}
-				return
 			}
-			t.Fatal("no project confirmation")
+			t.Fatal("no scheduled completion")
 
 		})
+	}
+}
+
+func checkProjectLevels(t *testing.T, ctx context.Context, a *core.Agent, peer *remote.Client, s core.SessionInfo, after int64, calls *atomic.Int32, args *atomic.Value) {
+	t.Helper()
+	initial, e := peer.ChatAccess(ctx)
+	if e != nil || initial.Project != s.ID || initial.Mode != core.AccessFull || initial.Root != s.Project || initial.Network {
+		t.Fatal(initial, e)
+	}
+	st := initial
+	set := func(level string) {
+		t.Helper()
+		st, e = peer.SetChatAccess(core.WithAccessRevision(ctx, st.Revision), level)
+		if e != nil || string(st.Mode) != level {
+			t.Fatal(level, e)
+		}
+		if _, e = peer.SetChatAccess(core.WithAccessRevision(ctx, initial.Revision), "full"); e == nil {
+			t.Fatal("stale revision")
+		}
+	}
+	for _, c := range []struct {
+		level, cmd string
+		ask, deny  bool
+	}{
+		{"ask", "pwd", true, false},
+		{"changes", "pwd; cat README.md", false, false},
+		{"changes", "touch changed", true, false},
+		{"full", "echo written >> result", false, false},
+		{"full", "git push origin main", true, false},
+		{"off", "touch forbidden", false, true},
+	} {
+		if string(st.Mode) != c.level {
+			set(c.level)
+		}
+		for _, scheduled := range []bool{false, true} {
+			calls.Store(0)
+			b, _ := json.Marshal(map[string]string{"command": c.cmd})
+			args.Store(string(b))
+			if scheduled {
+				target, e := a.ScheduleTarget(string(s.ID), "test")
+				if e != nil {
+					t.Fatal(e)
+				}
+				if _, e = a.StartSchedule(target, "test", ""); e != nil {
+					t.Fatal(e)
+				}
+			} else if e := peer.Prompt(ctx, s.ID, "test"); e != nil {
+				t.Fatal(e)
+			}
+			events, e := peer.Events(ctx, s.ID, after)
+			if e != nil {
+				t.Fatal(e)
+			}
+			var ask, denied, ran, finished bool
+			for ev := range events {
+				after = ev.Seq
+				switch ev.Type {
+				case core.EvConfirm:
+					ask = true
+					if !c.ask || !ev.Confirm.OnceOnly {
+						t.Fatal("unexpected approval", c, scheduled)
+					}
+					if e := peer.Confirm(ctx, s.ID, ev.Confirm.ID, core.AnswerDeny); e != nil {
+						t.Fatal(e)
+					}
+				case core.EvToolDenied:
+					denied = true
+				case core.EvToolStart:
+					ran = true
+				case core.EvDone:
+					finished = true
+				}
+				if finished {
+					break
+				}
+			}
+			if !finished || ask != c.ask || denied != (c.ask || c.deny) || ran != (!c.ask && !c.deny) {
+				t.Fatal(c, scheduled, finished, ask, denied, ran)
+			}
+		}
+	}
+	// Changing access while a real scheduled approval is on screen must
+	// cancel the turn and invalidate the old owner answer.
+	set("ask")
+	calls.Store(0)
+	args.Store(`{"command":"touch forbidden"}`)
+	target, e := a.ScheduleTarget(string(s.ID), "test")
+	if e != nil {
+		t.Fatal(e)
+	}
+	run, e := a.StartSchedule(target, "test", "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	events, e := peer.Events(ctx, s.ID, after)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for ev := range events {
+		if ev.Type != core.EvConfirm {
+			continue
+		}
+		set("off")
+		if e = peer.Confirm(ctx, s.ID, ev.Confirm.ID, core.AnswerOnce); e == nil {
+			t.Fatal("accepted revoked approval")
+		}
+		break
+	}
+	select {
+	case status := <-run.Done:
+		if status != "cancelled" {
+			t.Fatal(status)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if _, err := os.Stat(filepath.Join(s.Project, "forbidden")); !os.IsNotExist(err) {
+		t.Fatal("revoked command ran")
+	}
+	if b, e := os.ReadFile(filepath.Join(s.Project, "result")); e != nil || string(b) != "written\nwritten\n" {
+		t.Fatal("expected both writes", e)
 	}
 }

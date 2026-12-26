@@ -578,7 +578,7 @@ sol-toast, sol-toast .toast { pointer-events: none; }
   .field-row .chip::after { content: none; }
 }
 @media (max-width: 500px) and (min-height: 500px) {
-  .raygent[data-mode="chat"] .field-row { flex-wrap: wrap; }
+  .raygent .field-row { flex-wrap: wrap; }
   .raygent[data-mode="chat"] .composer-options {
     display: flex; order: -1; flex: 0 0 100%; min-width: 0; align-items: center; gap: 4px;
   }

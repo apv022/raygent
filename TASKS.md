@@ -2,7 +2,8 @@
 
 ## Owner schedules and hooks
 
-- [x] Deliver owner-enabled schedules and count-only local events to existing runner-bound Chat and dedicated Coder sessions. See [setup and limits](docs/SCHEDULES.md). Tested the paired owner UI route, CLI, restart, one-time Coder review and synthetic delivery.
+- [x] Deliver owner-enabled schedules and count-only local events to existing runner-bound Chat and dedicated Coder sessions. See [setup and limits](docs/SCHEDULES.md). Tested the paired owner UI route, CLI, restart, same-chat notifications and synthetic delivery.
+- [x] Reuse the session tool loop and grants for timers and hooks, with event digest and counts. Pause legacy schedules for review. The Coder composer uses the same access choices as Chat with a task-local shell policy. See [levels](docs/CHAT-ACCESS.md). Covered paired policy changes, pending revocation, restart, rootless Chat and Coder parity, and an offline synthetic project fixture.
 - [ ] Check a physical paired device, offline Inbox delivery and an owner-authorized morning run on a real runner.
 
 ## Android system bars

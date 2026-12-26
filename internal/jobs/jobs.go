@@ -31,6 +31,7 @@ type Request struct {
 	Op, Device, ID, Revision, Session, Prompt, When, Zone, Kind string
 	Limit                                                       int
 	Event                                                       *Event
+	SessionTools                                                bool
 }
 type Event struct {
 	ID, Kind string
@@ -50,6 +51,7 @@ type View struct {
 	Status string
 }
 type record struct {
+	SessionTools bool
 	Job
 	Day     string
 	Seen    map[string]bool
@@ -101,6 +103,10 @@ func Open(dir string) (*Manager, error) {
 		if r == nil || r.Seen == nil || r.ID == "" || r.Owner == "" || r.Device == "" || r.Session == "" || r.Limit < 1 || r.Limit > 24 {
 			f.Close()
 			return nil, ErrUnavailable
+		}
+		if !r.SessionTools && r.Enabled {
+			r.Enabled, r.Pending, r.Next, r.Revision = false, nil, time.Time{}, rand.Text()
+			r.log(time.Now(), "paused on upgrade · review conversation tools before enabling")
 		}
 		if r.Running {
 			r.Running = false
@@ -217,8 +223,12 @@ func counters(ev *Event, kind string) (string, string, error) {
 		}
 		counts[k] = n
 	}
-	b, _ := json.Marshal(counts)
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(ev.ID))), string(b), nil
+	key := fmt.Sprintf("%x", sha256.Sum256([]byte(ev.ID)))
+	b, _ := json.Marshal(struct {
+		Key    string         `json:"event_sha256"`
+		Counts map[string]int `json:"counts"`
+	}{key, counts})
+	return key, string(b), nil
 }
 func (m *Manager) Change(q Request, owner, device string, h Runner, now time.Time) (View, error) {
 	m.mu.Lock()
@@ -266,7 +276,7 @@ func (m *Manager) Change(q Request, owner, device string, h Runner, now time.Tim
 		r.log(now, "saved disabled")
 		v.Status = r.ID
 	case "enable":
-		if r.Revision == "" || q.Revision != r.Revision {
+		if !q.SessionTools || r.Revision == "" || q.Revision != r.Revision {
 			return v, ErrUnavailable
 		}
 		if r.Running || r.Enabled {
@@ -281,6 +291,7 @@ func (m *Manager) Change(q Request, owner, device string, h Runner, now time.Tim
 			return v, e
 		}
 		r.Next = n
+		r.SessionTools = true
 		r.Enabled = true
 		r.Revision = rand.Text()
 		r.log(now, "enabled")
@@ -317,6 +328,9 @@ func (m *Manager) Change(q Request, owner, device string, h Runner, now time.Tim
 		if !r.Enabled || len(r.Seen) >= 4096 {
 			return v, ErrUnavailable
 		}
+		if r.Day >= now.UTC().Format(time.DateOnly) && r.Used >= r.Limit {
+			return v, ErrBusy
+		}
 		if r.Pending != nil || r.Running || now.Before(r.Last.Add(time.Minute)) {
 			return v, ErrBusy
 		}
@@ -333,7 +347,7 @@ func (m *Manager) Change(q Request, owner, device string, h Runner, now time.Tim
 		}
 	}
 	for _, x := range m.records {
-		if x.Owner == owner && x.Device == device && (q.Session == "" || x.Session == q.Session) {
+		if x.Owner == owner && x.Device == device && (q.Op != "list" || q.Session == "" || x.Session == q.Session) {
 			j := x.Job
 			if x.Day < now.UTC().Format(time.DateOnly) {
 				j.Used = 0

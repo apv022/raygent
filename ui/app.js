@@ -14,7 +14,7 @@ import { LiveCall } from '/live.js';
 import { CallAudio } from '/voice-audio.js';
 import { ReadAloud } from '/read-aloud.js';
 import { planningPanel } from '/planning.js';
-import '/access.js'; // Chat access: runner, /work mount and access level (docs/CHAT-ACCESS.md)
+import { projectDraft } from '/access.js'; // Chat access: runner, /work mount and access level (docs/CHAT-ACCESS.md)
 
 const $ = (id) => document.getElementById(id);
 const $app = $('app'), $sessions = $('sessions'), $timeline = $('timeline'), $scroll = $('scroll');
@@ -623,7 +623,9 @@ function renderHead() {
   $('send').hidden = running && !$text.value.trim();
   $app.dataset.state = state.cur ? c.state : 'new';
   const mode = curMode();
-  $app.dataset.mode = mode;
+  if ($app.dataset.mode !== mode) $app.dataset.mode = mode;
+  const task = mode === 'coder' && !state.libChat ? state.cur || '' : '';
+  if ($app.dataset.accessTask !== task) $app.dataset.accessTask = task;
   render($who, state.libChat ? html`<button type="button" class="who-btn" data-menu-cur aria-haspopup="menu" aria-label="${c.title}: more"><span class="who-title">${c.title}</span><sol-icon name="more"></sol-icon></button><span class="tag">Library</span>`
     : state.cur
     ? html`<button type="button" class="who-btn" data-menu-cur aria-haspopup="menu" aria-label="${c.title}: more"><span class="who-title">${c.title}</span><sol-icon name="more"></sol-icon></button>
@@ -3200,7 +3202,7 @@ function schedulesPanel(panel, st) {
   let rows = [], busy = false;
   function show(edit = {}) {
     render(panel, html`<h2>Schedules &amp; hooks</h2>
-      <p class="why">${st.host_name || 'This runner'} · Open a chat or dedicated Coder task to add a schedule. Saved jobs start disabled. Enabling permits metered model calls with that conversation’s history. Each project command needs your approval.</p>
+      <p class="why">${st.host_name || 'This runner'} · Open a chat or dedicated Coder task to add a schedule. Saved jobs start disabled. Enabling permits metered model calls with that conversation’s history. Runs can use this conversation’s tools and shell unattended under its current permissions. Tool results may reach the model provider. Normal approvals and denials apply.</p>
       <button class="mini" data-job="list">Refresh status</button>
       ${rows.map(j => html`<article>
         <h3>${state.sessions.find(s => s.id === j.Session)?.title || j.Session}</h3>
@@ -3238,10 +3240,6 @@ function schedulesPanel(panel, st) {
     try {
       const res = await fetch('/api/schedules', {method:'POST',headers:{'Content-Type':'application/json','X-Raygent-Settings':'access'},body:JSON.stringify({...q, Device})});
       if (!res.ok) throw Error();
-      if (q.Op==='create' || q.Op==='edit') {
-        busy=false;
-        return change({Op:'list'});
-      }
       rows = (await res.json()).Jobs || [];
       show();
     } catch {
@@ -3254,7 +3252,7 @@ function schedulesPanel(panel, st) {
     const Op=b.dataset.job, ID=b.dataset.id, row=rows.find(j=>j.ID===ID);
     if (Op==='edit') return show(row);
     if (Op==='remove' && !confirm('Delete this disabled schedule and its event history?')) return;
-    change({Op,ID,Revision:row?.Revision});
+    change({Op,ID,Revision:row?.Revision, SessionTools:Op==='enable'});
   };
   show();
   change({Op:'list'});
@@ -3885,7 +3883,7 @@ function newTask(prompt) {
   if (mode !== 'coder') return { prompt, mode };
   const p = state.coderProject;
   if (!p?.path || p.device !== (state.settings?.host || '')) throw new Error('Choose a project on the current runner in New coding task.');
-  return { prompt, mode, project: p.path, project_device: p.device };
+  return { prompt, mode, project: p.path, project_device: p.device, project_access:p.access };
 }
 $('cf-cancel').addEventListener('click', () => $('coder-dialog').close());
 
@@ -3953,6 +3951,7 @@ $('coder-form').addEventListener('submit', async (e) => {
 function enterCoder(draft, out, project, legacy = false) {
   startNew('coder');
   state.coderProject = project;
+  projectDraft(project, out?.device_name || state.settings?.host_name || state.status?.node || 'this runner');
   $text.value = draft || '';
   autosize();
   keepDraft();

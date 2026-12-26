@@ -51,10 +51,11 @@ type Call struct {
 
 // Session is the session state that `when` conditions test.
 type Session struct {
-	Tainted bool
-	Origin  string // client, schedule, delegate
-	Node    string // the node running the session
-	Device  string // the paired device that sent the current prompt, if any
+	Scheduled bool // owner schedule in an existing session, retaining its origin
+	Tainted   bool
+	Origin    string // client, schedule, delegate
+	Node      string // the node running the session
+	Device    string // the paired device that sent the current prompt, if any
 }
 
 // Decision is the engine's answer.

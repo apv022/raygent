@@ -122,7 +122,7 @@ func (t *shellTool) Prepare(s *Session, args string) (*Prepared, error) {
 	if a.Timeout > 0 {
 		timeout = min(timeout*5, secondsDur(a.Timeout)) // the model may extend, within reason
 	}
-	effect := EffectChange
+	effect := ClassifyShell(a.Command)
 	if Outbound(a.Command) {
 		effect = EffectExternal
 	}

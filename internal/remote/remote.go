@@ -362,7 +362,13 @@ func serve(ctx context.Context, c core.Core, q request) (any, error) {
 			return nil, errors.New("the agent on that device can't change a conversation's tools yet (update Raygent there)")
 		}
 		return g.SetGrants(ctx, q.ID, q.Grants)
-	case "chat-access", "chat-access-set-v2":
+	case "chat-access", "chat-access-set-v2", "project-access", "project-access-set":
+		if q.M == "project-access" || q.M == "project-access-set" {
+			if q.ID == "" {
+				return nil, errNoAccess
+			}
+			ctx = core.WithProjectAccess(ctx, q.ID)
+		}
 		if _, ok := c.(Helloer); ok && State(helloOf(ctx, c), nil) != StateReady {
 			return nil, errors.New("select a local, ready runner for Chat access")
 		}
@@ -372,7 +378,7 @@ func serve(ctx context.Context, c core.Core, q request) (any, error) {
 		if !ok {
 			return nil, errNoAccess
 		}
-		if q.M == "chat-access" {
+		if q.M == "chat-access" || q.M == "project-access" {
 			return ac.ChatAccess(ctx)
 		}
 		if q.Revision == "" {
@@ -385,8 +391,11 @@ func serve(ctx context.Context, c core.Core, q request) (any, error) {
 		return c.Sessions(ctx)
 	case "session":
 		return c.Session(ctx, q.ID)
-	case "start", "project-start":
-		if q.M == "project-start" && (q.New == nil || q.New.Project == "" || q.New.ProjectDevice == "" || q.New.Mode != core.ModeCoder) {
+	case "start", "project-start", "project-start-access":
+		if q.M == "project-start-access" && (q.New == nil || q.New.ProjectAccess == "") {
+			return nil, errors.New("missing project access")
+		}
+		if q.M != "start" && (q.New == nil || q.New.Project == "" || q.New.ProjectDevice == "" || q.New.Mode != core.ModeCoder) {
 			return nil, errors.New("select a project and runner")
 		}
 		if q.New == nil {
@@ -486,7 +495,7 @@ func NewClient(dial DialFunc, node string) *Client { return &Client{dial: dial, 
 
 func (c *Client) call(ctx context.Context, q request, out any) error {
 	timeout := 30 * time.Second
-	if q.M == "project-start" || q.M == "chat-coder-start" {
+	if q.M == "project-start" || q.M == "project-start-access" || q.M == "chat-coder-start" {
 		timeout = 6 * time.Minute
 	}
 	if q.M == "voice" || q.M == "kokoro" {
@@ -588,6 +597,9 @@ func (c *Client) Start(ctx context.Context, s core.NewSession) (info core.Sessio
 	method := "start"
 	if s.Project != "" {
 		method = "project-start"
+		if s.ProjectAccess != "" {
+			method = "project-start-access"
+		}
 		if s.Dispatch != nil {
 			method = "chat-coder-start"
 		}
@@ -798,7 +810,11 @@ func (c *Client) Coding(ctx context.Context, q coding.Request) (coding.View, err
 // cannot advertise a grant based on what happens to be installed on the phone.
 // ChatAccess reads the runner's Chat access level and Workbox mount.
 func (c *Client) ChatAccess(ctx context.Context) (out core.AccessState, err error) {
-	err = c.call(ctx, request{M: "chat-access"}, &out)
+	q := request{M: "chat-access"}
+	if id := core.AccessProject(ctx); id != "" {
+		q.M, q.ID = "project-access", id
+	}
+	err = c.call(ctx, q, &out)
 	if err != nil && strings.HasPrefix(err.Error(), "unknown request") {
 		err = errNoAccess
 	}
@@ -818,7 +834,11 @@ func (c *Client) SetChatAccess(ctx context.Context, mode string) (out core.Acces
 	if rev == "" {
 		return out, errNoAccess
 	}
-	err = c.call(ctx, request{M: "chat-access-set-v2", Access: mode, Revision: rev}, &out)
+	q := request{M: "chat-access-set-v2", Access: mode, Revision: rev}
+	if id := core.AccessProject(ctx); id != "" {
+		q.M, q.ID = "project-access-set", id
+	}
+	err = c.call(ctx, q, &out)
 	if err != nil && strings.HasPrefix(err.Error(), "unknown request") {
 		err = errNoAccess
 	}

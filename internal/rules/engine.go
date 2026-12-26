@@ -182,6 +182,7 @@ func evaluate(env *env, rs *ruleset, apps []*approval, c Call, s Session) Explan
 
 	// 2. Collect every rule whose tool, match and when apply.
 	var matched []*rule
+	sessionMatch := false
 	if rs != nil {
 		for _, r := range rs.rules {
 			if !r.hasTool(c.Tool) {
@@ -192,8 +193,20 @@ func evaluate(env *env, rs *ruleset, apps []*approval, c Call, s Session) Explan
 				continue
 			}
 			okW, whyW := r.when.matches(s)
-			if !okW {
-				continue
+			if okW {
+				sessionMatch = true
+			} else {
+				// Existing session grants are the ceiling. Only additional
+				// schedule restrictions can apply to an owner-triggered job.
+				if !s.Scheduled || r.action == Allow || !contains(r.when.origin, "schedule") {
+					continue
+				}
+				trigger := s
+				trigger.Origin = "schedule"
+				okW, whyW = r.when.matches(trigger)
+				if !okW {
+					continue
+				}
 			}
 			matched = append(matched, r)
 			why := append([]string{"tool " + c.Tool}, whyM...)
@@ -211,7 +224,7 @@ func evaluate(env *env, rs *ruleset, apps []*approval, c Call, s Session) Explan
 		return x
 	}
 	// 4. No matching rule means deny.
-	if len(matched) == 0 {
+	if !sessionMatch {
 		x.Decision = Decision{Action: Deny, Reason: "no rule allows this", Taints: env.taintsByDefault(c)}
 		return x
 	}

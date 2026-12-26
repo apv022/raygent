@@ -27,6 +27,25 @@ The owner settings endpoint uses the runner's current revision. It changes when 
 
 Choose a runner and one existing project, or use **New folder**. Pick an existing parent offered by that runner, type one name and check the displayed path. **Create and select** authorizes that single directory creation. For a typed path, **Open Coder** checks the selected runner first. If the folder is missing and its parent exists, **Create and select** creates only that folder. Files, linked paths and protected folders are not eligible. A missing path never creates a folder at task start. Send a prompt to start the task.
 
+The composer access button controls the **project shell for this task**
+on this runner. Pick a level before the first prompt or change it later.
+**Project rules** means no extra level has been selected. This preserves
+existing shell policy and file patch confirmations. The three choices use
+the table above. **Ask Every Time** asks on every shell invocation.
+**Ask Before Changes** runs recognized reads and prompts for changes or
+unclassified commands. It uses a command classifier inside the existing
+writable container. Programs, configuration and hooks can have side effects.
+**Full Access** permits routine project commands and file patches without
+access prompts. Explicit rules, recognized external actions, repeat
+protection and hard denials still apply. Other tools retain their own rules.
+
+Changes persist in the task log and cancel the current turn and pending
+approvals. Narrowing access or choosing **Details → Revoke shell access**
+also requests a container stop. Check any unconfirmed stop on that runner.
+Completed changes remain. Both manual and scheduled turns use the selected
+level. Other tasks, including other tasks on the same path, keep their
+own levels. Update both ends before using the selector remotely.
+
 Each task mounts only its project at `/work`. It has a dedicated container and uses Coder shell rules, independent of Chat levels. Standard new projects have curl and outbound internet via rootless pasta. No ports are forwarded automatically. No host proxy environment or credential stores are passed through. Package installation is still a shell action. Special recipe validation stays offline.
 
 An explicit `[runner]` setting of `network = false` keeps new projects offline and blocks opening an online project under the restriction. An omitted setting defaults to internet for new Coder projects only. Existing tasks keep their recorded policy. Older tasks without that record inspect the existing container. If the policy cannot be verified, execution fails closed. For an old offline task, finish or cancel work first, start a new task on the same folder and reinstall trusted tools there. The project files persist and the original task keeps its private container. Avoid concurrent edits in both tasks.

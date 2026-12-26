@@ -53,7 +53,7 @@ func TestOvernight(t *testing.T) {
 			if n == 2 && (!strings.Contains(q.Instructions, "Morning rundown") || !bytes.Contains(q.Input, []byte("Ready for review")) || strings.Contains(q.Instructions, "failures")) {
 				t.Error("missing prior turn or stale trigger data")
 			}
-			if len(q.Tools) != 0 || n == 1 && !strings.Contains(q.Instructions, `"failures":1`) || strings.Contains(q.Instructions, "raw-private") {
+			if len(q.Tools) == 0 || n == 1 && !strings.Contains(q.Instructions, `"failures":1`) || strings.Contains(q.Instructions, "raw-private") {
 				t.Error("data leak or tools")
 			}
 		}
@@ -128,7 +128,7 @@ func TestOvernight(t *testing.T) {
 	if j.Enabled {
 		t.Fatal("enabled by default")
 	}
-	post(jobs.Request{Op: "enable", Device: host.ID, ID: j.ID, Revision: j.Revision}, "", 200)
+	post(jobs.Request{Op: "enable", SessionTools: true, Device: host.ID, ID: j.ID, Revision: j.Revision}, "", 200)
 	post(jobs.Request{Op: "emit", Device: host.ID, ID: j.ID}, "", 409)
 	invoke := func(op, want string) {
 		t.Helper()
@@ -153,7 +153,7 @@ func TestOvernight(t *testing.T) {
 	q.Kind, q.When, q.Prompt = "", "6h", "Morning rundown"
 	created := post(q, "", 200)
 	morning := created.Jobs[len(created.Jobs)-1]
-	post(jobs.Request{Op: "enable", Device: host.ID, ID: morning.ID, Revision: morning.Revision}, "", 200)
+	post(jobs.Request{Op: "enable", SessionTools: true, Device: host.ID, ID: morning.ID, Revision: morning.Revision}, "", 200)
 	runner.jobs.Tick(time.Now().Add(6*time.Hour+time.Minute), jobHost{runner})
 	if _, e := client.Wait(ctx, s.ID); e != nil || wakes.Load() != 2 {
 		t.Fatalf("morning turn %v", e)

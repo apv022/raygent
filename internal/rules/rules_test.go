@@ -346,3 +346,28 @@ action = "allow"
 		t.Error("reading outside agent/ should taint")
 	}
 }
+
+func TestExistingSessionScheduleRestrictions(t *testing.T) {
+	for _, c := range []struct{ manual, trigger, want Action }{
+		{Allow, Allow, Allow}, {Allow, Deny, Deny}, {Deny, Allow, Deny}, {Allow, Confirm, Confirm}, {Confirm, Allow, Confirm},
+	} {
+		e, _, err := engineWith(t, `
+[[rule]]
+name="manual"
+tool="shell"
+when={origin="client"}
+action="`+string(c.manual)+`"
+[[rule]]
+name="trigger"
+tool="shell"
+when={origin="schedule"}
+action="`+string(c.trigger)+`"
+`, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := e.Decide(Call{Tool: "shell"}, Session{Origin: "client", Scheduled: true}); got.Action != c.want {
+			t.Fatal(c, got)
+		}
+	}
+}

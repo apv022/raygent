@@ -75,8 +75,8 @@ func (a *Agent) StartSchedule(expected jobs.Target, prompt, data string) (jobs.R
 	return jobs.Run{Done: j.result, Cancel: func() { t.cancel(context.Canceled) }}, nil
 }
 
-// A job never shares grants, queued owner messages or approval memory with
-// a manual turn. Its output remains ordinary assistant history.
+// Each dispatch uses the conversation grants with fresh task-scoped approval
+// memory. Its output remains ordinary assistant history.
 func (t *task) jobStatus(err error) string {
 	if errors.Is(err, ErrCanceled) {
 		return "cancelled"

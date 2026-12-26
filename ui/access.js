@@ -25,17 +25,35 @@ const el = (tag, props = {}, ...kids) => {
 };
 
 const state = { access: null, error: '', busy: false };
-let chip, dialog, body, sequence = 0;
+let chip, dialog, body, sequence = 0, task = '';
+
+let draft;
+export function projectDraft(project, node) {
+  draft = { project, node };
+  if (chip) {
+    ++sequence;
+    state.busy = false;
+    chip.hidden = false;
+    refreshAccess();
+  }
+}
 
 async function request(init) {
-  const res = await fetch('/api/chat-access', { cache: 'no-store', redirect: 'error', ...init });
+  if (!task && draft && document.getElementById('app').dataset.mode === 'coder') {
+    const {project, node} = draft;
+    if (init.body) project.access = JSON.parse(init.body).mode;
+    return {project:'new', draft:true, node, root:project.path, mode:project.access || '', label:SHORT[project.access] || 'Project rules', revision:'new', available:true};
+  }
+  const res = await fetch('/api/chat-access' + (task ? '?project=' + encodeURIComponent(task) : ''), { cache: 'no-store', redirect: 'error', ...init });
   const text = await res.text();
   if (!res.ok) throw new Error(text.trim() || res.statusText);
-  return JSON.parse(text);
+  const result = JSON.parse(text);
+  if ((result.project || '') !== task) throw new Error('Check the task and update the selected runner.');
+  return result;
 }
 
 export async function refreshAccess() {
-  if (state.busy) return;
+  if (state.busy || chip?.hidden) return;
   const seq = ++sequence;
   if (dialog?.open) render([note('Checking the runner…', 'status')]);
   try {
@@ -78,7 +96,8 @@ function paint() {
   const a = state.access;
   chip.classList.toggle('access-warn', !a || !a.available || a.mode === 'off');
   chip.textContent = a ? SHORT[a.mode] || a.label : 'Access unavailable';
-  chip.title = a ? `Chat access on ${a.node}: ${a.label}. /work is ${a.root || 'not set'}.` : 'Chat access: ' + (state.error || 'the selected runner can’t be reached');
+  const name = task || a?.draft ? 'Coder' : 'Chat';
+  chip.title = a ? `${name} access on ${a.node}: ${a.label}. /work is ${a.root || 'not set'}.` : name + ' access: ' + (state.error || 'the selected runner can’t be reached');
   chip.setAttribute('aria-label', chip.title);
   if (!dialog.open) return;
   if (!a) {
@@ -126,11 +145,11 @@ function render(children, focus) {
 
 function context(a) {
   return el('p', { class: 'access-context' }, el('span', { id: 'access-node', text: a.node }),
-    a.root_kind === 'soldrive' ? ' · SolDrive' : ' · Local folder');
+    a.project ? ' · This Coder task' : a.root_kind === 'soldrive' ? ' · SolDrive' : ' · Local folder');
 }
 
 function choices(a, restore) {
-  const group = el('div', { class: 'access-levels', role: 'group', 'aria-label': 'Chat access level' });
+  const group = el('div', { class: 'access-levels', role: 'group', 'aria-label': a.project ? 'Project access level' : 'Chat access level' });
   const unavailable = !a.available || !a.revision || !a.root;
   let focus;
   for (const level of LEVELS) {
@@ -144,10 +163,10 @@ function choices(a, restore) {
     if (level.mode === (restore || a.mode)) focus = button;
   }
   const detailsButton = action('access-details', 'Details', () => details(a));
-  const status = a.mode === 'off' ? 'Files off · Choose a level to continue.' : 'Sharing still needs approval.';
+  const status = a.mode === 'off' ? (a.project ? 'Shell off' : 'Files off') + ' · Choose a level to continue.' : 'Sharing still needs approval.';
   render([el('div', { class: 'access-summary' }, context(a), detailsButton),
     unavailable ? note('Workbox unavailable. ' + (a.reason || 'Check the runner.'), 'alert') : null,
-    group, note(unavailable ? a.label : status)], restore === 'details' || unavailable ? detailsButton : focus || group.firstChild);
+    a.project ? scope(a) : null, group, note(unavailable ? a.label : status)], restore === 'details' || unavailable ? detailsButton : focus || group.firstChild);
 }
 
 const provider = 'Applies to all chats on this runner. File contents used by Chat can reach your model provider.';
@@ -165,9 +184,11 @@ function review(a, level) {
     full ? 'Turn on Full Access' : a.mode === 'off' ? 'Grant access' : 'Apply change',
     () => setLevel(a, level.mode), full ? 'mini-danger' : 'mini-go');
   render([context(a), el('strong', { text: level.label }), scope(a),
-    note(level.why), note(provider), note(sharing),
-    full ? note('Protected files and rules stay restricted. Use Coder for unfamiliar code.') : null,
-    note(a.mode === 'off' ? pending : jobs),
+    note(a.project && full ? 'Run project commands and edit files without routine approval.' : a.project && level.mode === 'ask' ? 'Approve every project shell call, including reads.' : level.why),
+    a.project ? note('Only this task, including scheduled turns. Shell output can reach the model provider. Rules and sharing approvals still apply.') : note(provider),
+    a.project ? null : note(sharing),
+    !a.project && full ? note('Protected files and rules stay restricted. Use Coder for unfamiliar code.') : null,
+    note(a.draft ? 'Applies from the first prompt on this project.' : a.project ? 'Switching cancels the current turn. Reducing access stops the project container. Completed changes remain.' : a.mode === 'off' ? pending : jobs),
     el('div', { class: 'row-actions' },
       action('access-cancel', 'Cancel', () => choices(a, level.mode)), confirm)]);
 }
@@ -182,9 +203,14 @@ function details(a) {
   const actions = el('div', { class: 'row-actions' }, action('access-back', 'Back', () => choices(a, 'details')));
   // The runner can persist 'off' before confirming that existing jobs stopped.
   const retry = a.mode === 'off' && !a.default && a.revision;
-  if (a.revision && (a.mode !== 'off' || retry)) {
-    actions.append(action('access-revoke', retry ? 'Retry revocation' : 'Revoke file access',
+  if (!a.draft && a.revision && (a.mode !== 'off' || retry)) {
+    actions.append(action('access-revoke', retry ? 'Retry revocation' : a.project ? 'Revoke shell access' : 'Revoke file access',
       () => setLevel(a, 'off'), 'mini-danger'));
+  }
+  if (a.project) {
+    render([context(a), scope(a), note(a.label), note(a.draft ? 'Applies when you send the first prompt.' : a.network ? 'Internet enabled' : 'Offline'),
+      note('This task uses its own project container. Ask Before Changes checks known reads. It does not make the mount read-only. Rules can still deny or ask. Revoking shell access stops this task’s container.'), actions]);
+    return;
   }
   render([context(a), el('strong', { text: a.label + (a.default && a.mode !== 'off' ? ' (default)' : '') }), scope(a), facts, note(provider), note(sharing),
     note('Files persist on the runner. Packages and home survive restarts but reset when the container is replaced. Reads use a separate offline view.'),
@@ -218,13 +244,22 @@ function init() {
   });
   new ResizeObserver(position).observe(dialog.querySelector('dialog'));
   window.addEventListener('resize', position);
-  // Chat only: Coder has its own project container and strip.
   const app = document.getElementById('app');
   const showFor = () => {
-    chip.hidden = app?.dataset.mode === 'coder';
-    if (chip.hidden && dialog.open) dialog.close();
+    const coder = app.dataset.mode === 'coder';
+    const next = coder ? app.dataset.accessTask || '' : '';
+    if (!coder || next) draft = null;
+    chip.hidden = coder && !next && !draft;
+    task = next;
+    ++sequence;
+    state.busy = false;
+    state.access = null;
+    if (dialog.open) dialog.close();
+    dialog.setAttribute('heading', coder ? 'Coder access' : 'Chat access');
+    paint();
+    refreshAccess();
   };
-  new MutationObserver(showFor).observe(app, { attributes: true, attributeFilter: ['data-mode'] });
+  new MutationObserver(showFor).observe(app, { attributes: true, attributeFilter: ['data-mode','data-access-task'] });
   // A different runner means a different Workbox and level.
   let lastRunner = runner.textContent;
   new MutationObserver(() => {

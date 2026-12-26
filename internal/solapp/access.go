@@ -27,6 +27,13 @@ func (a *App) chatAccess(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "The selected runner cannot show Chat access. Update Raygent there.", http.StatusConflict)
 		return
 	}
+	if id := r.URL.Query().Get("project"); id != "" {
+		if len(id) > 128 || r.Header.Get("Sol-Agent") != "" {
+			http.Error(w, "Invalid task.", 403)
+			return
+		}
+		r = r.WithContext(core.WithProjectAccess(r.Context(), core.SessionID(id)))
+	}
 	var (
 		st  core.AccessState
 		err error
@@ -36,7 +43,7 @@ func (a *App) chatAccess(w http.ResponseWriter, r *http.Request) {
 			Mode     string `json:"mode"`
 			Revision string `json:"revision"`
 		}
-		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256))
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 512))
 		dec.DisallowUnknownFields()
 		if dec.Decode(&in) != nil || dec.Decode(new(any)) != io.EOF {
 			http.Error(w, "Choose an access level.", http.StatusBadRequest)

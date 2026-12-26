@@ -121,3 +121,43 @@ echo passed-fixture`)
 		t.Fatalf("unexpected network box %s", other)
 	}
 }
+
+// Uses a disposable local image and the native Chat runner, including its
+// separate read-only view. No package installation or network is needed.
+func TestScheduledChatPodman(t *testing.T) {
+	if os.Getenv("RAYGENT_TEST_CHAT_PODMAN") != "1" {
+		t.Skip("opt-in rootless Podman fixture")
+	}
+	root := t.TempDir()
+	name := fmt.Sprintf("raygent-scheduled-test-%d", time.Now().UnixNano())
+	t.Cleanup(func() {
+		if out, e := exec.Command("podman", "rm", "-f", "--ignore", name, name+"-read").CombinedOutput(); e != nil {
+			t.Error(e, string(out))
+		}
+	})
+	box := &runner.Podman{Name: name, WorkDir: t.TempDir(), Layout: &runner.Layout{Local: true, Scratch: root + "/scratch", Empty: root + "/empty", EmptyFile: root + "/empty-file"}}
+	ctl := &memAccess{chosen: true, m: AccessFull}
+	sc := &script{steps: []func(llm.Request) llm.Response{call(runCall("a", "echo manual > /work/result")), say("ready"), call(runCall("b", "echo scheduled >> /work/result")), call(runCall("c", "cat /work/result")), say("complete")}}
+	a, e := New(Options{Node: "test", AgentDir: t.TempDir(), Access: ctl.ctl(), Decider: decider(allowAll), Models: func(string) (Model, error) { return Model{Client: sc, Name: "test"}, nil }, Tools: tools.Config{Runner: box}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer a.Close()
+	s := startWait(t, a, NewSession{Mode: ModeChat, Grants: []string{"run"}, Prompt: "fixture"})
+	target, e := a.ScheduleTarget(string(s.ID), "repeat")
+	if e != nil {
+		t.Fatal(e)
+	}
+	job, e := a.StartSchedule(target, "repeat", "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	select {
+	case status := <-job.Done:
+		if status != "completed" || len(sc.reqs) != 5 || !strings.Contains(lastTool(sc.reqs[4]), "manual\nscheduled") {
+			t.Fatal(status, lastTool(sc.reqs[1]), lastTool(sc.reqs[len(sc.reqs)-1]))
+		}
+	case <-time.After(40 * time.Second):
+		t.Fatal("unexpected confirmation")
+	}
+}

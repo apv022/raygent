@@ -56,8 +56,8 @@ func TestDurable(t *testing.T) {
 		}
 	}
 	reject(q)
-	reject(Request{Op: "enable", ID: j.ID})
-	change(Request{Op: "enable", ID: j.ID, Revision: j.Revision})
+	reject(Request{Op: "enable", SessionTools: true, ID: j.ID})
+	change(Request{Op: "enable", SessionTools: true, ID: j.ID, Revision: j.Revision})
 	for _, bad := range []*Event{{ID: "x", Kind: "other"}, {ID: "x", Kind: "pass", Data: map[string]string{"k": "secret"}}, {ID: strings.Repeat("x", 129), Kind: "pass"}} {
 		b := q
 		b.Event = bad
@@ -119,7 +119,7 @@ func TestClock(t *testing.T) {
 		t.Fatal(e)
 	}
 	j := v.Jobs[0]
-	if _, e = m.Change(Request{Op: "enable", ID: j.ID, Revision: j.Revision}, "a", "b", f, now); e != nil {
+	if _, e = m.Change(Request{Op: "enable", SessionTools: true, ID: j.ID, Revision: j.Revision}, "a", "b", f, now); e != nil {
 		t.Fatal(e)
 	}
 	m.Tick(now.Add(3*time.Hour+time.Minute), f)
@@ -132,5 +132,38 @@ func TestClock(t *testing.T) {
 	m.Tick(now.Add(4*time.Hour), f)
 	if f.n != 1 {
 		t.Fatal("budget bypass")
+	}
+}
+
+func TestUpgradeNeedsSessionConsent(t *testing.T) {
+	dir := t.TempDir()
+	m, e := Open(dir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	f := &fake{}
+	now := time.Now()
+	v, e := m.Change(Request{Op: "create", Kind: "pass", Session: "s", Prompt: "review", Zone: "UTC", Limit: 1}, "a", "b", f, now)
+	if e != nil {
+		t.Fatal(e)
+	}
+	j := v.Jobs[0]
+	m.records[0].Enabled = true
+	m.records[0].Pending = &ticket{At: now}
+	if e = m.save(); e != nil {
+		t.Fatal(e)
+	}
+	m.Close()
+	m, e = Open(dir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer m.Close()
+	r := m.records[0]
+	if r.Enabled || r.Pending != nil || r.Revision == j.Revision {
+		t.Fatal("legacy schedule still enabled")
+	}
+	if _, e = m.Change(Request{Op: "enable", ID: r.ID, Revision: r.Revision}, "a", "b", f, now); e == nil {
+		t.Fatal("legacy consent accepted")
 	}
 }

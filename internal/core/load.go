@@ -238,6 +238,12 @@ func (r *replay) entry(e entry) {
 			return
 		}
 		ev.Type, ev.Artifact = EvArtifact, e.Artifact
+	case "project_access":
+		s.info.ProjectAccess, s.projectRev = AccessMode(e.Text), e.RequestID
+		if _, ok := AccessLabels[s.info.ProjectAccess]; !ok {
+			s.info.ProjectAccess = AccessOff
+		}
+		return
 	case "scheduled":
 		r.flushOutstanding()
 		ev.Type, ev.Text = "scheduled", e.Text

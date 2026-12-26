@@ -30,9 +30,8 @@ const (
 type Mode string
 
 const (
-	// ModeChat is conversation and the context the owner picked: no tools at all (no shell,
-	// files, fetch, Sol calls or delegation). Nothing a prompt, an artifact or model output
-	// says can add one; the owner starts a Coder session for that.
+	// ModeChat uses the runner's available Chat grants and Workbox access.
+	// The dedicated project shell belongs to Coder.
 	ModeChat Mode = "chat"
 	// ModeCoder is project work: the node's tools under its rules, as every session had
 	// before modes existed.
@@ -70,13 +69,14 @@ type SessionInfo struct {
 	ProjectNetwork  string    `json:"project_network,omitempty"`
 	ReasoningEffort string    `json:"reasoning_effort,omitempty"`
 
-	ModelOverride string    `json:"model_override,omitempty"`
-	StreamEpoch   string    `json:"stream_epoch,omitempty"`
-	Project       string    `json:"project,omitempty"`
-	ID            SessionID `json:"id"`
-	Title         string    `json:"title"`
-	Owner         string    `json:"owner"` // node name
-	Origin        Origin    `json:"origin"`
+	ModelOverride string     `json:"model_override,omitempty"`
+	StreamEpoch   string     `json:"stream_epoch,omitempty"`
+	Project       string     `json:"project,omitempty"`
+	ProjectAccess AccessMode `json:"project_access,omitempty"`
+	ID            SessionID  `json:"id"`
+	Title         string     `json:"title"`
+	Owner         string     `json:"owner"` // node name
+	Origin        Origin     `json:"origin"`
 	// Mode is chat or coder. Sessions from before modes load as coder and keep the tools
 	// their log recorded, never more.
 	Mode Mode `json:"mode,omitempty"`
@@ -219,12 +219,13 @@ type UsageInfo struct {
 
 // NewSession describes a session to start.
 type NewSession struct {
-	Dispatch      *Dispatch `json:"dispatch,omitempty"`
-	RequestID     string    `json:"request_id,omitempty"`
-	Project       string    `json:"project,omitempty"`
-	ProjectDevice string    `json:"project_device,omitempty"`
-	Prompt        string    `json:"prompt"`
-	Origin        Origin    `json:"origin"`
+	Dispatch      *Dispatch  `json:"dispatch,omitempty"`
+	RequestID     string     `json:"request_id,omitempty"`
+	Project       string     `json:"project,omitempty"`
+	ProjectAccess AccessMode `json:"project_access,omitempty"`
+	ProjectDevice string     `json:"project_device,omitempty"`
+	Prompt        string     `json:"prompt"`
+	Origin        Origin     `json:"origin"`
 	// Mode is chat or coder; empty is coder (see ParseMode).
 	Mode Mode `json:"mode,omitempty"`
 	// Grants turn on separately scoped tools for this conversation (see SessionInfo.Grants).

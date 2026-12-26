@@ -175,7 +175,7 @@ func TestProjectShellResponsesPlaceholder(t *testing.T) {
 	tool := &shellTool{cfg: Config{Sandbox: &runner.Projects{}}}
 	for _, args := range []string{request, `{"command":"pwd","file":null}`, `{"command":"pwd"}`} {
 		p, err := tool.Prepare(s, args)
-		if err != nil || p.Rule.Tool != "shell" || p.Effect != EffectChange {
+		if err != nil || p.Rule.Tool != "shell" || p.Effect != EffectRead {
 			t.Fatalf("command: %v %v", p, err)
 		}
 	}

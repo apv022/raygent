@@ -64,16 +64,17 @@ func (j jobHost) inspect(expected *jobs.Target, session, prompt, data string) (j
 		return jobs.Target{}, jobs.Run{}, jobs.ErrUnavailable
 	}
 	a := h.built.Agent
-	t, e := a.ScheduleTarget(session, prompt)
-	t.Owner, t.Device = me.Person.ID, me.Device.ID
 	if expected == nil {
+		t, e := a.ScheduleTarget(session, prompt)
+		t.Owner, t.Device = me.Person.ID, me.Device.ID
 		return t, jobs.Run{}, e
 	}
-	if e != nil || t != *expected {
+	if expected.Owner != me.Person.ID || expected.Device != me.Device.ID {
 		return jobs.Target{}, jobs.Run{}, jobs.ErrUnavailable
 	}
-	run, e := a.StartSchedule(t, prompt, data)
-	return t, run, e
+	// StartSchedule checks the remaining binding under the task lock.
+	run, e := a.StartSchedule(*expected, prompt, data)
+	return *expected, run, e
 }
 func (j jobHost) Inspect(id, prompt string) (jobs.Target, error) {
 	t, _, e := j.inspect(nil, id, prompt, "")
