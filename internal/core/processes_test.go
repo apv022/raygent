@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -286,5 +287,47 @@ func TestShellStateHoldsAcrossTurns(t *testing.T) {
 	a.Wait(t.Context(), info.ID)
 	if got := lastTool(sc.reqs[3]); !strings.Contains(got, "/app\ntest\n[exit 0]") {
 		t.Fatal(got)
+	}
+}
+
+// Commands that end and turns that start the next one must not go on for days without the owner.
+func TestNewsStopsWakingAChatWithoutItsOwner(t *testing.T) {
+	sc := &script{}
+	for range maxWakes + 3 {
+		sc.steps = append(sc.steps, say("noted"))
+	}
+	a := newAgent(t, sc, allowAll)
+	info, _, err := run(t, a, "keep an eye on it")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range maxWakes + 5 {
+		if err := a.Notify(t.Context(), info.ID, Notice{ID: strconv.Itoa(i), Kind: "process", Title: "p ended"}, true); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := a.Wait(t.Context(), info.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := len(sc.reqs); n != 1+maxWakes {
+		t.Fatalf("%d calls, want %d", n, 1+maxWakes)
+	}
+	told := 0
+	for _, e := range events(t, a, info.ID) {
+		if e.Type == EvNotice && e.Notice.Kind == "runner" {
+			told++
+		}
+	}
+	if told != 1 {
+		t.Fatalf("the owner was told %d times", told)
+	}
+	if err := a.Prompt(t.Context(), info.ID, "continue"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Wait(t.Context(), info.ID); err != nil {
+		t.Fatal(err)
+	}
+	if last := sc.reqs[len(sc.reqs)-1].Messages; !strings.Contains(last[len(last)-1].Content, "News from the runner") {
+		t.Fatal("the news that waited is lost")
 	}
 }

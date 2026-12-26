@@ -54,7 +54,7 @@ func (a *Agent) startTaskLocked(s *session, prompts []followUp) {
 	}
 	owner := slices.ContainsFunc(prompts, followUp.fromOwner)
 	if owner {
-		s.resumes = 0
+		s.resumes, s.wakes = 0, 0
 		a.refreshPromptLocked(s)
 	}
 	a.applyPendingLocked(s) // tools approved during the last task start with this one
@@ -257,6 +257,7 @@ func (a *Agent) addUser(s *session, text, zone string) {
 	if validZone(zone) {
 		s.zone = zone
 	}
+	s.wakes = 0
 	s.ownerTurnLocked(text)
 	a.answerOfferLocked(s, text)
 	s.flushRemindersLocked()
@@ -930,7 +931,7 @@ func (a *Agent) finishTask(s *session, t *task, answer string, err error) {
 	}
 	if len(s.queue) > 0 && a.ctx.Err() == nil && (!paused || errors.Is(err, ErrLimit) && !errors.Is(err, errDailyLimit)) {
 		a.startTaskLocked(s, nil)
-	} else if len(s.notices) > 0 && a.ctx.Err() == nil && err == nil {
+	} else if len(s.notices) > 0 && a.ctx.Err() == nil && err == nil && a.mayWakeLocked(s) {
 		n := s.notices[0]
 		s.notices = s.notices[1:]
 		a.startTaskLocked(s, []followUp{{notice: &n}})

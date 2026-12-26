@@ -27,6 +27,7 @@ const (
 	resumeWindow   = 24 * time.Hour // an interruption older than this waits for the owner
 	maxResumeTries = 4              // automatic restarts of one task without a word from the owner
 	maxAtOnce      = 6              // chats resumed together after a restart
+	maxWakes       = 100            // turns in a row that news started, without a word from the owner
 )
 
 func errorOutcome(cancelled bool) Outcome {
@@ -88,7 +89,7 @@ func (a *Agent) Resume(ctx context.Context, id SessionID) error {
 	if len(s.history) == 0 {
 		return errors.New("nothing to resume in this chat")
 	}
-	s.resumes = 0
+	s.resumes, s.wakes = 0, 0
 	a.goOnLocked(s, "the owner resumed the work", "The owner asked to go on with this work. Continue from the recorded state. Do not start over.")
 	return nil
 }
@@ -129,7 +130,7 @@ func (a *Agent) resumeInterrupted() {
 			a.goOnLocked(s, "continued after a restart", "The program restarted in the middle of this work. Continue from where it stopped. Do not start over and do not repeat finished steps.")
 		case s.interrupted:
 			s.info.State = StatePaused
-		case s.noticeWake && len(s.notices) > 0 && a.projectReady(s):
+		case s.noticeWake && len(s.notices) > 0 && a.projectReady(s) && a.mayWakeLocked(s):
 			note := s.notices[0]
 			s.notices = s.notices[1:]
 			a.startTaskLocked(s, []followUp{{notice: &note}})
@@ -245,12 +246,29 @@ func (a *Agent) Notify(_ context.Context, id SessionID, n Notice, wake bool) err
 		s.notices = append(s.notices, n)
 		return nil
 	}
-	if !wake || s.info.Archived {
+	if !wake || s.info.Archived || !a.mayWakeLocked(s) {
 		s.notices = append(s.notices, n) // the next task sees it first
 		return nil
 	}
 	a.startTaskLocked(s, []followUp{{notice: &n}})
 	return nil
+}
+
+// mayWakeLocked counts a turn that a notice is about to start. A command that ends wakes the
+// chat, which may start the next one: that must not go on for days unseen. At the limit the news
+// stays for the next turn and the owner hears why. s.mu must be held.
+func (a *Agent) mayWakeLocked(s *session) bool {
+	if s.wakes++; s.wakes <= maxWakes {
+		return true
+	}
+	if s.wakes == maxWakes+1 {
+		s.emitLocked(Event{Type: EvNotice, Notice: &Notice{ID: "wakes-" + randomHex(8), Kind: "runner", Title: "Raygent waits for you",
+			Text: fmt.Sprintf("This chat went on by itself %d times since you last wrote. Say continue to go on.", maxWakes)}})
+		if a.notify != nil {
+			go a.notify("paused", string(s.info.ID), randomHex(16), 0)
+		}
+	}
+	return false
 }
 
 func noticeMessage(n Notice) llm.Message {

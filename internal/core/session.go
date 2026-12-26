@@ -73,6 +73,7 @@ type session struct {
 	notices     []Notice        // arrived, not yet in the history
 	seenNotice  map[string]bool // delivered or waiting, by ID
 	resumes     int             // automatic resumes since the owner last wrote
+	wakes       int             // turns that news from the runner started since then
 	wakeAt      int             // outdates a pending automatic resume when it changes
 	promptVer   int             // the prompt version s.system was built with
 	interrupted bool            // a restart found its task unfinished

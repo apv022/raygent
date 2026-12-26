@@ -238,6 +238,9 @@ func (r *replay) entry(e entry) {
 		s.noticeSeen(e.Notice.ID)
 		s.notices = append(s.notices, *e.Notice)
 		r.wake = r.wake || e.Wake
+		if e.Wake {
+			s.wakes++
+		}
 		return
 	case entNoticed:
 		if e.Notice == nil {
@@ -327,7 +330,7 @@ func (r *replay) entry(e entry) {
 		if s.info.ChatParent != "" {
 			s.info.CoderStatus = "interrupted"
 		}
-		r.first = ""
+		r.first, s.wakes = "", 0
 		r.flushOutstanding()
 		s.lastUser = int64(len(s.events)) + 1
 		s.ownerTurnLocked(e.Text)
