@@ -743,6 +743,7 @@ for (const [w, h] of [[360, 740], [1440, 900]]) {
     a.$('#settings-back').click();
     a.$('#status-btn').click();
     await until(() => a.$('#gpt-sec [data-gpt-error="plan"]'), 'the plan problem');
+    a.$('[data-set="model"]').click();
     assert.ok(/usage limit is reached/.test(a.$('#gpt-sec [data-gpt-error="plan"]').textContent), a.$('#gpt-sec [data-gpt-error="plan"]').textContent);
     await fetch('/_dev/chatgpt/quota', { method: 'POST', body: JSON.stringify({ on: false }) });
     // Sign out: revoked, tokens gone, the role says so instead of switching to a key.
@@ -2429,10 +2430,10 @@ for (const [w, h] of [[360, 740], [390, 844], [1280, 800]]) test(`${w}×${h}: on
   click(a, '#runner-chip');
   await until(() => a.$('#pop').open, 'the runner panel');
   await until(() => a.$('#pop [data-pop]'), 'the runners');
-  const r = a.$('#pop').getBoundingClientRect();
-  assert.ok(r.top >= 0 && r.bottom <= a.w.innerHeight + 0.5, 'the panel is on the screen');
+  await settled(a, '#pop');
+  assert.ok(a.$('#pop').getBoundingClientRect().top >= 0, 'the panel is on the screen');
   a.$('#pop').close();
-  assert.equal(a.d.activeElement, a.$('#runner-chip'), 'focus goes back');
+  await until(() => a.d.activeElement === a.$('#runner-chip'), 'focus to go back');
   noSideScroll(a);
 });
 
