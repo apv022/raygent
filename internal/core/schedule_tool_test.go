@@ -450,3 +450,23 @@ func TestScheduleBudgetStopsARun(t *testing.T) {
 		t.Fatal("the instructions are lost")
 	}
 }
+
+func TestOfferedReminder(t *testing.T) {
+	e := newScheduleEnv(t, "changes",
+		call(tc("o", "offer", map[string]any{"kind": "reminder", "topic": "photos for Sam", "text": "Remind you on 4 January about Sam's photos?", "tool": "schedule",
+			"args": map[string]any{"action": "create", "kind": "reminder", "text": "Send Sam the photos", "in": "3 days"}})),
+		say("Remind you on 4 January about Sam's photos?"), say("Set."))
+	info, _ := e.drive(t, "I promised Sam the photos by the 4th", "")
+	if len(e.list(t)) != 0 {
+		t.Fatal("before a yes")
+	}
+	if err := e.a.Prompt(t.Context(), info.ID, "yes"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.a.Wait(t.Context(), info.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.list(t); len(got) != 1 || got[0].Text != "Send Sam the photos" || got[0].Kind != "reminder" {
+		t.Fatal(got)
+	}
+}
