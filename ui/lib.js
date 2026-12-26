@@ -1,7 +1,7 @@
 // Raygent UI helpers with no DOM and no network: the markdown renderer, the timeline reducer
 // that turns core events into chat items, and formatting. Tested in ui/test (a real browser,
 // no Node). Everything that returns markup escapes its input first.
-import { esc } from '/sol.js';
+import { markdown, publicLink } from '/markdown.js';
 
 // ---------- time ----------
 
@@ -120,7 +120,7 @@ export function answerLabel(a) {
 // ---------- markdown ----------
 
 // The renderer is in markdown.js; it is exported here for the modules that read it from lib.js.
-export { markdown, publicLink } from '/markdown.js';
+export { markdown, publicLink };
 
 // ---------- the timeline ----------
 

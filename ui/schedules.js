@@ -6,7 +6,7 @@ import { open } from '/chat.js';
 import { patch } from '/dom.js';
 import { toast } from '/kit/kit.js';
 import { modeOf } from '/lib.js';
-import { onLeave, page, showPage } from '/pages.js';
+import { page, showPage } from '/pages.js';
 import { planningPanel } from '/planning.js';
 import { loadSettings } from '/settings.js';
 import { html, raw } from '/sol.js';
@@ -39,7 +39,7 @@ export async function openSchedules(edit = null) {
   if (!state.settings) await loadSettings(false);
   await refreshSchedules();
 }
-onLeave('schedules', () => { s.edit = null; });
+document.addEventListener('leavepage', (e) => { if (e.detail === 'schedules') s.edit = null; });
 
 const chatName = (id) => state.sessions.find((x) => x.id === id)?.title || 'A chat that is no longer here';
 const TONE = { ok: 'ok', failed: 'err', missed: 'warn', cancelled: '' };

@@ -6,15 +6,13 @@ import { dictating } from '/voice.js';
 
 const PAGES = ['chat', 'settings', 'schedules', 'learned'];
 let shown = 'chat';
-const leave = new Map(); // page -> what to do when it closes
 
 export const page = () => shown;
-export const onLeave = (name, fn) => leave.set(name, fn);
 
 export function showPage(name) {
   if (name === shown) return;
   if (name !== 'chat') { dictating.discard(); closeDrawer(false); closeCanvas(); }
-  leave.get(shown)?.();
+  document.dispatchEvent(new CustomEvent('leavepage', { detail: shown })); // a page may have an open form
   shown = name;
   for (const p of PAGES) $(p).hidden = p !== name;
   $app.dataset.page = name;

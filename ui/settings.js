@@ -8,7 +8,7 @@ import { Catalogs, agentIcon, agentName, normBase } from '/lib.js';
 import {
   $mm, catalogMessage, closeModelMenu, hostOf, models, placeModelMenu, renderModels
 } from '/models.js';
-import { onLeave, showPage } from '/pages.js';
+import { showPage } from '/pages.js';
 import { reader } from '/readaloud.js';
 import { runnerPanel } from '/runners.js';
 import { call, html, raw, render } from '/sol.js';
@@ -64,7 +64,8 @@ export async function openSettings(name = '') {
   $('settings-scroll').scrollTop = 0;
 }
 
-onLeave('settings', () => {
+document.addEventListener('leavepage', (e) => {
+  if (e.detail !== 'settings') return;
   const key = $('settings-body').querySelector('[data-runner-model] [name=key]');
   if (key) key.value = '';
 });
