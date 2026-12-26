@@ -172,6 +172,7 @@ function choices(a, restore) {
 const provider = 'Applies to all chats on this runner. File contents used by Chat can reach your model provider.';
 const sharing = 'Public web searches and page reads run unless set to Ask Every Time or restricted by rules. Publishing and sharing still need approval.';
 const pending = 'Switching cancels pending approvals.';
+const always = (a) => a.always?.length ? el('div', { class: 'access-always' }, el('strong', { text: 'Always allowed' }), el('ul', {}, ...a.always.map(t => el('li', {}, el('code', { text: t })))), note('Revoking access clears these.')) : null;
 const jobs = pending + ' Reducing or revoking access asks the runner to stop running Workbox jobs. Completed changes remain.';
 
 function scope(a) {
@@ -209,13 +210,13 @@ function details(a) {
   }
   if (a.project) {
     render([context(a), scope(a), note(a.label), note(a.draft ? 'Applies when you send the first prompt.' : a.network ? 'Internet enabled' : 'Offline'),
-      note('This task uses its own project container. Ask Before Changes checks known reads. It does not make the mount read-only. Rules can still deny or ask. Revoking shell access stops this task’s container.'), actions]);
+      note('This task uses its own project container. Ask Before Changes checks known reads. It does not make the mount read-only. Rules can still deny or ask. Revoking shell access stops this task’s container.'), always(a), actions]);
     return;
   }
   render([context(a), el('strong', { text: a.label + (a.default && a.mode !== 'off' ? ' (default)' : '') }), scope(a), facts, note(provider), note(sharing),
     note('Files persist on the runner. Packages and home survive restarts but reset when the container is replaced. Reads use a separate offline view.'),
     note('Approval covers everything a command starts. Use Coder for unfamiliar code and installers.'),
-    note(jobs), retry ? note('If a job stop was unconfirmed, retry revocation to stop it again.') : null, actions]);
+    note(jobs), retry ? note('If a job stop was unconfirmed, retry revocation to stop it again.') : null, always(a), actions]);
 }
 
 function open() {

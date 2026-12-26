@@ -68,6 +68,7 @@ $('jump').addEventListener('click', () => { $scroll.scrollTop = $scroll.scrollHe
 const revOf = (p) => (p.items ? p.items.map((i) => i.key + ':' + i.rev).join() : p.key + ':' + p.rev);
 
 export function renderTimeline(forceBottom) {
+  renderAsk();
   const stick = near(), tl = state.tl;
   renderSuggestions();
   if (!tl.items.length) {
@@ -342,6 +343,17 @@ function confirmHTML(it) {
     ${covers ? html`<p class="gate-covers">This chat and Always cover <code>${c.match}</code></p>` : ''}
   </section>`;
 }
+
+// While a call or an open pane covers the conversation, the question waiting for the owner, or
+// the step in hand, shows over the composer instead.
+export function renderAsk() {
+  const el = $('ask'), tl = state.tl, covered = !!state.cur && tl.running && getComputedStyle($scroll).display === 'none';
+  const ask = covered ? tl.pending() : null, step = covered && !ask ? tl.items.findLast((i) => i.kind === 'tool' && i.status === 'running') : null;
+  el.hidden = !ask && !step;
+  if (el.hidden) { el.replaceChildren(); return; }
+  patch(el, ask ? confirmHTML(ask) : html`<p class="working" role="status"><span class="spin" aria-hidden="true"></span><span class="ask-t">${describe(step).verb} ${describe(step).title}</span><time data-since="${step.since}">${fmtClock(Date.now() - Date.parse(step.since))}</time></p>`);
+}
+new MutationObserver(renderAsk).observe($('app'), { attributes: true, attributeFilter: ['data-call', 'data-call-view', 'data-canvas', 'data-canvas-size'] });
 
 $timeline.addEventListener('toggle', (e) => {
   const d = e.target;

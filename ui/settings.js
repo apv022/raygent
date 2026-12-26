@@ -197,7 +197,7 @@ function modelForm(role, m) {
       <span class="pick-label" id="pick-${role}-label">Model</span>
       <div class="pick-row">
         <button type="button" class="select picker" data-picker="${role}" aria-haspopup="listbox" aria-labelledby="pick-${role}-label pick-${role}-value"><span id="pick-${role}-value" class="picker-value"></span></button>
-        <button type="button" class="icon-btn quiet" data-refresh="${role}" aria-label="Refresh the model list" title="Refresh the model list"><sol-icon name="refresh"></sol-icon></button>
+        <button type="button" class="icon-btn" data-refresh="${role}" aria-label="Refresh the model list" title="Refresh the model list"><sol-icon name="refresh"></sol-icon></button>
       </div>
       <input name="model" class="manual" aria-labelledby="pick-${role}-label" placeholder="The model's exact name" value="${model}" hidden spellcheck="false">
       <p class="why pick-status" role="status" data-status="${role}"></p>

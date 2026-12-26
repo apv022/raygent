@@ -174,7 +174,7 @@ export function renderCanvas() {
   const m = c.meta, html_ = m.kind === 'html';
   $('canvas-title').textContent = m.title || 'Untitled';
   $('canvas-kind').textContent = html_ ? 'HTML' : 'Markdown';
-  render($('canvas-rev'), html`${[...m.revs].reverse().map((r) => html`<option value="${r.n}" ${r.n === c.rev ? raw('selected') : ''}>Version ${r.n}${r.n === m.rev ? ' (latest)' : ''}${r.note && r.note !== 'created' ? ` · ${r.note}` : ''}</option>`)}`);
+  render($('canvas-rev'), html`${[...m.revs].reverse().map((r) => html`<option value="${r.n}" ${r.n === c.rev ? raw('selected') : ''}>v${r.n}${r.n === m.rev && m.revs.length > 1 ? ' (latest)' : ''}${r.note && r.note !== 'created' ? ` · ${r.note}` : ''}</option>`)}`);
   $('canvas-restore').hidden = c.rev === m.rev;
   renderLinks(c);
   $('canvas-browser').hidden = !(ANDROID && html_);

@@ -261,6 +261,7 @@ sol-toast .toast { background: var(--ink); color: var(--card); border-radius: 10
 .ctx-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ctx-sub { flex: 0 10 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-3); font-size: var(--t-tiny); }
 .ctx-n { flex: none; color: var(--add); font-size: var(--t-tiny); font-weight: 600; font-variant-numeric: tabular-nums; }
+#access-chip { flex-shrink: .3; }
 .ctx-work { flex: none; margin-right: 4px; color: var(--ink); font-weight: 600; }
 #access-chip.access-warn { color: var(--stop); }
 .coder-bar { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 12px; border-bottom: 1px solid var(--rule); background: var(--sunk); color: var(--ink-2); font-size: var(--t-small); }
@@ -430,6 +431,7 @@ details[open] > summary > .tc-c, [aria-expanded="true"] > .tc-c { transform: rot
 
 /* notes, notices and offers in the flow */
 .notice { margin: 0; color: var(--ink-2); font-size: var(--t-small); overflow-wrap: anywhere; }
+.activity + .notice, .notice + .activity { margin-top: 8px; }
 .notice.t-warn { color: var(--gate); }
 .notice.t-err { padding: 8px 12px; border-radius: 8px; background: var(--stop-soft); color: var(--stop); }
 .quiet { display: flex; align-items: flex-start; gap: 7px; margin: 0; color: var(--ink-3); font-size: var(--t-tiny); line-height: 1.4; }
@@ -506,6 +508,9 @@ details[open] > summary > .tc-c, [aria-expanded="true"] > .tc-c { transform: rot
 .jump { position: absolute; z-index: 6; left: 50%; bottom: 100%; transform: translate(-50%, -10px); display: grid; place-items: center; width: 32px; height: 32px; border: 1px solid var(--rule); border-radius: 50%; background: var(--raise); color: var(--ink); box-shadow: var(--lift); }
 .jump:hover { background: var(--raise); color: var(--ink); }
 .dock { position: relative; width: 100%; max-width: var(--measure); margin: 0 auto; padding: 0 20px; box-sizing: content-box; max-width: min(var(--measure), calc(100% - 40px)); }
+#ask { margin-bottom: 6px; }
+#ask .working { min-height: 34px; margin: 0; }
+.ask-t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plan { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; margin: 0 0 6px; border: 1px solid var(--rule); border-radius: 10px; background: var(--raise); }
 .plan-line { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; min-height: 34px; padding: 0 10px; font-size: var(--t-small); text-align: start; border-radius: 10px; }
 .plan-line sol-icon { width: 14px; color: var(--ink-3); transition: transform .12s; transform: rotate(180deg); }
@@ -896,6 +901,7 @@ sol-dialog .dlg-body { padding: 8px 18px 18px; font-size: var(--t-body); }
 .access-level[aria-pressed="true"] .access-mark { border: 4.5px solid var(--beam); }
 .access-scope { color: var(--ink-2); }
 #access-root { display: block; color: var(--ink); white-space: pre-wrap; }
+.access-always ul { margin: 4px 0; padding-left: 18px; }
 .access-facts { display: grid; gap: 2px; }
 .access-facts dt { color: var(--ink-2); font-weight: 600; }
 .access-facts dd { margin: 0 0 6px; }
@@ -979,5 +985,7 @@ sol-dialog .dlg-body { padding: 8px 18px 18px; font-size: var(--t-body); }
   #side, .raygent[data-drawer="open"] #side { transition: none; }
   .pop, .menu, #access-dialog > dialog { animation: none; }
 }
+@media (max-width: 400px) { .call-top .mini { padding: 0 7px; font-size: var(--t-tiny); } }
+@media (max-width: 380px) { .context { padding: 0 2px 2px; } .ctx { gap: 4px; padding: 0 5px; font-size: var(--t-tiny); } }
 @media (max-width: 360px) { .hello-face { display: none; } .chat-head .icon-btn { width: 36px; } }
 @media (forced-colors: active) { .dot, .spin, .ring { forced-color-adjust: none; } }
