@@ -1,3 +1,5 @@
+//go:build linux || darwin
+
 package proc
 
 import (
@@ -117,8 +119,7 @@ func keep(dir, sock string) error {
 	_, _ = unix.Setsid()
 	// Caught, not ignored: an ignored signal would stay ignored in every command.
 	signal.Notify(make(chan os.Signal, 1), syscall.SIGHUP, syscall.SIGINT, syscall.SIGPIPE, syscall.SIGTERM)
-	_ = unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0)
-	_ = os.WriteFile("/proc/self/oom_score_adj", []byte("-100"), 0)
+	adopt()
 	self, err := os.Executable()
 	if err != nil {
 		return err
@@ -448,7 +449,7 @@ func (k *keeper) start(id string, q *startRequest) (*kproc, error) {
 		if landlockABI() < 1 {
 			return fail(ErrNoReadOnly)
 		}
-		argv = append([]string{k.self, helperArg, "readonly", state}, argv...)
+		argv = append([]string{selfPath(k.self), helperArg, "readonly", state}, argv...)
 	}
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir, cmd.Env = q.Dir, env
@@ -849,44 +850,6 @@ func (p *kproc) signalTree(sig syscall.Signal) error {
 	return nil
 }
 
-type procStat struct {
-	pid, ppid, sid int
-	zombie         bool
-}
-
-func readStat(pid int) (procStat, bool) {
-	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
-	i := bytes.LastIndexByte(b, ')')
-	if err != nil || i < 0 {
-		return procStat{}, false
-	}
-	f := strings.Fields(string(b[i+1:]))
-	if len(f) < 4 {
-		return procStat{}, false
-	}
-	ppid, _ := strconv.Atoi(f[1])
-	sid, _ := strconv.Atoi(f[3])
-	return procStat{pid, ppid, sid, f[0] == "Z" || f[0] == "X"}, true
-}
-
-func allProcs() []procStat {
-	d, err := os.Open("/proc")
-	if err != nil {
-		return nil
-	}
-	defer d.Close()
-	names, _ := d.Readdirnames(-1)
-	var out []procStat
-	for _, n := range names {
-		if pid, err := strconv.Atoi(n); err == nil {
-			if s, ok := readStat(pid); ok {
-				out = append(out, s)
-			}
-		}
-	}
-	return out
-}
-
 // tree lists the live processes of the command: its session, what descends from them, and
 // anything that detached but still carries the command's mark in its environment.
 func (p *kproc) tree() []int {
@@ -900,7 +863,7 @@ func (p *kproc) tree() []int {
 		}
 		if s.sid == leader || s.pid == leader {
 			in[s.pid] = true
-		} else if b, err := os.ReadFile("/proc/" + strconv.Itoa(s.pid) + "/environ"); err == nil && slices.ContainsFunc(bytes.Split(b, []byte{0}), func(v []byte) bool { return bytes.Equal(v, mark) }) {
+		} else if marked(s.pid, mark) {
 			in[s.pid] = true
 		}
 	}
@@ -1011,41 +974,6 @@ func signalName(s syscall.Signal) string {
 		return n
 	}
 	return "signal " + strconv.Itoa(int(s))
-}
-
-func openPTY(cols, rows int) (master, slave *os.File, err error) {
-	fd, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_CLOEXEC|unix.O_NOCTTY|unix.O_NONBLOCK, 0)
-	if err != nil {
-		return nil, nil, err
-	}
-	master = os.NewFile(uintptr(fd), "ptmx")
-	if err = unix.IoctlSetPointerInt(fd, unix.TIOCSPTLCK, 0); err != nil {
-		master.Close()
-		return nil, nil, err
-	}
-	n, err := unix.IoctlGetInt(fd, unix.TIOCGPTN)
-	if err != nil {
-		master.Close()
-		return nil, nil, err
-	}
-	sfd, err := unix.Open("/dev/pts/"+strconv.Itoa(n), unix.O_RDWR|unix.O_CLOEXEC|unix.O_NOCTTY, 0)
-	if err != nil {
-		master.Close()
-		return nil, nil, err
-	}
-	slave = os.NewFile(uintptr(sfd), "pts")
-	if cols <= 0 {
-		cols = 120
-	}
-	if rows <= 0 {
-		rows = 40
-	}
-	if err = setSize(slave, cols, rows); err != nil {
-		master.Close()
-		slave.Close()
-		return nil, nil, err
-	}
-	return master, slave, nil
 }
 
 func setSize(f *os.File, cols, rows int) error {

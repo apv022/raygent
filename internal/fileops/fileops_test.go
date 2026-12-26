@@ -92,7 +92,7 @@ func TestReplace(t *testing.T) {
 		{"indent", "func f() {\n\t\tif x {\n\t\t\ty()\n\t\t}\n}\n", "if x {\n\ty()\n}", "if z {\n\tw()\n}", "func f() {\n\t\tif z {\n\t\t\tw()\n\t\t}\n}\n", ""},
 		{"crlf", "a\r\nb\r\nc\r\n", "a\nb\n", "a\nB\nB2\n", "a\r\nB\r\nB2\r\nc\r\n", ""},
 		{"numbers", "one\ntwo\nthree\n", "1: one\n2: two", "1: ONE\n2: two", "ONE\ntwo\nthree\n", ""},
-		{"miss", "alpha beta\ngamma delta\nepsilon\n", "alpha beta\ngamma delt", "x", "", "1: alpha beta"},
+		{"miss", "alpha beta\ngamma delta\nepsilon\n", "alpha beta\ngamma dolt", "x", "", "1: alpha beta"},
 		{"done", "the quick brown fox jumps\n", "the slow fox", "the quick brown fox jumps", "", "already in the file"},
 		{"uneven indent", "  a\n    b\n", "a\nb", "c\nd", "", "not found"},
 	} {

@@ -40,8 +40,8 @@ type Box interface {
 // ErrGone is returned when a box or its keeper is not running any more.
 var ErrGone = errors.New("the box stopped, and its processes with it")
 
-// ErrUnsupported is returned where keepers cannot run (not Linux).
-var ErrUnsupported = errors.New("persistent processes need Linux")
+// ErrUnsupported is returned where keepers cannot run.
+var ErrUnsupported = errors.New("commands cannot run on this system")
 
 // Spec is a command to run.
 type Spec struct {
