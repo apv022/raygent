@@ -134,6 +134,15 @@ func serveConn(ctx context.Context, c core.Core, conn net.Conn, caller sol.Calle
 		writeLine(conn, answer{E: "bad request"})
 		return
 	}
+	if !local && req.M == "confirm" && strings.HasPrefix(req.ConfirmI, "follow-") {
+		admin, ok := c.(interface {
+			AllowFollowUp(context.Context, sol.Caller) bool
+		})
+		if !ok || !admin.AllowFollowUp(ctx, caller) {
+			writeLine(conn, answer{E: "only a paired administrator can approve a schedule"})
+			return
+		}
+	}
 	if req.M == "jobs" {
 		if len(line) > 16384 {
 			writeLine(conn, answer{E: "request too large"})
@@ -184,12 +193,6 @@ func serveConn(ctx context.Context, c core.Core, conn net.Conn, caller sol.Calle
 	if req.M == driveCapability {
 		if h, ok := c.(DriveHost); ok {
 			receiveSelection(ctx, conn, br, h, caller, req.Device)
-		}
-		return
-	}
-	if req.M == liveCapability {
-		if host, ok := c.(liveHost); ok {
-			receiveLive(ctx, conn, br, host, caller, req.Device)
 		}
 		return
 	}

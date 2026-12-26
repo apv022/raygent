@@ -37,6 +37,7 @@ import (
 
 // CoreOptions say how to build the real agent.
 type CoreOptions struct {
+	FollowUps   *core.FollowUps
 	ProjectOnly bool // UI Coder never honors a host shell override.
 	Paths       config.Paths
 	// Unsandboxed enables the shell tool with no isolation (--dev-unsandboxed).
@@ -215,6 +216,7 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 		l.log.Debug("auto mode: confirmations are allowed without asking")
 	}
 	opts := core.Options{
+		FollowUps:        o.FollowUps,
 		Node:             l.paths.Node,
 		AgentDir:         l.paths.AgentDir,
 		StateDir:         l.paths.StateDir,

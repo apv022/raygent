@@ -2,6 +2,8 @@
 
 ## Owner schedules and hooks
 
+- [x] Same-chat follow_up tool for timers, cron, bounded conditions, shell completion and lifecycle management. One owner approval and existing session authority. Tested synthetic paired Chat, non-admin rejection, quiet checks, rootless Coder shell, generic background command and synthetic Coin completion over a runner restart. See [examples](docs/SCHEDULES.md).
+
 - [x] Deliver owner-enabled schedules and count-only local events to existing runner-bound Chat and dedicated Coder sessions. See [setup and limits](docs/SCHEDULES.md). Tested the paired owner UI route, CLI, restart, same-chat notifications and synthetic delivery.
 - [x] Reuse the session tool loop and grants for timers and hooks, with event digest and counts. Pause legacy schedules for review. The Coder composer uses the same access choices as Chat with a task-local shell policy. See [levels](docs/CHAT-ACCESS.md). Covered paired policy changes, pending revocation, restart, rootless Chat and Coder parity, and an offline synthetic project fixture.
 - [ ] Check a physical paired device, offline Inbox delivery and an owner-authorized morning run on a real runner.
@@ -11,12 +13,9 @@
 - [x] Match the standalone WebView surface and icon contrast to the active page. Fit controls inside system bars, cutouts and keyboard without stacking overlapping insets. Check light and dark navigation fixtures.
 - [ ] Check gesture and three-button navigation on a physical Pixel with the keyboard open, rotated and during a call.
 
-## Optional paid voice
+## Voice in the current chat
 
-- [x] Bind paid WebRTC setup to the displayed runner. Verify Sol administrator rights at both ends before exchanging SDP and keep the API credential on the runner. Test wrong destinations, unauthorized peers and runner-wide cooldown with a mock provider.
-
-- [x] Add [GPT-Live foreground calls](docs/GPT-LIVE.md) with server-side main API credentials, explicit metered start, duplex captions and approved background Coder handoff. Preserve local voice by default.
-- [ ] With separate paid-test approval, verify Live access, actual usage and close events. Check Android WebView, headset echo and physical paired project execution before release.
+- [x] Keep local Whisper, Piper and Kokoro on the existing session and runner. Retire the separate paid call path and its negotiation endpoints. Ignore legacy provider choices.
 
 ## Daily-assistant reliability
 

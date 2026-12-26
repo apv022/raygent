@@ -2314,124 +2314,6 @@ test('HTML Canvas exposes links outside the isolated preview', async () => {
   assert.equal(link.referrerPolicy, 'no-referrer');
 });
 
-test('Live WebRTC overlaps captions, requires project approval and hangs up independently of Coder', async () => {
-  const a = await settingsPage(1100,850);
-  const provider = a.$('[data-call-provider]');
-  assert.equal(provider.value,'local');
-  provider.value = 'live';
-  provider.dispatchEvent(new a.w.Event('change'));
-  const original = a.w.fetch, requests = [], sent = [];
-  const ctx = new a.w.AudioContext(), peer = new a.w.RTCPeerConnection();
-  const mic = ctx.createMediaStreamDestination().stream;
-  let events, offers = 0, inbound = false;
-  // Scripted clicks do not grant autoplay permission. Observe delivery to
-  // the playback sink without changing the browser's global audio policy.
-  a.w.Audio = class {
-    async play() { inbound = !!this.srcObject.getAudioTracks().length; }
-    pause() { inbound = false; }
-  };
-  Object.defineProperty(a.w.navigator,'mediaDevices',{configurable:true,value:{
-    getUserMedia:async () => mic,
-  }});
-  // Generate a real browser audio/data offer. Mock ICE and the provider so
-  // this test is deterministic even on hosts without UDP connectivity.
-  const emit = event => events.onmessage({data:JSON.stringify(event)});
-  a.w.RTCPeerConnection = class {
-    iceGatheringState = 'complete';
-    addTrack(track,stream) { peer.addTrack(track,stream); }
-    createDataChannel(label) {
-      assert.equal(label,'oai-events');
-      peer.createDataChannel(label);
-      events = {readyState:'open',close(){},send(data) {
-        const message = JSON.parse(data);
-        sent.push(message);
-        if (message.type === 'session.input_audio.mute' || message.type === 'session.input_audio.unmute')
-          emit({type:message.type + 'd',client_event_id:message.event_id});
-        if (message.type === 'session.close') emit({type:'session.closed',usage:{seconds:4}});
-      }};
-      return events;
-    }
-    createOffer() { return peer.createOffer(); }
-    setLocalDescription(offer) { this.localDescription = offer; }
-    setRemoteDescription(answer) {
-      assert.equal(answer.sdp,'fixture');
-      const reply = ctx.createMediaStreamDestination().stream;
-      this.ontrack({streams:[reply]});
-      emit({type:'session.started'});
-    }
-    close() { peer.close(); }
-  };
-  a.w.fetch = async (url, opts) => {
-    if (url === '/api/voice/live') {
-      offers++;
-      const {paid,sdp,device} = JSON.parse(opts.body);
-      assert.equal(typeof device,'string');
-      assert.ok(paid && !sdp.includes('m=video'));
-      assert.ok(!opts.headers.Authorization);
-      assert.ok(sdp.includes('m=audio ') && sdp.includes('m=application '));
-      return Response.json({sdp:'fixture'});
-    }
-    if (url === '/api/project-folder') return Response.json({path:'/tmp/demo',identity:'fixture',network:'none'});
-    if (url === '/api/chat-coder') {
-      requests.push(JSON.parse(opts.body));
-      return Response.json({session:'child',status:'running'});
-    }
-    return original(url,opts);
-  };
-  try {
-    click(a,'#settings-back');
-    await waveChat(a);
-    await until(() => a.$('#app').dataset.state === 'idle','idle chat');
-    type(a,'unsent draft');
-    click(a,'#voice');
-    click(a,'#live-back');
-    assert.equal(offers,0);
-    click(a,'#voice');
-    click(a,'#live-start');
-    await until(() => a.$('#call-phase').textContent.includes('Listening') && inbound,'duplex connection');
-    const delta = (id,side,text) => emit({type:'session.' + side + '_transcript.delta',event_id:id,delta:text,start_ms:100,end_ms:500});
-    delta('1','input','Run');
-    delta('2','output','Okay');
-    const delegation = {type:'session.delegation.created',event_id:'3',delegation:{target:'client',id:'item_1'}};
-    emit(delegation);
-    delta('4','input',' tests');
-    delta('4','input',' tests');
-    await until(() => !a.$('#live-review').hidden && a.$('#call-heard').textContent.endsWith('Run tests'),'two simultaneous captions');
-    assert.ok(a.$('#live-output').textContent.includes('Okay'));
-    click(a,'#call-mute');
-    assert.ok(!mic.getAudioTracks()[0].enabled);
-    await until(() => !a.$('#call-mute').disabled,'mute acknowledgment');
-    click(a,'#call-mute');
-    await until(() => mic.getAudioTracks()[0].enabled,'unmute acknowledgment');
-    click(a,'#live-review');
-    await until(() => a.$('#dispatch-brief').value === 'Run tests','only user speech offered');
-    a.$('#dispatch-project').value = '/tmp/demo';
-    click(a,'#dispatch-submit');
-    await until(() => a.$('#dispatch-submit').textContent.includes('Approve'),'project checked');
-    assert.equal(requests.length,0);
-    click(a,'#dispatch-submit');
-    await until(() => sent.some(s => s.delegation_id === 'item_1' && s.content.includes('running')),'verified status');
-    emit({...delegation,event_id:'5'});
-    delta('6','output','Still here');
-    delta('7','input',' wait');
-    await until(() => a.$('#live-output').textContent.includes('Still here'),'call during Coder');
-    click(a,'#call-end');
-    await until(() => sent.some(s => s.type === 'session.close'),'graceful hangup');
-    assert.equal(mic.getAudioTracks()[0].readyState,'ended');
-    assert.ok(!inbound);
-    assert.equal(offers,1);
-    assert.equal(requests.length,1);
-    assert.ok(requests[0].approved && requests[0].request_id);
-    assert.equal(a.$('#text').value,'unsent draft');
-    assert.ok(!JSON.stringify(sent).includes('/tmp/demo'));
-    click(a,'#status-btn');
-    await until(() => a.$('#live-history pre')?.textContent.includes('Still here'),'ephemeral history');
-  } finally {
-    a.w.localStorage.removeItem('raygent.callProvider');
-    peer.close();
-    await ctx.close();
-  }
-});
 
 for (const host of ['', 'anchor']) test('owner saves a disabled schedule then enables it on '+(host||'local'), async () => {
   const a=await app(host?360:1440,800);
@@ -2486,4 +2368,36 @@ test('a scheduled update renders in the open chat without fabricating an owner m
   assert.ok(!a.$('#timeline .msg-user'));
   assert.equal(a.w.localStorage.getItem(key),'fixture-notice');
   a.w.localStorage.removeItem(key);
+});
+
+test('voice continues the selected Raygent session even with an obsolete provider preference', async () => {
+  localStorage.setItem('raygent.callProvider', 'live');
+  try {
+    const a = await app(390, 850);
+    await waveChat(a);
+    const id = decodeURIComponent(a.w.location.hash.slice(1));
+    assert.ok(id);
+    const log = stubAudio(a);
+    const requests = [];
+    const original = a.w.fetch;
+    a.w.fetch = (url, opts) => {
+      if (typeof opts?.body === 'string') {
+        const req = JSON.parse(opts.body);
+        if (['raygent.start', 'raygent.prompt'].includes(req.action)) requests.push(req);
+      }
+      return original(url, opts);
+    };
+    click(a, '#voice');
+    await until(() => log.enabled, 'local microphone');
+    for (let i = 0; i < 35; i++) log.frame(.1);
+    for (let i = 0; i < 45; i++) log.frame(0);
+    await until(() => log.played, 'selected chat reply audio');
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].action, 'raygent.prompt');
+    assert.equal(requests[0].args.session, id);
+    assert.equal(log.speechBinding, 'local');
+    click(a, '#call-end');
+  } finally {
+    localStorage.removeItem('raygent.callProvider');
+  }
 });

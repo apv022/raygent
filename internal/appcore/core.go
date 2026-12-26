@@ -50,10 +50,8 @@ type hotCore struct {
 	arts         *artifact.Store
 
 	settingsMu sync.Mutex
-	liveNext   time.Time // protected by settingsMu
 	mu         sync.RWMutex
 	remoteOn   string // the device whose agent this one uses; "" runs its own
-	liveDevice string // exact remote client destination, including a displayed automatic selection
 	phoneHost  string // explicit device ID associated with the installed remote client
 	c          core.Core
 	built      *cli.BuiltCore
@@ -177,7 +175,6 @@ func (h *hotCore) Rebuild() error {
 				_ = h.built.Agent.Close()
 			}
 			h.c, h.built, h.err, h.remoteOn = client, nil, nil, st.HostName
-			h.liveDevice = st.Host
 			h.phoneHost = ""
 			if !st.HostAuto && !st.Local {
 				h.phoneHost = st.Host
@@ -198,6 +195,9 @@ func (h *hotCore) Rebuild() error {
 	h.remoteOn = ""
 	h.mu.Unlock()
 	o := cli.CoreOptions{ProjectOnly: true, Paths: h.paths, Log: os.Stderr, Sol: h.sol, Artifacts: h.arts}
+	if h.jobs != nil {
+		o.FollowUps = &core.FollowUps{Manager: h.jobs, Host: jobHost{h}}
+	}
 	o.ParseFlags(h.args)
 	b, err := cli.BuildCore(o)
 	h.mu.Lock()

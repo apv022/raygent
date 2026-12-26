@@ -58,7 +58,11 @@ func (j jobHost) inspect(expected *jobs.Target, session, prompt, data string) (j
 	if e != nil || cli.LoadSettings(h.paths).Host != "" {
 		return jobs.Target{}, jobs.Run{}, jobs.ErrUnavailable
 	}
-	h.mu.RLock()
+	// Rebuild holds the write lock while joining the previous agent. A
+	// follow-up tool in that agent must never wait behind its own shutdown.
+	if !h.mu.TryRLock() {
+		return jobs.Target{}, jobs.Run{}, jobs.ErrBusy
+	}
 	defer h.mu.RUnlock()
 	if h.remoteOn != "" || h.err != nil || h.built == nil {
 		return jobs.Target{}, jobs.Run{}, jobs.ErrUnavailable
@@ -83,4 +87,12 @@ func (j jobHost) Inspect(id, prompt string) (jobs.Target, error) {
 func (j jobHost) Start(t jobs.Target, prompt, data string) (jobs.Run, error) {
 	_, r, e := j.inspect(&t, t.Session, prompt, data)
 	return r, e
+}
+
+func (h *hotCore) AllowFollowUp(ctx context.Context, c sol.Caller) bool {
+	if h.sol == nil {
+		return false
+	}
+	me, e := h.sol.API().WhoAmI(ctx)
+	return e == nil && h.AllowModelSetup(ctx, c, me.Device.ID)
 }

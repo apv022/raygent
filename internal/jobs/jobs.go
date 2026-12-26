@@ -43,6 +43,8 @@ type Job struct {
 	ID, Revision, Prompt, When, Zone, Kind string
 	Enabled                                bool
 	Limit, Used                            int
+	Conditional                            bool
+	Cap, Starts                            int // lifetime cap for in-chat authorizations (zero for Settings)
 	Next                                   time.Time
 	History                                []string
 }
@@ -52,6 +54,7 @@ type View struct {
 }
 type record struct {
 	SessionTools bool
+	Watch        *watch
 	Job
 	Day     string
 	Seen    map[string]bool
@@ -230,6 +233,22 @@ func counters(ev *Event, kind string) (string, string, error) {
 	}{key, counts})
 	return key, string(b), nil
 }
+
+// candidate shares validation, target binding and clock semantics across
+// Settings and approved in-chat proposals.
+func candidate(q Request, owner, device string, h Runner, now time.Time) (*record, error) {
+	if len(q.Prompt) > 4096 || strings.TrimSpace(q.Prompt) == "" || len(q.Zone) > 80 || len(q.When) > 100 || q.Limit < 1 || q.Limit > 24 {
+		return nil, errors.New("provide a fixed prompt and 1–24 starts per day")
+	}
+	t, e := h.Inspect(q.Session, q.Prompt)
+	if e != nil || t.Device != device || t.Owner != owner {
+		return nil, ErrUnavailable
+	}
+	r := &record{Job: Job{Target: t, ID: rand.Text(), Revision: rand.Text(), Kind: q.Kind, When: q.When, Prompt: q.Prompt, Zone: q.Zone, Limit: q.Limit}, Seen: map[string]bool{}}
+	r.Next, e = r.next(now)
+	return r, e
+}
+
 func (m *Manager) Change(q Request, owner, device string, h Runner, now time.Time) (View, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -243,32 +262,32 @@ func (m *Manager) Change(q Request, owner, device string, h Runner, now time.Tim
 			r = x
 		}
 	}
+	if q.Session != "" && r != nil && r.Session != q.Session {
+		return v, ErrUnavailable
+	}
 	if q.Op != "list" && q.Op != "create" && r == nil {
 		return v, ErrUnavailable
 	}
 	switch q.Op {
 	case "list":
 	case "create", "edit":
-		if len(q.Prompt) > 4096 || strings.TrimSpace(q.Prompt) == "" || len(q.Zone) > 80 || len(q.When) > 100 || q.Limit < 1 || q.Limit > 24 {
-			return v, errors.New("provide a fixed prompt and 1–24 starts per day")
-		}
-		t, e := h.Inspect(q.Session, q.Prompt)
-		if e != nil || t.Device != device || t.Owner != owner {
-			return v, ErrUnavailable
-		}
-		candidate := record{Job: Job{Target: t, ID: rand.Text(), Kind: q.Kind, When: q.When, Prompt: q.Prompt, Zone: q.Zone, Limit: q.Limit}, Seen: map[string]bool{}}
-		if _, e = candidate.next(now); e != nil {
+		draft, e := candidate(q, owner, device, h, now)
+		if e != nil {
 			return v, e
 		}
+		draft.Next = time.Time{}
 		if q.Op == "create" {
 			if len(m.records) >= 32 {
 				return v, errors.New("remove an old schedule first")
 			}
-			r = &candidate
+			r = draft
 			m.records = append(m.records, r)
 		} else {
-			if r.Running || r.Enabled || r.Target != t || q.Revision != r.Revision {
+			if r.Running || r.Enabled || r.Target != draft.Target || q.Revision != r.Revision {
 				return v, errors.New("disable first and keep the original target")
+			}
+			if (r.Watch != nil || r.Conditional) && q.Kind != r.Kind {
+				return v, ErrUnavailable
 			}
 			r.Kind, r.When, r.Prompt, r.Zone, r.Limit = q.Kind, q.When, q.Prompt, q.Zone, q.Limit
 		}
@@ -276,6 +295,9 @@ func (m *Manager) Change(q Request, owner, device string, h Runner, now time.Tim
 		r.log(now, "saved disabled")
 		v.Status = r.ID
 	case "enable":
+		if r.exhausted() || r.Watch != nil && !now.Before(r.Watch.Until) {
+			return v, ErrUnavailable
+		}
 		if !q.SessionTools || r.Revision == "" || q.Revision != r.Revision {
 			return v, ErrUnavailable
 		}
@@ -301,16 +323,23 @@ func (m *Manager) Change(q Request, owner, device string, h Runner, now time.Tim
 		}
 		m.records = slices.DeleteFunc(m.records, func(x *record) bool { return x == r })
 	case "cancel", "disable", "pause":
-		if q.Op != "cancel" {
+		if q.Op != "cancel" || r.Watch != nil {
 			r.Enabled = false
 			r.Next = time.Time{}
 		}
 		r.Pending = nil
+		if r.Watch != nil && len(r.Seen) > 0 {
+			r.Starts = r.Cap
+		}
+		r.Revision = rand.Text()
 		r.log(now, q.Op)
 		if a, ok := m.active[r.ID]; ok {
 			a.Cancel()
 		}
 	case "emit", "dry":
+		if r.Watch != nil {
+			return v, ErrUnavailable
+		}
 		key, data, e := counters(q.Event, r.Kind)
 		if e != nil {
 			return v, e
@@ -372,16 +401,25 @@ func (m *Manager) Tick(now time.Time, h Runner) {
 				delete(m.active, r.ID)
 				r.Running = false
 				r.log(now, status)
+				if r.Conditional && status != Waiting {
+					r.Enabled = false
+					r.Next = time.Time{}
+					r.log(now, "condition check ended")
+				}
 				dirty = true
 			default:
 			}
 		}
-		if r.Enabled && r.Kind == "" && r.Next.IsZero() && !r.Running && r.Pending == nil {
+		if r.Enabled && !r.Running && r.Pending == nil && (r.exhausted() || r.Kind == "" && r.Next.IsZero()) {
+			r.Next = time.Time{}
 			r.Enabled = false
 			dirty = true
 		}
 		if !r.Enabled {
 			continue
+		}
+		if r.Watch != nil && !r.Running && r.Pending == nil && r.poll(now) {
+			dirty = true
 		}
 		if !r.Next.IsZero() && !now.Before(r.Next) {
 			due := r.Next
@@ -422,6 +460,10 @@ func (m *Manager) Tick(now time.Time, h Runner) {
 		}
 		if now.After(p.Expires) || r.Used >= r.Limit || p.Attempts >= 6 {
 			r.Pending = nil
+			if r.Watch != nil {
+				r.Enabled = false
+				r.Starts = r.Cap
+			}
 			r.log(now, "missed · expired, busy or daily limit")
 			continue
 		}
@@ -432,9 +474,15 @@ func (m *Manager) Tick(now time.Time, h Runner) {
 		r.Pending = nil
 		r.Running = true
 		r.Used++
+		if r.Cap > 0 {
+			r.Starts++
+		}
 		r.log(now, "claimed")
 		if m.save() != nil {
 			return
+		}
+		if r.Conditional {
+			p.Data = Check
 		}
 		a, e := h.Start(r.Target, r.Prompt, p.Data)
 		if e == nil {
@@ -445,6 +493,9 @@ func (m *Manager) Tick(now time.Time, h Runner) {
 		}
 		r.Running = false
 		r.Used--
+		if r.Cap > 0 {
+			r.Starts--
+		}
 		if errors.Is(e, ErrBusy) {
 			p.Attempts++
 			p.At = now.Add(time.Second * 15 << p.Attempts)

@@ -1,5 +1,62 @@
 # Schedules and local hooks
 
+## Ask in the conversation
+
+In your existing Chat or dedicated Coder task, try this single prompt.
+
+> Start the long scrape in the background. Set up a one-time completion hook first, save its log and exit status, and end this turn once it starts. When it finishes, verify the result and report counts and any failures here. Leave everything for my review. Do not submit anything.
+
+If the process is already running, say **“Watch the existing process using its
+status file. Don't restart it. Report here once it finishes or fails.”** An
+existing process needs an observable completion condition. A log that merely
+stops growing cannot establish success.
+
+Other examples
+
+* “Remind me in 20 minutes to check the build.”
+* “At 7 am Vancouver time every weekday for the next five runs, summarize this project's changes here.”
+* “Every 15 minutes, up to eight times, check with the shell whether the export is ready. Stay quiet until it is, then report here once and stop.”
+* “List this chat's schedules.” “Move the morning summary to 8 am for five runs.” “Pause the export check.” “Delete the build reminder.”
+
+Raygent offers the model the native **follow_up** tool on an eligible owner
+turn. One ordinary approval authorizes the exact proposed job, even on Full
+Access. Review the trigger, runner, instructions and total starts. A paired
+administrator can approve remotely. No ID copying, Raychat, system cron or
+Settings setup is needed. Shell calls still follow that conversation's current
+policy. Declining activation leaves the job unarmed.
+
+Timers count from activation. Repeat and conditional runs accept intervals of
+at least one minute or five-field cron in an IANA zone. Each in-chat authorization
+covers 1–24 total starts, default one. Updating a schedule authorizes a fresh
+total. Scheduled turns cannot create, edit or extend jobs. During a condition
+check the model can end the check with **wait_for_next_check**. This records
+the check without an unread alert. A final answer, error or exhausted limit
+ends the watch. Even a quiet check can spend credits. For long processes,
+prefer the single completion signal.
+
+### How a background command reports
+
+The completion tool returns a random, one-use signal name valid for 48 hours.
+The agent uses the normal shell to run a detached command, redirect its streams
+and create the empty success or failure file only at exit. Coder uses the
+selected project mount at /work. Chat uses its runner-local /scratch mount
+and needs the run grant. The scheduler only checks the two exact names for a
+zero-byte regular file. It never opens the file, follows a signal symlink,
+runs the command on the host or exposes a host socket. The signal is untrusted.
+Anyone with write access and the signal name can trigger this one preapproved
+turn. Verify the actual log and exit status before claiming success.
+A synthetic signal digest identifies this completion, not an application pass.
+Use the producing command's own recorded ID for any exact pass lookup.
+
+The signal can outlive the original turn and a runner app restart. Keep the
+workbox running. Rebooting, resetting it or revoking access can stop the
+underlying process. Pausing or deleting a hook prevents future delivery but
+does not kill an independent process. Empty signal files can be removed after
+delivery. Delivery is deduplicated. A crash during an already claimed turn
+requires review and may prevent a reply. See recovery below.
+
+## Optional owner controls and external producers
+
 Open the existing Chat or dedicated Coder task on the intended Sol runner.
 In **Settings → Schedules & hooks**, check the title and runner. Enter fixed
 instructions, an IANA time zone, a daily starts limit and exactly one trigger.
@@ -22,8 +79,7 @@ Refresh status for the next occurrence and up to 20 lifecycle entries.
   instant with an explicit offset.
 * For a hook leave the time blank and enter an exact event name such as
   `pass_complete`. On that runner use its installed Raygent launcher under
-  the Sol app's OS account. The app must be running. No HTTP hook listener
-  or agent-callable action is installed. The private terminal socket checks
+  the Sol app's OS account. The app must be running. There is no public HTTP listener. This CLI route is separate from in-chat completion. The private terminal socket checks
   both ends' OS identity. Use the matching app version.
 
 ```sh
