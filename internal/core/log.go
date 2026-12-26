@@ -160,9 +160,10 @@ func (e entry) redacted(r *redact.Redactor) entry {
 
 // sessionLog appends to one log file.
 type sessionLog struct {
-	mu  sync.Mutex
-	f   *os.File
-	red *redact.Redactor
+	mu   sync.Mutex
+	f    *os.File
+	red  *redact.Redactor
+	torn bool // the file ends in the middle of a line
 }
 
 // logPath is the file a node writes for a term.
@@ -175,11 +176,23 @@ func openLog(agentDir string, id SessionID, node string, term int, red *redact.R
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
+	f, err := os.OpenFile(p, os.O_RDWR|os.O_CREATE|os.O_APPEND, 0o644)
 	if err != nil {
 		return nil, err
 	}
-	return &sessionLog{f: f, red: red}, nil
+	return &sessionLog{f: f, red: red, torn: tornEnd(f)}, nil
+}
+
+// tornEnd reports a file whose last line has no end, which a crash or a full disk leaves. The
+// next entry must not be glued to it, or both would be lost.
+func tornEnd(f *os.File) bool {
+	st, err := f.Stat()
+	if err != nil || st.Size() == 0 {
+		return false
+	}
+	var b [1]byte
+	_, err = f.ReadAt(b[:], st.Size()-1)
+	return err == nil && b[0] != '\n'
 }
 
 // append redacts e and writes it as one line. A `started` entry is synced to
@@ -198,7 +211,14 @@ func (l *sessionLog) append(e entry) error {
 	if l.f == nil {
 		return os.ErrClosed
 	}
-	if _, err := l.f.Write(b); err != nil {
+	if l.torn {
+		b = append([]byte{'\n'}, b...)
+	}
+	n, err := l.f.Write(b)
+	if n > 0 {
+		l.torn = err != nil
+	}
+	if err != nil {
 		return err
 	}
 	if e.Type == entSession && e.RequestID != "" || e.Type == "project_access" || e.Type == entStarted || e.Type == entAdmission || e.Type == entReceipt || e.Type == entModel || e.Type == entCompacted || e.Type == entPlan || e.Type == entNotice || e.Type == entOffer || e.Type == entBatch || e.Type == "scheduled" || e.Type == entReminder {

@@ -57,7 +57,9 @@ func ResolvePath(base, p string) (string, error) {
 // protectedWrite are the agent/ entries the file tools never write (a hard floor,
 // spec section 6). The rules engine enforces this too; checking here as well
 // means a bug in one layer is not enough to rewrite the rules.
-var protectedWrite = []string{"rules", "skills", "schedules", "sessions", "AGENT.md", "config.toml"}
+var protectedWrite = []string{"rules", "skills", "schedules", "sessions", "AGENT.md", "config.toml",
+	// The engine's own state beside them.
+	"agent.lock", "batches", "chat-access.toml", "coder-projects", "daily-planning", "metrics", "native-coding", "recipe-approvals", "sol-batches"}
 
 // checkWritable refuses paths under the protected parts of agentDir.
 func checkWritable(agentDir, path string) error {

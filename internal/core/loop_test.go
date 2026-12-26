@@ -744,3 +744,45 @@ func TestALongQuietAnswerIsNotCutOff(t *testing.T) {
 		t.Fatal(out, err, calls.Load())
 	}
 }
+
+// A crash or a full disk can leave half a line at the end of a log. The next entry is a line of
+// its own, so the owner's next message is not lost with it.
+func TestALogGoesOnAfterATornLine(t *testing.T) {
+	dir := t.TempDir()
+	open := func(sc *script) *Agent {
+		a, err := New(Options{Node: "desk", AgentDir: dir, Decider: decider(allowAll), Models: func(string) (Model, error) { return Model{Client: sc, Name: "m"}, nil }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	a := open(&script{steps: []func(llm.Request) llm.Response{say("one")}})
+	info, _, _ := run(t, a, "first")
+	a.Close()
+	f, err := os.OpenFile(logPath(a.state, info.ID, "desk", 1), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString(`{"type":"assistant","text":"cut of`)
+	f.Close()
+	for i, text := range []string{"second", "third"} {
+		a = open(&script{steps: []func(llm.Request) llm.Response{say("answer")}})
+		if err := a.Prompt(t.Context(), info.ID, text); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := a.Wait(t.Context(), info.ID); err != nil {
+			t.Fatal(err)
+		}
+		s, _ := a.get(info.ID)
+		var owner []string
+		for _, m := range s.history {
+			if m.Role == llm.RoleUser {
+				owner = append(owner, m.Content)
+			}
+		}
+		a.Close()
+		if want := []string{"first", "second", "third"}[:i+2]; !slices.Equal(owner, want) {
+			t.Fatalf("%q, want %q", owner, want)
+		}
+	}
+}

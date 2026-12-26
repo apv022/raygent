@@ -351,3 +351,16 @@ func TestAWaitingApprovalSurvivesABusyChat(t *testing.T) {
 		t.Fatal(out, err)
 	}
 }
+
+// A batch works on after its turn, so it looks at the access of the moment, in a project too.
+func TestABatchStopsWithRevokedProjectAccess(t *testing.T) {
+	a := newAgent(t, &script{steps: []func(llm.Request) llm.Response{say("ok")}}, allowAll)
+	info, _, _ := run(t, a, "hi")
+	s, _ := a.get(info.ID)
+	s.mu.Lock()
+	s.info.Project, s.info.ProjectAccess = "/fixture", AccessOff
+	s.mu.Unlock()
+	if err := a.boxAllowed(s); err == nil {
+		t.Fatal("files are still open to the batch")
+	}
+}

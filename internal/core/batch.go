@@ -647,8 +647,11 @@ func (b *batch) save() error {
 // recordLocked adds l to the ledger on disk and in memory. b.mu must be held.
 func (b *batch) recordLocked(l batchLine) {
 	line, _ := json.Marshal(l)
-	f, err := os.OpenFile(filepath.Join(b.dir, "ledger.jsonl"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	f, err := os.OpenFile(filepath.Join(b.dir, "ledger.jsonl"), os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600)
 	if err == nil {
+		if tornEnd(f) {
+			line = append([]byte{'\n'}, line...)
+		}
 		_, err = f.Write(append(line, '\n'))
 		if cerr := f.Close(); err == nil {
 			err = cerr
@@ -950,10 +953,10 @@ func (a *Agent) shell(ctx context.Context, s *session, script string) (string, e
 
 // boxAllowed reports whether the session's files may be used right now.
 func (a *Agent) boxAllowed(s *session) error {
-	if s.info.Mode == ModeChat && a.access != nil {
-		if mode, _ := a.accessMode(); mode == AccessOff {
-			return errors.New("file access was revoked")
-		}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.modeLocked() == AccessOff {
+		return errors.New("file access was revoked")
 	}
 	return nil
 }
