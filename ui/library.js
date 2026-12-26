@@ -33,6 +33,7 @@ export async function loadLibrary() {
   renderHead();
   if (state.cur && !state.libChat && state.sessionsLoaded && !state.sessions.some((s) => s.id === state.cur) && libOnly().some((s) => s.id === state.cur)) follow(state.cur);
 }
+
 export async function followLibrary(id) {
   const gen = state.gen;
   const meta = libOnly().find((s) => s.id === id);
@@ -52,6 +53,7 @@ export async function followLibrary(id) {
   renderLibNote();
   renderAll(true);
 }
+
 export function renderLibNote() {
   const n = $('lib-note'), c = state.libChat;
   n.hidden = !c;

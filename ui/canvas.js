@@ -5,6 +5,7 @@ import { toast } from '/kit/kit.js';
 import { artifactFileName, markdown, webLinks } from '/lib.js';
 import { $menu, hideMenu, popMenu } from '/menus.js';
 import { $mm } from '/models.js';
+import { renderPane, stopPane } from '/processes.js';
 import { drawerOpen } from '/sidebar.js';
 import { call, html, raw, render } from '/sol.js';
 import { $, $app, $scroll, $text, enc, fail, state } from '/state.js';
@@ -31,6 +32,7 @@ if (globalThis.visualViewport) {
   vv.addEventListener('resize', fit);
   fit();
 }
+
 let artsRequest = 0;
 export async function loadArts(id) {
   const request = ++artsRequest;
@@ -43,15 +45,17 @@ export async function loadArts(id) {
   state.arts = artifacts;
   renderHead();
 }
+
 export function artifactCard(ref) {
   const open = state.canvas && state.canvas.id === ref.id;
   return html`<div class="art-card ${open ? 'is-open' : ''}">
     <span class="art-icon" aria-hidden="true"><sol-icon name="${ref.kind === 'html' ? 'grid' : 'file'}"></sol-icon></span>
     <span class="art-text"><span class="art-title">${ref.title || 'Untitled'}</span>
       <span class="why">${ref.kind === 'html' ? 'Interactive page' : 'Document'} · version ${ref.rev}</span></span>
-    <button type="button" class="mini mini-go" data-art-open="${ref.id}">${open ? 'Showing' : 'Open'}</button>
+    <button type="button" class="mini" data-art-open="${ref.id}">${open ? 'Showing' : 'Open'}</button>
   </div>`;
 }
+
 let canvasRequest = 0;
 export async function openCanvas(id, rev = 0) {
   const request = ++canvasRequest;
@@ -65,8 +69,9 @@ export async function openCanvas(id, rev = 0) {
   showCanvas();
   renderCanvas();
   renderTimeline(false);
-  $('canvas-close').focus({ preventScroll: true });
+  $canvas.focus({ preventScroll: true });
 }
+
 // showCanvas opens the canvas: beside the chat on wide screens, docked above the composer on
 // narrow ones (full height first; the size button shares the room with the conversation).
 const WIDE = matchMedia('(min-width: 1100px)');
@@ -75,36 +80,41 @@ export function showCanvas() {
   $canvas.hidden = false;
   $app.dataset.canvas = 'open';
 }
+
 function setCanvasSize(v) {
   $app.dataset.canvasSize = v;
   const b = $('canvas-size');
   b.setAttribute('aria-pressed', v === 'peek' ? 'true' : 'false');
   b.setAttribute('aria-label', v === 'peek' ? 'Give the canvas the whole space' : 'Show the chat too');
 }
+
 $('canvas-size').addEventListener('click', () => {
   setCanvasSize($app.dataset.canvasSize === 'peek' ? 'full' : 'peek');
   if ($app.dataset.canvasSize === 'peek') $scroll.scrollTop = $scroll.scrollHeight;
 });
+
 // ---- canvas tabs: several artifacts open at once; each keeps its version and source/preview
 // choice while you switch (the page itself reloads when you come back to it).
 function syncTab() {
   const c = state.canvas;
-  if (!c || c.changes) return;
+  if (!c || !c.meta) return;
   let t = state.tabs.find((x) => x.id === c.id);
   if (!t) { t = { id: c.id }; state.tabs.push(t); }
   Object.assign(t, { rev: c.rev, title: c.meta.title || 'Untitled', kind: c.meta.kind, source: c.source });
   renderTabs();
 }
+
 function renderTabs() {
   const el = $('canvas-tabs');
   el.hidden = state.tabs.length < 2;
   if (el.hidden) { render(el, html``); return; }
-  const cur = state.canvas && !state.canvas.changes ? state.canvas.id : null;
+  const cur = state.canvas?.meta ? state.canvas.id : null;
   render(el, html`${state.tabs.map((t) => html`<span class="ctab ${t.id === cur ? 'is-on' : ''}">
     <button type="button" role="tab" class="ctab-b" data-tab="${t.id}" aria-selected="${t.id === cur ? 'true' : 'false'}" tabindex="${t.id === cur ? '0' : '-1'}" title="${t.title}">${t.title}</button>
     <button type="button" class="ctab-x" data-tab-close="${t.id}" aria-label="Close ${t.title}" tabindex="-1">×</button></span>`)}`);
   el.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
+
 function closeTab(id) {
   const i = state.tabs.findIndex((t) => t.id === id);
   if (i < 0) return;
@@ -113,12 +123,14 @@ function closeTab(id) {
   if (!state.tabs.length) { closeCanvas(); return; }
   if (wasCur) { const n = state.tabs[Math.min(i, state.tabs.length - 1)]; openCanvas(n.id, n.rev); } else renderTabs();
 }
+
 $('canvas-tabs').addEventListener('click', (e) => {
   const x = e.target.closest('[data-tab-close]');
   if (x) { closeTab(x.dataset.tabClose); return; }
   const b = e.target.closest('[data-tab]');
   if (b) { const t = state.tabs.find((y) => y.id === b.dataset.tab); if (t) openCanvas(t.id, t.rev); }
 });
+
 $('canvas-tabs').addEventListener('keydown', (e) => {
   const tabs = [...$('canvas-tabs').querySelectorAll('[data-tab]')];
   const i = tabs.indexOf(document.activeElement);
@@ -134,6 +146,7 @@ $('canvas-tabs').addEventListener('keydown', (e) => {
   const t = state.tabs.find((y) => y.id === tabs[n].dataset.tab);
   if (t) openCanvas(t.id, t.rev).then(() => $('canvas-tabs').querySelector('[aria-selected="true"]')?.focus());
 });
+
 export function closeCanvas() {
   canvasRequest++;
   if (!state.canvas) return;
@@ -141,6 +154,7 @@ export function closeCanvas() {
   renderTabs();
   render($('canvas-links'), html``);
   $('canvas-links').hidden = true;
+  stopPane();
   state.canvas = null;
   $canvas.hidden = true;
   delete $app.dataset.canvas;
@@ -149,12 +163,14 @@ export function closeCanvas() {
   previewLive = null;
   renderTimeline(false);
 }
+
 export function renderCanvas() {
   const c = state.canvas;
   if (!c) return;
   $('canvas-saved').hidden = true;
   if (c.changes) { renderChanges(); return; }
-  for (const id of ['canvas-rev', 'canvas-source', 'canvas-download', 'canvas-copy', 'canvas-use', 'canvas-drive']) $(id).hidden = false;
+  if (c.proc || c.log) { renderPane(); return; }
+  for (const id of ['canvas-rev', 'canvas-source', 'canvas-use', 'canvas-more']) $(id).hidden = false;
   const m = c.meta, html_ = m.kind === 'html';
   $('canvas-title').textContent = m.title || 'Untitled';
   $('canvas-kind').textContent = html_ ? 'HTML' : 'Markdown';
@@ -182,6 +198,7 @@ export function renderCanvas() {
     watchPreview($cbody.querySelector('.art-frame'));
   }
 }
+
 // "Open externally": the web links the artifact contains, as ordinary links the person clicks
 // here (a user gesture in the app, not something the preview does: its sandbox has no pop-ups
 // and no navigation). They open in the browser with no opener and no referrer. On Android the
@@ -195,11 +212,13 @@ function renderLinks(c) {
     <ul class="link-list">${links.map((l) => html`<li><a href="${l.href}" target="_blank" rel="noopener noreferrer nofollow external" referrerpolicy="no-referrer" data-ext>${l.label}</a></li>`)}</ul>
     <p class="why">Opens in your browser, outside Raygent.</p></details>`);
 }
+
 $('canvas-browser').addEventListener('click', () => {
   const c = state.canvas;
-  if (!c || c.changes || c.meta.kind !== 'html' || !ANDROID) return;
+  if (!c?.meta || c.meta.kind !== 'html' || !ANDROID) return;
   RaygentAndroid.openInBrowser(c.content);
 });
+
 // watchPreview waits for the probe the server appends to a preview. Only that one message,
 // from that frame, is read, and all it does is hide the "static" note.
 let previewLive = null;
@@ -213,9 +232,10 @@ function watchPreview(frame) {
 addEventListener('message', (e) => {
   if (previewLive && e.source === previewLive.frame.contentWindow && e.data && e.data.raygentPreview === 'live') previewLive.live = true;
 });
+
 function downloadArtifact() {
   const c = state.canvas;
-  if (!c || c.changes) return;
+  if (!c || !c.meta) return;
   const blob = new Blob([c.content], { type: c.meta.kind === 'html' ? 'text/html' : 'text/markdown' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -225,13 +245,18 @@ function downloadArtifact() {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
+
 $('canvas-close').addEventListener('click', closeCanvas);
+$('canvas-more').addEventListener('click', (e) => {
+  e.stopPropagation();
+  popMenu($('canvas-more'), [{ act: 'art-drive', icon: 'folder', label: 'Save to Drive' }, { act: 'art-copy', icon: 'copy', label: 'Duplicate' }, { act: 'art-download', icon: 'download', label: 'Download' }]);
+});
 $('canvas-download').addEventListener('click', downloadArtifact);
-$('canvas-source').addEventListener('click', () => { if (state.canvas && !state.canvas.changes) { state.canvas.source = !state.canvas.source; renderCanvas(); } });
-$('canvas-rev').addEventListener('change', (e) => { if (state.canvas && !state.canvas.changes) openCanvas(state.canvas.id, +e.target.value); });
+$('canvas-source').addEventListener('click', () => { if (state.canvas?.meta) { state.canvas.source = !state.canvas.source; renderCanvas(); } });
+$('canvas-rev').addEventListener('change', (e) => { if (state.canvas?.meta) openCanvas(state.canvas.id, +e.target.value); });
 $('canvas-restore').addEventListener('click', async () => {
   const c = state.canvas;
-  if (!c || c.changes) return;
+  if (!c || !c.meta) return;
   try {
     const out = await call('raygent.artifact_restore', { id: c.id, rev: c.rev });
     toast(`Restored version ${c.rev} as version ${out.artifact.rev}.`);
@@ -239,11 +264,12 @@ $('canvas-restore').addEventListener('click', async () => {
     if (state.cur) loadArts(state.cur);
   } catch (err) { fail(err); }
 });
+
 // Save to Drive: the shown version becomes a plain file in the owner's Sol Drive (the Files app
 // writes it, Sol authorizes it). The toast names the saved path; a failure says whether to retry.
 $('canvas-drive').addEventListener('click', async () => {
   const c = state.canvas;
-  if (!c || c.changes) return;
+  if (!c || !c.meta) return;
   const b = $('canvas-drive');
   b.disabled = true;
   try {
@@ -268,9 +294,10 @@ $('canvas-drive').addEventListener('click', async () => {
     if (openFile) openFile.onclick = () => RaygentAndroid.openFile(link);
   } catch (err) { fail(err); } finally { b.disabled = false; }
 });
+
 $('canvas-copy').addEventListener('click', async () => {
   const c = state.canvas;
-  if (!c || c.changes) return;
+  if (!c || !c.meta) return;
   try {
     const out = await call('raygent.artifact_duplicate', { id: c.id, rev: c.rev });
     toast(`Copied to “${out.artifact.title}”. The original is unchanged.`);
@@ -278,14 +305,16 @@ $('canvas-copy').addEventListener('click', async () => {
     if (state.cur) loadArts(state.cur);
   } catch (err) { fail(err); }
 });
+
 // Use in chat: the shown version goes into the next message as an attached file, exactly as
 // a file from disk would. Nothing is sent until the owner sends.
 $('canvas-use').addEventListener('click', () => {
   const c = state.canvas;
-  if (!c || c.changes) return;
+  if (!c || !c.meta) return;
   useInChat(c);
   if (!WIDE.matches) closeCanvas();
 });
+
 function useInChat(c) {
   if (bytes(c.content) > 512 * 1024) { toast('This artifact is over 512 KB, too big to attach to a message.', { kind: 'error' }); return; }
   const name = artifactFileName(c.meta.title, c.meta.kind);
@@ -297,15 +326,18 @@ function useInChat(c) {
   $text.focus();
   toast(`${name} (version ${c.rev}) is attached to your next message.`);
 }
+
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && state.canvas && $menu.hidden && $mm.hidden && !drawerOpen() && !document.querySelector('sol-dialog > dialog[open]')) closeCanvas();
+  if (e.key === 'Escape' && state.canvas && $menu.hidden && $mm.hidden && !drawerOpen() && !document.querySelector('dialog[open]')) closeCanvas();
 });
+
 // showArtsMenu lists this chat's artifacts: to open one, or (from the +) to attach one to the
 // next message, exactly as Use in chat does.
 export function showArtsMenu(anchor, { attach = false } = {}) {
   const items = [...state.arts].reverse().map((a) => ({ act: attach ? 'attach-art' : 'art', arg: a.id, icon: a.kind === 'html' ? 'grid' : 'file', label: a.title || 'Untitled' }));
   if (items.length) popMenu(anchor, items, null, { above: attach });
 }
+
 export async function attachArtifact(id) {
   const gen = state.gen;
   try {
@@ -315,6 +347,7 @@ export async function attachArtifact(id) {
     useInChat({ id, rev: out.rev, meta: out.artifact, content: out.content });
   } catch (err) { if (gen === state.gen) fail(err); }
 }
+
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-art-open]');
   if (!b) return;

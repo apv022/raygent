@@ -32,6 +32,7 @@ export async function openDrive(folder = '', name = '', op = 'list') {
   $('drive-runner').textContent = (st.host_name || 'This device') + ' · Private preview. File text stays out of Chat history and model requests.';
   browseDrive(folder, name, op);
 }
+
 async function browseDrive(folder, name = '', op = 'list', offset = 0) {
   selectionAbort?.abort();
   const controller = selectionAbort = new AbortController();
@@ -76,10 +77,12 @@ async function browseDrive(folder, name = '', op = 'list', offset = 0) {
     if (!controller.signal.aborted) status.textContent = 'Check Sol and update Raygent on the selected runner.';
   }
 }
+
 $('drive-form').addEventListener('submit', e => {
   e.preventDefault();
   if (selectionRunner !== undefined) browseDrive($('drive-path').value.trim().replace(/^SolDrive\//i,'').replace(/\/$/,''));
 });
+
 export function drivePrompt(text) {
   const match = /^(what['’]s in|what is in|list|read|summari[sz]e)\s+(?:my\s+)?SolDrive(?:\/(.*?))?\??$/i.exec(text);
   if (!match) return false;

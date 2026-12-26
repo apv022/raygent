@@ -1,6 +1,5 @@
 // Settings and the model forms.
 import { appearancePanel, setAppearance } from '/appearance.js';
-import { closeCanvas } from '/canvas.js';
 import { keepDraft, renderHead } from '/chat.js';
 import { gptFollow, gptSection, loadGPT } from '/chatgpt.js';
 import { chatToolsPanel, loadGrants } from '/files.js';
@@ -9,16 +8,14 @@ import { Catalogs, agentIcon, agentName, normBase } from '/lib.js';
 import {
   $mm, catalogMessage, closeModelMenu, hostOf, models, placeModelMenu, renderModels
 } from '/models.js';
-import { planningPanel } from '/planning.js';
+import { onLeave, showPage } from '/pages.js';
 import { reader } from '/readaloud.js';
 import { runnerPanel } from '/runners.js';
-import { schedulesPanel } from '/schedules.js';
-import { closeDrawer, seeSchedule } from '/sidebar.js';
 import { call, html, raw, render } from '/sol.js';
 import { speechSetup } from '/speech.js';
 import { $, $notes, fail, state } from '/state.js';
 import { renderTimeline } from '/timeline.js';
-import { dictating, endCall, usesKokoro, voice } from '/voice.js';
+import { endCall, usesKokoro, voice } from '/voice.js';
 
 // ---------- status ----------
 
@@ -31,29 +28,78 @@ export async function loadStatus() {
   render($notes, html`${notes}`);
   return s;
 }
+
 // ---------- settings ----------
 
-$('runner-chip').addEventListener('click', async () => {
-  await openSettings();
-  $('settings-body').querySelector('[data-host]')?.focus();
-});
-export function showStatus() { openSettings(); }
-export async function openSettings() {
-  dictating.discard();
-  closeDrawer(false);
-  closeCanvas();
-  $('chat').hidden = true;
-  $('settings').hidden = false;
+// Settings is a list of sections beside one open section; on a phone the list is the first
+// screen and a section slides over it. Every section stays in the page, so a form keeps what
+// was typed while another is open.
+const SECTIONS = [
+  ['runner', 'Runner', 'device'], ['model', 'Models', 'bolt'], ['general', 'Appearance', 'sun'], ['voice', 'Voice', 'play'], ['tools', 'Tools & approvals', 'lock'],
+  ['notices', 'Notifications', 'bell'], ['instructions', 'Instructions', 'edit'], ['rules', 'Rules', 'file'], ['about', 'About', 'info'],
+];
+let section = 'runner', has = [];
+const NARROW = matchMedia('(max-width: 760px)');
+
+/** showSection opens one section. listed is false when a phone should show the list instead. */
+function showSection(name, deep = true) {
+  if (!has.includes(name)) name = has[0] || 'runner';
+  section = name;
+  $('settings').dataset.level = deep ? 'section' : 'list';
+  for (const el of $('settings-body').children) if (el.dataset.section) el.hidden = el.dataset.section !== name;
+  for (const b of $('settings-nav').children) b.setAttribute('aria-current', b.dataset.set === name ? 'page' : 'false');
+  $('settings-title').textContent = NARROW.matches && deep ? SECTIONS.find((s) => s[0] === name)?.[1] || 'Settings' : 'Settings';
+}
+
+export function showStatus() { openSettings(state.status?.remote || state.settings?.client_only ? 'runner' : 'model'); }
+
+export async function openSettings(name = '') {
+  showPage('settings');
+  if (name) section = name;
+  const deep = !!name || !NARROW.matches;
+  $('settings').dataset.level = deep ? 'section' : 'list';
   await Promise.all([loadStatus(), loadSettings(false)]);
   renderSettings();
+  showSection(section, deep);
+  $('settings-scroll').scrollTop = 0;
 }
-export function closeSettings() {
+
+onLeave('settings', () => {
   const key = $('settings-body').querySelector('[data-runner-model] [name=key]');
   if (key) key.value = '';
-  $('settings').hidden = true;
-  $('chat').hidden = false;
-  seeSchedule();
+});
+
+/** settingsBack goes from a section to the list on a phone, else back to the chat. */
+export function settingsBack() {
+  if (NARROW.matches && $('settings').dataset.level === 'section') { showSection(section, false); return; }
+  showPage('chat');
 }
+
+$('settings-nav').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-set]');
+  if (!b) return;
+  showSection(b.dataset.set);
+  $('settings-scroll').scrollTop = 0;
+});
+NARROW.addEventListener('change', () => { if (!$('settings').hidden) showSection(section); });
+
+/** chooseRunner makes a paired device (or 'local', or '' for automatic) run tasks from now on. */
+export async function chooseRunner(id, name) {
+  if (state.files.length) {
+    renderSettings();
+    toast('Send or remove attached files before changing runners.');
+    return;
+  }
+  try {
+    keepDraft();
+    reader.stop();
+    if (voice.on) endCall();
+    state.settings = await call('raygent.save_settings', { host: { id, name } });
+    toast(state.settings.host ? `Runner selected · ${state.settings.host_name}` : state.settings.client_only ? 'Checking paired computers…' : 'Using this device.');
+    setTimeout(() => location.reload(), 500);
+  } catch (err) { fail(err); }
+}
+
 // iconDataURL turns a chosen image into a square PNG data URL, cropped to the centre and
 // scaled to 128 px (96 px if that is still too big for the core's 48 KB cap).
 async function iconDataURL(file) {
@@ -75,6 +121,7 @@ async function iconDataURL(file) {
     throw new Error('That picture is too detailed to keep small. Try a simpler one.');
   } finally { URL.revokeObjectURL(url); }
 }
+
 // showAgentIcon puts the agent's picture in the tab (favicon) and the call view.
 export function showAgentIcon() {
   const src = agentIcon(state.settings);
@@ -83,6 +130,7 @@ export function showAgentIcon() {
   const face = $('call-face');
   if (face && face.getAttribute('src') !== src) face.setAttribute('src', src);
 }
+
 export async function loadSettings(show = true) {
   const [settings] = await Promise.all([call('raygent.settings', {}).catch(() => null), loadGrants()]);
   state.settings = settings;
@@ -93,8 +141,12 @@ export async function loadSettings(show = true) {
   if (!show) return;
   renderSettings();
 }
-const PROVIDERS = [
+
+// Anthropic's and Google's own addresses select their own APIs; every other one speaks OpenAI's.
+export const PROVIDERS = [
   ['OpenAI', 'https://api.openai.com/v1'],
+  ['Anthropic', 'https://api.anthropic.com'],
+  ['Google Gemini', 'https://generativelanguage.googleapis.com'],
   ['OpenRouter', 'https://openrouter.ai/api/v1'],
   ['Groq', 'https://api.groq.com/openai/v1'],
   ['DeepSeek', 'https://api.deepseek.com/v1'],
@@ -102,25 +154,30 @@ const PROVIDERS = [
   ['Ollama (this machine)', 'http://127.0.0.1:11434/v1'],
   ['LM Studio (this machine)', 'http://127.0.0.1:1234/v1'],
 ];
+const nativeAPI = (url) => /^https:\/\/(api\.anthropic\.com|generativelanguage\.googleapis\.com)\/*$/i.test(String(url || '').trim());
 export function protocolFields(m, remote = false) {
   const choices = (values, selected) => values.map(([value, label]) =>
     html`<option value="${value}" ${selected === value ? raw('selected') : ''}>${label}</option>`);
   const keep = remote ? [['', 'Keep saved or use default']] : [];
-  return html`<label>API protocol<select name="api" class="select">
+  return html`<details class="fold"><summary>Reasoning and protocol</summary><div class="fold-body">
+  <label class="api-row" ${nativeAPI(m?.base_url) ? raw('hidden') : ''}>API protocol<select name="api" class="select">
     ${choices([...keep, ['auto', 'Automatic'], ['responses', 'Responses'], ['chat', 'Chat Completions']], remote ? '' : m?.api || 'auto')}
   </select></label>
   <label>Reasoning effort<select name="reasoning_effort" class="select">
-    ${choices([...keep, ['default', 'Model default'], ...['none','minimal','low','medium','high','xhigh'].map(v => [v, v])], remote ? '' : m?.reasoning_effort || 'default')}
+    ${choices([...keep, ['default', 'Model default'], ...['none','minimal','low','medium','high','xhigh','max'].map(v => [v, v])], remote ? '' : m?.reasoning_effort || 'default')}
   </select></label>
-  <p class="why">Automatic uses Responses for known OpenAI reasoning models on api.openai.com/v1 and Chat Completions elsewhere. Choose Model default if unsure which efforts the model supports.</p>`;
+  <p class="why">Automatic uses Responses for known OpenAI reasoning models on api.openai.com/v1 and Chat Completions elsewhere. Choose Model default if unsure which efforts the model supports.</p></div></details>`;
 }
+
 function protocolValues(data) {
   return {api: data.get('api') || undefined, reasoning_effort: data.get('reasoning_effort') || undefined};
 }
+
 function resetProtocol(f) {
   f.elements.namedItem('api').selectedIndex = 0;
   f.elements.namedItem('reasoning_effort').selectedIndex = 0;
 }
+
 // A model form: provider, endpoint, a searchable model picker that lists what THIS form's
 // endpoint advertises (raygent.models with base_url), and the key. Cheap can use the main model.
 function modelForm(role, m) {
@@ -132,7 +189,7 @@ function modelForm(role, m) {
     <label>Provider<select name="provider" class="select" data-provider>
       ${!main ? html`<option value="" ${!url ? raw('selected') : ''}>Same as the main model</option>` : ''}
       ${PROVIDERS.map(([n, u]) => html`<option value="${u}" ${u === url ? raw('selected') : ''}>${n}</option>`)}
-      <option value="custom" ${url && !known ? raw('selected') : ''}>Other (OpenAI-compatible)</option>
+      <option value="custom" ${url && !known ? raw('selected') : ''}>${url && !known && m?.provider && m.provider !== 'chatgpt' ? `Other (${m.provider} API)` : 'Other (OpenAI-compatible)'}</option>
     </select></label>
     <label class="ep-row">Endpoint<input name="base_url" type="url" ${main ? raw('required') : ''} value="${url}" data-endpoint></label>
     <div class="pick-field">
@@ -153,6 +210,7 @@ function modelForm(role, m) {
     ${!main && m ? html`<button type="button" class="mini" data-drop-cheap>Use the main model</button>` : ''}</div>
   </form>`;
 }
+
 // ---------- the settings model pickers ----------
 
 export const cats = new Catalogs((args) => call('raygent.models', args));
@@ -165,11 +223,13 @@ export function setFormModel(f, name) {
   f.querySelector('[name=model]').value = name;
   updatePicker(f);
 }
+
 export function setManual(f, on) {
   manual[f.dataset.role] = on;
   updatePicker(f);
   if (on) f.querySelector('[name=model]').focus();
 }
+
 // updatePicker shows the form's model and the state of its endpoint's list, in place (a
 // re-render would lose what was typed into the form).
 function updatePicker(f) {
@@ -183,6 +243,8 @@ function updatePicker(f) {
   f.querySelector('[data-refresh]').disabled = same;
   f.querySelector('.ep-row').hidden = same;
   f.querySelector('.key-row').hidden = same;
+  f.querySelector('.fold').hidden = same;
+  f.querySelector('.api-row').hidden = nativeAPI(f.querySelector('[name=base_url]').value);
   f.querySelector('label.check').hidden = same;
   if (same) input.value = '';
   f.querySelector('.picker-value').textContent = same ? 'The main model' : model || 'Choose a model';
@@ -200,6 +262,7 @@ function updatePicker(f) {
   st.innerHTML += man ? ' <button type="button" class="linkish" data-picker-list>Choose from the list</button>' : '';
   if (!$mm.hidden && models.picker?.role === role) renderModels();
 }
+
 // refreshCatalog lists the models of the form's endpoint now. Only the key typed into this
 // form goes with it; otherwise the server uses a saved key only for its own saved endpoint.
 export async function refreshCatalog(role, f = formOf(role), force = false) {
@@ -212,6 +275,7 @@ export async function refreshCatalog(role, f = formOf(role), force = false) {
   updatePicker(f);
   if (await p) updatePicker(formOf(role));
 }
+
 function openPicker(f, anchor) {
   models.picker = { role: f.dataset.role, form: f, anchor };
   $('model-filter').value = '';
@@ -221,11 +285,14 @@ function openPicker(f, anchor) {
   $('model-filter').focus();
   refreshCatalog(f.dataset.role, f);
 }
+
 let endpointTimer = 0;
 $('settings-body').addEventListener('input', (e) => {
   if (e.target.name === 'base_url' && e.target.form?.elements.namedItem('api')) resetProtocol(e.target.form);
-  if (e.target.name === 'base_url' && e.target.form?.hasAttribute('data-runner-model'))
+  if (e.target.name === 'base_url' && e.target.form?.hasAttribute('data-runner-model')) {
     e.target.form.elements.namedItem('key').value = '';
+    e.target.form.querySelector('.api-row').hidden = nativeAPI(e.target.value);
+  }
   const f = e.target.closest('form.setup');
   if (!f) return;
   if (e.target.matches('[data-endpoint]')) {
@@ -240,6 +307,7 @@ $('settings-body').addEventListener('input', (e) => {
   if (e.target.matches('[data-key]')) f.dataset.keyFor = formBase(f);
   if (e.target.matches('[name=model]')) updatePicker(f);
 });
+
 $('settings-body').addEventListener('click', (e) => {
   const pk = e.target.closest('[data-picker]');
   if (pk) {
@@ -253,36 +321,36 @@ $('settings-body').addEventListener('click', (e) => {
   if (rf) { refreshCatalog(rf.dataset.refresh, rf.closest('form'), true); return; }
   if (e.target.closest('[data-picker-list]')) { const f = e.target.closest('form'); setManual(f, false); openPicker(f, f.querySelector('[data-picker]')); }
 }, true);
+
 $('settings-body').addEventListener('keydown', (e) => {
   const pk = e.target.closest('[data-picker]');
   if (pk && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); openPicker(pk.closest('form'), pk); }
 });
+
 export function renderSettings() {
   const s = state.status || {}, st = state.settings;
-  const sb = s.sandbox || {};
-  if (!st) {
-    render($('settings-body'), html`${appearancePanel()}<p class="why">Settings unavailable. Reopen Settings to try again.</p>`);
-    afterSettingsRender();
-    return;
-  }
+  const parts = st ? sections(s, st) : { general: appearancePanel(), about: html`<section class="sec"><h2>Settings unavailable</h2><p class="why">Reopen Settings to try again.</p></section>` };
+  has = SECTIONS.map((x) => x[0]).filter((k) => parts[k]);
+  render($('settings-nav'), html`${SECTIONS.filter((x) => parts[x[0]]).map(([k, title, icon]) => html`<button type="button" class="set-item" data-set="${k}"><sol-icon name="${icon}"></sol-icon><span>${title}</span><span class="set-v">${brief(k, s, st || {})}</span><sol-icon class="set-c" name="chevron"></sol-icon></button>`)}`);
+  render($('settings-body'), html`${has.map((k) => html`<div class="set-page" data-section="${k}">${parts[k]}</div>`)}`);
+  afterSettingsRender();
+  showSection(section, $('settings').dataset.level !== 'list');
+}
+
+// brief is the current value shown beside a section's name on a phone.
+function brief(k, s, st) {
+  return { runner: st.host_name || (st.client_only ? 'Choose' : 'This device'), model: s.model_configured ? s.model : s.remote ? '' : 'Set up', general: { auto: 'System', light: 'Light', dark: 'Dark', sol: 'Sol' }[document.documentElement.dataset.appearance] || '',
+    tools: st.auto ? 'Auto mode' : '', notices: st.notify ? 'On' : 'Off', about: s.version || '' }[k] || '';
+}
+
+function sections(s, st) {
+  const sb = s.sandbox || {}, own = !st.client_only && !st.host; // this device runs the tasks
   st.rules ??= [];
   const sel = state.ruleSel && st.rules.find((r) => r.name === state.ruleSel) ? state.ruleSel : (st.rules[0]?.name || '');
   const rf = st.rules.find((r) => r.name === sel);
-  render($('settings-body'), html`
-    ${runnerPanel(st, s)}
-    ${st.sol && (!st.client_only || st.host) ? html`<section class="sec" data-jobs></section>` : ""}
-    ${st.sol && (!st.client_only || st.host) ? html`<section class="sec" data-daily>Checking daily planning…</section>` : ""}
-    <section class="sec">
-      <h2>Speaking voice</h2>
-      <select class="select" data-speech aria-label="Speaking voice">
-        <option value="piper">Piper · default</option>
-        <option value="kokoro" disabled>Kokoro · English</option>
-      </select>
-      <p class="why" data-speech-note role="status">Checking the selected runner…</p>
-      <div class="row-actions" data-kokoro-actions></div>
-    </section>
-    ${chatToolsPanel()}
-    ${appearancePanel()}
+  const tools = chatToolsPanel();
+  return {
+    runner: html`${runnerPanel(st, s)}
     ${globalThis.RaygentAndroid ? html`<section class="sec"><h2>Sol on this phone</h2>
       ${RaygentAndroid.solConnected() && RaygentAndroid.solNeedsReconnect && RaygentAndroid.solNeedsReconnect()
         ? html`<p class="why">Connected, but Sol has not allowed Raygent to reach your other devices yet, so chats and tasks on your computers can't be opened from this phone. Reconnect and allow it.</p>
@@ -292,71 +360,77 @@ export function renderSettings() {
           <div class="row-actions"><button type="button" class="mini" data-sol="off">Disconnect</button></div>`
         : html`<p class="why">Connect to Sol to find your computers and use their configured models.</p>
           <div class="row-actions"><button type="button" class="save" data-sol="on">Connect to Sol</button></div>`}
-    </section>` : ''}
+    </section>` : ''}`,
+    model: own ? html`<section class="sec"><h2>Main model</h2>
+      <p class="why">Answers in chats and Coder. Keys stay on this device.</p>
+      ${modelForm('main', st.main)}</section>
+    <section class="sec"><h2>Cheap model</h2>
+      <p class="why">Optional. Learns memory and skills and writes summaries.</p>
+      ${modelForm('cheap', st.cheap)}
+    </section>
+    ${gptSection()}` : '',
+    general: html`${appearancePanel()}
     <section class="sec"><h2>Agent</h2>
       <p class="why">Shown in chats, calls and the browser tab.</p>
       <div class="agent-face-row"><img class="agent-face" src="${agentIcon(st)}" alt="The agent's picture">
         <label class="mini">Choose picture<input id="agent-icon-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden></label>
         ${st.agent_icon ? html`<button id="agent-icon-clear" class="mini" type="button">Use Raygent's mark</button>` : ''}</div>
       <form id="agent-name" class="explain"><input name="name" maxlength="40" placeholder="Raygent" value="${st.agent_name || ''}" aria-label="Agent name"><button type="submit" class="mini mini-go">Save</button></form>
-    </section>
-    ${st.client_only || st.host ? '' : html`<section class="sec"><h2>Model</h2>
-      <p class="why">Any OpenAI-compatible endpoint: OpenAI is <code>https://api.openai.com/v1</code>, OpenRouter <code>https://openrouter.ai/api/v1</code>. Keys stay on this device.</p>
-      ${modelForm('main', st.main)}
-      <h3>Cheap model</h3>
-      <p class="why">Used for learning memory and skills and for summaries. Optional.</p>
-      ${modelForm('cheap', st.cheap)}
-    </section>
-
-    ${gptSection()}`}
-
-    ${st.sol && !st.client_only ? html`<section class="sec"><h2>Task notifications</h2>
-      <label>Send notices from this host
+    </section>`,
+    voice: html`<section class="sec">
+      <h2>Speaking voice</h2>
+      <select class="select" data-speech aria-label="Speaking voice">
+        <option value="piper">Piper · default</option>
+        <option value="kokoro" disabled>Kokoro · English</option>
+      </select>
+      <p class="why" data-speech-note role="status">Checking the selected runner…</p>
+      <div class="row-actions" data-kokoro-actions></div>
+    </section>`,
+    tools: own || String(tools?.value ?? tools).trim() ? html`${tools}
+    ${own ? html`<section class="sec"><h2>Coder and approvals</h2>
+      <label class="switch"><input type="checkbox" data-setting="auto" ${st.auto ? raw('checked') : ''} ${st.auto_locked ? raw('disabled') : ''}>
+        <span><strong>Auto mode</strong>
+        <span class="why">Don't stop to ask about steps your rules mark for review. Denied steps stay denied.${st.auto_locked ? ' Turned on when Raygent was started.' : ''}</span></span></label>
+      <p class="why">Each Coder task mounts only your project at /work. New tasks include curl and outbound internet unless the runner explicitly disables it. Existing offline tasks keep their packages and stay offline. For internet, start a new task with the same folder and reinstall dependencies.</p>
+    </section>` : ''}` : '',
+    notices: st.sol && !st.client_only ? html`<section class="sec"><h2>Task notifications</h2>
+      <label class="set-field">Send notices from this host to
       <select class="select" data-notices>
         <option value="off" ${!st.notify ? raw('selected') : ''}>Off</option>
         <option value="" ${st.notify && !st.notify_device ? raw('selected') : ''}>This device</option>
         ${(st.devices || []).map((d) => html`<option value="${d.id}" ${st.notify && st.notify_device === d.id ? raw('selected') : ''}>${d.name || d.id}</option>`)}
       </select></label>
       <p class="why">Remote notices need both devices online and notifications allowed in Sol on the receiving device. No offline queue. Tap a notice to open the chat.</p>
-    </section>` : ''}
-    ${st.client_only || st.host ? '' : html`<section class="sec"><h2>Coder and approvals</h2>
-      <p class="why">Each Coder task mounts only your project at /work. New tasks include curl and outbound internet unless the runner explicitly disables it. Existing offline tasks keep their packages and stay offline. For internet, start a new task with the same folder and reinstall dependencies.</p>
-      <label class="switch"><input type="checkbox" data-setting="auto" ${st.auto ? raw('checked') : ''} ${st.auto_locked ? raw('disabled') : ''}>
-        <span><strong>Auto mode</strong>
-        <span class="why">Don't stop to ask about steps your rules mark for review. Denied steps stay denied.${st.auto_locked ? ' Turned on when Raygent was started.' : ''}</span></span></label>
-    </section>
-
-    <section class="sec"><h2>Instructions</h2>
+    </section>` : '',
+    instructions: own ? html`<section class="sec"><h2>Instructions</h2>
       <p class="why">AGENT.md: standing instructions read at the start of every session.</p>
-      <form id="agentmd" class="editor"><textarea name="text" rows="10" spellcheck="false">${st.agent_md}</textarea>
+      <form id="agentmd" class="editor"><textarea name="text" rows="14" spellcheck="false" aria-label="Instructions">${st.agent_md}</textarea>
         <div class="row-actions"><button type="submit" class="save">Save instructions</button></div></form>
-    </section>
-
-    <section class="sec"><h2>Rules</h2>
+    </section>` : '',
+    rules: own ? html`<section class="sec"><h2>Rules</h2>
       <p class="why">What the agent may do. A save is checked first, against the rule tests too; a broken ruleset is never kept.</p>
       <div class="tabs" role="tablist">${st.rules.map((r) => html`<button type="button" role="tab" class="tab" aria-selected="${r.name === sel ? 'true' : 'false'}" data-rulefile="${r.name}">${r.name}</button>`)}</div>
-      ${rf ? html`<form id="rulefile" class="editor" data-name="${rf.name}"><textarea name="text" rows="16" spellcheck="false" class="code">${rf.text}</textarea>
-        <div class="row-actions"><button type="submit" class="save">Save ${rf.name}</button></div></form>` : ''}
-      <h3>Why is a call allowed?</h3>
-      <form id="explain" class="explain"><input name="call" placeholder="e.g. write ~/.ssh/config, shell, fetch example.com" value="${state.explainCall || ''}"><button type="submit" class="mini mini-go">Explain</button></form>
+      ${rf ? html`<form id="rulefile" class="editor" data-name="${rf.name}"><textarea name="text" rows="16" spellcheck="false" class="code" aria-label="${rf.name}">${rf.text}</textarea>
+        <div class="row-actions"><button type="submit" class="save">Save ${rf.name}</button></div></form>` : ''}</section>
+      <section class="sec"><h2>Why is a call allowed?</h2>
+      <form id="explain" class="explain"><input name="call" aria-label="A call to explain" placeholder="e.g. write ~/.ssh/config, shell, fetch example.com" value="${state.explainCall || ''}"><button type="submit" class="mini mini-go">Explain</button></form>
       ${state.explainOut ? html`<pre class="item-body">${state.explainOut}</pre>` : ''}
-    </section>`}
-
-    <section class="sec"><h2>About</h2>
+    </section>` : '',
+    about: html`<section class="sec"><h2>About</h2>
       <dl class="facts">
         <dt>Node</dt><dd>${s.node || ''}</dd>
         <dt>Version</dt><dd>${s.version || ''}</dd>
         <dt>Model</dt><dd>${s.model_configured ? (s.model || 'set up') : 'not set up'}</dd>
-        ${st.host || st.client_only ? '' : html`<dt>Shell</dt><dd>${sb.available ? (sb.reason || 'on') : 'off'}</dd>`}
+        ${own ? html`<dt>Shell</dt><dd>${sb.available ? (sb.reason || 'on') : 'off'}</dd>` : ''}
       </dl>
-    </section>`);
-  afterSettingsRender();
+    </section>
+    <section class="sec"><h2>Keyboard</h2><dl class="facts keys">
+      ${[['Ctrl K', 'Search'], ['Ctrl Shift O', 'New chat'], ['Ctrl B', 'Show or hide history'], ['Enter', 'Send'], ['Ctrl Enter', 'Send when the running task is done'], ['Shift Enter', 'New line'], ['Esc', 'Close the open panel']].map(([k, v]) => html`<dt><kbd>${k}</kbd></dt><dd>${v}</dd>`)}
+    </dl></section>`,
+  };
 }
+
 function afterSettingsRender() {
- const jobsPanel=$('settings-body').querySelector('[data-jobs]');
- if(jobsPanel) schedulesPanel(jobsPanel,state.settings);
-  const daily = $('settings-body').querySelector('[data-daily]');
-  if (daily) planningPanel(daily, state.settings);
   const picker = $('settings-body').querySelector('[data-speech]');
   if (picker) {
     const note = $('settings-body').querySelector('[data-speech-note]');
@@ -373,8 +447,9 @@ function afterSettingsRender() {
     refreshCatalog(f.dataset.role, f);
   }
 }
-$('status-btn').addEventListener('click', openSettings);
-$('settings-back').addEventListener('click', closeSettings);
+
+$('status-btn').addEventListener('click', () => openSettings());
+$('settings-back').addEventListener('click', settingsBack);
 $('settings-body').addEventListener('change', async (e) => {
   const t = e.target;
   if (t.name === 'credential' && t.form?.hasAttribute('data-runner-model')) {
@@ -407,20 +482,13 @@ $('settings-body').addEventListener('change', async (e) => {
     return;
   }
   if (t.dataset.host !== undefined) {
-    const opt = t.selectedOptions[0];
-    try {
-      if (state.files.length) {
-        renderSettings();
-        toast('Send or remove attached files before changing runners.');
-        return;
-      }
-      keepDraft();
-      reader.stop();
-      if (voice.on) endCall();
-      state.settings = await call('raygent.save_settings', { host: { id: t.value, name: opt?.dataset.name || '' } });
-      toast(state.settings.host ? `Runner selected · ${state.settings.host_name}` : state.settings.client_only ? 'Checking paired computers…' : 'Using this device.');
-      setTimeout(() => location.reload(), 500);
-    } catch (err) { fail(err); }
+    await chooseRunner(t.value, t.selectedOptions[0]?.dataset.name || '');
+    return;
+  }
+  if (t.dataset.runnerProvider !== undefined) {
+    const f = t.form, url = f.elements.namedItem('base_url');
+    if (t.value) url.value = t.value; else { url.value = ''; url.focus(); }
+    url.dispatchEvent(new Event('input', { bubbles: true }));
     return;
   }
   if (t.dataset.provider !== undefined) {
@@ -448,6 +516,7 @@ $('settings-body').addEventListener('change', async (e) => {
     renderSettings();
   } catch (err) { fail(err); t.checked = !t.checked; }
 });
+
 globalThis.raygentSolResult = (msg) => toast(msg, { kind: 'error' });
 $('settings-body').addEventListener('click', async (e) => {
   if (e.target.closest('[data-check-voice-control]')) {
@@ -500,6 +569,7 @@ $('settings-body').addEventListener('click', async (e) => {
     try { await call('raygent.setup', { role: 'cheap', base_url: '', model: '' }); toast('The cheap model now uses the main model.'); await loadSettings(); } catch (err) { fail(err); }
   }
 });
+
 $('settings-body').addEventListener('submit', async (e) => {
   const gf = e.target.closest('[data-gpt-use]');
   if (gf) {
@@ -566,4 +636,5 @@ $('settings-body').addEventListener('submit', async (e) => {
     }
   } catch (err) { fail(err); } finally { if (btn) btn.disabled = false; }
 });
+
 $notes.addEventListener('click', (e) => { if (e.target.closest('[data-open-setup]')) showStatus(); });

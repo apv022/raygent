@@ -1,56 +1,96 @@
 // History: the list of chats and coding tasks, and the drawer it becomes on a phone.
 import { closeCanvas } from '/canvas.js';
+import { patch } from '/dom.js';
 import { follow, keepDraft, open, renderAll, renderHead, restoreDraft } from '/chat.js';
 import { listTime, modeOf } from '/lib.js';
 import { libraryTick, loadLibrary } from '/library.js';
 import { $menu, showMenu } from '/menus.js';
 import { loadSettings } from '/settings.js';
-import { html, render } from '/sol.js';
+import { page, showPage } from '/pages.js';
+import { syncProcs } from '/processes.js';
+import { html } from '/sol.js';
+import { renderTimeline } from '/timeline.js';
 import { $, $app, $sessions, $text, allSessions, state } from '/state.js';
 import { dictating, endCall, voice } from '/voice.js';
 import { loadWorkspace } from '/workspace.js';
 
 // ---------- chats ----------
 
+const DAY = 86400000;
+const midnight = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+
+/** groupSessions puts the list in the order it is read: what needs the owner, what runs, then by day; Coder by project. */
+export function groupSessions(list, filter = 'all', now = new Date()) {
+  const out = new Map(), today = midnight(now);
+  const add = (k, s) => { if (!out.has(k)) out.set(k, []); out.get(k).push(s); };
+  for (const s of list) {
+    if (s.state === 'confirming') add('Needs you', s);
+    else if (s.state === 'running') add('Running', s);
+    else if (s.state === 'paused') add('Paused', s);
+  }
+  for (const s of list) {
+    if (['confirming', 'running', 'paused'].includes(s.state)) continue;
+    if (filter === 'coder') { add(s.project ? s.project.replace(/\/+$/, '').split('/').pop() : 'No project', s); continue; }
+    const t = Date.parse(s.updated || 0), days = Math.round((today - midnight(new Date(t))) / DAY);
+    add(days <= 0 ? 'Today' : days === 1 ? 'Yesterday' : days < 7 ? 'This week' : days < 31 ? 'This month' : 'Earlier', s);
+  }
+  return [...out].map(([label, items]) => ({ label, items }));
+}
+
+const TITLES = { failed: 'The last task failed', paused: 'Paused', confirming: 'Waiting for you', running: 'Working' };
+function rowHTML(s) {
+  const unread = s.schedule_notice && localStorage.getItem('raygent.seen.'+s.id)!==s.schedule_notice;
+  const mark = s.state === 'running' ? html`<span class="spin" aria-label="Working"></span>` : s.state === 'confirming' ? html`<span class="dot dot-wait" aria-label="Waiting for you"></span>`
+    : s.state === 'paused' ? html`<span class="dot dot-pause" aria-label="Paused"></span>` : s.state === 'failed' ? html`<span class="dot dot-bad" aria-label="The last task failed"></span>` : unread ? html`<span class="dot dot-new" aria-label="New result"></span>` : '';
+  const b = s.plan?.batch, end = s.state === 'running' && b ? `${Math.floor((b.done / (b.total || 1)) * 100)}%` : listTime(s.updated);
+  return html`<div class="sess st-${s.state}" role="listitem" data-key="${s.id}" aria-current="${s.id === state.cur ? 'page' : 'false'}">
+    ${state.renaming === s.id
+      ? html`<input class="rename" data-rename="${s.id}" value="${s.title || ''}" aria-label="Title">`
+      : html`<button type="button" class="sess-open" data-id="${s.id}" title="${[s.title, TITLES[s.state], s.owner, s.project, s.library && 'in your library'].filter(Boolean).join(' · ')}">${mark}<span class="sess-title">${s.title || 'Untitled'}</span>
+        ${unread ? html`<span class="sess-mode">Unread</span>` : ''}
+        ${modeOf(s) === 'coder' && state.filter !== 'coder' ? html`<span class="sess-mode">Coder</span>` : ''}
+        ${s.library ? html`<span class="sess-mode" title="Read from your chat library">Library</span>` : ''}
+        <span class="sess-time">${end}</span></button>
+        <button type="button" class="sess-more" data-menu="${s.id}" aria-label="More for ${s.title || 'this chat'}" aria-haspopup="menu"><sol-icon name="more"></sol-icon></button>`}
+  </div>`;
+}
+
 export function renderSessions() {
   const q = state.q.trim().toLowerCase();
   const every = allSessions();
   const nArchived = every.filter((s) => s.archived).length;
   if (!nArchived) state.showArchived = false;
-  const shown = every.filter((s) => !!s.archived === state.showArchived);
-  const list = q ? shown.filter((s) => (s.title || '').toLowerCase().includes(q)) : shown;
-  const toggle = nArchived ? html`<button type="button" class="side-archived" data-show-archived>
+  const shown = every.filter((s) => !!s.archived === state.showArchived && (state.filter === 'all' || modeOf(s) === state.filter));
+  const list = q ? shown.filter((s) => `${s.title || ''} ${s.project || ''}`.toLowerCase().includes(q)) : shown;
+  const toggle = nArchived ? html`<button type="button" class="side-archived" data-show-archived data-key="archived">
       <sol-icon name="${state.showArchived ? 'back' : 'folder'}"></sol-icon>${state.showArchived ? 'Back to recent' : `Archived (${nArchived})`}</button>` : '';
   $('recent-label').textContent = state.showArchived ? 'Archived' : 'Recent';
+  for (const b of $('side-filter').children) b.setAttribute('aria-pressed', String(b.dataset.filter === state.filter));
+  $('native-open').hidden = state.filter !== 'coder';
   const err = state.sessionsErr;
-  const note = err ? html`<div class="side-error" role="alert" data-kind="${err.kind}"><strong>${err.kind === 'denied' ? 'Not allowed' : 'Device unavailable'}</strong>
-      <p>${err.message} Showing your chat library.</p></div>`
+  const word = err?.kind === 'denied' ? 'Not allowed' : 'Device unavailable';
+  const fix = err?.kind === 'denied' && globalThis.RaygentAndroid ? html`<button type="button" class="mini" data-sol-reconnect>Reconnect to Sol</button>` : '';
+  const note = err ? html`<div class="side-error" role="alert" data-kind="${err.kind}"><strong>${word}</strong>
+      <p>${err.message}${list.length ? ' Showing your chat library.' : ''}</p>${fix}</div>`
     : state.lib.stale ? html`<p class="side-empty" role="status">Showing the last copy of your library${state.lib.error ? ': ' + state.lib.error : ''}.</p>` : '';
-  if (err && !list.length) {
-    const fix = err.kind === 'denied' && globalThis.RaygentAndroid
-      ? html`<button type="button" class="mini" data-sol-reconnect>Reconnect to Sol</button>` : '';
-    render($sessions, html`<div class="side-error" role="alert" data-kind="${err.kind}"><strong>${err.kind === 'denied' ? 'Not allowed' : 'Device unavailable'}</strong>
-      <p>${err.message}</p>${fix}</div>`);
-  } else if (!list.length) {
-    render($sessions, html`<p class="side-empty">${q ? 'Nothing matches.' : 'Your chats and coding tasks show up here.'}</p>${toggle}`);
-  } else {
-    render($sessions, html`${list.length && err ? note : state.lib.stale ? note : ''}${list.map((s) => html`
-      <div class="sess st-${s.state}" role="listitem" aria-current="${s.id === state.cur ? 'page' : 'false'}">
-        ${state.renaming === s.id
-          ? html`<input class="rename" data-rename="${s.id}" value="${s.title || ''}" aria-label="Title">`
-          : html`<button type="button" class="sess-open" data-id="${s.id}" title="${listTime(s.updated)}${s.owner ? ' · ' + s.owner : ''}${s.library ? ' · in your library' : ''}"><span class="sess-title">${s.title || 'Untitled'}</span>
-            ${s.schedule_notice && localStorage.getItem('raygent.seen.'+s.id)!==s.schedule_notice ? html`<span class="sess-mode">Unread</span>` : ''}
-            ${modeOf(s) === 'coder' ? html`<span class="sess-mode">Coder</span>` : ''}
-            ${s.library ? html`<span class="sess-mode" title="Read from your chat library">Library</span>` : ''}
-            ${s.state === 'running' || s.state === 'confirming' ? html`<span class="sess-dot" aria-label="${s.state === 'running' ? 'Working' : 'Waiting for you'}"></span>` : ''}</button>
-            <button type="button" class="sess-more" data-menu="${s.id}" aria-label="More for ${s.title || 'this chat'}"><sol-icon name="more"></sol-icon></button>`}
-      </div>`)}${toggle}`);
-    const r = $sessions.querySelector('[data-rename]');
-    if (r) { r.focus(); r.select(); }
-  }
+  patch($sessions, html`<div data-key="note">${note}</div>
+    ${!list.length && !err ? html`<p class="side-empty" data-key="none">${q ? 'Nothing matches.' : !state.sessionsLoaded ? 'Loading…' : state.filter === 'coder' ? 'Coding tasks show up here, by project.' : 'Your chats and coding tasks show up here.'}</p>` : ''}
+    ${state.showArchived ? html`<div class="sess-group" data-key="g-arch"><p class="side-label">Archived</p>${list.map(rowHTML)}</div>`
+      : groupSessions(list, state.filter).map((g) => html`<div class="sess-group" data-key="g-${g.label}"><p class="side-label">${g.label}</p>${g.items.map(rowHTML)}</div>`)}${toggle}`);
+  const r = $sessions.querySelector('[data-rename]');
+  if (r && document.activeElement !== r) { r.focus(); r.select(); }
   const waiting = state.sessions.filter((s) => s.state === 'confirming').length;
   document.title = waiting ? `(${waiting}) Raygent` : 'Raygent';
 }
+
+$('side-filter').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-filter]');
+  if (!b) return;
+  state.filter = b.dataset.filter;
+  state.showArchived = false;
+  renderSessions();
+});
+
 // startNew opens an empty session in mode: Chat for New chat, Coder only from the handoff.
 export function startNew(mode = 'chat') {
   dictating.discard();
@@ -60,6 +100,7 @@ export function startNew(mode = 'chat') {
     restoreDraft(null);
   }
   if (voice.on) endCall();
+  showPage('chat');
   state.mode = mode;
   state.coderProject = null;
   if (state.cur) open(null);
@@ -67,6 +108,7 @@ export function startNew(mode = 'chat') {
   if (mode === 'coder') { if (!state.settings) loadSettings(false); loadWorkspace(null); }
   closeDrawer(false);
 }
+
 $sessions.addEventListener('click', (e) => {
   if (e.target.closest('[data-sol-reconnect]')) { RaygentAndroid.connectSol(); return; }
   if (e.target.closest('[data-show-archived]')) { state.showArchived = !state.showArchived; renderSessions(); return; }
@@ -75,6 +117,7 @@ $sessions.addEventListener('click', (e) => {
   const b = e.target.closest('[data-id]');
   if (b) { open(b.dataset.id); closeDrawer(false); }
 });
+
 // ---------- history: a sidebar on wide screens, a drawer on phones ----------
 
 export const PHONE = matchMedia('(max-width: 760px)');
@@ -89,6 +132,7 @@ export function openDrawer() {
   $('side-open').setAttribute('aria-expanded', 'true');
   $('side').querySelector('#new')?.focus({ preventScroll: true });
 }
+
 export function closeDrawer(refocus = true) {
   if (!drawerOpen()) return false;
   delete $app.dataset.drawer;
@@ -112,11 +156,13 @@ export function seeSchedule() {
   state.deliveredSchedule = null;
   renderSessions();
 }
+
 document.addEventListener('visibilitychange', seeSchedule);
 export function listStream() {
   const es = new EventSource('/api/sessions/stream');
   es.addEventListener('sessions', (m) => {
     try { state.sessions = JSON.parse(m.data); } catch { return; }
+    syncProcs(state.sessions);
     state.sessionsErr = null;
     state.sessionsLoaded = true;
     libraryTick('ok');
@@ -124,6 +170,7 @@ export function listStream() {
     if (state.libChat && state.sessions.some((s) => s.id === state.cur)) follow(state.cur);
     renderSessions();
     renderHead();
+    if (!state.cur && page() === 'chat') renderTimeline(false);
   });
   // The device that runs tasks can't be listed: permission or reachability, never "no chats".
   es.addEventListener('sessions_error', (m) => {

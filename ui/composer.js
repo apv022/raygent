@@ -6,6 +6,7 @@ import { withFiles } from '/files.js';
 import { toast } from '/kit/kit.js';
 import { libraryPrompt, sendsOnKey } from '/lib.js';
 import { chatCommand } from '/models.js';
+import { queueMessage } from '/plan.js';
 import { PHONE, openDrawer, renderSessions, setSide, startNew } from '/sidebar.js';
 import { call } from '/sol.js';
 import { $, $sessions, $text, fail, state } from '/state.js';
@@ -16,9 +17,26 @@ import { dictating, said, voice } from '/voice.js';
 export function autosize() {
   $text.style.height = 'auto';
   $text.style.height = Math.min($text.scrollHeight, 240) + 'px';
+  $('compose').dataset.lines = $text.scrollHeight > 44 ? 'many' : 'one';
 }
+
 $text.addEventListener('input', () => { autosize(); renderHead(); keepDraft(); });
-$text.addEventListener('keydown', (e) => { if (sendsOnKey(e)) { e.preventDefault(); $('compose').requestSubmit(); } });
+$text.addEventListener('keydown', (e) => {
+  if (!sendsOnKey(e)) return;
+  e.preventDefault();
+  if ((e.ctrlKey || e.metaKey) && !$('queue-send').hidden) $('queue-send').click(); else $('compose').requestSubmit();
+});
+// Send now reaches the model at its next step. This keeps the message until the work is done.
+$('queue-send').addEventListener('click', () => {
+  if (dictating.active || !state.cur || (!$text.value.trim() && !state.files.length)) return;
+  queueMessage(state.cur, withFiles($text.value.trim() || 'Have a look at the attached file.'));
+  $text.value = '';
+  clearDraft();
+  autosize();
+  renderHead();
+  $text.focus();
+});
+
 // Keyboard: Ctrl/Cmd+K search, Ctrl/Cmd+Shift+O new chat or task, Alt+Up/Down the previous or
 // next chat in the list.
 document.addEventListener('keydown', (e) => {
@@ -40,6 +58,7 @@ document.addEventListener('keydown', (e) => {
     open(list[next]);
   }
 });
+
 $('compose').addEventListener('submit', async (e) => {
   e.preventDefault();
   if (dictating.active || (!$text.value.trim() && !state.files.length)) return;
@@ -83,6 +102,7 @@ $('compose').addEventListener('submit', async (e) => {
       // A slow start can finish after edits or after switching conversations.
       if (!sameComposer()) { renderSessions(); return; }
       if (unchanged()) { $text.value = ''; clearDraft(); }
+      state.draftModel = '';
       open(out.session);
     } else {
       await sendFollowUp(state.cur, text);
@@ -94,16 +114,20 @@ $('compose').addEventListener('submit', async (e) => {
     renderHead();
   } catch (err) { fail(new Error('Send not confirmed. Check the chat before retrying. ' + err.message)); } finally { feedback.remove(); state.sending = false; }
 });
+
 // Preserve one admission ID across ambiguous network errors and reloads.
 // No extra copy of the prompt or attachment is written to browser storage.
 const pendingSend = new Map();
 export const requestID = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
 function startTypedTask(task) {
-  return admitSend('start', JSON.stringify(task), id => call('raygent.start', {...task, zone: clientZone(), request_id:id}));
+  const model = state.draftModel ? { model: state.draftModel } : {};
+  return admitSend('start', JSON.stringify(task), id => call('raygent.start', {...task, ...model, zone: clientZone(), request_id:id}));
 }
+
 export function sendFollowUp(session, text) {
   return admitSend(session, text, id => call('raygent.prompt', { session, text, zone: clientZone(), request_id:id }));
 }
+
 export async function admitSend(session, text, send) {
   const key = 'raygent.send.' + session;
   let saved = pendingSend.get(session);
@@ -127,6 +151,7 @@ export async function admitSend(session, text, send) {
     throw err;
   }
 }
+
 function clearPendingSend(session) {
   pendingSend.delete(session);
   try { sessionStorage.removeItem('raygent.send.' + session); } catch {}

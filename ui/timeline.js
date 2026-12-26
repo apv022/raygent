@@ -1,91 +1,125 @@
-// The conversation: prompts, replies, tool cards, approvals.
+// The conversation: prompts, replies, tool cards, approvals, notices and offers.
+import { ansi, tailOf } from '/ansi.js';
+import { answerOffer } from '/api-live.js';
 import { artifactCard } from '/canvas.js';
-import { curMode } from '/chat.js';
+import { curMode, open } from '/chat.js';
+import { useProject } from '/coder.js';
 import { autosize, sendFollowUp } from '/composer.js';
+import { diffHTML } from '/diff.js';
+import { patch } from '/dom.js';
 import { bytes, renderFiles } from '/files.js';
+import { homeHTML } from '/home.js';
 import { toast } from '/kit/kit.js';
 import {
-  agentIcon, agentName, answerLabel, artifactSegments, callSummary, fileSize, fmtMillis, markdown,
+  answerLabel, artifactSegments, callSummary, clock, fileSize, fmtClock, fmtMillis, fmtSpan, markdown,
   prettyArgs, publicLink, splitAttachments, unspoken, usageLine
 } from '/lib.js';
+import { openLog, openProcess } from '/processes.js';
 import { readKey, readReply, reader } from '/readaloud.js';
+import { openSchedules } from '/schedules.js';
 import { call, html, raw, render } from '/sol.js';
 import { $, $cancel, $scroll, $text, $timeline, fail, isOpen, state } from '/state.js';
+import { describe, group, plainOutput, readsLine } from '/tools.js';
 import { dictating } from '/voice.js';
 import { handoffHTML } from '/workspace.js';
 
-// ---------- the conversation ----------
-
 const SUGGESTIONS = {
-  chat: [
-    'Build a wave simulator I can play with',
-    'Explain what pairing a device does in Sol',
-    'Compare two approaches in a table',
-  ],
-  coder: [
-    'Run the tests and fix whatever fails',
-    'Find every TODO in this repo and list them by file',
-    'Explain how this project is laid out',
-  ],
+  chat: ['Compare two approaches in a table', 'Remind me about something tomorrow', 'Build a wave simulator I can play with'],
+  coder: ['Run the tests and fix whatever fails', 'Find every TODO and list them by file', 'Explain how this project is laid out'],
 };
+
+let openRev = 0; // counts cards opened and closed, so their turn is drawn again
+
 // turns groups the timeline as a conversation: each prompt, then the reply's pieces, with
 // runs of tool calls folded into one activity block and the model calls kept for Details.
 export function turns(items) {
   const out = [];
   let t = null;
-  const newTurn = (user) => { t = { user, parts: [], calls: [], usage: null }; out.push(t); };
+  const newTurn = (user) => { t = { user, parts: [], calls: [], usage: null, outcome: null, tools: 0 }; out.push(t); };
   for (const it of items) {
     if (it.kind === 'model') continue;
     if (it.kind === 'user') { newTurn(it); continue; }
     if (!t) newTurn(null);
     if (it.kind === 'call') { t.calls.push(it); continue; }
     if (it.kind === 'usage') { t.usage = it; continue; }
+    if (it.kind === 'outcome') { t.outcome = it; continue; }
+    if (it.kind === 'tool') t.tools++;
     const last = t.parts[t.parts.length - 1];
     if (it.kind === 'tool' || (it.kind === 'notice' && it.tone === 'warn')) {
       if (last && last.kind === 'activity') last.items.push(it);
       else t.parts.push({ kind: 'activity', items: [it], key: 'act-' + it.key });
       continue;
     }
+    if (it.kind === 'offer') {
+      if (last && last.kind === 'offers') last.items.push(it);
+      else t.parts.push({ kind: 'offers', items: [it], key: 'of-' + it.key });
+      continue;
+    }
     t.parts.push(it);
   }
   return out;
 }
+
+const near = () => $scroll.scrollHeight - $scroll.scrollTop - $scroll.clientHeight < 80;
+const showJump = () => { $('jump').hidden = !state.cur || near() || $scroll.hidden || !$scroll.clientHeight; };
+$scroll.addEventListener('scroll', showJump, { passive: true });
+$('jump').addEventListener('click', () => { $scroll.scrollTop = $scroll.scrollHeight; showJump(); });
+
+const revOf = (p) => (p.items ? p.items.map((i) => i.key + ':' + i.rev).join() : p.key + ':' + p.rev);
+
 export function renderTimeline(forceBottom) {
-  const near = $scroll.scrollHeight - $scroll.scrollTop - $scroll.clientHeight < 80;
-  const tl = state.tl;
+  const stick = near(), tl = state.tl;
+  renderSuggestions();
   if (!tl.items.length) {
-    render($timeline, state.cur
-      ? html`<p class="quiet-line">Loading…</p>`
-      : state.mode === 'coder'
-        ? html`<div class="hello"><h2>What should Coder work on?</h2>
-          <p class="why">A separate task with the shell and files above, under your rules. Nothing runs until you send.</p></div>`
-        : html`<div class="hello"><img class="hello-face" src="${agentIcon(state.settings)}" alt=""><h2>${agentName(state.settings)}</h2></div>`);
-    renderSuggestions();
+    patch($timeline, html`<div data-key="empty">${state.cur ? html`<p class="quiet-line">Loading…</p>` : homeHTML()}</div>`);
+    $timeline._sigs = null;
+    showJump();
     return;
   }
-  renderSuggestions();
-  const ts = turns(tl.items);
-  const live = tl.state === 'running' || tl.state === 'confirming';
-  render($timeline, html`${ts.map((t, i) => {
+  const ts = turns(tl.items), live = tl.running;
+  // Only the turns that changed are drawn again: a long chat costs no more than its last turn.
+  const sigs = ts.map((t, i) => {
     const last = i === ts.length - 1;
-    const text = t.parts.filter((p) => p.kind === 'assistant').map((p) => p.text).join('\n\n');
-    return html`<section class="turn">
-      ${t.user ? userHTML(unspoken(t.user.text).text, unspoken(t.user.text).spoken) : ''}
-      <div class="reply">
-        ${t.parts.map(partHTML)}
-        ${last && live && tl.state === 'running' ? html`<div class="working" aria-label="Working"><span class="working-beam"></span>Working…</div>` : ''}
-        ${!(last && live) && (text || t.calls.length) ? html`<div class="msg-actions">
-          ${text ? html`<button type="button" class="act" data-copy-text="${text}" aria-label="Copy"><sol-icon name="copy"></sol-icon></button>
-            <button type="button" class="act" data-read="${i}" aria-label="${reader.key === readKey(i) ? 'Stop reading' : 'Read aloud'}" aria-pressed="${String(reader.key === readKey(i))}"><sol-icon name="${reader.key === readKey(i) ? 'pause' : 'play'}"></sol-icon></button>` : ''}
-          ${t.user ? html`${!state.libChat ? html`<button type="button" class="act" data-retry="${unspoken(t.user.text).text}" aria-label="Retry"><sol-icon name="refresh"></sol-icon></button>` : ''}
-            <button type="button" class="act" data-edit="${unspoken(t.user.text).text}" aria-label="Edit and send again"><sol-icon name="edit"></sol-icon></button>` : ''}
-          ${t.calls.length ? html`<details class="details" data-key="det-${i}" ${isOpen('det-' + i)}><summary>Details</summary>${detailsHTML(t)}</details>` : ''}
-        </div>` : ''}
-      </div>
-    </section>`;
-  })}${!live && curMode() === 'coder' ? handoffHTML() : ''}`);
-  if (forceBottom || near) $scroll.scrollTop = $scroll.scrollHeight;
+    return [t.user?.key, t.user?.rev, t.parts.map(revOf).join(';'), t.calls.length, t.outcome?.key, openRev, !!state.libChat, reader.key === readKey(i),
+      last && [live, tl.state, tl.step, tl.plan?.outcome, state.online].join(), t.parts.some((p) => p.kind === 'artifact') && state.canvas?.id, t.parts.some((p) => p.kind === 'confirm') && [...state.busy].join()].join('|');
+  });
+  const old = $timeline._sigs && $timeline.firstElementChild?.dataset.key === 't0' ? $timeline._sigs : [];
+  if (!old.length) $timeline.replaceChildren();
+  ts.forEach((t, i) => {
+    let el = $timeline.children[i];
+    if (!el || el.dataset.key !== 't' + i) { el = document.createElement('section'); el.className = 'turn'; el.dataset.key = 't' + i; $timeline.insertBefore(el, $timeline.children[i] || null); }
+    if (old[i] === sigs[i]) return;
+    patch(el, turnHTML(t, i, i === ts.length - 1, live));
+  });
+  while ($timeline.children.length > ts.length && $timeline.children[ts.length].dataset.key !== 'end') $timeline.children[ts.length].remove();
+  let end = $timeline.children[ts.length];
+  if (!end) { end = document.createElement('div'); end.dataset.key = 'end'; $timeline.append(end); }
+  patch(end, html`${!live && curMode() === 'coder' ? handoffHTML() : ''}`);
+  $timeline._sigs = sigs;
+  if (forceBottom || stick) $scroll.scrollTop = $scroll.scrollHeight;
+  showJump();
 }
+
+function turnHTML(t, i, last, live) {
+  const tl = state.tl, now = last && live;
+  const text = t.parts.filter((p) => p.kind === 'assistant').map((p) => p.text).join('\n\n');
+  const said = t.user ? unspoken(t.user.text) : null;
+  return html`${said ? userHTML(said.text, said.spoken) : ''}
+    <div class="reply">
+      ${t.parts.map((p, k) => partHTML(p, now && k === t.parts.length - 1))}
+      ${now ? workingHTML(t) : ''}
+      ${!now && t.outcome ? outcomeHTML(t, last) : ''}
+      ${!now && (text || t.calls.length || t.tools) ? html`<div class="msg-actions">
+        ${text ? html`<button type="button" class="act" data-copy-text="${text}" aria-label="Copy" title="Copy"><sol-icon name="copy"></sol-icon></button>
+          <button type="button" class="act" data-read="${i}" aria-label="${reader.key === readKey(i) ? 'Stop reading' : 'Read aloud'}" aria-pressed="${String(reader.key === readKey(i))}"><sol-icon name="${reader.key === readKey(i) ? 'pause' : 'play'}"></sol-icon></button>` : ''}
+        ${said ? html`${!state.libChat ? html`<button type="button" class="act" data-retry="${said.text}" aria-label="Retry" title="Send the same message again"><sol-icon name="refresh"></sol-icon></button>` : ''}
+          <button type="button" class="act" data-edit="${said.text}" aria-label="Edit and send again" title="Edit and send again"><sol-icon name="edit"></sol-icon></button>` : ''}
+        ${t.calls.length ? html`<details class="details" data-key="det-${i}" ${isOpen('det-' + i)}><summary>Details</summary>${state.open.has('det-' + i) ? detailsHTML(t) : ''}</details>` : ''}
+        ${t.user?.time ? html`<time class="turn-time">${clock(t.user.time)}</time>` : ''}
+      </div>` : ''}
+    </div>`;
+}
+
 // userHTML shows a prompt with its attached files as files, not as pasted text.
 function userHTML(prompt, spoken = false) {
   const { files, text } = splitAttachments(prompt);
@@ -95,83 +129,151 @@ function userHTML(prompt, spoken = false) {
     ${text ? html`<div class="bubble">${text}</div>` : ''}
   </div>`;
 }
+
 function renderSuggestions() {
-  let box = $('suggest');
-  if (!state.cur) {
-    if (!box) { box = document.createElement('div'); box.id = 'suggest'; box.className = 'suggest'; $('compose').before(box); }
+  const box = $('suggest'), show = !state.cur && !$text.value.trim() && !state.files.length;
+  box.hidden = !show;
+  if (show && box.dataset.mode !== state.mode) {
+    box.dataset.mode = state.mode;
     render(box, html`${SUGGESTIONS[state.mode].map((x) => html`<button type="button" class="suggestion" data-example="${x}">${x}</button>`)}`);
-  } else if (box) box.remove();
+  }
 }
-function partHTML(p) {
+$text.addEventListener('input', () => { if (!state.cur) renderSuggestions(); });
+
+function partHTML(p, streaming) {
   switch (p.kind) {
-    case 'assistant': return assistantHTML(p.text);
-    case 'reasoning': return html`<details class="thought" data-key="${p.key}" ${isOpen(p.key)}><summary>Thought</summary><div class="md">${raw(markdown(p.text))}</div></details>`;
+    case 'assistant': return assistantHTML(p.text, p.key);
+    case 'reasoning': return html`<details class="thought" data-key="${p.key}" ${isOpen(p.key)}><summary>${streaming ? html`Thinking<span class="thought-now">${lastLine(p.text)}</span>` : 'Thought'}</summary>${state.open.has(p.key) ? html`<div class="md">${raw(markdown(p.text))}</div>` : ''}</details>`;
     case 'activity': return activityHTML(p);
+    case 'offers': return offersHTML(p);
     case 'confirm': return confirmHTML(p);
-    case 'notice': return html`<p class="notice t-${p.tone || 'plain'}">${p.text}
-      ${p.retry ? html`<button data-edit="${p.retry}">Review and resend</button>` : ''}</p>`;
+    case 'quiet': return html`<p class="quiet" data-key="${p.key}"><sol-icon name="${p.what === 'retry' ? 'refresh' : 'arrow-down'}"></sol-icon><span>${p.text}${p.n > 1 ? html` <span class="quiet-n">×${p.n}</span>` : ''}</span></p>`;
+    case 'event': return eventHTML(p);
+    case 'notice': return noticeHTML(p);
     case 'artifact': return artifactCard(p.ref);
     default: return html``;
   }
 }
+
+const lastLine = (t) => { const l = t.trim().split('\n').filter(Boolean).pop() || ''; return l.length > 120 ? '…' + l.slice(-118) : l; };
+
+function noticeHTML(p) {
+  if (p.pending) return html`<div class="msg-user is-waiting" data-key="${p.key}"><div class="bubble">${p.pending}</div><span class="spoken-tag">Sent. It reads this at its next step.</span></div>`;
+  if (p.tone === 'err' && /^cancell?ed\.?$/i.test(p.text)) return '';
+  return html`<p class="notice t-${p.tone || 'plain'}" data-key="${p.key}">${p.text}
+    ${p.retry ? html`<button type="button" class="linkish" data-edit="${p.retry}">Review and resend</button>` : ''}</p>`;
+}
+
 // assistantHTML shows a reply with the artifact blocks it writes folded away: the saved
 // artifact gets its own card, so only a short "Writing …" line shows while one streams.
-function assistantHTML(text) {
+function assistantHTML(text, key) {
   const previews = {remaining: 4};
   const segs = artifactSegments(text);
-  if (segs.length === 1 && segs[0].kind === 'text') return html`<div class="md">${raw(markdown(text, previews))}</div>`;
+  if (segs.length === 1 && segs[0].kind === 'text') return html`<div class="md" data-key="${key}">${raw(markdown(text, previews))}</div>`;
   return html`${segs.map((s) => {
     if (s.kind === 'text') return s.text.trim() ? html`<div class="md">${raw(markdown(s.text, previews))}</div>` : '';
     return s.done ? '' : html`<p class="art-writing"><sol-icon name="${s.type === 'html' ? 'grid' : 'file'}"></sol-icon>Writing ${s.title}…</p>`;
   })}`;
 }
-const VERB = { shell: ['Ran', 'command', 'commands'], read: ['Read', 'file', 'files'], list: ['Listed', 'folder', 'folders'],
-  write: ['Wrote', 'file', 'files'], edit: ['Edited', 'file', 'files'], fetch: ['Fetched', 'page', 'pages'],
-  sol: ['Ran', 'Sol command', 'Sol commands'], delegate: ['Delegated', 'task', 'tasks'],
-  web_search: ['Searched', 'the web', 'the web'], web_read: ['Read', 'page', 'pages'],
-  tasks: ['Used', 'Tasks action', 'Tasks actions'], calendar: ['Used', 'Calendar action', 'Calendar actions'],
-  skill_search: ['Looked up', 'skill', 'skills'], skill_read: ['Read', 'skill', 'skills'], skill_save: ['Saved', 'skill', 'skills'],
-  skill_attempt: ['Attempted to save', 'skill', 'skills'], run: ['Ran', 'script', 'scripts'] };
+
+// ---------- tool cards ----------
+
+const SHOWN = 4; // cards of one run that stay in view; the earlier ones fold into a line
+const toolItem = (key) => state.tl.items.find((i) => i.key === key);
+
 function activityHTML(p) {
-  const tools = p.items.filter((i) => i.kind === 'tool');
-  const counts = new Map();
-  const action = t => t.call.tool === 'skill_save' && t.status !== 'ok' ? 'skill_attempt' : t.call.tool;
-  for (const t of tools) counts.set(action(t), (counts.get(action(t)) || 0) + 1);
-  const running = tools.some((t) => t.status === 'running');
-  const refused = tools.filter((t) => t.status === 'denied').length;
-  const failed = tools.filter((t) => t.status === 'error').length;
-  let summary;
-  if (tools.length === 1) {
-    const t = tools[0];
-    summary = html`<span class="act-verb">${(VERB[action(t)] || ['Used'])[0]}</span> <code>${callSummary(t.call, 90)}</code>`;
-  } else {
-    summary = html`${[...counts].map(([tool, n], i) => {
-      const v = VERB[tool] || ['Used', tool, tool];
-      return html`${i ? ', ' : ''}${i ? v[0].toLowerCase() : v[0]} ${n} ${n === 1 ? v[1] : v[2]}`;
-    })}`;
-  }
-  const saveFailed = tools.some(t => t.call.tool === 'skill_save' && ['denied','error'].includes(t.status));
-  return html`${saveFailed ? html`<p class="notice t-warn">Skill save failed. See the tool result below.</p>` : ''}<details class="activity ${running ? 'is-running' : ''}" data-key="${p.key}" ${isOpen(p.key)}>
-    <summary><span class="act-icon" aria-hidden="true"></span><span class="act-sum">${summary}</span>
-      ${refused ? html`<span class="tag tag-no">${refused} refused</span>` : ''}${failed ? html`<span class="tag tag-err">${failed} failed</span>` : ''}
-      ${running ? html`<span class="tag">running</span>` : ''}</summary>
-    <div class="act-body">${p.items.map((it) => it.kind === 'tool' ? toolHTML(it) : html`<p class="notice t-warn">${it.text}</p>`)}</div>
-  </details>`;
+  const cards = group(p.items);
+  const cut = cards.length > SHOWN + 1 ? cards.length - SHOWN : 0;
+  const saveFailed = p.items.some(t => t.call?.tool === 'skill_save' && ['denied','error'].includes(t.status));
+  const early = cards.slice(0, cut), bad = early.flatMap((c) => c.items).filter((i) => ['error', 'denied'].includes(i.status)).length, k = p.key + '-early';
+  return html`${saveFailed ? html`<p class="notice t-warn">Skill save failed. See the tool result below.</p>` : ''}<div class="activity" data-key="${p.key}">
+    ${cut ? html`<details class="tool early" data-key="${k}" ${isOpen(k)}><summary><span class="tc-i"><sol-icon name="more"></sol-icon></span><span class="tc-v">${early.flatMap((c) => c.items).length} earlier steps</span>${bad ? html`<span class="tc-x t-stop">${bad} failed</span>` : ''}<span class="tc-c"></span></summary>
+      ${state.open.has(k) ? html`<div class="tool-more">${early.map(cardHTML)}</div>` : ''}</details>` : ''}
+    ${cards.slice(cut).map(cardHTML)}</div>`;
 }
+
+function cardHTML(g) {
+  if (g.items.length === 1) return g.items[0].kind === 'tool' ? toolHTML(g.items[0]) : html`<p class="notice t-warn">${g.items[0].text}</p>`;
+  const running = g.items.some((i) => i.status === 'running'), failed = g.items.filter((i) => i.status === 'error').length;
+  return html`<details class="tool" data-key="${g.key}" ${isOpen(g.key)}>
+    <summary>${iconOf(running ? 'running' : 'ok', 'read')}<span class="tc-v">${readsLine(g.items)}</span>
+      <span class="tc-t tc-names">${[...new Set(g.items.map((i) => describe(i).title.split('/').pop()).filter(Boolean))].join(', ')}</span>
+      ${failed ? html`<span class="tc-x t-stop">${failed} failed</span>` : ''}<span class="tc-c"></span></summary>
+    ${state.open.has(g.key) ? html`<div class="tool-more">${g.items.map(toolHTML)}</div>` : ''}</details>`;
+}
+
+const ICON = { shell: 'chevron', diff: 'edit', read: 'file', web: 'globe', other: 'bolt' };
+function iconOf(status, type) {
+  if (status === 'running') return html`<span class="tc-i"><span class="spin" aria-label="Running"></span></span>`;
+  const bad = status === 'error' || status === 'denied';
+  return html`<span class="tc-i ${bad ? 't-stop' : ''}"><sol-icon name="${bad ? (status === 'denied' ? 'lock' : 'alert') : ICON[type]}" ${bad ? raw('aria-label="Failed"') : ''}></sol-icon></span>`;
+}
+
 function toolHTML(it) {
-  const d = it.decision, r = it.result;
-  const denied = it.status === 'denied';
+  const d = describe(it), running = it.status === 'running', show = state.open.has(it.key);
+  const peek = running && !show && it.live ? lastLine(ansi(tailOf(it.live, 400)).text) : '';
   return html`<details class="tool s-${it.status}" data-key="${it.key}" ${isOpen(it.key)}>
-    <summary><span class="tool-name">${it.call.tool}</span><span class="tool-sum">${callSummary(it.call)}</span>
-      <span class="tool-end">${denied ? 'refused' : r ? fmtMillis(r.millis) : it.status === 'running' ? '…' : ''}</span></summary>
-    ${denied && d?.reason ? html`<p class="refusal">${d.reason}</p>` : ''}
-    <div class="tool-body">
-      <pre class="args">${prettyArgs(it.call.arguments)}</pre>
-      ${r ? html`<pre class="out ${r.is_error ? 'err' : ''}">${r.output || '(no output)'}</pre>
-        ${r.truncated ? html`<p class="why">Cut short for the model${r.saved_at ? html`; the full output is in <code>${r.saved_at}</code>` : ''}.</p>` : ''}` : ''}
-      ${d?.rules?.length ? html`<p class="why">Rule ${d.rules.join(', ')}${d.reason ? `: ${d.reason}` : ''}</p>` : ''}
-    </div></details>`;
+    <summary>${iconOf(it.status, d.type)}<span class="tc-v">${d.verb}</span>
+      <span class="tc-t ${d.mono ? 'mono' : ''}">${d.title}</span>
+      ${d.range ? html`<span class="tc-x">${d.range}</span>` : ''}
+      ${d.type === 'diff' && (d.added || d.removed) ? html`<span class="tc-x"><span class="t-add">+${d.added}</span> <span class="t-stop">−${d.removed}</span></span>` : ''}
+      ${it.status === 'denied' ? html`<span class="tc-x t-stop">refused</span>` : ''}
+      ${it.result?.interrupted ? html`<span class="tc-x t-stop">interrupted</span>` : ''}
+      ${d.exit ? html`<span class="tc-x t-stop">exit ${d.exit}</span>` : it.status === 'error' && d.exit === null ? html`<span class="tc-x t-stop">failed</span>` : ''}
+      ${running && it.since ? html`<time class="tc-x" data-since="${it.since}">${fmtClock(Date.now() - Date.parse(it.since))}</time>` : d.ms >= 1000 ? html`<span class="tc-x">${fmtMillis(d.ms)}</span>` : ''}
+      <span class="tc-c"></span></summary>
+    ${show ? html`<div class="tool-body">${bodyHTML(it, d)}</div>` : ''}</details>
+    ${peek ? html`<p class="tool-peek mono" data-key="pk-${it.key}">${peek}</p>` : ''}`;
 }
+
+function bodyHTML(it, d) {
+  const r = it.result, running = it.status === 'running', why = it.decision, denied = it.status === 'denied';
+  const text = r ? String(r.output || '').replace(/\n?\[exit(?: code)? -?\d+\]\s*$/, '') : tailOf(it.live || '', 24000);
+  const long = d.command && (d.command.includes('\n') || d.command.length > 80);
+  const files = d.files || [];
+  return html`
+    ${denied && why?.reason ? html`<p class="refusal">${why.reason}</p>` : ''}
+    ${d.type === 'shell' ? html`<div class="termbox">
+        ${long ? html`<div class="term-cmd"><pre>${d.command}</pre><button type="button" class="icon-btn" data-copy-cmd="${it.key}" aria-label="Copy the command"><sol-icon name="copy"></sol-icon></button></div>` : ''}
+        ${denied ? '' : html`<pre class="term" data-tail tabindex="0" aria-label="Output">${text ? raw(ansi(text).html) : html`<span class="a-d">${running ? 'No output yet' : 'No output'}</span>`}</pre>`}</div>`
+    : d.type === 'diff' && files.some((f) => f.rows.length) ? html`${files.map((f) => html`${files.length > 1 ? html`<p class="diff-name mono">${f.path}</p>` : ''}${raw(diffHTML(f.rows))}`)}${r?.is_error ? html`<pre class="term">${raw(ansi(text).html)}</pre>` : ''}`
+    : html`${d.type === 'other' ? html`<pre class="args">${prettyArgs(it.call.arguments)}</pre>` : ''}
+        ${text ? html`<pre class="term" ${running ? raw('data-tail') : ''} tabindex="0" aria-label="Result">${raw(ansi(text).html)}</pre>` : r ? html`<p class="why">No output</p>` : ''}`}
+    <div class="tool-foot">
+      ${r?.truncated ? html`<span class="why">Shortened for the model.</span>` : running && it.liveBytes > 24000 ? html`<span class="why">Showing the end of ${fileSize(it.liveBytes)}.</span>` : ''}
+      ${why?.action && why.action !== 'allow' && why.rules?.length ? html`<span class="why">Rule ${why.rules.join(', ')}</span>` : ''}
+      <span class="grow"></span>
+      ${(r?.truncated || (running && d.type === 'shell') || (it.liveBytes || 0) > 24000) && it.call.id && !state.libChat ? html`<button type="button" class="linkish" data-log="${it.key}">${running ? 'Open live' : 'Full log'}</button>` : ''}
+      ${text ? html`<button type="button" class="linkish" data-copy-out="${it.key}">Copy output</button>` : ''}</div>`;
+}
+
+// ---------- the line at the end ----------
+
+function workingHTML(t) {
+  const tl = state.tl, last = t.parts[t.parts.length - 1];
+  if (tl.state === 'confirming') return html`<p class="working" data-key="working"><span class="dot dot-wait"></span>Waiting for your answer</p>`;
+  const it = last?.kind === 'activity' ? last.items.findLast((i) => i.status === 'running') : null;
+  const what = !state.online ? 'Reconnecting' : it ? null : last?.kind === 'assistant' ? 'Writing' : last?.kind === 'reasoning' ? 'Thinking' : 'Working';
+  if (it) return ''; // the running card says it
+  return html`<p class="working" data-key="working" role="status"><span class="spin" aria-hidden="true"></span>${what}${tl.started ? html`<time data-since="${tl.started}">${fmtClock(Date.now() - Date.parse(tl.started))}</time>` : ''}</p>`;
+}
+
+const OUTCOME = {
+  done: ['check', 'Done'], partial: ['clock', 'Partly done'], blocked: ['lock', 'Blocked'], paused: ['pause', 'Paused'], canceled: ['close', 'Stopped'], failed: ['alert', 'Failed'],
+};
+function outcomeHTML(t, last) {
+  const o = t.outcome, [icon, word] = OUTCOME[o.outcome] || OUTCOME.done;
+  // A plain answer needs no verdict; work does.
+  if (o.outcome === 'done' && !t.tools && o.ms < 60000) return '';
+  if (o.outcome === 'failed') return '';
+  const items = last ? (state.tl.plan?.items || []).filter((i) => i.status !== 'dropped') : [];
+  const done = items.filter((i) => i.status === 'done').length;
+  const say = [o.outcome === 'partial' && items.length ? `${done} of ${items.length} steps` : '', ['blocked', 'paused'].includes(o.outcome) ? o.blocker || o.text : '', t.tools ? `${t.tools} ${t.tools === 1 ? 'step' : 'steps'}` : '', o.ms >= 1000 ? fmtSpan(o.ms) : ''].filter(Boolean);
+  return html`<div class="outcome o-${o.outcome}" data-key="${o.key}"><sol-icon name="${icon}"></sol-icon><span><strong>${word}</strong>${say.map((x) => html`<span class="outcome-x">${x}</span>`)}</span>
+    ${last && !state.libChat && (o.outcome === 'paused' && state.tl.state === 'paused') ? html`<button type="button" class="mini mini-go" data-resume>Continue</button>`
+      : last && !state.libChat && ['partial', 'canceled'].includes(o.outcome) && !state.tl.running ? html`<button type="button" class="mini" data-retry="Continue with what is left.">Continue</button>` : ''}</div>`;
+}
+
 const num = (n) => (n || 0).toLocaleString();
 function detailsHTML(t) {
   return html`<div class="det-body">
@@ -185,35 +287,75 @@ function detailsHTML(t) {
         ${u.cost_usd != null ? html`, $${u.cost_usd.toFixed(5)}` : ''}</p>`;
     })}</div>`;
 }
-const ANSWER_COPY = { once: 'Allow once', task: 'Allow for this chat', always: 'Always allow', deny: 'Deny' };
+
+// ---------- notices and offers ----------
+
+function eventHTML(p) {
+  const n = p.notice, icon = { process: 'device', schedule: 'clock', hook: 'bell' }[n.kind] || 'info';
+  return html`<div class="event" data-key="${p.key}"><sol-icon name="${icon}"></sol-icon><div class="event-b"><p><strong>${n.title}</strong> <time class="why">${clock(p.time)}</time></p>${n.text ? html`<p class="why">${n.text}</p>` : ''}</div>
+    ${n.kind === 'process' && n.source ? html`<button type="button" class="linkish" data-proc="${n.source}">Output</button>` : n.kind === 'schedule' ? html`<button type="button" class="linkish" data-open-schedules>Schedules</button>` : ''}</div>`;
+}
+
+const OFFER_ICON = { task: 'check', event: 'calendar', reminder: 'bell', schedule: 'clock', skill: 'bolt', memory: 'star' };
+const answering = new Set();
+function offersHTML(p) {
+  const shown = p.items.filter((i) => ['open', 'accepted'].includes(i.offer.state));
+  if (!shown.length) return '';
+  return html`<div class="offers" data-key="${p.key}">${shown.map(({ offer: o, key }) => html`<div class="offer is-${o.state}" data-key="${key}"><sol-icon name="${o.state === 'accepted' ? 'check' : OFFER_ICON[o.kind] || 'info'}"></sol-icon><span class="offer-t">${o.text}</span>
+    ${o.state === 'open' && !state.libChat ? html`<button type="button" class="mini mini-go" data-offer="${o.id}" data-accept="1">Yes</button><button type="button" class="mini mini-quiet" data-offer="${o.id}" data-accept="0" aria-label="No: ${o.text}">No</button>` : o.state === 'accepted' ? html`<span class="why">Done</span>` : ''}</div>`)}</div>`;
+}
+
+async function answer(session, id, accept, btn) {
+  if (answering.has(id)) return;
+  answering.add(id);
+  for (const b of btn.parentElement.querySelectorAll('button')) b.disabled = true;
+  try {
+    const o = await answerOffer(session, id, accept);
+    const it = state.tl.items.find((i) => i.kind === 'offer' && i.offer.id === id);
+    if (it && state.cur === session) { it.offer = { ...it.offer, ...o }; it.rev++; }
+  } catch (e) {
+    if (e.missing) await sendFollowUp(session, accept ? 'Yes, please do that.' : 'No, thanks.').catch(fail); else fail(e);
+  } finally { answering.delete(id); renderTimeline(false); }
+}
+
+// ---------- approvals ----------
+
+const ANSWER_COPY = { once: 'Allow once', task: 'For this chat', always: 'Always allow', deny: 'Deny' };
 function confirmHTML(it) {
-  const c = it.confirm;
+  const c = it.confirm, d = describe({ call: c.call, status: 'ok' });
   if (it.status === 'answered') {
-    return html`<p class="notice t-plain">${answerLabel(it.answer)}: <code>${c.call.tool} ${callSummary(c.call, 80)}</code></p>`;
+    return html`<p class="quiet" data-key="${it.key}"><sol-icon name="${it.answer === 'deny' ? 'lock' : 'check'}"></sol-icon><span>${answerLabel(it.answer)}: <code>${callSummary(c.call, 80) || c.call.tool}</code></span></p>`;
   }
-  const busy = state.busy.has(c.id);
-  return html`<section class="gate" aria-label="Raygent is waiting for you">
-    <p class="gate-q">Allow Raygent to run this?</p>
-    <pre class="gate-call"><span class="tool-name">${c.call.tool}</span> ${c.once_only ? c.call.arguments : callSummary(c.call, 400)}</pre>
+  const busy = state.busy.has(c.id), files = d.files || [];
+  return html`<section class="gate" data-key="${it.key}" aria-label="Raygent is waiting for you">
+    <p class="gate-q">${{ shell: 'Run this command?', diff: `Change ${d.title || 'this file'}?`, web: 'Open this?' }[d.type] || 'Allow this?'}</p>
+    ${files.some((f) => f.rows.length) ? files.map((f) => raw(diffHTML(f.rows, 60))) : html`<pre class="gate-call">${d.command || (c.once_only || !d.title ? `${c.call.tool} ${prettyArgs(c.call.arguments)}` : `${c.call.tool} ${callSummary(c.call, 400)}`)}</pre>`}
     ${c.reason ? html`<p class="why">${c.reason}</p>` : ''}
     <div class="answers">${(c.once_only ? ['once','deny'] : ['once', 'task', 'always', 'deny']).map((a) => html`
-      <button type="button" class="ans ans-${a}" data-confirm="${c.id}" data-answer="${a}" ${busy ? raw('disabled') : ''}>${ANSWER_COPY[a]}</button>`)}</div>
+      <button type="button" class="ans ans-${a}" data-confirm="${c.id}" data-answer="${a}" ${a === 'always' && c.match ? html`title="Saves the rule ${c.match}"` : ''} ${busy ? raw('disabled') : ''}>${ANSWER_COPY[a]}</button>`)}</div>
   </section>`;
 }
+
 $timeline.addEventListener('toggle', (e) => {
   const d = e.target;
   if (!(d instanceof HTMLDetailsElement) || !d.dataset.key) return;
+  if (d.open === state.open.has(d.dataset.key)) return;
   if (d.open) state.open.add(d.dataset.key); else state.open.delete(d.dataset.key);
+  openRev++;
+  renderTimeline(false); // what a card holds is drawn when it opens
 }, true);
+
 async function copy(text, btn) {
   try {
     await navigator.clipboard.writeText(text);
     if (btn) { btn.classList.add('done'); setTimeout(() => btn.classList.remove('done'), 1200); }
   } catch { toast('Copy is not available here', { kind: 'error' }); }
 }
+
 $timeline.addEventListener('error', (e) => {
   if (e.target.matches?.('img.reply-image')) e.target.replaceWith('Image unavailable · ' + e.target.alt);
 }, true);
+
 // WebView does not open target=_blank. Handle Chat and the separate Canvas pane.
 document.addEventListener('click', (e) => {
   const a = e.target.closest('.md a, #canvas-links a[data-ext]');
@@ -222,9 +364,23 @@ document.addEventListener('click', (e) => {
   const url = publicLink(a.href);
   if (url) RaygentAndroid.openLink(url.href);
 });
+
 document.addEventListener('click', async (e) => {
   const ex = e.target.closest('[data-example]');
   if (ex) { dictating.discard(); $text.value = ex.dataset.example; autosize(); $text.focus(); return; }
+  const co = e.target.closest('[data-copy-out], [data-copy-cmd]');
+  if (co) { const it = toolItem(co.dataset.copyOut || co.dataset.copyCmd); if (it) copy(co.dataset.copyCmd ? describe(it).command : plainOutput(it.result?.output ?? it.live), co); return; }
+  const lg = e.target.closest('[data-log]');
+  if (lg && state.cur) { const it = toolItem(lg.dataset.log); if (it) openLog(state.cur, it.call.id, describe(it).title || it.call.tool, it.status === 'running'); return; }
+  const pr = e.target.closest('[data-proc]');
+  if (pr && state.cur) { openProcess(state.cur, pr.dataset.proc); return; }
+  if (e.target.closest('[data-open-schedules]')) { openSchedules(); return; }
+  const go = e.target.closest('[data-go]');
+  if (go) { open(go.dataset.go); return; }
+  const pj = e.target.closest('[data-go-project]');
+  if (pj) { useProject(pj.dataset.goProject, $text.value); return; }
+  const of = e.target.closest('[data-offer]');
+  if (of && state.cur) { answer(state.cur, of.dataset.offer, of.dataset.accept === '1', of); return; }
   const cc = e.target.closest('[data-copy-code]');
   if (cc) { copy(cc.closest('.codeblock').querySelector('code').textContent, cc); return; }
   const ct = e.target.closest('[data-copy-text]');
@@ -262,6 +418,7 @@ document.addEventListener('click', async (e) => {
     try { await call('raygent.confirm', { session: state.cur, id, answer: b.dataset.answer }); } catch (err) { fail(err); } finally { state.busy.delete(id); renderTimeline(false); }
   }
 });
+
 $cancel.addEventListener('click', async () => {
   if (!state.cur) return;
   try { await call('raygent.cancel', { session: state.cur }); } catch (e) { fail(e); }

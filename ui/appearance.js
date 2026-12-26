@@ -17,6 +17,7 @@ if (globalThis.RaygentAndroid?.refreshSystemBars) {
   });
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', refresh);
 }
+
 export function appearancePanel() {
   return html`<section class="sec"><h2>Appearance</h2>
     <label>This device <select class="select" data-appearance-choice>

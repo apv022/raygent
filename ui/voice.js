@@ -20,6 +20,7 @@ export const voice = {
   waiting: false, session: null, afterSeq: 0, toldConfirm: false, audio: null, request: null,
   sounds: localStorage.getItem('raygent.callSounds') === 'on', focus: localStorage.getItem('raygent.callView') !== 'bar', cued: false, cueTimer: null, tick: null,
 };
+
 const PHASE = { starting: 'Starting call…', listening: 'Listening', transcribing: 'Transcribing…', thinking: ' is thinking', speaking: ' is speaking', muted: 'Muted' };
 // setLevel moves the avatar's ring with the microphone while listening; written straight to
 // a CSS variable (no re-render), at most once a frame.
@@ -30,6 +31,7 @@ function setLevel(rms) {
   levelShown = v;
   $('call-avatar').style.setProperty('--level', String(v));
 }
+
 function renderCall() {
   dictating.syncCall();
   const box = $('call');
@@ -60,12 +62,15 @@ function renderCall() {
   $('call-sounds').textContent = voice.sounds ? 'Sounds on' : 'Sounds off';
   $('voice').setAttribute('aria-label', voice.on ? 'End voice call' : 'Start a voice call');
 }
+
 export function usesKokoro() {
   return localStorage.getItem('raygent.voice') === 'kokoro';
 }
+
 export function voiceParts(text) {
   return speechParts(text, usesKokoro());
 }
+
 export async function voiceFetch(route, init = {}) {
   if (route === 'speak' && usesKokoro()) {
     init.body = JSON.stringify({...JSON.parse(init.body), engine: 'kokoro'});
@@ -79,12 +84,14 @@ export async function voiceFetch(route, init = {}) {
   }
   return response;
 }
+
 function abortVoiceRequest() {
   voice.finishLead?.('');
   voice.finishLead = null;
   voice.request?.abort();
   voice.request = null;
 }
+
 async function startCall() {
   if (voice.on) return;
   reader.stop();
@@ -121,6 +128,7 @@ async function startCall() {
     fail(micError(err));
   }
 }
+
 // micError says which step failed when getUserMedia refuses, and keeps the browser's own words.
 function micError(err) {
   if (err?.name === 'NotAllowedError') return new Error('Microphone access is blocked. Allow it for Raygent and try again.');
@@ -128,11 +136,13 @@ function micError(err) {
     return new Error(`The microphone could not start (${err.name}: ${err.message}). Close other apps that use it and try again.`);
   return err;
 }
+
 function stopBackgroundVoice() {
   clearTimeout(voice.backgroundTimeout);
   if (voice.background || voice.backgroundPending) globalThis.RaygentAndroid?.backgroundVoice?.(false);
   voice.background = voice.backgroundPending = false;
 }
+
 $('call-background').addEventListener('click', () => {
   if (!voice.on || voice.backgroundPending) return;
   if (voice.background) { stopBackgroundVoice(); voice.note = ''; }
@@ -141,11 +151,13 @@ $('call-background').addEventListener('click', () => {
   }
   renderCall();
 });
+
 function requestBackground() {
   voice.backgroundPending = true;
   voice.backgroundTimeout = setTimeout(() => globalThis.raygentBackgroundReady(false), 5000);
   globalThis.RaygentAndroid.backgroundVoice(true);
 }
+
 globalThis.raygentNativeTick = (...args) => voice.background ? voice.audio?.nativeTick(...args) : null;
 globalThis.raygentWantsBackground = () => voice.on && voice.backgroundPending && !document.hidden;
 globalThis.raygentBackgroundReady = ok => {
@@ -165,6 +177,7 @@ globalThis.raygentBackgroundReady = ok => {
   }
   renderCall();
 };
+
 export function endCall() {
   stopBackgroundVoice();
   stopWorkingCue();
@@ -173,17 +186,20 @@ export function endCall() {
   Object.assign(voice, { audio: null, nativeCall: false, on: false, phase: '', waiting: false, partial: '', heard: '', note: '' });
   renderCall();
 }
+
 globalThis.addEventListener('pagehide', () => { if (voice.on) endCall(); });
 document.addEventListener('visibilitychange', () => {
   if (!voice.on) return;
   if (document.hidden && globalThis.RaygentAndroid && !voice.background) endCall();
   else if (!document.hidden && voice.audio.ctx.state === 'suspended') voice.audio.ctx.resume().catch(() => {});
 });
+
 // The native app calls this when it goes to the background.
 globalThis.raygentEndVoice = () => {
   dictating.discard();
   if (voice.on && (voice.nativeCall || voice.phase !== 'starting')) endCall();
 };
+
 function listen(echo = '') {
   if (!voice.on) return;
   if (voice.muted || voice.waiting) {
@@ -284,6 +300,7 @@ function listen(echo = '') {
   });
   renderCall();
 }
+
 // Listen over generation and playback with browser echo cancellation.
 // Preserve the trigger frames and leave running tools and approvals alone.
 function allowInterruption() {
@@ -299,6 +316,7 @@ function allowInterruption() {
     for (const frame of frames) audio.frame(frame);
   }, voice.phase === 'speaking');
 }
+
 async function speak(text, lead = false) {
   if (!voice.on) return;
   if (!text) { listen(); return; }
@@ -355,6 +373,7 @@ async function speak(text, lead = false) {
     }
   }
 }
+
 export async function said(text) {
   text = text.trim();
   if (!voice.on) return;
@@ -393,6 +412,7 @@ export async function said(text) {
     return false;
   }
 }
+
 // workingCue lets the caller know long work has started: after a pause with no reply (sooner
 // once a tool runs), a quiet repeating tick if sounds are on, otherwise one short spoken line.
 // Once per turn, and never while the reply itself is playing.
@@ -410,11 +430,13 @@ function workingCue(after = 6000) {
     }
   }, after);
 }
+
 function stopWorkingCue() {
   clearTimeout(voice.cueTimer);
   clearInterval(voice.tick);
   voice.cueTimer = voice.tick = null;
 }
+
 // voiceSaw reads the open session's events for the reply to what was just said.
 export function voiceSaw(id, ev) {
   if (!voice.on || !voice.waiting || id !== voice.session || ev.seq <= voice.afterSeq) return;
@@ -458,6 +480,7 @@ export function voiceSaw(id, ev) {
     finish(text.startsWith(voice.lead) ? text.slice(voice.lead.length).trim() : text);
   } else speak(text);
 }
+
 // The service owns a hands-free call. A new renderer can observe and end
 // that generation, but cannot restore recording or resend a spoken turn.
 export let phoneCall = null, phoneIntent = '', phoneStop = '', checkingPhone = false;
@@ -466,17 +489,20 @@ export const dictating = dictation({
   inCall: () => voice.on || !!phoneCall,
   beforeStart: () => reader.stop(),
 });
+
 globalThis.raygentPhoneIntent = runner => {
   const ok = !!runner && runner === phoneIntent && !dictating.active && !voice.on && !phoneCall && !state.cur &&
     curMode() === 'chat' && !document.hidden && state.settings?.host === runner && !state.settings.host_auto;
   phoneIntent = '';
   return ok;
 };
+
 globalThis.raygentPhoneStop = id => {
   const ok = !!id && phoneStop === id && phoneCall?.id === id;
   phoneStop = '';
   return ok;
 };
+
 async function observePhone() {
   const bridge = globalThis.RaygentAndroid;
   if (!bridge?.startPhoneCall || checkingPhone || document.hidden) return;
@@ -505,20 +531,24 @@ async function observePhone() {
     }
   } finally { clearTimeout(timeout); checkingPhone = false; }
 }
+
 $('phone-rejoin').addEventListener('click', observePhone);
 $('phone-stop').addEventListener('click', () => {
   if (!phoneCall) return;
   phoneStop = phoneCall.id;
   globalThis.RaygentAndroid.stopPhoneCall(phoneStop);
 });
+
 $('phone-chat').addEventListener('click', () => {
   if (phoneCall?.chat) open(phoneCall.chat);
 });
+
 document.addEventListener('visibilitychange', observePhone);
 if (globalThis.RaygentAndroid?.startPhoneCall) {
   observePhone();
   setInterval(observePhone, 1000);
 }
+
 $('voice').addEventListener('click', async () => {
   if (dictating.active) return;
   if (voice.on) { endCall(); return; }
@@ -538,6 +568,7 @@ $('voice').addEventListener('click', async () => {
   }
   startCall();
 });
+
 $('call-end').addEventListener('click', endCall);
 $('call-view').addEventListener('click', () => {
   voice.focus = !voice.focus;
@@ -545,12 +576,14 @@ $('call-view').addEventListener('click', () => {
   renderCall();
   if (!voice.focus) renderTimeline(true);
 });
+
 $('call-sounds').addEventListener('click', () => {
   voice.sounds = !voice.sounds;
   localStorage.setItem('raygent.callSounds', voice.sounds ? 'on' : 'off');
   if (!voice.sounds) stopWorkingCue();
   renderCall();
 });
+
 $('call-mute').addEventListener('click', () => {
   voice.muted = !voice.muted;
   if (voice.muted) {
@@ -562,6 +595,7 @@ $('call-mute').addEventListener('click', () => {
     if (voice.phase === 'muted') listen(); else { allowInterruption(); renderCall(); }
   }
 });
+
 $('call-quiet').addEventListener('click', () => {
   if (voice.waiting) voice.silenced = true;
   voice.audio?.pause();

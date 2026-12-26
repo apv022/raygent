@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="ui" data-ui-density="compact" data-ui-icons="/uikit/icons/sprite.svg">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
@@ -8,8 +8,7 @@
 <meta name="follow-sol" content="yes">
 <link rel="icon" href="/icon.svg">
 <link rel="preload" href="/fonts/InstrumentSans.ttf" as="font" type="font/ttf" crossorigin>
-<link rel="stylesheet" href="/kit/tokens.css">
-<link rel="stylesheet" href="/kit/kit.css">
+<link rel="stylesheet" href="/layers.css">
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
@@ -19,18 +18,26 @@
     <header class="side-head">
       <sol-nav></sol-nav>
       <h1 class="mark"><span class="mark-beam" aria-hidden="true"></span>Raygent</h1>
-      <button id="side-close" class="icon-btn quiet" type="button" aria-label="Close history"><sol-icon name="sidebar"></sol-icon></button>
+      <button id="side-close" class="icon-btn" type="button" aria-label="Close history"><sol-icon name="sidebar"></sol-icon></button>
     </header>
-    <button id="new" class="side-item new-chat" type="button"><sol-icon name="plus"></sol-icon><span>New chat</span></button>
-    <button id="native-open" class="side-item" type="button"><sol-icon name="folder"></sol-icon><span>Coding sessions</span></button>
-    <button id="new-coder" class="side-item" type="button"><sol-icon name="device"></sol-icon><span>New coding task…</span></button>
-    <label class="side-search"><sol-icon name="search"></sol-icon><input id="search" type="search" placeholder="Search history" aria-label="Search history"></label>
-    <button id="learned-btn" class="side-item" type="button"><sol-icon name="bolt"></sol-icon><span>Memory &amp; skills</span><span id="learned-count" class="count"></span></button>
+    <nav class="side-nav" aria-label="Raygent">
+      <button id="new" class="side-item" type="button"><sol-icon name="edit"></sol-icon><span>New chat</span></button>
+      <button id="new-coder" class="side-item" type="button"><sol-icon name="folder-plus"></sol-icon><span>New coding task</span></button>
+      <button id="schedules-btn" class="side-item" type="button"><sol-icon name="clock"></sol-icon><span>Schedules</span><span id="schedules-count" class="side-n"></span></button>
+      <button id="learned-btn" class="side-item" type="button"><sol-icon name="bolt"></sol-icon><span>Memory &amp; skills</span><span id="learned-count" class="count"></span></button>
+    </nav>
+    <div class="side-tools">
+      <label class="side-search"><sol-icon name="search"></sol-icon><input id="search" type="search" placeholder="Search" aria-label="Search history"><kbd class="side-kbd" aria-hidden="true"></kbd></label>
+      <div id="side-filter" class="side-filter" role="group" aria-label="Show">
+        <button type="button" data-filter="all" aria-pressed="true">All</button><button type="button" data-filter="chat" aria-pressed="false">Chats</button><button type="button" data-filter="coder" aria-pressed="false">Coder</button>
+      </div>
+    </div>
     <div id="notes" class="side-notes"></div>
-    <p class="side-label" id="recent-label">Recent</p>
+    <p class="sr-only" id="recent-label">Recent</p>
     <nav id="sessions" class="sessions" role="list" aria-labelledby="recent-label"></nav>
+    <button id="native-open" class="side-native" type="button" hidden><sol-icon name="device"></sol-icon><span>Codex and Claude Code sessions</span></button>
     <button id="status-btn" class="side-foot" type="button" aria-label="Settings">
-      <span class="foot-avatar" aria-hidden="true"></span>
+      <img class="foot-avatar" id="foot-face" src="/icon.svg" alt="">
       <span class="foot-text"><span id="foot-node" class="foot-node">Raygent</span><span id="foot-model" class="foot-model">Settings</span></span>
       <sol-icon name="settings"></sol-icon>
     </button>
@@ -39,19 +46,27 @@
   <main id="main" aria-label="Conversation">
     <section id="chat">
       <header class="chat-head">
-        <button id="side-open" class="icon-btn quiet" type="button" aria-label="History" aria-controls="side" aria-expanded="false"><sol-icon name="menu"></sol-icon></button>
+        <button id="side-open" class="icon-btn" type="button" aria-label="History" aria-controls="side" aria-expanded="false"><sol-icon name="sidebar"></sol-icon></button>
         <div id="who" class="who"></div>
         <button id="voice" class="icon-btn" type="button" aria-label="Start a voice call" title="Voice call">
-          <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
             <path d="M5 3h3l2 5-2.4 2.4a16 16 0 0 0 6 6L16 14l5 2v3a2 2 0 0 1-2 2A17 17 0 0 1 3 5a2 2 0 0 1 2-2Z"/>
           </svg>
         </button>
-        <button id="side-new" class="icon-btn quiet" type="button" aria-label="New chat" title="New chat (Ctrl+Shift+O)"><sol-icon name="edit"></sol-icon></button>
+        <button id="side-new" class="icon-btn" type="button" aria-label="New chat" title="New chat (Ctrl+Shift+O)"><sol-icon name="edit"></sol-icon></button>
       </header>
+      <div id="context" class="context" role="toolbar" aria-label="Where and how this chat works">
+        <button id="runner-chip" class="ctx" type="button" aria-haspopup="dialog" aria-label="Run tasks on" hidden></button>
+        <button id="project-chip" class="ctx" type="button" aria-haspopup="dialog" hidden></button>
+        <button id="model-chip" class="ctx" type="button" aria-haspopup="dialog" aria-label="Model"></button>
+        <span class="grow"></span>
+        <button id="work-chip" class="ctx ctx-work" type="button" aria-haspopup="dialog" hidden></button>
+      </div>
       <div id="coder-bar" class="coder-bar" hidden></div>
       <div id="scroll" class="scroll">
         <div id="timeline" class="timeline" role="log" aria-live="polite"></div>
       </div>
+      <button id="jump" class="jump" type="button" aria-label="Jump to the latest" hidden><sol-icon name="arrow-down"></sol-icon></button>
       <section id="phone-call" class="call" aria-label="Hands-free call" hidden>
         <div class="call-top"><span class="call-dot"></span><span id="phone-phase" class="call-phase" role="status"></span>
           <span class="grow"></span>
@@ -75,60 +90,78 @@
         <p id="call-heard" class="call-line"></p>
         <p id="call-note" class="why call-note"></p>
       </section>
-      <aside id="canvas" class="canvas" aria-label="Canvas" hidden>
+      <aside id="canvas" class="canvas" aria-label="Side pane" tabindex="-1" hidden>
         <div id="canvas-resizer" class="resizer" role="separator" aria-orientation="vertical" aria-label="Resize canvas" tabindex="0"></div>
         <header class="canvas-head">
           <div class="canvas-title"><span id="canvas-title" class="who-title"></span><span id="canvas-kind" class="tag"></span></div>
-          <select id="canvas-rev" class="select canvas-rev" aria-label="Revision"></select>
-          <button id="canvas-restore" class="mini" type="button" hidden>Restore this version</button>
-          <button id="canvas-source" class="icon-btn quiet" type="button" aria-label="Show source" aria-pressed="false"><sol-icon name="file"></sol-icon></button>
-          <button id="canvas-use" class="icon-btn quiet" type="button" aria-label="Use in chat" title="Use in chat: attach this version to your next message"><sol-icon name="send"></sol-icon></button>
+          <select id="canvas-rev" class="select canvas-rev" aria-label="Version"></select>
+          <button id="canvas-restore" class="mini" type="button" title="Make this the latest version" hidden>Restore</button>
+          <button id="canvas-source" class="icon-btn" type="button" aria-label="Show source" aria-pressed="false"><sol-icon name="file"></sol-icon></button>
+          <button id="canvas-use" class="icon-btn" type="button" aria-label="Use in chat" title="Attach this version to your next message"><sol-icon name="send"></sol-icon></button>
           <button id="canvas-browser" class="mini" type="button" title="Open this page in your phone's browser" hidden>Open in browser</button>
-          <button id="canvas-drive" class="mini" type="button" title="Save this version as a file in your Sol Drive">Save to Drive</button>
-          <button id="canvas-copy" class="icon-btn quiet" type="button" aria-label="Duplicate" title="Duplicate"><sol-icon name="copy"></sol-icon></button>
-          <button id="canvas-download" class="icon-btn quiet" type="button" aria-label="Download"><sol-icon name="download"></sol-icon></button>
-          <button id="canvas-size" class="icon-btn quiet" type="button" aria-label="Show the chat too" aria-pressed="false"><sol-icon name="sort"></sol-icon></button>
-          <button id="canvas-close" class="icon-btn quiet" type="button" aria-label="Close canvas"><sol-icon name="close"></sol-icon></button>
+          <button id="canvas-more" class="icon-btn" type="button" aria-label="More" aria-haspopup="menu"><sol-icon name="more"></sol-icon></button>
+          <span hidden><button id="canvas-drive" type="button">Save to Drive</button><button id="canvas-copy" type="button">Duplicate</button><button id="canvas-download" type="button">Download</button></span>
+          <button id="canvas-size" class="icon-btn" type="button" aria-label="Show the chat too" aria-pressed="false"><sol-icon name="sort"></sol-icon></button>
+          <button id="canvas-close" class="icon-btn" type="button" aria-label="Close canvas"><sol-icon name="close"></sol-icon></button>
         </header>
         <div id="canvas-tabs" class="canvas-tabs" role="tablist" aria-label="Open artifacts" hidden></div>
         <div id="canvas-saved" class="canvas-links" hidden></div>
         <div id="canvas-links" class="canvas-links" hidden></div>
         <div id="canvas-body" class="canvas-body"></div>
       </aside>
+      <div id="dock" class="dock">
+        <div id="plan-strip" hidden></div>
+        <div id="queue" hidden></div>
+        <div id="suggest" class="suggest" hidden></div>
+      </div>
       <form id="compose" class="compose" autocomplete="off">
         <p id="lib-note" class="note" role="status" hidden></p>
         <div class="field">
           <div id="files" class="files"></div>
-          <textarea id="text" rows="1" placeholder="How can Raygent help?" aria-label="Message" enterkeyhint="send"></textarea>
+          <div class="dictate-row"><span id="dictate-status" role="status"></span><span id="dictate-time" aria-hidden="true"></span></div>
           <div class="field-row">
             <button id="plus" class="attach" type="button" aria-label="More: attach a file, use an artifact, new coding task" aria-haspopup="menu"><sol-icon name="plus"></sol-icon></button>
             <input id="file-in" type="file" multiple hidden>
-            <span class="grow"></span>
-            <div class="composer-options">
-              <button id="runner-chip" class="chip" type="button" aria-label="Run tasks on" hidden></button>
-              <button id="model-chip" class="chip" type="button" aria-label="Model"></button>
-            </div>
-            <span id="dictate-status" role="status"></span><span id="dictate-time" aria-hidden="true"></span>
+            <textarea id="text" rows="1" placeholder="Ask anything" aria-label="Message" enterkeyhint="send"></textarea>
             <button id="dictate" class="attach" type="button" aria-label="Dictate message" title="Dictate message">
-              <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
+              <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
                 <rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/>
               </svg>
               <span class="stop-square" aria-hidden="true"></span>
               <span class="dictate-ready" aria-hidden="true">✓</span>
             </button>
             <button id="dictate-cancel" class="attach" type="button" aria-label="Cancel dictation" title="Cancel dictation"><sol-icon name="close"></sol-icon></button>
-            <button id="cancel" class="send stop-btn" type="button" aria-label="Stop" hidden><span class="stop-square"></span></button>
-            <button id="send" class="send" type="submit" aria-label="Send"><sol-icon name="send"></sol-icon></button>
+            <button id="queue-send" class="attach" type="button" aria-label="Send when this is done" title="Send when this is done (Ctrl+Enter)" hidden><sol-icon name="clock"></sol-icon></button>
+            <button id="cancel" class="send stop-btn" type="button" aria-label="Stop" title="Stop" hidden><span class="stop-square"></span></button>
+            <button id="send" class="send" type="submit" aria-label="Send"><sol-icon name="arrow-up"></sol-icon></button>
           </div>
         </div>
       </form>
     </section>
-    <section id="settings" hidden>
+    <section id="settings" class="page" hidden>
       <header class="chat-head">
-        <button id="settings-back" class="icon-btn quiet" type="button" aria-label="Back"><sol-icon name="back"></sol-icon></button>
-        <div class="who"><span class="who-title">Settings</span></div>
+        <button id="settings-back" class="icon-btn" type="button" aria-label="Back"><sol-icon name="back"></sol-icon></button>
+        <div class="who"><span id="settings-title" class="who-title">Settings</span></div>
       </header>
-      <div class="scroll"><div id="settings-body" class="settings"></div></div>
+      <div class="settings-shell">
+        <nav id="settings-nav" class="settings-nav" aria-label="Settings sections"></nav>
+        <div class="scroll" id="settings-scroll"><div id="settings-body" class="settings"></div></div>
+      </div>
+    </section>
+    <section id="schedules" class="page" hidden aria-label="Schedules">
+      <header class="chat-head">
+        <button class="icon-btn" type="button" data-page-back aria-label="Back"><sol-icon name="back"></sol-icon></button>
+        <div class="who"><span class="who-title">Schedules</span></div>
+        <button id="schedule-new" class="mini mini-go" type="button">New</button>
+      </header>
+      <div class="scroll"><div id="schedules-body" class="page-body"></div></div>
+    </section>
+    <section id="learned" class="page" hidden aria-label="Memory and skills">
+      <header class="chat-head">
+        <button class="icon-btn" type="button" data-page-back aria-label="Back"><sol-icon name="back"></sol-icon></button>
+        <div class="who"><span class="who-title">Memory &amp; skills</span></div>
+      </header>
+      <div class="scroll"><div id="learned-body" class="page-body"></div></div>
     </section>
   </main>
 </div>
@@ -198,7 +231,7 @@
   <p id="drive-status" class="why" role="status"></p>
   <div id="drive-results"></div>
 </sol-dialog>
-<sol-dialog id="learned" heading="Memory &amp; skills"><div id="learned-body"></div></sol-dialog>
+<dialog id="pop" class="pop" aria-labelledby="pop-title"></dialog>
 <script type="module" src="/app.js"></script>
 </body>
 </html>

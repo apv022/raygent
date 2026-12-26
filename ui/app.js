@@ -24,6 +24,7 @@ loadStatus().then((s) => {
     if (!s.model_configured && !s.remote) showStatus();
   }
 });
+
 {
   const pending = sessionStorage.getItem('raygent.coderDraft');
   if (pending) {

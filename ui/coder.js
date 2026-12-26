@@ -17,6 +17,7 @@ import { dictating } from '/voice.js';
 export function linkedCoder(id) {
   return id && state.sessions.find(s => s.chat_parent === id && s.mode === 'coder');
 }
+
 export function coderProposal() {
   for (let i = state.tl.items.length - 1; i >= 0; i--) {
     const item = state.tl.items[i];
@@ -29,6 +30,7 @@ export function coderProposal() {
   }
   return null;
 }
+
 let dispatch;
 export async function reviewCoder(chat) {
   if (!state.settings) await loadSettings(false);
@@ -46,12 +48,14 @@ export async function reviewCoder(chat) {
   resetDispatch();
   $('dispatch-dialog').show();
 }
+
 function resetDispatch() {
   dispatch.checked = null;
   $('dispatch-review').textContent = '';
   $('dispatch-error').hidden = true;
   $('dispatch-submit').textContent = 'Check project';
 }
+
 $('dispatch-close').onclick = () => $('dispatch-dialog').close();
 $('dispatch-form').oninput = resetDispatch;
 $('dispatch-form').onsubmit = async e => {
@@ -100,6 +104,7 @@ $('dispatch-form').onsubmit = async e => {
     $('dispatch-error').hidden = false;
   } finally { button.disabled = false; }
 };
+
 // New coding task and Continue in Coder open the same dialog: it says what carries over (for a
 // chat, its title and last exchange as text; nothing else), asks for the device and folder,
 // and calls raygent.coder_prepare, which starts nothing. Then a separate, empty Coder task
@@ -139,12 +144,14 @@ export async function openCoderDialog({ from = null }) {
     } catch { /* the preview is shown when the task opens */ }
   }
 }
+
 let folderSeq = 0;
 let missingFolder;
 function clearMissingFolder() {
   missingFolder = null;
   $('cf-create-path').hidden = true;
 }
+
 function offerMissingFolder(checked, device, entered) {
   missingFolder = { checked, device, entered };
   $('cf-error').textContent = 'Directory does not exist on this runner: ' + checked.path;
@@ -152,12 +159,14 @@ function offerMissingFolder(checked, device, entered) {
   $('cf-create-path').hidden = false;
   $('cf-create-path').focus();
 }
+
 $('cf-folder').addEventListener('input', () => {
   ++folderSeq;
   clearMissingFolder();
   $('cf-error').hidden = true;
   $('cf-open').disabled = false;
 });
+
 $('cf-create-path').addEventListener('click', async () => {
   const todo = missingFolder, seq = ++folderSeq;
   if (!todo || todo.device !== $('cf-device').value || todo.entered !== $('cf-folder').value.trim()) return;
@@ -182,6 +191,7 @@ $('cf-create-path').addEventListener('click', async () => {
     if (seq === folderSeq) $('cf-open').disabled = false;
   }
 });
+
 function closeNewFolder() {
   ++folderSeq;
   clearMissingFolder();
@@ -192,6 +202,7 @@ function closeNewFolder() {
   $('cf-name').value = '';
   $('cf-error').hidden = true;
 }
+
 export function clientZone() { return Intl.DateTimeFormat().resolvedOptions().timeZone; }
 async function folderRequest(data, path = '/api/project-folder') {
   const res = await fetch(path, { method: 'POST', redirect: 'error', cache: 'no-store',
@@ -199,6 +210,7 @@ async function folderRequest(data, path = '/api/project-folder') {
   if (!res.ok) throw new Error((await res.text()).trim() || 'Runner unavailable');
   return res.json();
 }
+
 function folderPath() {
   const name = $('cf-name').value, parent = $('cf-parent').value;
   const valid = parent && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(name);
@@ -206,6 +218,7 @@ function folderPath() {
     : 'Use one name starting with a letter or number. Dots, underscores and hyphens are allowed.';
   $('cf-mkdir').disabled = !valid;
 }
+
 $('cf-name').addEventListener('input', folderPath);
 $('cf-name').addEventListener('keydown', e => { if (e.key === 'Enter') e.preventDefault(); });
 $('cf-parent').addEventListener('change', folderPath);
@@ -233,6 +246,7 @@ $('cf-new').addEventListener('click', async () => {
     if (seq === folderSeq) { $('cf-error').textContent = err.message; $('cf-error').hidden = false; }
   } finally { if (seq === folderSeq) $('cf-new').disabled = false; }
 });
+
 $('cf-mkdir').addEventListener('click', async () => {
   const device = $('cf-device').value, seq = ++folderSeq;
   const parent = $('cf-parent').value, identity = $('cf-parent').selectedOptions[0].dataset.identity;
@@ -250,11 +264,13 @@ $('cf-mkdir').addEventListener('click', async () => {
     if (seq === folderSeq) { $('cf-error').textContent = err.message; $('cf-error').hidden = false; }
   } finally { for (const id of controls) $(id).disabled = false; }
 });
+
 function coderFields() {
   closeNewFolder();
   const label = $('cf-device').selectedOptions[0]?.textContent || 'selected runner';
   $('cf-note').textContent = label + ' · Only this folder mounts at /work. New tasks have curl and internet unless restricted. Code can send data. Nothing runs until you send.';
 }
+
 $('cf-device').addEventListener('change', () => { $('cf-folder').value = ''; coderFields(); });
 export function newTask(prompt) {
   const mode = state.libChat ? 'chat' : state.mode;
@@ -263,6 +279,7 @@ export function newTask(prompt) {
   if (!p?.path || p.device !== (state.settings?.host || '')) throw new Error('Choose a project on the current runner in New coding task.');
   return { prompt, mode, project: p.path, project_device: p.device, project_access:p.access };
 }
+
 $('cf-cancel').addEventListener('click', () => $('coder-dialog').close());
 $('coder-form').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -324,6 +341,7 @@ $('coder-form').addEventListener('submit', async (e) => {
     if (seq === folderSeq) $('cf-open').disabled = false;
   }
 });
+
 export function enterCoder(draft, out, project, legacy = false) {
   startNew('coder');
   state.coderProject = project;
@@ -333,6 +351,15 @@ export function enterCoder(draft, out, project, legacy = false) {
   keepDraft();
   renderHead();
   $text.focus();
-  toast(legacy ? 'Update the selected runner to check or create typed folders. Nothing runs until you send.'
-    : `Project selected on ${out?.device_name || 'this device'}. Nothing runs until you send.`);
+  if (legacy) toast('Update the selected runner to check or create typed folders. Nothing runs until you send.');
+}
+
+/** useProject starts a new Coder task in a folder that was used before, keeping what is typed. */
+export async function useProject(path, draft = '') {
+  const device = state.settings?.host || '';
+  try {
+    const checked = await folderRequest({ device, path });
+    if (checked.missing) throw new Error(`${path} is no longer there.`);
+    enterCoder(draft, null, { path: checked.path || path, device });
+  } catch (err) { fail(err); }
 }

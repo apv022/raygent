@@ -1,0 +1,15 @@
+/* Order of the style sheets. Sol's kit gives the elements it owns (dialogs, icons, toasts) their
+   look, the UI kit its components, and app.css, which is not in a layer, always has the last word. */
+@layer sol, raygent-base, ui.reset, ui.tokens, ui.base, ui.layout, ui.components, ui.utilities, ui.overrides;
+@import url("/kit/tokens.css") layer(sol);
+@import url("/kit/kit.css") layer(sol);
+@import url("/uikit/ui.css");
+@layer raygent-base {
+  /* Plain elements start plain: every control below says what it looks like. */
+  button { min-height: 0; min-width: 0; padding: 0; background: none; border: 0; border-radius: 0; font: inherit; font-weight: inherit; line-height: inherit; color: inherit; white-space: normal; text-align: inherit; }
+  button:hover { background: none; }
+  button:active { transform: none; }
+  button[disabled] { opacity: .5; pointer-events: auto; }
+  input, select, textarea { min-height: 0; background: none; border-radius: 0; }
+  label { display: revert; font-size: inherit; font-weight: inherit; line-height: inherit; color: inherit; }
+}

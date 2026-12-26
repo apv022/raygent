@@ -1,7 +1,7 @@
 // Which computer runs tasks, and setting up the model on it.
 import { toast } from '/kit/kit.js';
 import { runnerLabel } from '/lib.js';
-import { loadStatus, protocolFields } from '/settings.js';
+import { PROVIDERS, loadStatus, protocolFields } from '/settings.js';
 import { html, raw, render } from '/sol.js';
 import { $, info, state } from '/state.js';
 
@@ -36,6 +36,7 @@ function planPanel(panel, info) {
     <p class="why" role="status"></p>`);
   panel.dataset.account = info.account || '';
 }
+
 async function runnerPlan(panel, op) {
   const device = panel.dataset.runnerPlan;
   const chooser = $('settings-body').querySelector('[data-host]');
@@ -73,14 +74,17 @@ async function runnerPlan(panel, op) {
     chooser.disabled = false;
   }
 }
+
 $('settings-body').addEventListener('toggle', e => {
   const panel = e.target.querySelector?.('[data-runner-plan]');
   if (e.target.matches?.('.runner-setup') && e.target.open && panel) runnerPlan(panel, 'status');
 }, true);
+
 $('settings-body').addEventListener('click', e => {
   const b = e.target.closest('[data-plan-op]');
   if (b) runnerPlan(b.closest('[data-runner-plan]'), b.dataset.planOp);
 });
+
 // Remote keys must never reach the local catalog picker or an action.
 function runnerSetup(host) {
   if (host?.state !== 'ready') return '';
@@ -92,7 +96,8 @@ function runnerSetup(host) {
       <p class="why" role="status"></p></div>`
       : html`<p class="why">Update Raygent on ${host.name} for ChatGPT plan controls.</p>`}
     <form method="post" autocomplete="off" data-runner-model="${host.id}">
-      <p class="why">Use an OpenAI-compatible endpoint. The key stays on ${host.name}. Saving restarts its agent.</p>
+      <p class="why">Use an OpenAI-compatible endpoint, Anthropic or Google Gemini. The key stays on ${host.name}. Saving restarts its agent.</p>
+      <label>Provider<select class="select" data-runner-provider><option value="">Type an endpoint</option>${PROVIDERS.map(([n, u]) => html`<option value="${u}">${n}</option>`)}</select></label>
       <label>Endpoint<input name="base_url" type="url" required placeholder="https://api.openai.com/v1" spellcheck="false" autocapitalize="none"></label>
       <label>Model<input name="model" required placeholder="Exact model name" spellcheck="false" autocapitalize="none"></label>
       ${protocolFields(null, true)}
@@ -108,6 +113,7 @@ function runnerSetup(host) {
     </form>
   </details>`;
 }
+
 export function runnerPanel(st, status) {
   const remote = st.host || st.client_only;
   const devices = st.devices || [];

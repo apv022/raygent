@@ -12,6 +12,7 @@ export async function loadGPT() {
   try { state.gpt = await call('raygent.chatgpt', {}); }
   catch (e) { state.gpt = e && e.code === 'not_implemented' ? null : { error: e.message || String(e) }; }
 }
+
 export function gptSection() {
   const g = state.gpt;
   if (!g) return '';
@@ -42,6 +43,7 @@ export function gptSection() {
     ${g.last_error ? html`<p class="why gpt-error" role="alert" data-gpt-error="plan">Last ChatGPT problem (${when(g.last_error_at)}): ${g.last_error}</p>` : ''}
   </section>`;
 }
+
 // gptFollow waits for a browser sign-in to finish (each call returns within two minutes).
 export async function gptFollow() {
   for (let i = 0; i < 6 && state.gpt && state.gpt.pending; i++) {

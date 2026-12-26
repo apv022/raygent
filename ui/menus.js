@@ -33,6 +33,7 @@ export function popMenu(anchor, items, ctx = null, { above = false } = {}) {
   $menu.style.top = Math.max(8, top) + 'px';
   $menu.querySelector('button:not([disabled])')?.focus({ preventScroll: true });
 }
+
 export function hideMenu(refocus = false) {
   if ($menu.hidden) return;
   $menu.hidden = true;
@@ -40,6 +41,7 @@ export function hideMenu(refocus = false) {
   if (refocus && menuAnchor?.isConnected) menuAnchor.focus({ preventScroll: true });
   menuFor = null;
 }
+
 document.addEventListener('click', (e) => { if (!$menu.hidden && !e.target.closest('#menu')) hideMenu(); }, true);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$menu.hidden) { e.preventDefault(); e.stopImmediatePropagation(); hideMenu(true); } }, true);
 $menu.addEventListener('keydown', (e) => {
@@ -49,6 +51,7 @@ $menu.addEventListener('keydown', (e) => {
   const i = items.indexOf(document.activeElement);
   items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
 });
+
 $menu.addEventListener('click', (e) => {
   const b = e.target.closest('[data-act]');
   if (!b) return;
@@ -56,6 +59,7 @@ $menu.addEventListener('click', (e) => {
   hideMenu();
   menuAct(b.dataset.act, ctx, b.dataset.arg);
 });
+
 // The ⋯ menu of a chat or a coding task: everything about this conversation.
 export function showMenu(anchor, id) {
   const s = allSessions().find((x) => x.id === id);
@@ -76,6 +80,7 @@ export function showMenu(anchor, id) {
   items.push({ act: 'delete', icon: 'trash', label: 'Delete', danger: true });
   popMenu(anchor, items, { session: id });
 }
+
 function menuAct(act, ctx, arg) {
   const id = ctx?.session;
   switch (act) {
@@ -93,8 +98,13 @@ function menuAct(act, ctx, arg) {
     case 'use-art': showArtsMenu($('plus'), { attach: true }); break;
     case 'attach-art': attachArtifact(arg); break;
     case 'new-coder': openCoderDialog({}); break;
+    case 'native': $('native-open').click(); break;
+    case 'art-drive': $('canvas-drive').click(); break;
+    case 'art-copy': $('canvas-copy').click(); break;
+    case 'art-download': $('canvas-download').click(); break;
   }
 }
+
 async function archive(id, on) {
   try {
     await call('raygent.archive', { session: id, archived: on });
@@ -104,6 +114,7 @@ async function archive(id, on) {
     toast(on ? 'Archived. It stays readable under Archived at the end of the list.' : 'Moved back to the list.');
   } catch (err) { fail(err); }
 }
+
 async function saveRename(input) {
   const id = input.dataset.rename, title = input.value.trim();
   state.renaming = null;
@@ -116,12 +127,14 @@ async function saveRename(input) {
   renderSessions();
   renderHead();
 }
+
 $sessions.addEventListener('keydown', (e) => {
   const r = e.target.closest('[data-rename]');
   if (!r) return;
   if (e.key === 'Enter') { e.preventDefault(); saveRename(r); }
   if (e.key === 'Escape') { state.renaming = null; renderSessions(); }
 });
+
 $sessions.addEventListener('focusout', (e) => { const r = e.target.closest('[data-rename]'); if (r && state.renaming) saveRename(r); });
 let deleting = null;
 function askDelete(id) {
@@ -139,6 +152,7 @@ function askDelete(id) {
     : `“${name}” will be deleted on its runner and hidden in the shared Library after sync. Files saved to Drive stay there.`;
   $('del-dialog').show();
 }
+
 $('del-cancel').addEventListener('click', () => { deleting = null; $('del-dialog').close?.(); $('del-dialog').removeAttribute('open'); });
 $('del-ok').addEventListener('click', async () => {
   const target = deleting;

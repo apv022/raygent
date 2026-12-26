@@ -17,17 +17,20 @@ function filesWhere() {
   const device = i?.owner || (st?.host ? st.host_name || 'your other device' : s.node || 'this device');
   return `They go into your message as text, to the model on ${device}.`;
 }
+
 export function renderFiles() {
   render($('files'), html`${state.files.map((f, i) => html`<span class="file-pill" title="${f.name}, ${fileSize(bytes(f.text))} of text">
       <sol-icon name="file"></sol-icon><span>${f.name}</span><span class="file-size">${fileSize(bytes(f.text))}</span>
       <button type="button" data-unattach="${i}" aria-label="Remove ${f.name}">×</button></span>`)}
     ${state.files.length ? html`<span class="files-where why">${filesWhere()}</span>` : ''}`);
 }
+
 // Chat capabilities are reported by the execution device. They are not
 // per-conversation switches and never change Sol or platform approvals.
 export async function loadGrants() {
   try { state.grantInfo = (await call('raygent.grants', {})).grants || []; } catch { state.grantInfo = []; }
 }
+
 export function chatToolsPanel() {
   const list = state.grantInfo || [];
   return html`<section class="sec"><h2>Chat tools</h2>
@@ -36,6 +39,7 @@ export function chatToolsPanel() {
       : html`<p class="why">Check the runner connection and model setup to see available tools.</p>`}
   </section>`;
 }
+
 // The composer's +: the secondary actions, in one menu.
 $('plus').addEventListener('click', (e) => {
   e.stopPropagation();
@@ -44,9 +48,11 @@ $('plus').addEventListener('click', (e) => {
     { act: 'drive', icon: 'folder', label: 'Browse SolDrive privately' },
     { act: 'attach', icon: 'file', label: 'Attach a file' },
     { act: 'use-art', icon: 'grid', label: state.arts.length ? 'Use an artifact…' : 'Use an artifact (none in this chat)', disabled: !state.arts.length },
-    { act: 'new-coder', icon: 'device', label: 'New coding task…' },
+    { act: 'new-coder', icon: 'folder-plus', label: 'New coding task…' },
+    { act: 'native', icon: 'device', label: 'Codex and Claude Code…' },
   ], null, { above: true });
 });
+
 $('file-in').addEventListener('change', async (e) => {
   const destination = state.files;
   for (const f of e.target.files) {
@@ -59,10 +65,12 @@ $('file-in').addEventListener('change', async (e) => {
   renderFiles();
   renderHead();
 });
+
 $('files').addEventListener('click', (e) => {
   const b = e.target.closest('[data-unattach]');
   if (b) { state.files.splice(+b.dataset.unattach, 1); renderFiles(); }
 });
+
 export function withFiles(text) {
   if (!state.files.length) return text;
   const parts = state.files.map((f) => fileBlock(f.name, f.text));

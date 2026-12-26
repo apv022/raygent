@@ -3,8 +3,6 @@ import { toast } from '/kit/kit.js';
 import { Timeline } from '/lib.js';
 import { raw } from '/sol.js';
 
- // Chat access: runner, /work mount and access level (docs/CHAT-ACCESS.md)
-
 export const $ = (id) => document.getElementById(id);
 export const $app = $('app'), $sessions = $('sessions'), $timeline = $('timeline'), $scroll = $('scroll');
 export const $who = $('who'), $text = $('text'), $cancel = $('cancel'), $notes = $('notes');
@@ -35,6 +33,10 @@ export const state = {
   showArchived: false, // the list shows archived chats instead of the others
   // Chat uses available runner tools. Coder requires an explicit mode change.
   mode: 'chat',
+  filter: 'all', // the list shows all, chat or coder
+  planOpen: false, // the plan strip shows its checklist
+  draftModel: '', // the model a new chat will start with; empty is the runner's own
+  draftEffort: '',
   grantInfo: null, // raygent.grants: each grant and whether it works on this node
   assistantPrompt: false, // the draft came from the phone's assistant gesture
   deliveredSchedule: null, // { id, notice }: a schedule result not yet seen
@@ -43,6 +45,7 @@ export const state = {
   arts: [], // this session's artifacts
   ws: null, // the Coder working folder: raygent.workspace for the open session, or { error }
 };
+
 export const fail = (e) => toast(e?.message || String(e), { kind: 'error' });
 export const enc = encodeURIComponent;
 export const removedLib = new Set(); // A completed delete wins over a library response already in flight.
@@ -54,6 +57,7 @@ export function libOnly() {
     id: c.chat, title: c.title, updated: c.updated, archived: !!c.archived, owner: c.device, mode: c.mode, state: 'idle', library: true,
   }));
 }
+
 export const allSessions = () => state.sessions.concat(libOnly()).sort((a, b) => Date.parse(b.updated || 0) - Date.parse(a.updated || 0));
 export const info = () => allSessions().find((s) => s.id === state.cur) || null;
 export const isOpen = (k) => (state.open.has(k) ? raw('open') : '');
