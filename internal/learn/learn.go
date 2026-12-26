@@ -176,6 +176,9 @@ type Skill struct {
 type Memory struct {
 	Name string `json:"name"`
 	Text string `json:"text"`
+	// Facts are the lines of Text with where each came from. Lists carry them; the index that
+	// travels to other devices does not.
+	Facts []Fact `json:"facts,omitempty"`
 }
 
 var stateDirs = []struct{ state, dir string }{
@@ -206,7 +209,7 @@ func (l *Learner) List() ([]Skill, []Memory) {
 		if l.sensitive(n + string(b)) {
 			continue
 		}
-		mem = append(mem, Memory{Name: n, Text: string(b)})
+		mem = append(mem, Memory{Name: n, Text: string(b), Facts: parseFacts(n, string(b))})
 	}
 	return sk, mem
 }

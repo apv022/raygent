@@ -51,6 +51,10 @@ func (a *App) registerActions(act *sol.Actions) {
 	act.Handle("raygent.learned", a.actLearned)
 	act.Handle("raygent.skill", a.actSkill)
 	act.Handle("raygent.forget", a.actForget)
+	act.Handle("raygent.skill_edit", a.actSkillEdit)
+	act.Handle("raygent.skill_import", a.actSkillImport)
+	act.Handle("raygent.fact", a.actFact)
+	act.Handle("raygent.offer", a.actOffer)
 	act.Handle("raygent.draft_skill", a.actDraftSkill)
 	act.Handle("raygent.artifacts", a.actArtifacts)
 	act.Handle("raygent.artifact", a.actArtifact)
@@ -110,7 +114,7 @@ func (a *App) actSkill(ctx context.Context, c sol.Call) (any, error) {
 	if err := c.Decode(&in); err != nil {
 		return nil, sol.Errorf("bad_request", "bad arguments")
 	}
-	if (in.Action == "approve" || in.Action == "restore") && (!c.Caller.Self || c.Caller.IsAgent()) {
+	if (in.Action == "approve" || in.Action == "restore" || in.Action == "enable" || in.Action == "remove") && (!c.Caller.Self || c.Caller.IsAgent()) {
 		return nil, sol.ErrForbidden
 	}
 	if c.DryRun {

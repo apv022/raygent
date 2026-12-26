@@ -208,9 +208,9 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 	}
 	b.Learner = &learn.Learner{Redactor: l.red, Dir: l.paths.AgentDir, StateDir: l.paths.StateDir, AutoApprove: o.Auto, Log: l.log, Wait: 5 * time.Minute, ImportRoot: config.SolDrive(),
 		SkillsFromWork: func() string { return LoadSettings(o.Paths).SkillsFromWork }, Model: func() (learn.Model, error) {
-		m, err := models(config.RoleCheap)
-		return learn.Model{Client: m.Client, Name: m.Name}, err
-	}}
+			m, err := models(config.RoleCheap)
+			return learn.Model{Client: m.Client, Name: m.Name}, err
+		}}
 	var dec rules.Decider = eng
 	if o.Auto {
 		dec = autoDecider{eng}

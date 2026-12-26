@@ -32,6 +32,7 @@ func (l *Learner) Index() Index {
 		if left < 0 {
 			break
 		}
+		m.Facts = nil
 		idx.Memories = append(idx.Memories, m)
 	}
 	idx.Skills = l.Find("", 128)

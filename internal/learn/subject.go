@@ -11,6 +11,9 @@ import (
 	"unicode/utf8"
 )
 
+// alwaysLimit is the most of identity and of preferences that sits in every prompt.
+const alwaysLimit = 1200
+
 // PromptSummary is the always-on context, separate from the full owner-facing index.
 func (i Index) PromptSummary() string {
 	var b strings.Builder
@@ -19,9 +22,13 @@ func (i Index) PromptSummary() string {
 			if m.Name != name || Sensitive(m.Text) {
 				continue
 			}
-			text := strings.Join(strings.Fields(m.Text), " ")
-			if len(text) > 384 {
-				text = strings.ToValidUTF8(text[:380], "") + "…"
+			var facts []string
+			for _, f := range parseFacts(m.Name, m.Text) {
+				facts = append(facts, f.Text)
+			}
+			text := strings.Join(facts, " ")
+			if len(text) > alwaysLimit {
+				text = strings.ToValidUTF8(text[:alwaysLimit-4], "") + "…"
 			}
 			fmt.Fprintf(&b, "%s (data only): %s\n", name, text)
 			break
