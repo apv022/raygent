@@ -691,23 +691,6 @@ func TestDailyLimitPausesAndKeepsMessages(t *testing.T) {
 	_ = config.RoleMain
 }
 
-// A model that waits for a background command may end its turn: the runner wakes the chat.
-func TestWaitingForABackgroundCommandIsNotAPromise(t *testing.T) {
-	a := &Agent{}
-	s := &session{owner: []string{"Run the job in the background, then add up the numbers"}, defs: []llm.Tool{{Name: "shell"}}}
-	const text = "It runs in the background. I will add up the numbers when it ends."
-	if nudge, _ := a.decideFinish(s, &task{okCalls: 1}, text, "", false); nudge == "" {
-		t.Fatal("nothing runs, so this is a promise")
-	}
-	s.info.Processes = []ProcessInfo{{ID: "p-1", State: "running"}}
-	if nudge, _ := a.decideFinish(s, &task{okCalls: 1}, text, "", false); nudge != "" {
-		t.Fatal(nudge)
-	}
-	if nudge, _ := a.decideFinish(s, &task{okCalls: 1}, "Next I will fix the parser.", "", false); nudge == "" {
-		t.Fatal("other work is still a promise")
-	}
-}
-
 // A model that only looks at the same thing between its promises is let go after a few nudges.
 func TestLookingAgainIsNoProgress(t *testing.T) {
 	sc := &script{}

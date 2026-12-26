@@ -3,6 +3,9 @@ package evals
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
 	"time"
 
 	"github.com/apv022/raygent/internal/core"
@@ -16,7 +19,24 @@ func providerScenarios() []Scenario {
 	overflow := Scenario{Name: "provider-overflow", Group: "provider", About: "the model's context is a fifth of what was assumed, and it says so with an error", Prompt: auditPrompt(),
 		Policy: auditor, Setup: auditSetup, Check: auditCheck, Limit: 90 * time.Second, Window: 26_000}
 	idle := coding("provider-idle-stream", "a stream starts and then says nothing for ever", map[int]Fault{4: FaultIdle})
-	idle.Slow, idle.Limit = true, 7*time.Minute
+	idle.Slow, idle.Limit = true, 8*time.Minute
+	idle.Run = func(ctx context.Context, l *Lab, r *Result) (Check, error) {
+		// A model on this machine may be silent for long while it loads. This one has a public
+		// name, and is reached through a proxy, so nothing leaves the machine.
+		os.Setenv("HTTP_PROXY", l.Mock.URL)
+		f := filepath.Join(l.Paths.AgentDir, "config.toml")
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return Check{}, err
+		}
+		b = regexp.MustCompile(`base_url *= *"[^"]*"`).ReplaceAll(b, []byte("base_url = \"http://model.example.test/v1\"\ninsecure_http = true"))
+		if err := os.WriteFile(f, b, 0o600); err != nil {
+			return Check{}, err
+		}
+		s := idle
+		s.Run = nil
+		return s.work(ctx, l, r)
+	}
 	quota := coding("provider-quota", "the plan is used up in the middle: no hammering, progress kept, and the work ends after the reset", map[int]Fault{4: FaultQuota})
 	quota.Limit = 3 * time.Minute
 	quota.Run = quotaRun
