@@ -1,0 +1,133 @@
+// Sending: the message box, keyboard shortcuts, delivery that survives a lost reply.
+import { clearDraft, composerKey, curMode, keepDraft, open, renderHead } from '/chat.js';
+import { clientZone, newTask } from '/coder.js';
+import { drivePrompt } from '/drive.js';
+import { withFiles } from '/files.js';
+import { toast } from '/kit/kit.js';
+import { libraryPrompt, sendsOnKey } from '/lib.js';
+import { chatCommand } from '/models.js';
+import { PHONE, openDrawer, renderSessions, setSide, startNew } from '/sidebar.js';
+import { call } from '/sol.js';
+import { $, $sessions, $text, fail, state } from '/state.js';
+import { dictating, said, voice } from '/voice.js';
+
+// ---------- composer ----------
+
+export function autosize() {
+  $text.style.height = 'auto';
+  $text.style.height = Math.min($text.scrollHeight, 240) + 'px';
+}
+$text.addEventListener('input', () => { autosize(); renderHead(); keepDraft(); });
+$text.addEventListener('keydown', (e) => { if (sendsOnKey(e)) { e.preventDefault(); $('compose').requestSubmit(); } });
+// Keyboard: Ctrl/Cmd+K search, Ctrl/Cmd+Shift+O new chat or task, Alt+Up/Down the previous or
+// next chat in the list.
+document.addEventListener('keydown', (e) => {
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    if (PHONE.matches) openDrawer(); else setSide('open');
+    $('search').focus();
+    $('search').select();
+    return;
+  }
+  if (mod && e.shiftKey && e.key.toLowerCase() === 'o') { e.preventDefault(); startNew('chat'); $text.focus(); return; }
+  if ((e.altKey && !mod) && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+    const list = [...$sessions.querySelectorAll('.sess-open[data-id]')].map((x) => x.dataset.id);
+    if (!list.length) return;
+    e.preventDefault();
+    const i = list.indexOf(state.cur);
+    const next = e.key === 'ArrowUp' ? (i <= 0 ? list.length - 1 : i - 1) : (i < 0 || i >= list.length - 1 ? 0 : i + 1);
+    open(list[next]);
+  }
+});
+$('compose').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (dictating.active || (!$text.value.trim() && !state.files.length)) return;
+  if (state.sending) return;
+  const command = /^\/(model|compress)(?:\s+([\s\S]*))?$/.exec($text.value.trim());
+  if (command) {
+    const [, op, name = ''] = command;
+    if (state.files.length || (op === 'compress' && name) || /\s/.test(name)) {
+      toast('Use /model [name] or /compress on its own, without attachments.'); return;
+    }
+    $text.value = ''; clearDraft(); autosize();
+    await chatCommand(op, name);
+    return;
+  }
+  if (!state.files.length && curMode() === 'chat' && drivePrompt($text.value.trim())) { $text.value = ''; clearDraft(); autosize(); return; }
+  const text = withFiles($text.value.trim() || 'Have a look at the attached file.');
+  state.sending = true;
+  const submitted = state.cur, draft = $text.value;
+  const key = composerKey(), generation = state.gen, files = state.files.slice();
+  const sameComposer = () => generation === state.gen && key === composerKey();
+  const unchanged = () => draft === $text.value && files.length === state.files.length &&
+    files.every((file, i) => file === state.files[i]);
+  const feedback = document.createElement('div');
+  feedback.className = 'quiet-line';
+  feedback.setAttribute('role','status');
+  if (submitted && state.tl.running) {
+    feedback.textContent = 'Sending…';
+    $('compose').prepend(feedback);
+  }
+  try {
+    if (voice.on && !voice.waiting && !state.tl.running && ['listening','muted','speaking','transcribing'].includes(voice.phase)) {
+      if (await said(text)) {
+        if (submitted !== state.cur || draft === $text.value) { $text.value = ''; clearDraft(); }
+      }
+    } else if (!state.cur || state.libChat) {
+      // A library-only chat continues as a new chat on the selected runner (no replay: the
+      // earlier messages go in as quoted context).
+      const prompt = state.libChat ? libraryPrompt(state.libChat.messages, text) : text;
+      const out = await startTypedTask(newTask(prompt));
+      if (out.info && !state.sessions.some((x) => x.id === out.info.id)) state.sessions.unshift(out.info);
+      // A slow start can finish after edits or after switching conversations.
+      if (!sameComposer()) { renderSessions(); return; }
+      if (unchanged()) { $text.value = ''; clearDraft(); }
+      open(out.session);
+    } else {
+      await sendFollowUp(state.cur, text);
+      if (!sameComposer() || !unchanged()) return;
+      $text.value = '';
+      clearDraft();
+    }
+    autosize();
+    renderHead();
+  } catch (err) { fail(new Error('Send not confirmed. Check the chat before retrying. ' + err.message)); } finally { feedback.remove(); state.sending = false; }
+});
+// Preserve one admission ID across ambiguous network errors and reloads.
+// No extra copy of the prompt or attachment is written to browser storage.
+const pendingSend = new Map();
+export const requestID = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
+function startTypedTask(task) {
+  return admitSend('start', JSON.stringify(task), id => call('raygent.start', {...task, zone: clientZone(), request_id:id}));
+}
+export function sendFollowUp(session, text) {
+  return admitSend(session, text, id => call('raygent.prompt', { session, text, zone: clientZone(), request_id:id }));
+}
+export async function admitSend(session, text, send) {
+  const key = 'raygent.send.' + session;
+  let saved = pendingSend.get(session);
+  let digest = '';
+  if (crypto.subtle) {
+    const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+    digest = Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, '0')).join('');
+    try { saved ||= JSON.parse(sessionStorage.getItem(key)); } catch {}
+  }
+  const id = saved && (digest ? saved.digest === digest : saved.text === text)
+    ? saved.id : requestID();
+  pendingSend.set(session, { id, digest, text: digest ? '' : text });
+  if (digest) try { sessionStorage.setItem(key, JSON.stringify({ id, digest })); } catch {}
+  try {
+    const result = await send(id);
+    clearPendingSend(session);
+    return result;
+  } catch (err) {
+    if (!err?.message?.includes('delivery unconfirmed after interruption')) throw err;
+    clearPendingSend(session);
+    throw err;
+  }
+}
+function clearPendingSend(session) {
+  pendingSend.delete(session);
+  try { sessionStorage.removeItem('raygent.send.' + session); } catch {}
+}
