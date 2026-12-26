@@ -635,6 +635,9 @@ func (m *Manager) Do(a Action, owner, device string, h Runner, now time.Time) (A
 	}
 	r.Revision = rand.Text()
 	if err := m.save(); err != nil {
+		if a.Op == "create" { // the owner hears that it was not made
+			m.records = slices.DeleteFunc(m.records, func(x *record) bool { return x == r })
+		}
 		return out, err
 	}
 	out.ID, out.Automations = r.ID, append(out.Automations, r.automation(now))

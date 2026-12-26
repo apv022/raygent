@@ -562,3 +562,32 @@ func TestOldFileLoads(t *testing.T) {
 		t.Fatal("old jobs did not run", b.f.n, b.get("signal"))
 	}
 }
+
+// A full disk stops new runs. When there is room again the schedules go on, and the run that was
+// about to start does so once.
+func TestAFullDiskIsNotTheEnd(t *testing.T) {
+	b := newBench(t, "2027-03-01T10:00:00Z")
+	j := b.do("create", "", &Spec{Kind: "work", Text: "look", Every: "1 hour", Zone: "UTC"})
+	path := b.m.path
+	b.m.path = filepath.Join(b.dir, "gone", "jobs.json")
+	b.pass(time.Hour)
+	if _, err := b.try("create", "", &Spec{Kind: "work", Text: "other", Every: "1 hour", Zone: "UTC"}); err == nil {
+		t.Fatal("made a schedule that is nowhere saved")
+	}
+	if b.f.n != 0 {
+		t.Fatal("started a run without a record of it")
+	}
+	b.m.path = path
+	b.pass(time.Minute)
+	if b.f.n != 1 {
+		t.Fatalf("%d runs after the disk had room again", b.f.n)
+	}
+	b.finish(Result{Status: Completed})
+	b.pass(time.Hour)
+	if got := b.get(j.ID); b.f.n != 2 || got.State == "paused" {
+		t.Fatal(b.f.n, got)
+	}
+	if out, _ := b.try("list", "", nil); len(out.Automations) != 1 {
+		t.Fatal(out)
+	}
+}

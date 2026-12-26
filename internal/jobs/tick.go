@@ -133,7 +133,7 @@ func (m *Manager) fail(h Runner, r *record, now time.Time, why string) {
 func (m *Manager) Tick(now time.Time, h Runner) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.broken {
+	if m.closed || m.broken && m.save() != nil { // a disk that was full may have room again
 		return
 	}
 	dirty := false
@@ -617,6 +617,7 @@ func (m *Manager) dispatch(h Runner, r *record, now time.Time) (dirty, ok bool) 
 	r.Pending = nil
 	r.Running = true
 	if m.save() != nil {
+		r.Running = false // not started; the first Tick that can save takes the claimed run up again
 		return true, false
 	}
 

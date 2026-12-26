@@ -233,7 +233,8 @@ type Manager struct {
 	lock    *os.File
 	records []*record
 	active  map[string]Run
-	broken  bool
+	broken  bool // the state is not on disk: nothing starts until it is
+	closed  bool
 }
 
 func Open(dir string) (*Manager, error) {
@@ -281,7 +282,7 @@ func Open(dir string) (*Manager, error) {
 func (m *Manager) Close() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.broken = true
+	m.broken, m.closed = true, true
 	for _, a := range m.active {
 		if a.Cancel != nil {
 			a.Cancel()
@@ -297,11 +298,8 @@ func (m *Manager) save() error {
 	if e == nil {
 		e = replace(m.path, b)
 	}
+	m.broken = e != nil || m.closed
 	if e != nil {
-		for _, a := range m.active {
-			a.Cancel()
-		}
-		m.broken = true
 		return ErrUnavailable
 	}
 	return nil
