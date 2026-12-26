@@ -49,6 +49,8 @@ func TestPairedCoderLegacySettingsFailClosed(t *testing.T) {
 			}
 		}
 		last := q.Messages[len(q.Messages)-1]
+		// What changes per call (clock, plan, schedule) follows the last message.
+		last.Content, _, _ = strings.Cut(last.Content, "\n\n[Raygent runner state")
 		if last.Role == "tool" {
 			select {
 			case replies <- last.Content:

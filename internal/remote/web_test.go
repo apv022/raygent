@@ -46,7 +46,7 @@ func (f *publicFixture) Stream(_ context.Context, r llm.Request, _ func(llm.Even
 	if i >= 4 {
 		zone = "Asia/Tokyo"
 	}
-	if !strings.Contains(r.Messages[0].Content, zone) {
+	if !strings.Contains(r.Messages[len(r.Messages)-1].Content, zone) {
 		return nil, io.ErrUnexpectedEOF
 	}
 	if step > 0 && f.policy == rules.Allow && f.calls.Load() > 0 && !strings.Contains(r.Messages[len(r.Messages)-1].Content, "Public evidence") {

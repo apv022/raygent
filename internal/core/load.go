@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"time"
 
 	"github.com/apv022/raygent/internal/llm"
 	"github.com/apv022/raygent/internal/tools"
@@ -72,6 +73,10 @@ func (a *Agent) loadSession(id SessionID) (*session, error) {
 	}
 	r.flushOutstanding()
 	s := r.s
+	if s.batch = a.loadBatch(s, r.batch); s.batch != nil && s.plan != nil {
+		s.plan.Batch = s.batch.info()
+	}
+	s.info.Plan, s.info.Processes = a.redactPlan(s.plan), nil
 	s.info.StreamEpoch = randomHex(16)
 	if r.first != "" {
 		s.emitLocked(Event{Type: EvWaiting, RequestID: s.startID, Text: r.first})
@@ -86,6 +91,10 @@ func (a *Agent) loadSession(id SessionID) (*session, error) {
 	last := files[len(files)-1]
 	s.info.Owner, s.term = last.node, last.term
 	s.info.State = StateIdle
+	if r.paused {
+		s.info.State = StatePaused
+	}
+	s.interrupted, s.noticeWake = r.running, r.wake
 	if s.info.Mode == "" {
 		// From before modes: it was a full-tool session. It stays coder with the tools its
 		// log names (toolsNamed never adds one), so loading it widens nothing.
@@ -149,6 +158,11 @@ type replay struct {
 	// result yet; started marks those that began running.
 	outstanding []ToolCallInfo
 	started     map[string]bool
+
+	running, paused bool // a task began and has no end; the last one ended in a pause
+	wake            bool // an unread notice asked for a turn
+	last            time.Time
+	batch           string
 }
 
 func (r *replay) file(f logFile) error {
@@ -187,7 +201,46 @@ func (r *replay) entry(e entry) {
 				s.info.CoderStatus = "interrupted"
 			}
 		}
-		s.system, r.toolNames = e.System, e.Tools
+		s.system, r.toolNames, s.promptVer = e.System, e.Tools, e.Version
+		return
+	case entSystem:
+		s.system, r.toolNames, s.promptVer = e.System, e.Tools, e.Version
+		return
+	case entTask:
+		r.running, r.paused, s.resumes, r.last = true, false, e.Attempt, e.Time
+		return
+	case entStopped:
+		r.last = e.Time
+		return
+	case entPlan:
+		s.plan = e.Plan.clone()
+		ev.Type, ev.Plan = EvPlan, e.Plan
+	case entNudge:
+		r.flushOutstanding()
+		s.history = append(s.history, llm.Message{Role: llm.RoleUser, Content: runnerMark + e.Text})
+		ev.Type, ev.Text = EvContinue, e.Reason
+	case entNotice:
+		if e.Notice == nil {
+			return
+		}
+		s.noticeSeen(e.Notice.ID)
+		s.notices = append(s.notices, *e.Notice)
+		r.wake = r.wake || e.Wake
+		return
+	case entNoticed:
+		if e.Notice == nil {
+			return
+		}
+		r.flushOutstanding()
+		s.noticeSeen(e.Notice.ID)
+		s.notices = slices.DeleteFunc(s.notices, func(n Notice) bool { return n.ID == e.Notice.ID })
+		if len(s.notices) == 0 {
+			r.wake = false
+		}
+		s.history = append(s.history, noticeMessage(*e.Notice))
+		ev.Type, ev.Notice = EvNotice, e.Notice
+	case entBatch:
+		r.batch = e.Text
 		return
 	case entAdmission:
 		if s.receipts == nil {
@@ -260,6 +313,7 @@ func (r *replay) entry(e entry) {
 		r.first = ""
 		r.flushOutstanding()
 		s.lastUser = int64(len(s.events)) + 1
+		s.ownerTurnLocked(e.Text)
 		s.history = append(s.history, llm.Message{Role: llm.RoleUser, Content: e.Text})
 		ev.Type, ev.Text = EvUser, e.Text
 	case entAssistant:
@@ -281,9 +335,15 @@ func (r *replay) entry(e entry) {
 			out = e.Result.Output
 		}
 		r.answer(e.Call, out)
+		if e.Call != nil && e.Result != nil {
+			s.work.observe(*e.Call, *e.Result, true)
+		}
 		ev.Type, ev.Call, ev.Result = EvToolResult, e.Call, e.Result
 	case entDenied, entRejected:
 		r.answer(e.Call, e.Text)
+		if e.Type == entDenied && e.Call != nil {
+			s.work.observe(*e.Call, ToolResult{Output: e.Text, IsError: true}, false)
+		}
 		if e.Type == entRejected {
 			ev.Type, ev.Call, ev.Result = EvToolResult, e.Call, &ToolResult{Output: e.Text, IsError: true}
 		} else {
@@ -302,10 +362,17 @@ func (r *replay) entry(e entry) {
 		r.compacted(e)
 		ev.Type, ev.Text = EvCompacted, compactedText(e)
 	case entDone:
-		s.coderFinished(true, false)
+		r.running, r.paused, r.last = false, e.Outcome == OutcomePaused, e.Time
 		s.lastAnswer, s.lastErr = e.Text, nil
-		ev.Type, ev.Text, ev.Usage = EvDone, e.Text, e.Usage
+		if r.paused {
+			s.lastErr = fmt.Errorf("%w: %s", errPaused, e.Reason)
+		}
+		s.coderFinished(!r.paused, false)
+		s.closePlan(e.Outcome)
+		ev.Type, ev.Text, ev.Usage, ev.Outcome = EvDone, e.Text, e.Usage, e.Outcome
 	case entError:
+		r.running, r.paused = false, false
+		s.closePlan(errorOutcome(e.Cancelled))
 		s.coderFinished(false, e.Cancelled)
 		s.lastErr = fmt.Errorf("%s", e.Text)
 		ev.Type, ev.Text = EvError, e.Text
@@ -338,6 +405,7 @@ func (r *replay) flushOutstanding() {
 		if r.started[c.ID] {
 			text = interruptedText
 			call := c
+			r.s.work.observe(c, ToolResult{Output: text, IsError: true, Interrupted: true}, true)
 			r.s.emitLocked(Event{Type: EvToolResult, Call: &call, Result: &ToolResult{Output: text, IsError: true, Interrupted: true}})
 		}
 		r.s.history = append(r.s.history, llm.Message{Role: llm.RoleTool, ToolCallID: c.ID, Content: text})
@@ -355,11 +423,16 @@ func (r *replay) compacted(e entry) {
 	r.flushOutstanding()
 	h := r.s.history
 	keep := min(e.Kept, len(h))
-	r.s.history = append([]llm.Message{summaryMessage(e.Text)}, h[len(h)-keep:]...)
+	pins := e.Pins
+	if e.Version < 2 {
+		// Older versions dropped the owner's messages here. They are still in the log.
+		pins = r.s.pinnedLocked(len(h) - keep)
+	}
+	r.s.history = append(pinnedHistory(pins, notesMessage(e.Text, e.Version)), h[len(h)-keep:]...)
 }
 
 func assistantMessage(e entry) llm.Message {
-	m := llm.Message{Role: llm.RoleAssistant, Content: e.Text}
+	m := llm.Message{Role: llm.RoleAssistant, Content: e.Text, State: e.State, StateModel: e.StateModel}
 	for _, c := range e.ToolCalls {
 		m.ToolCalls = append(m.ToolCalls, llm.ToolCall{ID: c.ID, Name: c.Tool, Arguments: c.Arguments})
 	}

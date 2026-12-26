@@ -47,9 +47,28 @@ type session struct {
 	tsess   *tools.Session
 
 	history []llm.Message
-	// lastInput is the input tokens of the last main-model call, a better
-	// measure of context size than counting characters. Reset by compaction.
-	lastInput int
+	// lastInput is the provider's count for the last main-model call and lastEstimate this
+	// engine's own for the same request; together they correct the next estimate. Reset by
+	// compaction. History before trimTo is sent shortened (trim.go).
+	lastInput, lastEstimate, trimTo int
+	summaryFailed                   time.Time
+
+	// The work on the owner's current objective (plan.go, work.go): the durable plan, the
+	// owner's messages it comes from, and what the calls really did.
+	plan     *PlanInfo
+	owner    []string
+	turnOpen bool // the owner wrote and has no final answer yet
+	work     workLog
+
+	noticeWake  bool            // after a restart: an unread notice asked for a turn
+	failedCalls map[string]bool // of the round in progress
+	notices     []Notice        // arrived, not yet in the history
+	seenNotice  map[string]bool // delivered or waiting, by ID
+	resumes     int             // automatic resumes since the owner last wrote
+	wakeAt      int             // outdates a pending automatic resume when it changes
+	promptVer   int             // the prompt version s.system was built with
+	interrupted bool            // a restart found its task unfinished
+	batch       *batch          // the open batch, nil when there is none
 
 	lastUser int64 // Seq of the latest prompt: the turn a new artifact belongs to
 
@@ -75,8 +94,15 @@ type task struct {
 	pending   map[string]chan Answer // confirmations waiting for an answer
 	approvals map[string]bool        // calls the user allowed "for this task"
 
-	lastKey string // loop detection: the previous call's tool and arguments
-	repeats int    // how many times in a row lastKey was called
+	interrupt context.CancelCauseFunc // stops the step in progress, not the task
+	clock     time.Time               // started, on the monotonic clock
+	waited    time.Duration           // time spent waiting for confirmations
+	waitFrom  time.Time               // set while waiting
+
+	gate     gate
+	repeated map[string]*repeat
+	okCalls  int // calls that worked, the engine's own tools aside
+	outcome  Outcome
 
 	iterations  int
 	tokens      int // input + output, all roles
@@ -88,6 +114,14 @@ type task struct {
 	output      int
 	cost        float64
 	costUnknown bool
+}
+
+// answeredLocked ends a wait for the owner. s.mu must be held.
+func (t *task) answeredLocked() {
+	if len(t.pending) == 0 && !t.waitFrom.IsZero() {
+		t.waited += time.Since(t.waitFrom)
+		t.waitFrom = time.Time{}
+	}
 }
 
 type subscriber struct {
@@ -301,14 +335,9 @@ func (a *Agent) newSession(ctx context.Context, ns NewSession) (*session, error)
 		}
 	}
 	s.defs = tools.Defs(s.tools)
-	s.system = a.buildSystem(mode, s.tools, ns.Dispatch != nil)
+	s.system, s.promptVer = a.systemFor(s), promptVersion
 	if brief, ok := ctx.Value(planningKey{}).(string); ok && mode == ModeChat && ns.Origin == OriginClient && ns.Parent == "" {
 		s.system += brief
-	}
-	if s.info.ProjectNetwork == "pasta" {
-		s.system += "\nThis project has outbound internet and curl for public dependencies. No extra network approval is needed. This never authorizes publishing or uploading private data. Tool approvals for changes still apply.\n"
-	} else if s.info.ProjectNetwork == "none" {
-		s.system += "\nThe owner restricted this project container to offline operation. A separate fetch tool does not change that.\n"
 	}
 	s.initToolSession(a)
 	if s.log, err = openLog(a.state, s.info.ID, a.node, s.term, a.red); err != nil {
@@ -324,7 +353,7 @@ func (a *Agent) newSession(ctx context.Context, ns NewSession) (*session, error)
 		s.startID, s.startDigest = ns.RequestID, startDigest(ns)
 		first = ns.Prompt
 	}
-	if err := s.log.append(entry{Type: entSession, RequestID: s.startID, Digest: s.startDigest, Text: first, Term: s.term, Time: now, Session: &info, System: s.system, Tools: names}); err != nil {
+	if err := s.log.append(entry{Type: entSession, RequestID: s.startID, Digest: s.startDigest, Text: first, Term: s.term, Time: now, Session: &info, System: s.system, Tools: names, Version: promptVersion}); err != nil {
 		return nil, err
 	}
 	return s, nil

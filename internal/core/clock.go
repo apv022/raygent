@@ -5,7 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/apv022/raygent/internal/llm"
@@ -32,6 +36,19 @@ func WithZone(ctx context.Context, name string) context.Context {
 	return context.WithValue(ctx, zoneKey{}, name)
 }
 func Zone(ctx context.Context) string { v, _ := ctx.Value(zoneKey{}).(string); return v }
+
+// runnerZone is this machine's IANA zone, "" when it cannot be told.
+var runnerZone = sync.OnceValue(func() string {
+	if z := os.Getenv("TZ"); validZone(z) {
+		return z
+	}
+	if p, err := filepath.EvalSymlinks("/etc/localtime"); err == nil {
+		if _, z, ok := strings.Cut(p, "zoneinfo/"); ok && validZone(z) {
+			return z
+		}
+	}
+	return ""
+})
 
 func clockText(now time.Time, zone string) string {
 	loc, err := time.LoadLocation(zone)

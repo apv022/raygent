@@ -272,36 +272,26 @@ func TestConfirmDeny(t *testing.T) {
 	}
 }
 
-func TestTaskApprovalAndLoopDetection(t *testing.T) {
-	w := tc("a", "write", map[string]string{"path": "x.txt", "content": "1"})
-	sc := &script{steps: []func(llm.Request) llm.Response{call(w), call(w), call(w), call(w), say("ok")}}
-	var confirms int
-	var mu sync.Mutex
+// Repeating a call that changes nothing gets a warning, then a refusal, and never a question
+// to the owner.
+func TestRepeatedCallsAreWarnedThenRefused(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "x.txt")
+	os.WriteFile(f, []byte("same"), 0o644)
+	r := tc("a", "read", map[string]string{"path": f})
+	sc := &script{steps: []func(llm.Request) llm.Response{call(r), call(r), call(r), call(r), call(r), call(r), say("ok")}}
 	a := newAgent(t, sc, allowAll)
-	info, err := a.Start(context.Background(), NewSession{Prompt: "loop"})
+	info, _, err := run(t, a, "what does the file say?")
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	ch, _ := a.Events(ctx, info.ID, 0)
-	go func() {
-		for e := range ch {
-			if e.Type == EvConfirm {
-				mu.Lock()
-				confirms++
-				mu.Unlock()
-				a.Confirm(ctx, info.ID, e.Confirm.ID, AnswerTask)
-			}
-		}
-	}()
-	if _, err := a.Wait(context.Background(), info.ID); err != nil {
-		t.Fatal(err)
+	if hasEvent(events(t, a, info.ID), EvConfirm) {
+		t.Fatal("asked the owner about a repeated call")
 	}
-	mu.Lock()
-	defer mu.Unlock()
-	if confirms != 1 {
-		t.Fatalf("loop detection asked %d times, want once (then approved for the task)", confirms)
+	for i, want := range []string{"", "", "same result 3 times", "same result 4 times", "not run: this exact call", "not run: this exact call"} {
+		got := noTail(lastTool(sc.reqs[i+1]))
+		if want == "" && strings.Contains(got, "Raygent runner") || !strings.Contains(got, want) {
+			t.Fatalf("call %d: %q", i+1, got)
+		}
 	}
 }
 
@@ -378,7 +368,7 @@ func TestFollowUpQueued(t *testing.T) {
 		t.Fatalf("got %q %v", out, err)
 	}
 	last := sc.reqs[1].Messages[len(sc.reqs[1].Messages)-1]
-	if last.Content != "two" {
+	if noTail(last.Content) != "two" {
 		t.Fatalf("follow-up not last message: %+v", last)
 	}
 }
@@ -395,7 +385,7 @@ func TestOutputCapAndSavedFile(t *testing.T) {
 	if _, _, err := run(t, a, "read big"); err != nil {
 		t.Fatal(err)
 	}
-	seen := sc.reqs[1].Messages[len(sc.reqs[1].Messages)-1].Content
+	seen := noTail(sc.reqs[1].Messages[len(sc.reqs[1].Messages)-1].Content)
 	if len(seen) > maxOutputBytes+500 || !strings.Contains(seen, "output cut") {
 		t.Fatalf("model saw %d bytes, no cut marker", len(seen))
 	}
@@ -456,49 +446,76 @@ func TestIterationLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	if _, _, err := run(t, a, "go"); !errors.Is(err, ErrLimit) {
-		t.Fatalf("got %v", err)
+	info, out, err := run(t, a, "go")
+	if !errors.Is(err, ErrLimit) || !strings.Contains(out, "Paused") {
+		t.Fatalf("got %q %v", out, err)
+	}
+	if s, _ := a.Session(context.Background(), info.ID); s.State != StatePaused {
+		t.Fatalf("state %s", s.State)
+	}
+	// The limit is per task: going on starts a fresh one with everything it had.
+	sc.mu.Lock()
+	sc.steps = []func(llm.Request) llm.Response{say("finished")}
+	sc.mu.Unlock()
+	if err := a.Resume(context.Background(), info.ID); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := a.Wait(context.Background(), info.ID); err != nil || out != "finished" {
+		t.Fatalf("after resume: %q %v", out, err)
 	}
 }
 
-func TestCompactionSummarises(t *testing.T) {
-	big := strings.Repeat("x", 4000)
+func TestCompactionKeepsOwnerWordsFactsAndSummary(t *testing.T) {
+	big := strings.Repeat("x", 1400) // too short to be stubbed one by one
 	var steps []func(llm.Request) llm.Response
-	for i := 0; i < 6; i++ {
-		steps = append(steps, func(llm.Request) llm.Response {
-			return llm.Response{Message: llm.Message{ToolCalls: []llm.ToolCall{tc(fmt.Sprint("c", i), "write", map[string]string{"path": fmt.Sprint(i, ".txt"), "content": big})}},
-				Usage: &llm.Usage{Input: 900, Output: 10}}
-		})
+	for i := 0; i < 30; i++ {
+		steps = append(steps, call(tc(fmt.Sprint("c", i), "write", map[string]string{"path": fmt.Sprint(i, ".txt"), "content": big})))
 	}
-	steps = append(steps, say("final"))
-	sc := &script{steps: steps}
-	summ := &script{steps: []func(llm.Request) llm.Response{say("## Objective\n- test"), say("## Objective\n- test"), say("## Objective\n- test"), say("## Objective\n- test"), say("## Objective\n- test"), say("## Objective\n- test")}}
-	dir := t.TempDir()
-	a, err := New(Options{Node: "desk", AgentDir: dir, Decider: decider(allowAll),
+	sc := &script{steps: append(steps, say("final"))}
+	summ := &script{}
+	for range 30 {
+		summ.steps = append(summ.steps, say("Decisions: the port is 7421"))
+	}
+	a, err := New(Options{Node: "desk", AgentDir: t.TempDir(), Decider: decider(allowAll),
 		Models: func(role string) (Model, error) {
 			if role == config.RoleCompaction {
-				return Model{Client: summ, Name: "c", ContextWindow: 1000}, nil
+				return Model{Client: summ, Name: "c", ContextWindow: 20_000}, nil
 			}
-			return Model{Client: sc, Name: "m", ContextWindow: 1000}, nil
-		},
-		Limits: Limits{KeepMessages: 2}})
+			return Model{Client: sc, Name: "m", ContextWindow: 9000}, nil
+		}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	info, _, err := run(t, a, "go")
+	info, _, err := run(t, a, "write the files and never touch prod")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(summ.reqs) != 0 {
-		t.Fatal("compaction made a provider call")
-	}
-	last := sc.reqs[len(sc.reqs)-1].Messages[1]
-	if last.Role != llm.RoleAssistant || !strings.HasPrefix(last.Content, summaryPrefix) || !strings.Contains(last.Content, "write completed") {
-		t.Fatal("missing local handoff")
-	}
-	if !hasEvent(events(t, a, info.ID), EvCompacted) {
+	if len(summ.reqs) == 0 || !hasEvent(events(t, a, info.ID), EvCompacted) {
 		t.Fatal("no compaction")
+	}
+	msgs := sc.reqs[len(sc.reqs)-1].Messages
+	if msgs[1].Role != llm.RoleUser || msgs[1].Content != "write the files and never touch prod" {
+		t.Fatalf("the owner's message is not first and exact: %+v", msgs[1])
+	}
+	if n := msgs[2]; !isNotes(n) || !strings.Contains(n.Content, "0.txt") || !strings.Contains(n.Content, "port is 7421") {
+		t.Fatalf("notes lack the facts or the summary: %+v", n)
+	}
+	// The same view comes back from the log.
+	s, _ := a.get(info.ID)
+	live, _ := json.Marshal(s.history)
+	a.Close()
+	b, err := New(Options{Node: "desk", AgentDir: a.dir, Decider: decider(allowAll), Models: a.models})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	s2, err := b.get(info.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := json.Marshal(s2.history); string(again) != string(live) {
+		t.Fatalf("replayed history differs:\n%s\n%s", live, again)
 	}
 }
 

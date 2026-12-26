@@ -77,15 +77,17 @@ type Limits struct {
 	ContextWindow int
 	// CompactAt is the fraction of the context window that triggers compaction.
 	CompactAt float64
-	// KeepMessages is how many recent messages compaction keeps verbatim.
+	// KeepMessages, when set, is the least number of recent messages compaction keeps.
+	// Normally it keeps by size (compact.go).
 	KeepMessages int
+
+	windowSet bool // ContextWindow was given and is not the default
 }
 
 // Defaults for Limits fields left at zero (after the config's values).
 const (
 	DefaultContextWindow = 128_000
-	DefaultCompactAt     = 0.5
-	DefaultKeepMessages  = 8
+	DefaultCompactAt     = 0.8
 )
 
 // Approval is what "always" asks to save: a saved approval (spec section 6).
@@ -147,6 +149,9 @@ type Options struct {
 	// Access is the owner's Chat access level on this runner (access.go). nil: Chat tool calls
 	// are decided by the rules alone, as before access levels existed (tests, terminal tools).
 	Access *ChatAccess
+	// ResumeInterrupted goes on with the tasks a restart or crash cut off, when this process
+	// is the only one using the state directory.
+	ResumeInterrupted bool
 }
 
 // Agent implements Core.
@@ -171,6 +176,7 @@ type Agent struct {
 	notify     func(kind, chat, event string, duration time.Duration)
 	onRead     func(string)
 	limits     Limits
+	resumes    bool // see Options.ResumeInterrupted
 	tools      *tools.Set
 	toolCfg    tools.Config
 	metrics    *metrics
@@ -188,6 +194,8 @@ type Agent struct {
 	accessChange sync.Mutex
 	accessMu     sync.Mutex
 	accessGen    int64 // bumped by every SetChatAccess
+
+	stateLock *os.File // held while this process may resume interrupted tasks
 }
 
 var _ Core = (*Agent)(nil)
@@ -267,6 +275,10 @@ func New(o Options) (*Agent, error) {
 	if err := a.loadSessions(); err != nil {
 		return nil, err
 	}
+	a.resumes = o.ResumeInterrupted
+	if a.resumes {
+		a.resumeInterrupted()
+	}
 	return a, nil
 }
 
@@ -316,8 +328,8 @@ func resolveLimits(l Limits, c *config.Config) Limits {
 		}
 		l.MaxTaskTime = time.Duration(secs) * time.Second
 	}
+	l.windowSet = l.ContextWindow > 0
 	pick(&l.ContextWindow, 0, DefaultContextWindow)
-	pick(&l.KeepMessages, 0, DefaultKeepMessages)
 	if l.CompactAt == 0 {
 		l.CompactAt = DefaultCompactAt
 	}
@@ -336,6 +348,9 @@ func modelHosts(c *config.Config) []string {
 func (a *Agent) Close() error {
 	a.stop()
 	a.wg.Wait()
+	if a.stateLock != nil {
+		defer a.stateLock.Close()
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	var errs []error
@@ -463,6 +478,9 @@ func (a *Agent) Cancel(ctx context.Context, id SessionID) error {
 	defer s.mu.Unlock()
 	if s.task != nil {
 		s.task.cancel(ErrCanceled)
+	}
+	if b := s.batch; b != nil && b.running() {
+		go b.pause("paused") // the owner stopped the work; resume or a new message goes on
 	}
 	return nil
 }

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -90,6 +91,9 @@ type ModelConfig struct {
 	// medium, high, xhigh). Empty sends none, except GPT-6 Luna with tools on OpenAI's Chat
 	// Completions, which gets "none" (the only effort it takes with tools there).
 	ReasoningEffort string `toml:"reasoning_effort"`
+	// ContextWindow is the model's context size in tokens. Zero uses the size known for the
+	// model's name, or 128000.
+	ContextWindow int `toml:"context_window"`
 }
 
 // APIResponses is ModelConfig.API for the Responses API.
@@ -101,13 +105,20 @@ const ProviderChatGPT = "chatgpt"
 // WantsStreamUsage reports whether to request usage in the stream.
 func (m ModelConfig) WantsStreamUsage() bool { return m.StreamUsage == nil || *m.StreamUsage }
 
-// Limits are hard caps per task and per day (spec section 4).
+// Limits pause runaway work (spec section 4). At a limit the task keeps everything and the
+// owner's "continue" starts a fresh budget. Tokens count input the provider did not serve
+// from its cache, plus output. Seconds count working time, not waiting for the owner.
 type Limits struct {
 	MaxIterations  int `toml:"max_iterations"`
 	MaxTaskTokens  int `toml:"max_task_tokens"`
 	MaxTaskSeconds int `toml:"max_task_seconds"`
 	DailyTokens    int `toml:"daily_tokens"`
+	// ResumeInterrupted lets work cut off by a restart go on by itself. Default true.
+	ResumeInterrupted *bool `toml:"resume_interrupted"`
 }
+
+// ResumesInterrupted reports whether interrupted work goes on after a restart.
+func (l Limits) ResumesInterrupted() bool { return l.ResumeInterrupted == nil || *l.ResumeInterrupted }
 
 // Price is USD per million tokens.
 type Price struct {
@@ -118,10 +129,17 @@ type Price struct {
 
 // DefaultLimits are used for any limit left at zero.
 var DefaultLimits = Limits{
-	MaxIterations:  50,
-	MaxTaskTokens:  1_000_000,
-	MaxTaskSeconds: 1800,
-	DailyTokens:    10_000_000,
+	MaxIterations:  400,
+	MaxTaskTokens:  20_000_000,
+	MaxTaskSeconds: 4 * 3600,
+	DailyTokens:    100_000_000,
+}
+
+// Older versions wrote their defaults into every new config.toml, where they look like a
+// choice of the owner. Exactly these values mean "the default" (raygent init up to 0.3.32,
+// and the box script).
+var oldLimits = struct{ iterations, taskTokens, taskSeconds, dailyTokens []int }{
+	[]int{50, 80}, []int{1_000_000}, []int{1800, 3600}, []int{10_000_000},
 }
 
 // Load reads and validates config.toml at path. Unknown keys are errors, so a
@@ -155,6 +173,15 @@ func (c *Config) applyDefaults() {
 		if m.Provider == ProviderChatGPT && m.BaseURL == "" {
 			m.BaseURL = "https://api.openai.com/v1"
 			c.Models[role] = m
+		}
+	}
+	for _, o := range []struct {
+		v   *int
+		old []int
+	}{{&c.Limits.MaxIterations, oldLimits.iterations}, {&c.Limits.MaxTaskTokens, oldLimits.taskTokens},
+		{&c.Limits.MaxTaskSeconds, oldLimits.taskSeconds}, {&c.Limits.DailyTokens, oldLimits.dailyTokens}} {
+		if slices.Contains(o.old, *o.v) {
+			*o.v = 0
 		}
 	}
 	d := DefaultLimits
@@ -207,6 +234,9 @@ func (c *Config) Validate() error {
 func (m ModelConfig) validate() error {
 	if m.Model == "" {
 		return errors.New("model is required")
+	}
+	if m.ContextWindow < 0 || m.ContextWindow > 0 && m.ContextWindow < 8000 {
+		return errors.New("context_window must be at least 8000 tokens")
 	}
 	if err := m.ValidateProtocol(); err != nil {
 		return err

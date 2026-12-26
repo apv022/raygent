@@ -37,6 +37,7 @@ func (a *Agent) transcriptLocked(s *session, limit int) string {
 	var b strings.Builder
 	for _, m := range s.history {
 		switch {
+		case fromRunner(m):
 		case m.Role == llm.RoleUser:
 			fmt.Fprintf(&b, "\n## Owner\n%s\n", m.Content)
 		case m.Role == llm.RoleTool:
@@ -46,7 +47,7 @@ func (a *Agent) transcriptLocked(s *session, limit int) string {
 			}
 			fmt.Fprintf(&b, "[result]\n%s\n", out)
 		case m.Role == llm.RoleAssistant:
-			if strings.HasPrefix(m.Content, summaryPrefix) {
+			if isNotes(m) {
 				continue
 			}
 			if strings.TrimSpace(m.Content) != "" {

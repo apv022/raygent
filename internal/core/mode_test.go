@@ -101,7 +101,7 @@ func TestOldSessionsLoadAsCoderWithoutGainingTools(t *testing.T) {
 	}
 	lines := strings.SplitN(string(b), "\n", 2)
 	first := strings.Replace(lines[0], `"mode":"coder",`, "", 1)
-	if i, j := strings.Index(first, `"tools":[`), strings.Index(first, `]`); i >= 0 && j > i {
+	if i := strings.Index(first, `"tools":[`); i >= 0 {
 		first = first[:i] + `"tools":["read"` + first[strings.Index(first[i:], "]")+i:]
 	}
 	if strings.Contains(first, `"mode"`) || !strings.Contains(first, `"tools":["read"]`) {

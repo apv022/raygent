@@ -10,6 +10,7 @@
 # [models.main]
 # base_url = "https://api.openai.com/v1"
 # model = "your-model"
+# context_window = 200000   # optional; known models need none
 # key = "openai"
 #
 # [models.cheap]
@@ -17,11 +18,15 @@
 # model = "your-cheaper-model"
 # key = "openai"
 
+# At a limit the work pauses with everything saved; say continue to go on. These are the
+# defaults. Tokens leave out input the provider served from its cache; seconds leave out the
+# time a question waits for you. resume_interrupted lets work cut off by a restart go on.
 [limits]
-max_iterations = 50
-max_task_tokens = 1000000
-max_task_seconds = 1800
-daily_tokens = 10000000
+# max_iterations = 400
+# max_task_tokens = 20000000
+# max_task_seconds = 14400
+# daily_tokens = 100000000
+# resume_interrupted = true
 
 # USD per million tokens, for cost estimates. cached_input is optional.
 # [prices."your-model"]

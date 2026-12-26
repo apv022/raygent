@@ -55,6 +55,8 @@ type CoreOptions struct {
 	// Log receives the process log; nil discards.
 	Log     io.Writer
 	Verbose bool
+	// NoResume leaves work that a restart cut off alone, for one-shot commands.
+	NoResume bool
 }
 
 // BuiltCore is a running agent and what was used to build it.
@@ -162,7 +164,7 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 		// Bind any saved selection to this provider, transport, and endpoint without
 		// putting endpoint text or credentials in the session log.
 		scope := sha256.Sum256([]byte(strings.Join([]string{mc.Provider, mc.API, mc.BaseURL, mc.Issuer}, "\x00")))
-		m := core.Model{Client: c, Name: mc.Model, MaxTokens: mc.MaxTokens, EffortScope: fmt.Sprintf("%x", scope)}
+		m := core.Model{Client: c, Name: mc.Model, MaxTokens: mc.MaxTokens, ContextWindow: mc.ContextWindow, EffortScope: fmt.Sprintf("%x", scope)}
 		cache[role] = m
 		return m, nil
 	}
@@ -231,6 +233,8 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 			b.Learner.AfterTask(ctx, d.Transcript, d.Tainted, d.Failed)
 		},
 		OnRead: b.Learner.Read,
+
+		ResumeInterrupted: !o.NoResume && l.cfg.Limits.ResumesInterrupted(),
 		SaveApproval: func(ap core.Approval) error {
 			return eng.SaveApproval(ap.Call.Tool, rules.ExactMatch(ap.Call))
 		},
@@ -396,6 +400,7 @@ func cmdRun(ctx context.Context, g globals, args []string, env Env) error {
 	} else if o.WorkDir != "" {
 		return fmt.Errorf("Coder Workbox starts in /work. Put the project in Workspace before running without a host directory override")
 	}
+	o.NoResume = true // one shot: leave the work of other chats alone
 	b, err := BuildCore(o)
 	if err != nil {
 		return err

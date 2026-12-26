@@ -297,7 +297,7 @@ func (l *Link) Call(ctx context.Context, action string, args json.RawMessage, pe
 
 // TaskNotice sends only fixed copy. A receipt acknowledges the inbox, never the screen.
 func (l *Link) TaskNotice(ctx context.Context, device, kind, chat, event string) error {
-	title := map[string]string{"scheduled": "Raygent scheduled update ready", "confirm": "Raygent needs approval", "done": "Raygent finished", "failed": "Raygent task failed"}[kind]
+	title := map[string]string{"scheduled": "Raygent scheduled update ready", "confirm": "Raygent needs approval", "done": "Raygent finished", "failed": "Raygent task failed", "paused": "Raygent paused its work"}[kind]
 	if title == "" {
 		return sol.ErrBadRequest
 	}

@@ -64,6 +64,7 @@ func (p *scriptedProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		switch m.Role {
 		case "user":
 			user, steps = m.Content, 0
+			user, _, _ = strings.Cut(user, "\n\n[Raygent runner state")
 		case "assistant":
 			if len(m.ToolCalls) > 0 {
 				steps++

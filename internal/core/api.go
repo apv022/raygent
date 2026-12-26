@@ -245,6 +245,13 @@ type Notifier interface {
 	Notify(ctx context.Context, id SessionID, n Notice, wake bool) error
 }
 
+// Interrupter stops the step a task is in and hands it the owner's new message at once,
+// instead of at the next step. The task, its plan and its progress go on. When nothing runs it
+// is an ordinary Prompt.
+type Interrupter interface {
+	Interrupt(ctx context.Context, id SessionID, text string) error
+}
+
 // Resumer continues paused work without a new prompt from the owner.
 type Resumer interface {
 	Resume(ctx context.Context, id SessionID) error

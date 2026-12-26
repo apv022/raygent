@@ -152,7 +152,7 @@ func TestOwnerDayAcrossRestarts(t *testing.T) {
 					return say("stale or unrelated context")(req)
 				}
 				if m.Role == llm.RoleTool {
-					outputs = append(outputs, m.Content)
+					outputs = append(outputs, noTail(m.Content))
 				}
 			}
 			if len(outputs) != 7 || !strings.Contains(outputs[0], "owner-goals") || !strings.Contains(outputs[1], "tasks.today") || !strings.Contains(outputs[3], "Arrive before nine") || !strings.Contains(outputs[4], "t17") {
@@ -209,7 +209,7 @@ func TestOwnerPlanHandoff(t *testing.T) {
 	defs, _ := json.Marshal(sc.reqs[0].Tools)
 	size := len(defs) + len(sc.reqs[0].Messages[0].Content)
 	t.Logf("Chat on project-capable runner, all grants: %d fixed bytes", size)
-	if size > 8000 {
+	if size > 16_500 {
 		t.Errorf("prefix too large: %d", size)
 	}
 	if !strings.Contains(lastTool(sc.reqs[1]), "Private studio plan") || !strings.Contains(lastTool(sc.reqs[2]), "Nothing started") || a.linkedCoder(parent.ID) != nil {
@@ -226,7 +226,7 @@ func TestOwnerPlanHandoff(t *testing.T) {
 	if _, err := a.Wait(t.Context(), parent.ID); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(sc.reqs[4].Messages[0].Content, "Linked Coder session status: completed") {
+	if !strings.Contains(sc.reqs[4].Messages[len(sc.reqs[4].Messages)-1].Content, "Linked Coder session status: completed") {
 		t.Fatal("missing status")
 	}
 }

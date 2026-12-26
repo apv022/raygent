@@ -65,7 +65,7 @@ func TestNativeFollowUp(t *testing.T) {
 					fmt.Fprintf(w, `data: {"type":"response.output_item.done","item":{"type":"function_call","call_id":"step%d","name":%q,"arguments":%q}}`+"\n\n", turns.Load()+wakes.Load(), name, string(b))
 				}
 				reply := func(s string) { fmt.Fprintf(w, `data: {"type":"response.output_text.delta","delta":%q}`+"\n\n", s) }
-				if strings.Contains(q.Instructions, "Active owner schedule") {
+				if bytes.Contains(q.Input, []byte("Active owner schedule")) {
 					n := wakes.Add(1)
 					if bytes.Contains(q.Tools, []byte(`"follow_up"`)) {
 						t.Error("recursive authority")

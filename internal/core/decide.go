@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/apv022/raygent/internal/llm"
 	"github.com/apv022/raygent/internal/rules"
@@ -46,7 +47,8 @@ func (a *Agent) runCall(ctx context.Context, s *session, t *task, c llm.ToolCall
 	s.mu.Lock()
 	chat := s.info.Mode == ModeChat
 	project := s.info.Project != ""
-	projectShell := project && !chat && c.Name == "shell"
+	accessName := batchAccess(c.Name, prep.Rule.Tool, chat)
+	projectShell := project && !chat && accessName == "shell"
 	level := s.info.ProjectAccess
 	s.mu.Unlock()
 	var d rules.Decision
@@ -72,34 +74,29 @@ func (a *Agent) runCall(ctx context.Context, s *session, t *task, c llm.ToolCall
 		if !project && prep.PublicLookup && (c.Name == tools.GrantWebSearch || c.Name == tools.GrantWebRead) {
 			effect = tools.EffectRead
 		}
-		if c.Name != "wait_for_next_check" && c.Name != "follow_up" {
-			d, fromAccess = stricter(d, accessDecision(mode, c.Name, effect))
+		if c.Name != "wait_for_next_check" && c.Name != "follow_up" && !engineTools[c.Name] {
+			d, fromAccess = stricter(d, accessDecision(mode, accessName, effect))
 		}
 	}
 	if projectShell && level != "" {
-		d, fromAccess = stricter(d, accessDecision(level, c.Name, prep.Effect))
+		d, fromAccess = stricter(d, accessDecision(level, accessName, prep.Effect))
 	}
 	if prep.ConfirmOnce != "" && d.Action != rules.Deny && !(projectShell && level == AccessFull && prep.Effect == tools.EffectChange) {
 		d.Action, d.Reason, fromAccess = rules.Confirm, prep.ConfirmOnce, true
 	}
 	di := &DecisionInfo{Action: string(d.Action), Rules: d.Rules, Reason: a.red.String(d.Reason)}
-	key := c.Name + "\x00" + c.Arguments
+	key := callKey(c.Name, c.Arguments)
 
 	s.mu.Lock()
-	repeated := a.countRepeatLocked(t, key)
+	stuck := t.stuckLocked(ToolCallInfo{Tool: c.Name, Arguments: c.Arguments})
 	taskApproved := !fromAccess && t.approvals[key]
 	s.mu.Unlock()
+	if stuck != "" && d.Action != rules.Deny {
+		return a.reject(s, info, stuck)
+	}
 
 	needConfirm := d.Action == rules.Confirm && !taskApproved
 	reason := d.Reason
-	if d.Action != rules.Deny && repeated >= repeatLimit && !taskApproved {
-		needConfirm = true
-		reason = fmt.Sprintf("The same call was made %d times in a row; the agent may be stuck.", repeated)
-		// Keep the exact scope and diff visible on repeated one-time approvals.
-		if prep.ConfirmOnce != "" {
-			reason += "\n" + prep.ConfirmOnce
-		}
-	}
 	if d.Action == rules.Deny {
 		return a.deny(s, t, info, di, d)
 	}
@@ -140,15 +137,15 @@ func (a *Agent) runCall(ctx context.Context, s *session, t *task, c llm.ToolCall
 		}
 		ctx = runner.WithAccessCheck(ctx, check)
 	}
-	return a.finishCall(ctx, s, t, info, di, d, prep)
+	return a.finishCall(ctx, s, t, info, c.Arguments, di, d, prep)
 }
 
 // finishCall runs a decided call.
-func (a *Agent) finishCall(ctx context.Context, s *session, t *task, info ToolCallInfo, di *DecisionInfo, d rules.Decision, prep *tools.Prepared) string {
+func (a *Agent) finishCall(ctx context.Context, s *session, t *task, info ToolCallInfo, args string, di *DecisionInfo, d rules.Decision, prep *tools.Prepared) string {
 	if a.onRead != nil && prep.Rule.Tool == "read" && prep.Rule.Path != "" {
 		a.onRead(prep.Rule.Path)
 	}
-	return a.execute(ctx, s, t, info, di, d, prep.Run)
+	return a.execute(ctx, s, t, info, args, di, d, prep.Run)
 }
 
 // reject answers a call that was never decided: unknown tool or bad arguments.
@@ -179,6 +176,7 @@ func (a *Agent) deny(s *session, t *task, info ToolCallInfo, di *DecisionInfo, d
 	if len(d.Rules) == 0 {
 		t.denials["(floor)"]++
 	}
+	s.work.observe(info, ToolResult{Output: msg, IsError: true}, false)
 	a.logEntry(s, entry{Type: entDenied, Call: &info, Decision: di, Text: msg})
 	s.emitLocked(Event{Type: EvToolDenied, Call: &info, Decision: di})
 	return msg
@@ -202,6 +200,9 @@ func (a *Agent) confirm(ctx context.Context, s *session, t *task, info ToolCallI
 	ch := make(chan Answer, 1)
 	s.mu.Lock()
 	t.pending[ci.ID] = ch
+	if t.waitFrom.IsZero() {
+		t.waitFrom = time.Now() // the owner's time is not the task's
+	}
 	for _, r := range d.Rules {
 		t.confirms[r]++
 	}
@@ -219,6 +220,7 @@ func (a *Agent) confirm(ctx context.Context, s *session, t *task, info ToolCallI
 	case <-ctx.Done():
 		s.mu.Lock()
 		delete(t.pending, ci.ID)
+		t.answeredLocked()
 		if len(t.pending) == 0 {
 			s.setStateLocked(StateRunning)
 		}
@@ -238,6 +240,7 @@ func (a *Agent) confirm(ctx context.Context, s *session, t *task, info ToolCallI
 		}
 	}
 	s.mu.Lock()
+	t.answeredLocked()
 	if len(t.pending) == 0 {
 		s.setStateLocked(StateRunning)
 	}

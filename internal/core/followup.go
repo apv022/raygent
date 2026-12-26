@@ -48,7 +48,20 @@ func (s *session) callTool(t *task, name string) tools.Tool {
 		return nil
 	}
 	if name != "follow_up" && name != "wait_for_next_check" {
-		return s.tool(name)
+		if t := s.tool(name); t != nil {
+			return t
+		}
+		s.tmu.RLock()
+		offered := len(s.defs) > 0
+		s.tmu.RUnlock()
+		if offered {
+			for _, x := range s.engineTools() {
+				if x.Def().Name == name {
+					return x
+				}
+			}
+		}
+		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

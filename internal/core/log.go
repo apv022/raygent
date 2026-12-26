@@ -38,6 +38,14 @@ const (
 	entTitle     = "title"     // Text: a new title the owner gave the session
 	entArtifact  = "artifact"  // Artifact: an artifact the model wrote, saved for the turn
 	entArchived  = "archived"  // Text: "archived" when the owner put the session away, "" when back
+	entPlan      = "plan"      // Plan: a full snapshot; the last one wins
+	entNudge     = "nudge"     // Text, Reason: a message of the engine's own to the model
+	entTask      = "task"      // Attempt: a task began. With no end after it, it was interrupted
+	entStopped   = "stopped"   // the process shut down while a task ran; it goes on after a restart
+	entNotice    = "notice"    // Notice, Wake: something reported into the chat, not yet read
+	entNoticed   = "noticed"   // Notice: it entered the history here
+	entSystem    = "system"    // System, Tools, Version: the prefix was rebuilt for a newer version
+	entBatch     = "batch"     // Text: the open batch's id, "" when it ended
 	entGrants    = "grants"    // Session (its Grants), Tools: the owner changed the conversation's grants
 )
 
@@ -69,16 +77,43 @@ type entry struct {
 	Role      string         `json:"role,omitempty"`
 	Kept      int            `json:"kept,omitempty"`
 	Artifact  *ArtifactRef   `json:"artifact,omitempty"`
+
+	// Version is 2 for a compaction whose Pins are the owner's messages kept word for word,
+	// and the prompt version of a session or system entry.
+	Version    int             `json:"v,omitempty"`
+	Pins       []string        `json:"pins,omitempty"`
+	Plan       *PlanInfo       `json:"plan,omitempty"`
+	Reason     string          `json:"reason,omitempty"`
+	Outcome    Outcome         `json:"outcome,omitempty"`
+	Attempt    int             `json:"attempt,omitempty"`
+	Notice     *Notice         `json:"notice,omitempty"`
+	Wake       bool            `json:"wake,omitempty"`
+	State      json.RawMessage `json:"state,omitempty"` // opaque provider data of a reply
+	StateModel string          `json:"state_model,omitempty"`
 }
 
 // redacted returns a copy of e with every free-text field redacted. Fields are
 // redacted one by one, not as JSON text, so a pattern can never eat a quote.
 func (e entry) redacted(r *redact.Redactor) entry {
 	s := r.String
-	e.System, e.Text = s(e.System), s(e.Text)
+	e.System, e.Text, e.Reason = s(e.System), s(e.Text), s(e.Reason)
+	e.Plan = redactedPlan(e.Plan, s)
+	if len(e.Pins) > 0 {
+		pins := make([]string, len(e.Pins))
+		for i, p := range e.Pins {
+			pins[i] = s(p)
+		}
+		e.Pins = pins
+	}
+	if e.Notice != nil {
+		n := *e.Notice
+		n.Title, n.Text = s(n.Title), s(n.Text)
+		e.Notice = &n
+	}
 	if e.Session != nil {
 		c := *e.Session
 		c.Title = s(c.Title)
+		c.Plan, c.Processes = nil, nil // state of its own, with its own entries
 		e.Session = &c
 	}
 	if len(e.ToolCalls) > 0 {
@@ -160,7 +195,7 @@ func (l *sessionLog) append(e entry) error {
 	if _, err := l.f.Write(b); err != nil {
 		return err
 	}
-	if e.Type == entSession && e.RequestID != "" || e.Type == "project_access" || e.Type == entStarted || e.Type == entAdmission || e.Type == entReceipt || e.Type == entModel || e.Type == entCompacted {
+	if e.Type == entSession && e.RequestID != "" || e.Type == "project_access" || e.Type == entStarted || e.Type == entAdmission || e.Type == entReceipt || e.Type == entModel || e.Type == entCompacted || e.Type == entPlan || e.Type == entNotice || e.Type == entBatch {
 		return l.f.Sync()
 	}
 	return nil

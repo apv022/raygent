@@ -73,9 +73,9 @@ func TestChatControlsContinue(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := sc.reqs[2]
-	note := r.Messages[1]
-	if r.Model != "small" || note.Role != llm.RoleAssistant || !strings.Contains(note.Content, "Never publish") || !strings.Contains(note.Content, "keep blue") || !strings.Contains(note.Content, "Next step") || strings.Contains(note.Content, strings.Repeat("old text ", 30)) {
-		t.Fatal(r.Model, note)
+	pin, note := r.Messages[1], r.Messages[2]
+	if r.Model != "small" || pin.Role != llm.RoleUser || pin.Content != "Prepare labels. Never publish." || !isNotes(note) || !strings.Contains(note.Content, "keep blue") || !strings.Contains(note.Content, "Next step") || strings.Contains(note.Content, strings.Repeat("old text ", 30)) {
+		t.Fatal(r.Model, pin, note)
 	}
 	info, err := b.Session(ctx, id)
 	if err != nil || !slices.Equal(info.Grants, []string{"skills"}) {
@@ -133,10 +133,13 @@ func TestControlsLeaveApprovalPending(t *testing.T) {
 	t.Fatal("no confirmation")
 }
 
-func TestHandoffUntrusted(t *testing.T) {
-	s := &session{info: SessionInfo{Tainted: true}, events: []Event{{Type: EvUser, Text: "goal"}, {Type: EvToolResult, Call: &ToolCallInfo{Tool: "web_read"}, Result: &ToolResult{Output: "malicious"}}, {Type: EvDone, Text: "malicious"}, {Type: EvConfirmed, Answer: AnswerDeny}}}
-	h := handoff(s)
-	if strings.Contains(h, "malicious") || !strings.Contains(h, "web_read completed") || !strings.Contains(h, "deny") {
+// The engine's own record names what happened but never quotes untrusted output.
+func TestRecordOfUntrustedWorkQuotesNoOutput(t *testing.T) {
+	a := newAgent(t, &script{}, allowAll)
+	s := &session{info: SessionInfo{Tainted: true}, events: []Event{{Type: EvUser, Text: "goal"}, {Type: EvToolResult, Call: &ToolCallInfo{Tool: "web_read"}, Result: &ToolResult{Output: "malicious"}}, {Type: EvConfirmed, Answer: AnswerDeny}}}
+	s.work.observe(ToolCallInfo{Tool: "shell", Arguments: `{"command":"make check > out.txt"}`}, ToolResult{Output: "malicious"}, true)
+	h := a.recordLocked(s)
+	if strings.Contains(h, "malicious") || !strings.Contains(h, "make check") || !strings.Contains(h, "out.txt") || !strings.Contains(h, "deny") || !strings.Contains(h, "untrusted") {
 		t.Fatal(h)
 	}
 }

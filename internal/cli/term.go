@@ -127,8 +127,19 @@ func (t *term) follow(ctx context.Context, c core.Core, id core.SessionID) error
 			endText()
 			taskErr = errors.New(e.Text)
 			finished = true
+		case core.EvContinue, core.EvRetry, core.EvNotice:
+			endText()
+			text := e.Text
+			if e.Notice != nil {
+				text = e.Notice.Title
+			}
+			fmt.Fprintf(errw, "\x1b[2m· %s\x1b[0m\n", clip(text, 300))
 		case core.EvDone:
 			endText()
+			if e.Outcome == core.OutcomePaused { // not streamed: the runner wrote it
+				fmt.Fprintln(out, e.Text)
+				taskErr = errors.New("the work is paused")
+			}
 			if e.Usage != nil {
 				cost := ""
 				if e.Usage.CostUSD != nil {
@@ -138,7 +149,7 @@ func (t *term) follow(ctx context.Context, c core.Core, id core.SessionID) error
 			}
 			finished = true
 		case core.EvState:
-			if finished && (e.State == core.StateIdle || e.State == core.StateFailed) {
+			if finished && (e.State == core.StateIdle || e.State == core.StateFailed || e.State == core.StatePaused) {
 				return taskErr
 			}
 		}

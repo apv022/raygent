@@ -141,11 +141,10 @@ func (a *Agent) UseChatTools(id SessionID, gs []string) error {
 	if !slices.Equal(s.info.Grants, gs) || dispatch && s.tool("coder_task") == nil {
 		a.applyGrantsLocked(s, gs, true)
 	}
-	// Old logs kept the contradictory "no shell" rule. Regenerate the chat
-	// instructions once when resuming a pre-upgrade session.
-	if !strings.Contains(s.system, chatGrantRules) || strings.Contains(s.system, "You have a shell via run") != slices.Contains(gs, "run") ||
-		slices.Contains(gs, "run") && !strings.Contains(s.system, privateFilesRule) {
-		s.system = a.chatSystem(s.tools)
+	// The prompt must agree with the tools: rebuild it when the shell came or went.
+	if strings.Contains(s.system, chatShellRule) != slices.Contains(gs, "run") {
+		s.promptVer = 0
 	}
+	a.refreshPromptLocked(s)
 	return nil
 }

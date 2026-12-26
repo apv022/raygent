@@ -74,7 +74,7 @@ func TestFollowUpAdmissionSurvivesReconnect(t *testing.T) {
 	}
 	n := 0
 	for _, m := range sc.reqs[1].Messages {
-		if m.Content == "again" {
+		if noTail(m.Content) == "again" {
 			n++
 		}
 	}
