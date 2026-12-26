@@ -299,3 +299,25 @@ func TestLocalSTTSelection(t *testing.T) {
 		}
 	}
 }
+
+// Making the next sentence into sound must not delay hearing an interruption, or the reverse.
+func TestHearingAndSpeakingDoNotWaitForEachOther(t *testing.T) {
+	e, _ := fakePayload(t, `echo stop > "$OF.txt"`)
+	if err := os.WriteFile(filepath.Join(e.Dir, "piper", "piper"), []byte("#!/bin/sh\nOUT=\nwhile [ $# -gt 0 ]; do [ \"$1\" = --output_file ] && OUT=$2; shift; done\nsleep 1.5\nhead -c 100 /dev/zero | tr '\\000' 'x' > \"$OUT.x\"\nprintf 'RIFF0000WAVE' > \"$OUT\"\ncat \"$OUT.x\" >> \"$OUT\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	said := make(chan error, 1)
+	start := time.Now()
+	go func() {
+		_, err := e.Voice(context.Background(), Request{Op: "speak", Text: "A long sentence."})
+		said <- err
+	}()
+	time.Sleep(100 * time.Millisecond)
+	out, err := e.Voice(context.Background(), Request{Op: "transcribe", WAV: testWAV(1)})
+	if err != nil || out.Text != "stop" || time.Since(start) > 1200*time.Millisecond {
+		t.Fatalf("hearing waited for speech: %q %v after %s", out.Text, err, time.Since(start))
+	}
+	if err := <-said; err != nil {
+		t.Fatal(err)
+	}
+}

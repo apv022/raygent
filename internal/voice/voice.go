@@ -43,7 +43,12 @@ type Service interface {
 	Voice(context.Context, Request) (Result, error)
 }
 
-var slot = make(chan struct{}, 1)
+// Hearing and speaking each take one job at a time and never wait for each other: making the
+// next sentence into sound must not delay understanding what the owner just said.
+var (
+	hearing  = make(chan struct{}, 1)
+	speaking = make(chan struct{}, 1)
+)
 
 func ValidWAV(b []byte) bool {
 	if len(b) < 46 || len(b) > MaxWAV || len(b)%2 != 0 {
@@ -106,7 +111,7 @@ func (e Engine) Voice(ctx context.Context, q Request) (Result, error) {
 		if text == "" || len(text) > MaxText || !utf8.ValidString(text) {
 			return Result{}, errors.New("Invalid speech text.")
 		}
-		release, err := e.acquire(ctx, false)
+		release, err := e.acquire(ctx, speaking, false)
 		if err != nil {
 			return Result{}, err
 		}
