@@ -523,6 +523,9 @@ func (k *keeper) start(id string, q *startRequest) (*kproc, error) {
 	}
 	if err := cmd.Start(); err != nil {
 		closeAll(append(append(mine, theirs...), stateFile))
+		if q.ReadOnly && errors.Is(err, os.ErrPermission) {
+			err = ErrNoReadOnly // the command's user cannot reach this program to be held back by it
+		}
 		return fail(err)
 	}
 	closeAll(theirs)

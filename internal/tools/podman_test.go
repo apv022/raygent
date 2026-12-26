@@ -124,6 +124,16 @@ func TestCoderShellPodman(t *testing.T) {
 	r, _, ctr := coderPodman(t)
 	shellTable(t, r)
 	r.t = t
+	t.Run("podman client killed", func(t *testing.T) {
+		r.t = t
+		id := procID.FindString(r.call("shell", o{"command": "for i in 1 2 3 4 5 6; do echo n$i; sleep 0.4; done", "background": true}).Output)
+		if err := exec.Command("pkill", "-KILL", "-f", "exec -i --detach-keys= "+ctr).Run(); err != nil {
+			t.Fatal("no client found: ", err)
+		}
+		has(t, r.call("process", o{"action": "wait", "id": id, "timeout": 20}).Output, "n6\n[exit 0]")
+		has(t, r.call("process", o{"action": "log", "id": id}).Output, "1: n1\n2: n2\n3: n3\n4: n4\n5: n5\n6: n6\n")
+		has(t, r.sh("echo on").Output, "on\n[exit 0]")
+	})
 	t.Run("container stop", func(t *testing.T) {
 		r.t = t
 		id := procID.FindString(r.call("shell", o{"command": "echo up; sleep 300", "background": true}).Output)

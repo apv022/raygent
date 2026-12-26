@@ -14,6 +14,7 @@ import (
 	"github.com/apv022/raygent/internal/proc"
 	"github.com/apv022/raygent/internal/proc/proctest"
 	"github.com/apv022/raygent/internal/redact"
+	"github.com/apv022/raygent/internal/sandbox"
 )
 
 // rig drives the tools of one session the way the core does.
@@ -389,4 +390,34 @@ func TestLiveOutput(t *testing.T) {
 	if got.String() != "one\ntwo\nthree" || time.Since(first) < 400*time.Millisecond {
 		t.Fatalf("%q, first %v before the end", got.String(), time.Since(first))
 	}
+}
+
+// Raygent as root in its own box gives commands a user of their own (scripts/raygent-box.sh).
+func TestShellUser(t *testing.T) {
+	if os.Getuid() != 0 {
+		t.Skip("needs root")
+	}
+	agent := agentDir(t)
+	work := filepath.Join(agent, "workspace")
+	key := filepath.Join(agent, "sessions", "key")
+	os.MkdirAll(filepath.Dir(key), 0o700)
+	os.WriteFile(key, []byte("canary"), 0o600)
+	for d := agent; d != "/"; d = filepath.Dir(d) {
+		if st, _ := os.Stat(d); st.Mode().Perm()&0o011 != 0o011 {
+			os.Chmod(d, st.Mode().Perm()|0o011)
+		}
+	}
+	const uid = 65534
+	os.Chown(work, uid, uid)
+	set := NewSet(Config{AgentDir: agent, Procs: proctest.Manager(t, "s"), Sandbox: &sandbox.Host{Dir: filepath.Join(agent, "sessions", ".keeper"), UID: uid, GID: uid, Env: []string{"PATH=" + os.Getenv("PATH"), "HOME=" + work}},
+		WorkDir: work, ShellUID: uid, ShellGID: uid})
+	r := rig{t: t, set: set, s: set.NewSession("s", nil)}
+	has(t, r.sh("id -u; mkdir -p sub && cd sub && export A=1; cat "+key+" 2>&1 || true").Output, "65534\n", "Permission denied")
+	has(t, r.sh("pwd; echo a$A >f; ls "+agent+"/sessions 2>&1 || true").Output, "/workspace/sub\n", "Permission denied")
+	has(t, r.call("read", o{"path": "f"}).Output, "1: a1")
+	r.call("write", o{"path": "g", "content": "x"})
+	has(t, r.sh("stat -c %u f g").Output, "65534\n65534\n")
+	has(t, r.sh("ls -d /").Output, "/\n[exit 0]") // read-only, as that user
+	id := procID.FindString(r.call("shell", o{"command": "tty -s && echo term; sleep 60", "pty": true}).Output)
+	has(t, r.call("process", o{"action": "stop", "id": id}).Output, "stopped by you")
 }
