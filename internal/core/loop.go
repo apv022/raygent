@@ -930,7 +930,7 @@ func (a *Agent) finishTask(s *session, t *task, answer string, err error) {
 	ended := s.task == nil && !paused && !stopped && !silent
 	s.mu.Unlock()
 	if ended {
-		a.Happened("", "task:"+string(s.info.ID), rec.Time.Format(time.RFC3339Nano), map[string]any{"task": s.info.ID, "state": taskState(err), "last_output": answer})
+		a.Happened("", "task:"+string(s.info.ID), rec.Time.Format(time.RFC3339Nano), rec.Time, map[string]any{"task": s.info.ID, "state": taskState(err), "last_output": answer})
 	}
 	// A live notice does not enqueue a model turn or copy the child transcript.
 	// Reconnecting clients also have the durable status in their session list.

@@ -292,10 +292,10 @@ func (a *Agent) scheduleReport(action, here string, out jobs.Automations) string
 	if out.Note != "" {
 		b.WriteString(out.Note + "\n")
 	}
-	if action == "list" && len(out.Automations) == 0 {
-		return "Nothing is scheduled."
-	}
 	for _, j := range out.Automations {
+		if action == "list" && j.State == "done" && j.Last != nil && j.Last.Ended != nil && time.Since(*j.Last.Ended) > 48*time.Hour {
+			continue
+		}
 		loc, err := time.LoadLocation(j.Trigger.Zone)
 		if err != nil {
 			loc = time.UTC
@@ -351,6 +351,9 @@ func (a *Agent) scheduleReport(action, here string, out jobs.Automations) string
 				b.WriteString("It has not run yet.\n")
 			}
 		}
+	}
+	if b.Len() == 0 {
+		return "Nothing is scheduled."
 	}
 	return strings.TrimSpace(b.String())
 }

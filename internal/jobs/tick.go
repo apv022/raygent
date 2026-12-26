@@ -463,7 +463,8 @@ func (r *record) ended(data string, now time.Time) {
 
 // Fire says that something happened: what is "process:<id>", "task:<chat>", "event:<name>" or
 // "sol:<what>", session the chat it happened in or "" for all of them, and key names this one
-// occurrence, so that telling it twice starts nothing twice. data is shown to the model as
+// occurrence, so that telling it twice starts nothing twice. now is when it happened: a schedule
+// made after that does not hear of it. data is shown to the model as
 // untrusted. It returns how many schedules it set off.
 func (m *Manager) Fire(session, what, key, data string, now time.Time) int {
 	m.mu.Lock()
@@ -475,7 +476,7 @@ func (m *Manager) Fire(session, what, key, data string, now time.Time) int {
 	data = tail(data, 2*maxCheckOutput)
 	n := 0
 	for _, r := range m.records {
-		if !r.Enabled || r.Watch != nil || session != "" && r.Session != session {
+		if !r.Enabled || r.Watch != nil || r.Created.After(now) || session != "" && r.Session != session {
 			continue
 		}
 		switch {

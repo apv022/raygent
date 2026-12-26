@@ -435,14 +435,14 @@ func taskState(err error) string {
 
 // Happened tells the schedules of a chat, or of all chats with id "", that something took
 // place: "process:<id>", "task:<chat>", "event:<name>" or "sol:<what>". key names this one
-// occurrence and makes it count once. The caller must not hold a session lock. It returns how
+// occurrence and makes it count once, at is when it took place. The caller must not hold a session lock. It returns how
 // many schedules were set off.
-func (a *Agent) Happened(id SessionID, what, key string, data map[string]any) int {
+func (a *Agent) Happened(id SessionID, what, key string, at time.Time, data map[string]any) int {
 	if a.schedules == nil {
 		return 0
 	}
 	b, _ := json.Marshal(data)
-	return a.schedules.Manager.Fire(string(id), what, key, a.red.String(string(b)), time.Now())
+	return a.schedules.Manager.Fire(string(id), what, key, a.red.String(string(b)), at)
 }
 
 // ScheduleFileStamp describes a file's current version in the chat's folder, without reading it.
