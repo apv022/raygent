@@ -70,6 +70,8 @@ type EffortPreset struct {
 type ModelChoice struct {
 	ID      string         `json:"id"`
 	Efforts []EffortPreset `json:"supported_reasoning_levels"`
+	// Window is the context window the endpoint advertises, 0 when it doesn't.
+	Window int `json:"context_window,omitempty"`
 }
 
 // ReasoningLevels extracts only actual wire values, not descriptions, unknown values
