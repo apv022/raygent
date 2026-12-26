@@ -49,6 +49,21 @@ export function fmtMillis(ms) {
   return ms >= 1000 ? (ms / 1000).toFixed(1) + ' s' : ms + ' ms';
 }
 
+/** How long something took or has been going: "8 s", "4 min", "1 h 12 min". */
+export function fmtSpan(ms) {
+  const s = Math.max(0, Math.round((Number(ms) || 0) / 1000));
+  if (s < 60) return s + ' s';
+  const m = Math.floor(s / 60);
+  if (m < 60) return s % 60 && m < 10 ? `${m} min ${s % 60} s` : m + ' min';
+  return `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`;
+}
+
+/** A running clock: "0:08", "4:31", "1:12:05". */
+export function fmtClock(ms) {
+  const s = Math.max(0, Math.floor((Number(ms) || 0) / 1000)), p = (n) => String(n).padStart(2, '0');
+  return s >= 3600 ? `${Math.floor(s / 3600)}:${p(Math.floor(s / 60) % 60)}:${p(s % 60)}` : `${Math.floor(s / 60)}:${p(s % 60)}`;
+}
+
 /** The one-line usage summary of a task; cost and cached tokens are left out when unknown. */
 export function usageLine(u) {
   const parts = [u.calls === 1 ? '1 model call' : `${u.calls} model calls`];
@@ -81,7 +96,7 @@ export function callSummary(call, n = 70) {
 
 /** The label of a session state. */
 export function stateLabel(s) {
-  return { idle: 'Idle', running: 'Running', confirming: 'Needs you', failed: 'Failed' }[s] || String(s || '');
+  return { idle: 'Idle', running: 'Running', confirming: 'Needs you', failed: 'Failed', paused: 'Paused' }[s] || String(s || '');
 }
 
 /** The badge class of a session state. */
@@ -104,109 +119,8 @@ export function answerLabel(a) {
 
 // ---------- markdown ----------
 
-/**
- * Renders a small, safe subset of Markdown to HTML text: fenced code, inline code, **bold**,
- * *italic*, [text](http(s) link), "- " lists, paragraphs and line breaks. Each piece is
- * escaped before insertion, so no markup from the model reaches the DOM; the rules then only add tags
- * of their own. Returns a string for raw() (it is safe).
- */
-export function markdown(text, previews = null) {
-  const inline = line => inlineMarkdown(line, previews);
-  const src = String(text ?? '').replace(/\r\n?/g, '\n');
-  const out = [];
-  const lines = src.split('\n');
-  let i = 0, para = [], list = null;
-  const flushPara = () => { if (para.length) { out.push('<p>' + para.map(inline).join('<br>') + '</p>'); para = []; } };
-  const flushList = () => { if (list) { out.push('<ul>' + list.map((li) => '<li>' + inline(li) + '</li>').join('') + '</ul>'); list = null; } };
-  while (i < lines.length) {
-    const line = lines[i];
-    const fence = /^```\s*([\w+-]*)\s*$/.exec(line);
-    if (fence) {
-      flushPara(); flushList();
-      const body = [];
-      i++;
-      while (i < lines.length && !/^```\s*$/.test(lines[i])) body.push(lines[i++]);
-      i++; // the closing fence (or the end of an unfinished block, while streaming)
-      out.push('<div class="codeblock"><div class="code-head"><span>' + esc(fence[1] || 'code') + '</span><button type="button" class="copy" data-copy-code>Copy</button></div><pre class="code"><code>' + esc(body.join('\n')) + '</code></pre></div>');
-      continue;
-    }
-    const li = /^\s*[-*]\s+(.*)$/.exec(line);
-    if (li) { flushPara(); (list ||= []).push(li[1]); i++; continue; }
-    if (line.trim() === '') { flushPara(); flushList(); i++; continue; }
-    flushList();
-    para.push(line);
-    i++;
-  }
-  flushPara(); flushList();
-  return out.join('');
-}
-
-// Format text separately so emphasis cannot change a destination or add markup to attributes.
-function emphasis(text) {
-  return esc(text).replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
-    .replace(/(^|[^*\w])\*([^*\s][^*\n]*?)\*(?![*\w])/g, '$1<em>$2</em>');
-}
-
-// Only decode PNG bytes already delivered in the reply. Never turn model URLs into
-// requests. Check the signature and IHDR dimensions before handing bytes to the browser.
-function smallPNG(src) {
-  const prefix = 'data:image/png;base64,';
-  if (!src.startsWith(prefix) || src.length > 512 * 1024) return false;
-  const body = src.slice(prefix.length);
-  if (body.length < 44 || body.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(body)) return false;
-  const header = atob(body.slice(0, 32));
-  if (!header.startsWith('\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR')) return false;
-  const bytes = new DataView(Uint8Array.from(header, c => c.charCodeAt(0)).buffer);
-  const w = bytes.getUint32(16), h = bytes.getUint32(20);
-  return w > 0 && h > 0 && w <= 2048 && h <= 2048 && w * h <= 2097152;
-}
-
-// Parse once using browser URL semantics (including normalization of numeric IPs).
-// Offer public DNS names only. A link is never fetched by the renderer.
-export function publicLink(raw) {
-  if (!/^https?:\/\/[^/\\]/i.test(raw) || /[\\\x00-\x20]/.test(raw)) return null;
-  let u;
-  try { u = new URL(raw); } catch { return null; }
-  const host = u.hostname.replace(/\.$/, '');
-  if (u.username || u.password || !/^(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*$/.test(host) ||
-      /(?:^|\.)(?:localhost|local|internal|lan|home|arpa|onion)$/.test(host)) return null;
-  for (const key of u.searchParams.keys()) {
-    if (/^(?:(?:access|refresh)[_-]?)?token$|^(?:api[_-]?key|password|authorization|signature|secret|sessionid)$/i.test(key)) return null;
-  }
-  return u;
-}
-
-function inlineMarkdown(s, previews) {
-  return s.split(/(`[^`\n]+`)/).map((part, k) => {
-    if (k % 2 === 1) return '<code>' + esc(part.slice(1, -1)) + '</code>';
-    // Support a balanced pair in a source URL, e.g. a Wikipedia article.
-    const links = /(!?)\[([^\[\]\n]*)\]\(((?:[^()\s]|\([^()\s]*\))+)\)|(?<![\w/])https?:\/\/[^\s<>"'`]+/gi;
-    let out = '', from = 0;
-    for (const m of part.matchAll(links)) {
-      out += emphasis(part.slice(from, m.index));
-      let dest = m[3] || m[0];
-      if (!m[3]) {
-        dest = dest.replace(/[.,;:!?\]}]+$/, '');
-        if (dest.endsWith(')') && !dest.includes('(')) dest = dest.slice(0, -1);
-      }
-      from = m.index + (m[3] ? m[0].length : dest.length);
-      const image = m[1] === '!';
-      if (image && previews?.remaining > 0 && smallPNG(dest)) {
-        previews.remaining--;
-        out += `<img class="reply-image" loading="lazy" src="${dest}" alt="${esc(m[2] || 'Image')}">`;
-        continue;
-      }
-      const label = image ? 'Image unavailable inline · ' + (m[2] || 'Open image') : m[2] || dest;
-      const url = publicLink(dest);
-      if (!url) {
-        out += image ? esc('Image unavailable · ' + (m[2] || 'No preview')) : esc(m[3] ? m[0] : dest);
-        continue;
-      }
-      out += `<a href="${esc(url.href)}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">${m[2] ? emphasis(label) : esc(label)}</a>`;
-    }
-    return out + emphasis(part.slice(from));
-  }).join('');
-}
+// The renderer is in markdown.js; it is exported here for the modules that read it from lib.js.
+export { markdown, publicLink } from '/markdown.js';
 
 // ---------- the timeline ----------
 
@@ -227,12 +141,19 @@ export class Timeline {
     this.tainted = false;
     this.running = false;
     this.usage = null; // totals of the task in progress; becomes an item when it ends
+    this.plan = null; // the latest objective and progress, or null
+    this.outcome = ''; // how the last task ended
+    this.procs = new Map(); // background processes by id, as last reported
+    this.started = null; // when the running task began
+    this.step = 0; // model calls and tool calls of the running task
+    this._offers = new Map(); // offer id -> item
     this._tools = new Map(); // call id -> item
     this._confirms = new Map(); // confirmation id -> item
     this._id = 0;
   }
 
-  _push(item) { item.key = 'i' + (++this._id); this.items.push(item); return item; }
+  _push(item) { item.key = 'i' + (++this._id); item.rev = 1; this.items.push(item); return item; }
+  _touch(item) { item.rev = (item.rev || 0) + 1; return item; }
 
   /** Applies one event; returns false when it was already applied. */
   apply(e) {
@@ -251,7 +172,7 @@ export class Timeline {
       case 'waiting': {
         const item = this.items.find((it) => it.pending && (e.request_id ? it.request === e.request_id : it.pending === e.text));
         if (item) {
-          item.text = e.type === 'pickup' ? 'Picked up' : 'Not confirmed · ' + e.text;
+          this._touch(item).text = e.type === 'pickup' ? 'Picked up' : 'Not confirmed · ' + e.text;
           if (e.type === 'waiting') item.retry = e.text;
           delete item.pending;
         } else if (e.type === 'waiting') {
@@ -263,17 +184,29 @@ export class Timeline {
         this._push({ kind: 'user', text: e.text || '', time: e.time });
         break;
       case 'text':
-        if (last && last.kind === 'assistant') last.text += e.text || '';
+        if (last && last.kind === 'assistant') this._touch(last).text += e.text || '';
         else this._push({ kind: 'assistant', text: e.text || '', time: e.time });
         break;
       case 'reasoning':
-        if (last && last.kind === 'reasoning') last.text += e.text || '';
+        if (last && last.kind === 'reasoning') this._touch(last).text += e.text || '';
         else this._push({ kind: 'reasoning', text: e.text || '', time: e.time });
         break;
       case 'tool_start': {
         const t = this._tool(e.call);
+        if (e.call?.arguments) t.call = e.call;
         t.status = 'running';
+        t.since = e.time;
         t.decision = e.decision || t.decision || null;
+        this.step++;
+        break;
+      }
+      case 'tool_output': {
+        // Live output of a call that is still running. Only the end is kept here; the runner
+        // keeps the whole log.
+        const t = this._tool(e.call);
+        t.live = (t.live || '') + (e.text || '');
+        t.liveBytes = (t.liveBytes || 0) + (e.text || '').length;
+        if (t.live.length > 96000) t.live = t.live.slice(-64000);
         break;
       }
       case 'tool_result': {
@@ -298,18 +231,20 @@ export class Timeline {
       case 'confirmed': {
         const id = e.confirm && e.confirm.id;
         const item = this._confirms.get(id);
-        if (item) { item.status = 'answered'; item.answer = e.answer || ''; }
+        if (item) { this._touch(item); item.status = 'answered'; item.answer = e.answer || ''; }
         break;
       }
       case 'tainted':
         this.tainted = true; // tracked, not shown: it is not something to act on
         break;
       case 'state':
+        if (e.state === 'running' && !this.running) { this.started = e.time; this.step = 0; this.outcome = ''; }
         this.state = e.state || this.state;
         this.running = this.state === 'running' || this.state === 'confirming';
         break;
       case 'model_start':
         this._push({ kind: 'model', model: e.text || '' });
+        this.step++;
         break;
       case 'usage':
         this._addUsage(e.usage);
@@ -317,11 +252,35 @@ export class Timeline {
         break;
       case 'error':
         this._push({ kind: 'notice', tone: 'err', text: e.text || 'Error' });
-        this._endTask();
+        this._endTask(e.outcome || 'failed', e.time);
         break;
       case 'done':
-        this._endTask();
+        this._endTask(e.outcome || 'done', e.time, e.text);
         break;
+      case 'plan':
+        this.plan = e.plan || null;
+        break;
+      case 'process':
+        if (e.process) this.procs.set(e.process.id, e.process);
+        break;
+      case 'continue':
+      case 'retry': {
+        // Quiet: one line, replaced while the same thing goes on.
+        const again = last && last.kind === 'quiet' && last.what === e.type;
+        if (again) { this._touch(last).text = e.text || ''; last.n = (last.n || 1) + 1; }
+        else this._push({ kind: 'quiet', what: e.type, text: e.text || '', time: e.time, n: 1 });
+        break;
+      }
+      case 'notice':
+        if (e.notice && !this.items.some((i) => i.kind === 'event' && i.notice.id === e.notice.id)) this._push({ kind: 'event', notice: e.notice, time: e.time });
+        break;
+      case 'offer': {
+        if (!e.offer) break;
+        const o = this._offers.get(e.offer.id);
+        if (o) this._touch(o).offer = e.offer;
+        else this._offers.set(e.offer.id, this._push({ kind: 'offer', offer: e.offer, time: e.time }));
+        break;
+      }
       case 'compacted':
         this._push({ kind: 'notice', tone: '', text: 'Earlier messages were compacted.' });
         break;
@@ -345,6 +304,7 @@ export class Timeline {
       t = this._push({ kind: 'tool', call: call || { id: '', tool: '?', arguments: '' }, decision: null, result: null, status: 'running' });
       if (id) this._tools.set(id, t);
     }
+    this._touch(t);
     return t;
   }
 
@@ -359,10 +319,17 @@ export class Timeline {
   }
 
   // The usage of a task becomes one item when the task ends; until then it is `usage`.
-  _endTask() {
+  // Its outcome line says how it ended and how long it took.
+  _endTask(outcome = 'done', time = '', text = '') {
     if (this.usage) this._push(this.usage);
     this.usage = null;
+    this.outcome = outcome;
+    const ms = this.started && time ? Date.parse(time) - Date.parse(this.started) : 0;
+    this._push({ kind: 'outcome', outcome, ms: ms > 0 ? ms : 0, text: text || '', blocker: this.plan?.blocker || '' });
   }
+
+  /** The processes that are still running, newest first. */
+  liveProcs() { return [...this.procs.values()].filter((p) => p.state === 'running').reverse(); }
 
   /** The confirmation waiting for an answer, if any. */
   pending() { return this.items.find((i) => i.kind === 'confirm' && i.status === 'pending') || null; }

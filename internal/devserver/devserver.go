@@ -28,6 +28,8 @@ type Options struct {
 	Delay time.Duration
 	// Note is the banner text ("" for none, as in screenshots).
 	Note string
+	// Showcase adds a chat for every state the UI can show, schedules and a second paired runner.
+	Showcase bool
 	// Logf receives diagnostics; nil discards them.
 	Logf func(format string, args ...any)
 }
@@ -67,17 +69,17 @@ func New(ctx context.Context, o Options) (*Server, error) {
 		os.RemoveAll(dir)
 		return nil, err
 	}
-	set, err := newSettings(dir, provs)
+	set, err := newSettings(dir, provs, o.Showcase)
 	if err != nil {
 		stopProvs()
 		os.RemoveAll(dir)
 		return nil, err
 	}
-	fc := devCore{fakecore.New("laptop", fakecore.Options{Delay: o.Delay, Seed: true, Artifacts: arts}), set}
+	fc := devCore{fakecore.New("laptop", fakecore.Options{Delay: o.Delay, Seed: true, Showcase: o.Showcase, Artifacts: arts}), set}
 	app := solapp.New(c, solapp.Config{Core: fc, Artifacts: artifact.Local{Store: arts}, Logf: o.Logf, Library: devLibrary{}, Settings: set, Setup: set.Setup,
 		Status: func(context.Context) solapp.Status {
 			note := o.Note
-			if name, on := set.remote(); on {
+			if name, on := set.unreachable(); on {
 				note = "Tasks run on " + name + ", which can't be reached from here. Nothing runs on this device; choose This device under Run tasks on to work here."
 			}
 			return solapp.Status{ModelConfigured: true, Model: "demo-model", Sandbox: sandbox.Status{Available: true, Landlock: 4, NetNS: true, RootFS: "alpine-3.21"},

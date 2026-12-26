@@ -85,6 +85,7 @@ type settings struct {
 	providers Providers
 	fixture   string // the synthetic working folder
 	gpt       *devGPT
+	devices   []map[string]any
 
 	mu        sync.Mutex
 	shell     bool
@@ -100,7 +101,7 @@ type settings struct {
 
 var devices = []map[string]any{{"id": "dev-desktop", "name": "Desk (synthetic, offline)", "online": false}}
 
-func newSettings(dir string, p Providers) (*settings, error) {
+func newSettings(dir string, p Providers, showcase bool) (*settings, error) {
 	paths := config.Paths{AgentDir: filepath.Join(dir, "agent"), ConfigDir: filepath.Join(dir, "config"), StateDir: filepath.Join(dir, "state"), Node: "laptop"}
 	if err := cli.SetupRole(paths, config.RoleMain, p.A, "alpha-large", SyntheticKey); err != nil {
 		return nil, err
@@ -113,7 +114,11 @@ func newSettings(dir string, p Providers) (*settings, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &settings{paths: paths, providers: p, fixture: fixture, gpt: gpt, shell: true, agentMD: "# Synthetic AGENT.md\n"}, nil
+	list := devices
+	if showcase {
+		list = append([]map[string]any{{"id": "dev-homelab", "name": "homelab", "online": true, "anchor": true, "state": "ready", "model_configured": true}}, devices...)
+	}
+	return &settings{devices: list, paths: paths, providers: p, fixture: fixture, gpt: gpt, shell: true, agentMD: "# Synthetic AGENT.md\n"}, nil
 }
 
 func (s *settings) model(role string) map[string]any {
@@ -135,7 +140,7 @@ func (s *settings) Settings(context.Context) (map[string]any, error) {
 		"shell": s.shell, "auto": s.auto, "main": s.model(config.RoleMain), "cheap": s.model(config.RoleCheap),
 		"agent_md": s.agentMD, "rules": []map[string]string{{"name": "default.rules", "text": "# synthetic rules\n"}},
 		"workdir": s.workdir, "workdir_now": now, "soldrive": false, "sol": true, "agent_name": s.agentName, "agent_icon": s.agentIcon,
-		"host": s.host, "host_name": s.hostN, "devices": devices, "dev_providers": s.providers,
+		"host": s.host, "host_name": s.hostN, "devices": s.devices, "dev_providers": s.providers,
 	}, nil
 }
 
@@ -208,10 +213,12 @@ func (s *settings) Setup(_ context.Context, in solapp.Setup) error {
 	return cli.SetupRoleOptions(s.paths, role, in.BaseURL, in.Model, in.Key, cli.ModelOptions{API: in.API, ReasoningEffort: in.ReasoningEffort})
 }
 
-func (s *settings) remote() (string, bool) {
+// unreachable names the selected runner when tasks can't run there: the desk computer is always
+// offline, the homelab of the showcase always answers.
+func (s *settings) unreachable() (string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.hostN, s.host != ""
+	return s.hostN, s.host != "" && s.host != "dev-homelab"
 }
 
 // devCore is the scripted core behind the dev settings: with "Run tasks on" the synthetic
@@ -224,7 +231,7 @@ type devCore struct {
 var _ solapp.Reacher = devCore{}
 
 func (c devCore) unavailable() error {
-	if name, on := c.set.remote(); on {
+	if name, on := c.set.unreachable(); on {
 		return errors.New("the agent on " + name + " is not reachable (synthetic: it is always offline); nothing runs on this device. Choose This device under Run tasks on to work here")
 	}
 	return nil

@@ -22,16 +22,17 @@ func main() {
 	addr := flag.String("addr", "127.0.0.1:8795", "address of the UI")
 	delay := flag.Duration("delay", 150*time.Millisecond, "pause between streamed pieces of a task")
 	note := flag.String("note", "Demo core: scripted answers, not the real agent.", "banner text (empty for none, as in screenshots)")
+	showcase := flag.Bool("showcase", true, "seed a chat for every state the UI can show")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	if err := run(ctx, *addr, *delay, *note); err != nil {
+	if err := run(ctx, *addr, *delay, *note, *showcase); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run(ctx context.Context, addr string, delay time.Duration, note string) error {
-	s, err := devserver.New(ctx, devserver.Options{Delay: delay, Note: note, Logf: log.Printf})
+func run(ctx context.Context, addr string, delay time.Duration, note string, showcase bool) error {
+	s, err := devserver.New(ctx, devserver.Options{Delay: delay, Note: note, Showcase: showcase, Logf: log.Printf})
 	if err != nil {
 		return err
 	}

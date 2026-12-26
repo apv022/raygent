@@ -19,6 +19,7 @@ import (
 
 	"github.com/apv022/raygent/internal/artifact"
 	"github.com/apv022/raygent/internal/core"
+	"github.com/apv022/raygent/internal/jobs"
 	"github.com/apv022/raygent/internal/tools"
 )
 
@@ -37,6 +38,8 @@ type Options struct {
 	Delay time.Duration
 	// Seed adds a few finished sessions to the list (for the dev UI).
 	Seed bool
+	// Showcase adds one chat per demo scenario (demo.go) to the seeded ones, some still working.
+	Showcase bool
 	// Artifacts, when set, is where the demo saves the artifacts its scripts make.
 	Artifacts *artifact.Store
 }
@@ -51,6 +54,9 @@ type Core struct {
 	mu       sync.Mutex
 	next     int
 	sessions map[core.SessionID]*session
+	procs    int
+	jobs     []jobs.Job
+	jobN     int
 }
 
 type session struct {
@@ -65,6 +71,8 @@ type session struct {
 	failed   error
 	turn     int
 	lastUser int64 // Seq of the latest prompt, the turn an artifact belongs to
+	procs    []*proc
+	offers   []core.OfferInfo
 }
 
 // New returns a scripted core for the named node.
@@ -72,6 +80,9 @@ func New(node string, o Options) *Core {
 	c := &Core{node: node, delay: o.Delay, clock: time.Now, arts: o.Artifacts, sessions: map[core.SessionID]*session{}}
 	if o.Seed {
 		c.seed()
+	}
+	if o.Showcase {
+		c.showcase()
 	}
 	return c
 }
@@ -135,6 +146,10 @@ func (c *Core) Start(_ context.Context, ns core.NewSession) (core.SessionInfo, e
 	s := c.newSession(title(ns.Prompt), c.node, ns.Origin)
 	s.info.Tainted = ns.Tainted
 	s.info.Mode = mode
+	s.info.Project, s.info.ProjectAccess = ns.Project, ns.ProjectAccess
+	if ns.Project != "" {
+		s.info.ProjectNetwork = "pasta"
+	}
 	s.info.Grants, err = tools.ParseGrants(ns.Grants)
 	if err == nil && mode == core.ModeChat && len(s.info.Grants) == 0 && !ns.NoDefaultGrants {
 		s.info.Grants = []string{tools.GrantWebSearch, tools.GrantWebRead} // the app's Chat default
@@ -242,6 +257,10 @@ func ptr(v int) *int          { return &v }
 // run is the script of one task.
 func (c *Core) run(ctx context.Context, s *session, prompt string, turn int) {
 	c.setState(s, core.StateRunning)
+	if f := demoFor(prompt); f != nil {
+		f(&stage{c: c, s: s, ctx: ctx})
+		return
+	}
 	if s.info.Mode == core.ModeChat {
 		c.chat(ctx, s, prompt)
 		return
