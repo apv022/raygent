@@ -11,6 +11,11 @@ import android.os.Build;
 import android.os.Bundle;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.widget.FrameLayout;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.PermissionRequest;
@@ -130,7 +135,7 @@ public class MainActivity extends Activity implements Backend.Listener {
         line.setGravity(Gravity.CENTER);
         box.addView(mark, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         box.addView(line);
-        setContentView(box);
+        installContent(box);
     }
 
     private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
@@ -145,7 +150,7 @@ public class MainActivity extends Activity implements Backend.Listener {
         cm.setCookie(url, "raygent_ui=" + secret + "; Path=/; HttpOnly; SameSite=Strict");
         cm.flush();
         if (web == null) web = makeWebView();
-        if (web.getParent() == null) setContentView(web);
+        if (web.getParent() == null) installContent(web);
         web.loadUrl(url + "/");
     }
 
@@ -162,6 +167,64 @@ public class MainActivity extends Activity implements Backend.Listener {
         handler.removeCallbacks(retry);
         handler.postDelayed(retry, backoff);
         backoff = Math.min(backoff * 2, 60_000);
+    }
+
+    // Paint the same surface behind transparent bars. Keep controls inside
+    // native bounds and consume insets so WebView cannot apply them twice.
+    private FrameLayout surface;
+
+    private void installContent(View child) {
+        Window window = getWindow();
+        surface = new FrameLayout(this);
+        if (Build.VERSION.SDK_INT >= 29) {
+            window.setNavigationBarContrastEnforced(false);
+            window.setStatusBarContrastEnforced(false);
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false);
+            surface.setOnApplyWindowInsetsListener((v, insets) -> {
+                android.graphics.Insets bars = insets.getInsets(
+                        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                int keyboard = insets.getInsets(WindowInsets.Type.ime()).bottom;
+                v.setPadding(bars.left, bars.top, bars.right, SystemBars.bottom(bars.bottom, keyboard));
+                return WindowInsets.CONSUMED;
+            });
+        }
+        surface.addView(child);
+        setContentView(surface);
+        paintBars(getColor(R.color.surface));
+        surface.requestApplyInsets();
+    }
+
+    private void paintBars(int color) {
+        surface.setBackgroundColor(color);
+        Window window = getWindow();
+        boolean modern = Build.VERSION.SDK_INT >= 30;
+        window.setStatusBarColor(modern ? android.graphics.Color.TRANSPARENT : color);
+        window.setNavigationBarColor(modern ? android.graphics.Color.TRANSPARENT : color);
+        boolean darkIcons = SystemBars.darkIcons(color);
+        if (modern) {
+            WindowInsetsController controller = window.getInsetsController();
+            int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            if (controller != null) controller.setSystemBarsAppearance(darkIcons ? mask : 0, mask);
+        } else {
+            // API 26–29 keep the existing fitted viewport and adjustResize.
+            View decor = window.getDecorView();
+            int mask = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            int old = decor.getSystemUiVisibility();
+            decor.setSystemUiVisibility(darkIcons ? old | mask : old & ~mask);
+        }
+    }
+
+    private void refreshBars(WebView page) {
+        if (!trustedVoicePage(page)) return;
+        // Read only the top document. Frames cannot supply a color or script.
+        page.evaluateJavascript("(()=>{const c=getComputedStyle(document.body).backgroundColor.match(/[0-9]+/g);"
+                + "return c&&c.length===3?(+c[0]<<16|+c[1]<<8|+c[2]):null})()", value -> {
+            if (page != web || !trustedVoicePage(page) || value == null || !value.matches("[0-9]{1,8}")) return;
+            paintBars(0xff000000 | Integer.parseInt(value));
+        });
     }
 
     private WebView makeWebView() {
@@ -196,7 +259,7 @@ public class MainActivity extends Activity implements Backend.Listener {
             @Override
             public void onPageStarted(WebView v, String url, android.graphics.Bitmap icon) { stopBackgroundCall(); }
             @Override
-            public void onPageFinished(WebView v, String url) { showChat(); focusPrompt(); }
+            public void onPageFinished(WebView v, String url) { refreshBars(v); showChat(); focusPrompt(); }
 
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
@@ -251,6 +314,10 @@ public class MainActivity extends Activity implements Backend.Listener {
     @Override protected void onPause() { resumed = false; super.onPause(); }
 
     final class AndroidBridge {
+        @JavascriptInterface public void refreshSystemBars() {
+            runOnUiThread(() -> refreshBars(web));
+        }
+
         @JavascriptInterface public void startPhoneCall(String runner) {
             if (runner == null || !runner.matches("[a-zA-Z0-9_.:@/-]{1,256}")) return;
             runOnUiThread(() -> {

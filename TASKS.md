@@ -1,5 +1,10 @@
 # TASKS.md
 
+## Android system bars
+
+- [x] Match the standalone WebView surface and icon contrast to the active page. Fit controls inside system bars, cutouts and keyboard without stacking overlapping insets. Check light and dark navigation fixtures.
+- [ ] Check gesture and three-button navigation on a physical Pixel with the keyboard open, rotated and during a call.
+
 ## Optional paid voice
 
 - [x] Bind paid WebRTC setup to the displayed runner. Verify Sol administrator rights at both ends before exchanging SDP and keep the API credential on the runner. Test wrong destinations, unauthorized peers and runner-wide cooldown with a mock provider.

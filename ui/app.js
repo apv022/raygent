@@ -2842,6 +2842,15 @@ function setAppearance(choice) {
   try { localStorage.setItem('raygent.appearance', current); } catch {}
 }
 try { setAppearance(localStorage.getItem('raygent.appearance')); } catch { setAppearance('auto'); }
+// Standalone Android uses native safe bounds. Its bar background follows
+// the active page appearance even when it differs from the system theme.
+if (globalThis.RaygentAndroid?.refreshSystemBars) {
+  const refresh = () => RaygentAndroid.refreshSystemBars();
+  new MutationObserver(refresh).observe(document.documentElement, {
+    attributes:true, attributeFilter:['data-appearance','data-theme'],
+  });
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', refresh);
+}
 function appearancePanel() {
   return html`<section class="sec"><h2>Appearance</h2>
     <label>This device <select class="select" data-appearance-choice>
