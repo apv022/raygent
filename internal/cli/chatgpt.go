@@ -14,6 +14,8 @@ import (
 	"github.com/apv022/raygent/internal/chatgpt"
 	"github.com/apv022/raygent/internal/config"
 	"github.com/apv022/raygent/internal/llm"
+	"github.com/apv022/raygent/internal/llm/anthropic"
+	"github.com/apv022/raygent/internal/llm/google"
 	"github.com/apv022/raygent/internal/llm/openai"
 )
 
@@ -140,6 +142,13 @@ func (l *loaded) model(role string) (llm.Client, config.ModelConfig, error) {
 	if m.Provider == config.ProviderChatGPT {
 		return &chatgpt.Client{Auth: l.chatgptAuth(m.Issuer), API: m.BaseURL, ReasoningEffort: m.ReasoningEffort}, m, nil
 	}
+	if m.Native() {
+		key, err := l.key(role, m)
+		if err != nil {
+			return nil, m, err
+		}
+		return nativeClient(m.Provider, m.BaseURL, key, m.ReasoningEffort), m, nil
+	}
 	c, m, err := l.client(role)
 	if err != nil {
 		return nil, m, err
@@ -155,16 +164,32 @@ func (l *loaded) model(role string) (llm.Client, config.ModelConfig, error) {
 	return c, m, nil
 }
 
-// listFor lists role's models with the same credentials as its model calls.
-func (l *loaded) catalogFor(ctx context.Context, role string) ([]llm.ModelChoice, error) {
-	c, mc, err := l.model(role)
-	if err != nil {
-		return nil, err
+// lister is a client that lists its endpoint's models itself.
+type lister interface {
+	Models(context.Context) ([]llm.ModelChoice, error)
+}
+
+// nativeClient is a client for a vendor's own API; provider is anthropic or google.
+func nativeClient(provider, base, key, effort string) interface {
+	llm.Client
+	lister
+} {
+	if provider == config.ProviderGoogle {
+		return &google.Client{BaseURL: base, APIKey: key, Effort: effort}
 	}
-	if a, ok := c.(automaticOpenAI); ok {
-		return apiCatalog(ctx, mc.BaseURL, a.chat.APIKey, true)
-	}
-	if g, ok := c.(*chatgpt.Client); ok {
+	return &anthropic.Client{BaseURL: base, APIKey: key, Effort: effort}
+}
+
+// catalogOf lists the models of a role's client c with the same credentials as its calls.
+func catalogOf(ctx context.Context, c llm.Client, mc config.ModelConfig) ([]llm.ModelChoice, error) {
+	switch g := c.(type) {
+	case lister:
+		return g.Models(ctx)
+	case automaticOpenAI:
+		return apiCatalog(ctx, mc.BaseURL, g.chat.APIKey, true)
+	case *openai.Client:
+		return apiCatalog(ctx, mc.BaseURL, g.APIKey, false)
+	case *chatgpt.Client:
 		if g.Auth == nil {
 			return apiCatalog(ctx, mc.BaseURL, g.Key, true)
 		}
@@ -174,7 +199,7 @@ func (l *loaded) catalogFor(ctx context.Context, role string) ([]llm.ModelChoice
 		}
 		var choices []llm.ModelChoice
 		for _, m := range catalog {
-			choices = append(choices, llm.ModelChoice{ID: m.Slug, Efforts: m.Efforts})
+			choices = append(choices, llm.ModelChoice{ID: m.Slug, Efforts: m.Efforts, Window: m.Window})
 		}
 		// The plan catalog determines which models this account can use. If it
 		// does not publish levels, the same official Responses API accepts the
@@ -182,7 +207,7 @@ func (l *loaded) catalogFor(ctx context.Context, role string) ([]llm.ModelChoice
 		addOfficialAPIEfforts(mc.BaseURL, true, choices)
 		return choices, nil
 	}
-	return apiCatalog(ctx, mc.BaseURL, c.(*openai.Client).APIKey, false)
+	return nil, llm.ErrListUnsupported
 }
 
 const chatgptUsage = `usage: raygent chatgpt login [--port N, 0 = any free] | status [--json] | logout

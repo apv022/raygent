@@ -2525,6 +2525,8 @@ async function loadSettings(show = true) {
 
 const PROVIDERS = [
   ['OpenAI', 'https://api.openai.com/v1'],
+  ['Anthropic', 'https://api.anthropic.com'],
+  ['Google Gemini', 'https://generativelanguage.googleapis.com'],
   ['OpenRouter', 'https://openrouter.ai/api/v1'],
   ['Groq', 'https://api.groq.com/openai/v1'],
   ['DeepSeek', 'https://api.deepseek.com/v1'],
@@ -2541,7 +2543,7 @@ function protocolFields(m, remote = false) {
     ${choices([...keep, ['auto', 'Automatic'], ['responses', 'Responses'], ['chat', 'Chat Completions']], remote ? '' : m?.api || 'auto')}
   </select></label>
   <label>Reasoning effort<select name="reasoning_effort" class="select">
-    ${choices([...keep, ['default', 'Model default'], ...['none','minimal','low','medium','high','xhigh'].map(v => [v, v])], remote ? '' : m?.reasoning_effort || 'default')}
+    ${choices([...keep, ['default', 'Model default'], ...['none','minimal','low','medium','high','xhigh','max'].map(v => [v, v])], remote ? '' : m?.reasoning_effort || 'default')}
   </select></label>
   <p class="why">Automatic uses Responses for known OpenAI reasoning models on api.openai.com/v1 and Chat Completions elsewhere. Choose Model default if unsure which efforts the model supports.</p>`;
 }
@@ -2862,7 +2864,7 @@ function runnerSetup(host) {
       <p class="why" role="status"></p></div>`
       : html`<p class="why">Update Raygent on ${host.name} for ChatGPT plan controls.</p>`}
     <form method="post" autocomplete="off" data-runner-model="${host.id}">
-      <p class="why">Use an OpenAI-compatible endpoint. The key stays on ${host.name}. Saving restarts its agent.</p>
+      <p class="why">Use an OpenAI-compatible endpoint, or https://api.anthropic.com or https://generativelanguage.googleapis.com. The key stays on ${host.name}. Saving restarts its agent.</p>
       <label>Endpoint<input name="base_url" type="url" required placeholder="https://api.openai.com/v1" spellcheck="false" autocapitalize="none"></label>
       <label>Model<input name="model" required placeholder="Exact model name" spellcheck="false" autocapitalize="none"></label>
       ${protocolFields(null, true)}

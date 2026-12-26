@@ -48,12 +48,13 @@ func TestOvernight(t *testing.T) {
 		if json.NewDecoder(r.Body).Decode(&q) != nil {
 			t.Error("decode")
 		}
-		if strings.Contains(q.Instructions, "Active owner schedule") {
+		input := string(q.Input) // the schedule comes at the end, after what the provider can cache
+		if strings.Contains(input, "Active owner schedule") {
 			n := wakes.Add(1)
-			if n == 2 && (!strings.Contains(q.Instructions, "Morning rundown") || !bytes.Contains(q.Input, []byte("Ready for review")) || strings.Contains(q.Instructions, "failures")) {
+			if n == 2 && (!strings.Contains(input, "Morning rundown") || !bytes.Contains(q.Input, []byte("Ready for review")) || strings.Contains(input, "failures")) {
 				t.Error("missing prior turn or stale trigger data")
 			}
-			if len(q.Tools) == 0 || n == 1 && !strings.Contains(q.Instructions, `"failures":1`) || strings.Contains(q.Instructions, "raw-private") {
+			if len(q.Tools) == 0 || n == 1 && !strings.Contains(input, `\"failures\":1`) || strings.Contains(input, "raw-private") {
 				t.Error("data leak or tools")
 			}
 		}

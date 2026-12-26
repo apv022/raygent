@@ -30,6 +30,7 @@ func TestRecallAfterRestart(t *testing.T) {
 		sc := &script{steps: []func(llm.Request) llm.Response{step, say("ok")}}
 		b := newGrantAgent(t, sc, env)
 		defer b.Close()
+		b.access = (&memAccess{}).ctl() // Ask Before Changes
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
 		info, err := b.Start(ctx, NewSession{Mode: ModeChat, Prompt: "find it", Grants: []string{"skills"}})
@@ -103,6 +104,7 @@ func TestHistoryApprovalIsolation(t *testing.T) {
 	}
 	sc.steps = append(sc.steps, say("done"))
 	a := newGrantAgent(t, sc, &grantEnv{})
+	a.access = (&memAccess{}).ctl()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	info, err := a.Start(ctx, NewSession{Mode: ModeChat, Prompt: "look up missing", Grants: []string{"skills"}})
@@ -122,10 +124,10 @@ func TestHistoryApprovalIsolation(t *testing.T) {
 			continue
 		}
 		count++
-		if !e.Confirm.OnceOnly || !strings.Contains(e.Confirm.Reason, "dated excerpts") {
+		if !strings.Contains(e.Confirm.Reason, "dated excerpts") {
 			t.Fatal(e.Confirm)
 		}
-		if err = a.Confirm(ctx, info.ID, e.Confirm.ID, AnswerTask); err != nil {
+		if err = a.Confirm(ctx, info.ID, e.Confirm.ID, AnswerOnce); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -143,5 +145,36 @@ func TestHistoryApprovalIsolation(t *testing.T) {
 		if s.tsess.RecallChats != nil {
 			t.Fatal("inherited history", info)
 		}
+	}
+}
+
+func TestRecallRanksAcrossChats(t *testing.T) {
+	env := &grantEnv{}
+	long := strings.Repeat("Filler about nothing in particular. ", 20) + "We chose the oak shelves for the north wall. " + strings.Repeat("More filler here. ", 20)
+	a := newGrantAgent(t, &script{steps: []func(llm.Request) llm.Response{
+		say(long), say("Shelves are flat things."), say("shelves"), say("shelves"), say("shelves"), say("x"),
+	}}, env)
+	ns := NewSession{Mode: ModeChat, Prompt: "which shelves go on the north wall?", Grants: []string{"skills"}}
+	want := startWait(t, a, ns)
+	ns.Prompt = "what are shelves?"
+	noisy := startWait(t, a, ns)
+	for range 3 {
+		prompt(t, a, noisy.ID, "tell me about shelves again")
+	}
+	ns.Prompt = "x"
+	caller, _ := a.get(startWait(t, a, ns).ID)
+	hits := a.recall(t.Context(), caller, "oak shelves for the north walls")
+	if len(hits) == 0 || hits[0].Session != string(want.ID) || hits[0].Title == "" {
+		t.Fatalf("%+v", hits)
+	}
+	if !strings.Contains(hits[0].Excerpt+hits[1].Excerpt, "oak shelves for the north wall") {
+		t.Fatal("the excerpt misses the point:", hits[0].Excerpt)
+	}
+	chats := map[string]int{}
+	for _, h := range hits[:min(3, len(hits))] {
+		chats[h.Session]++
+	}
+	if len(chats) < 2 {
+		t.Fatal("one chat took every place", hits)
 	}
 }

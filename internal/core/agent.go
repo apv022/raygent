@@ -57,6 +57,9 @@ type Model struct {
 	MaxTokens int
 	// ContextWindow is the model's context size in tokens; zero means Limits.ContextWindow.
 	ContextWindow int
+	// Window is ContextWindow for another model of the same endpoint (a chat's own choice);
+	// nil or 0 means unknown.
+	Window func(model string) int
 }
 
 // ModelFunc returns the model for a role (config.RoleMain, RoleCheap, RoleCompaction).
@@ -77,15 +80,17 @@ type Limits struct {
 	ContextWindow int
 	// CompactAt is the fraction of the context window that triggers compaction.
 	CompactAt float64
-	// KeepMessages is how many recent messages compaction keeps verbatim.
+	// KeepMessages, when set, is the least number of recent messages compaction keeps.
+	// Normally it keeps by size (compact.go).
 	KeepMessages int
+
+	windowSet bool // ContextWindow was given and is not the default
 }
 
 // Defaults for Limits fields left at zero (after the config's values).
 const (
 	DefaultContextWindow = 128_000
-	DefaultCompactAt     = 0.5
-	DefaultKeepMessages  = 8
+	DefaultCompactAt     = 0.8
 )
 
 // Approval is what "always" asks to save: a saved approval (spec section 6).
@@ -134,6 +139,8 @@ type Options struct {
 	Notify func(kind, chat, event string, duration time.Duration)
 	// AfterTask is called in the background when a task ends (memory and skill learning).
 	AfterTask func(ctx context.Context, d TaskDone)
+	// Butler returns the owner's choices about suggestions; nil means the defaults.
+	Butler func() ButlerSettings
 	// OnRead is called with the path of every read the rules allowed (skill use tracking).
 	OnRead func(path string)
 	// Artifacts is the node's artifact store. With it, new sessions are offered the artifact
@@ -147,6 +154,9 @@ type Options struct {
 	// Access is the owner's Chat access level on this runner (access.go). nil: Chat tool calls
 	// are decided by the rules alone, as before access levels existed (tests, terminal tools).
 	Access *ChatAccess
+	// ResumeInterrupted goes on with the tasks a restart or crash cut off, when this process
+	// is the only one using the state directory.
+	ResumeInterrupted bool
 }
 
 // Agent implements Core.
@@ -170,7 +180,10 @@ type Agent struct {
 	solIndex   func(context.Context) string
 	notify     func(kind, chat, event string, duration time.Duration)
 	onRead     func(string)
+	butler     func() ButlerSettings
+	ledger     *offerLedger
 	limits     Limits
+	resumes    bool // see Options.ResumeInterrupted
 	tools      *tools.Set
 	toolCfg    tools.Config
 	metrics    *metrics
@@ -188,6 +201,9 @@ type Agent struct {
 	accessChange sync.Mutex
 	accessMu     sync.Mutex
 	accessGen    int64 // bumped by every SetChatAccess
+
+	stateLock *os.File // held while this process may resume interrupted tasks
+	approvals *approvalStore
 }
 
 var _ Core = (*Agent)(nil)
@@ -240,6 +256,8 @@ func New(o Options) (*Agent, error) {
 		solIndex:   o.SolIndex,
 		notify:     o.Notify,
 		onRead:     o.OnRead,
+		butler:     o.Butler,
+		ledger:     newOfferLedger(dir, o.Node),
 		arts:       o.Artifacts,
 		limits:     resolveLimits(o.Limits, o.Config),
 		sessions:   map[SessionID]*session{},
@@ -262,10 +280,15 @@ func New(o Options) (*Agent, error) {
 	tc.Fetch.DenyHosts = append(append([]string(nil), tc.Fetch.DenyHosts...), modelHosts(o.Config)...)
 	a.tools = tools.NewSet(tc)
 	a.toolCfg = tc
+	a.approvals = openApprovals(state)
 	a.metrics = newMetrics(filepath.Join(state, "metrics"), a.now)
 	a.ctx, a.stop = context.WithCancel(context.Background())
 	if err := a.loadSessions(); err != nil {
 		return nil, err
+	}
+	a.resumes = o.ResumeInterrupted
+	if a.resumes {
+		a.resumeInterrupted()
 	}
 	return a, nil
 }
@@ -316,8 +339,8 @@ func resolveLimits(l Limits, c *config.Config) Limits {
 		}
 		l.MaxTaskTime = time.Duration(secs) * time.Second
 	}
+	l.windowSet = l.ContextWindow > 0
 	pick(&l.ContextWindow, 0, DefaultContextWindow)
-	pick(&l.KeepMessages, 0, DefaultKeepMessages)
 	if l.CompactAt == 0 {
 		l.CompactAt = DefaultCompactAt
 	}
@@ -336,6 +359,10 @@ func modelHosts(c *config.Config) []string {
 func (a *Agent) Close() error {
 	a.stop()
 	a.wg.Wait()
+	if a.stateLock != nil {
+		defer a.stateLock.Close()
+	}
+	a.toolCfg.MCP.Close()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	var errs []error
@@ -464,6 +491,9 @@ func (a *Agent) Cancel(ctx context.Context, id SessionID) error {
 	if s.task != nil {
 		s.task.cancel(ErrCanceled)
 	}
+	if b := s.batch; b != nil && b.running() {
+		go b.pause("paused") // the owner stopped the work; resume or a new message goes on
+	}
 	return nil
 }
 
@@ -486,7 +516,7 @@ func (a *Agent) Confirm(ctx context.Context, id SessionID, confirmID string, ans
 	}
 	s.mu.Unlock()
 	if ch == nil {
-		return ErrNoConfirm
+		return a.confirmLater(ctx, s, confirmID, ans)
 	}
 	ch <- ans // buffered, and only one sender: the entry was removed above
 	return nil

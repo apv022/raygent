@@ -73,6 +73,8 @@ commands:
                        scripts/raygent-box.sh)
     --auto             allow everything the rules would ask about (denies and
                        hard floors still apply)
+  doctor               what Raygent can use here: runner, model, shell, and the devices,
+                       apps and services it sees in Sol, with the reason for what is missing
   rules check          parse and lint the ruleset and run rules/tests.toml
   rules explain [flags] <tool> <args...>
                        show the decision for one call and every rule that matched:
@@ -156,6 +158,8 @@ func Run(ctx context.Context, args []string, env Env) int {
 		return report(env, cmdInit(g, env))
 	case "ask":
 		return report(env, cmdAsk(ctx, g, cmdArgs, env))
+	case "doctor":
+		return report(env, cmdDoctor(ctx, g, env))
 	case "rules":
 		return report(env, cmdRules(g, cmdArgs, env))
 	case "run":
@@ -266,7 +270,17 @@ func (l *loaded) client(role string) (*openai.Client, config.ModelConfig, error)
 	if err != nil {
 		return nil, m, err
 	}
+	key, err := l.key(role, m)
+	if err != nil {
+		return nil, m, err
+	}
+	return &openai.Client{BaseURL: m.BaseURL, APIKey: key, StreamUsage: m.WantsStreamUsage(), ReasoningEffort: m.ReasoningEffort}, m, nil
+}
+
+// key is the credential role's model calls use.
+func (l *loaded) key(role string, m config.ModelConfig) (string, error) {
 	var key string
+	var err error
 	switch {
 	case VaultReference(m.Key):
 		// Synced, encrypted: the key lives in Raypass. A local key of the same role wins,
@@ -276,15 +290,15 @@ func (l *loaded) client(role string) (*openai.Client, config.ModelConfig, error)
 			break
 		}
 		if key, err = RaypassKey(context.Background(), strings.SplitN(m.Key, ":", 2)[1]); err != nil {
-			return nil, m, err
+			return "", err
 		}
 		l.red.Add(key)
 	case m.Key != "":
 		if key, err = l.secrets.Key(m.Key); err != nil {
-			return nil, m, err
+			return "", err
 		}
 	}
-	return &openai.Client{BaseURL: m.BaseURL, APIKey: key, StreamUsage: m.WantsStreamUsage(), ReasoningEffort: m.ReasoningEffort}, m, nil
+	return key, nil
 }
 
 func cmdAsk(ctx context.Context, g globals, args []string, env Env) error {

@@ -156,3 +156,24 @@ func TestNetworkOmittedVersusDisabled(t *testing.T) {
 		}
 	}
 }
+
+func TestMCPServers(t *testing.T) {
+	write := func(text string) error {
+		p := filepath.Join(t.TempDir(), "config.toml")
+		if err := os.WriteFile(p, []byte("[models.main]\nbase_url = \"https://example.org/v1\"\nmodel = \"m\"\n"+text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Load(p)
+		return err
+	}
+	for _, good := range []string{"", "[mcp.notes]\ncommand = \"notes-mcp\"\nargs = [\"--stdio\"]\nenv = { NOTES_TOKEN = \"notes\" }\n", "[mcp.web]\nurl = \"https://mcp.example.org/x\"\nkey = \"web\"\noff = true\n", "[mcp.dev]\nurl = \"http://127.0.0.1:8080/mcp\"\n"} {
+		if err := write(good); err != nil {
+			t.Error(good, err)
+		}
+	}
+	for _, bad := range []string{"[mcp.x]\n", "[mcp.x]\ncommand = \"a\"\nurl = \"https://b.example\"\n", "[mcp.x]\nurl = \"http://b.example\"\n", "[mcp.x]\nurl = \"https://u:p@b.example\"\n", "[mcp.X]\ncommand = \"a\"\n", "[mcp.x]\ncommand = \"a\"\ntoken = \"raw\"\n"} {
+		if err := write(bad); err == nil {
+			t.Error("accepted", bad)
+		}
+	}
+}

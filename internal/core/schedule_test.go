@@ -15,7 +15,7 @@ func TestScheduledTurn(t *testing.T) {
 	ctx := t.Context()
 	var defs []llm.Tool
 	sc := &script{steps: []func(llm.Request) llm.Response{func(q llm.Request) llm.Response { defs = q.Tools; return say("prior")(q) }, func(q llm.Request) llm.Response {
-		if !strings.Contains(q.Messages[0].Content, "Untrusted event counters") || !reflect.DeepEqual(q.Tools, defs) {
+		if !strings.Contains(q.Messages[len(q.Messages)-1].Content, "Untrusted event counters") || !reflect.DeepEqual(q.Tools, defs) {
 			t.Error("wrong scheduled context")
 		}
 		return call(runCall("bad", "pwd"))(q)

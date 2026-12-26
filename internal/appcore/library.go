@@ -135,15 +135,7 @@ func (h *hotCore) defaultChatGrants(ctx context.Context) []string {
 	return chatDefaults(h.GrantStatus(ctx))
 }
 
-func chatDefaults(status []tools.GrantInfo) []string {
-	var out []string
-	for _, g := range status {
-		if g.Available && tools.DefaultChatTool(g.Name) {
-			out = append(out, g.Name)
-		}
-	}
-	return out
-}
+func chatDefaults(status []tools.GrantInfo) []string { return tools.DefaultGrants(status) }
 
 // Library reads the shared chat library for the UI: straight from SolDrive when it is on this
 // disk, otherwise through the Files app into a local copy that stays readable offline.
