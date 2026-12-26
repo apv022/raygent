@@ -91,14 +91,15 @@ func SetupRunnerModelOptions(ctx context.Context, p config.Paths, base, model, k
 	if inside(config.SolDrive(), runnerFile(p)) || inside(config.SolDrive(), p.Secrets) || inside(p.AgentDir, p.Secrets) {
 		return false
 	}
-	extra, err := o.table(p, config.RoleMain, base)
+	o.runner = true
+	extra, err := o.table(p, config.RoleMain, base, model)
 	if err != nil {
 		return false
 	}
 	ref := ""
 	if reuse {
 		m, ok := ModelOf(p, config.RoleMain)
-		if !ok || m.Provider != "" || m.Key == "" || m.BaseURL != base {
+		if !ok || m.Provider == config.ProviderChatGPT || m.Key == "" || m.BaseURL != base {
 			return false
 		}
 		ref = m.Key

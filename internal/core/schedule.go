@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"errors"
-	"time"
 
 	"github.com/apv022/raygent/internal/config"
 	"github.com/apv022/raygent/internal/jobs"
@@ -97,5 +96,3 @@ func (t *task) jobStatus(err error) string {
 	}
 	return "completed"
 }
-
-const jobIdle = 10 * time.Minute

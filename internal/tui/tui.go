@@ -344,7 +344,16 @@ func (t *ui) apply(e core.Event) {
 				t.costKnow = false
 			}
 		}
+	case core.EvContinue, core.EvRetry:
+		push(&block{kind: bNotice, text: e.Text})
+	case core.EvNotice:
+		if e.Notice != nil {
+			push(&block{kind: bNotice, text: e.Notice.Title})
+		}
 	case core.EvDone:
+		if e.Outcome == core.OutcomePaused { // written by the runner, so never streamed
+			push(&block{kind: bNotice, text: e.Text})
+		}
 		if e.Usage != nil {
 			push(&block{kind: bUsage, text: fmt.Sprintf("%s in, %s out", short(e.Usage.Input), short(e.Usage.Output))})
 		}
