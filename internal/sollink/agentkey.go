@@ -131,6 +131,13 @@ func findAgentKey(ctx context.Context) KeyInfo {
 	return KeyInfo{State: "unusable", Reason: "this device did not issue the agent key in that file"}
 }
 
+// KeyHelp is the text beside AgentKeyCommand in Settings.
+const KeyHelp = "Without an agent key, Sol asks you in its Inbox about every change Raygent makes in an app. " +
+	"With one, everyday changes in the apps you name run at once, within the access level you chose here. " +
+	"Deleting, and anything an app itself guards, still asks you in Sol; sharing, sending and paying ask you in Raygent first. " +
+	"Passwords and Sol's own settings are never included. " +
+	"Run the command yourself in a terminal on the runner, leave out any app you like, and take it back at any time with: sol agent revoke raygent"
+
 // AgentKeyCommand is what the owner types to let Raygent make routine changes in apps
 // (vaults, Sol itself and Raygent are left out).
 func AgentKeyCommand(apps []string) string {

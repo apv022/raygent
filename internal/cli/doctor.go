@@ -50,6 +50,8 @@ func cmdDoctor(ctx context.Context, g globals, env Env) error {
 				fmt.Fprintln(out, "Shell on this device: working")
 			}
 			fmt.Fprintf(out, "Files for Chat on this device: %s\n", box.Root())
+		} else {
+			fmt.Fprintf(out, "Raygent is not set up on this device yet (%v)\n", err)
 		}
 	}
 	fmt.Fprintln(out)

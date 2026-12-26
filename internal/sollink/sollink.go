@@ -259,7 +259,7 @@ func (l *Link) Route(ctx context.Context, a sol.ActionSpec, person string, confi
 		return RouteInbox
 	}
 	reaches := c.External || c.Destructive || c.Money
-	if (confirmed || !reaches) && l.agentKey(ctx).Allows(a.Name, person, l.env.me()) {
+	if (confirmed || !reaches) && l.agentKey(ctx).Allows(a.Name, person, l.me(ctx)) {
 		return RouteKey
 	}
 	if l.Direct && !reaches && slices.Contains(routineVerbs, verbWords(a.Name)[0]) {

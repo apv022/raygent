@@ -171,7 +171,7 @@ func (e Env) Report() string {
 	}
 	switch k := e.Key; {
 	case k.Ready():
-		fmt.Fprintf(&b, "Agent key: ready for %s", strings.Join(k.Scopes, " "))
+		fmt.Fprintf(&b, "Agent key: ready for %s", strings.Join(appScopes(k.Scopes), ", "))
 		if !k.Expires.IsZero() {
 			fmt.Fprintf(&b, " until %s", k.Expires.Format(time.DateOnly))
 		}

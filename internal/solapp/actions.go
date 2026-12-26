@@ -11,6 +11,7 @@ import (
 	"github.com/apv022/raygent/internal/learn"
 	"github.com/apv022/raygent/internal/llm"
 	"github.com/apv022/raygent/internal/remote"
+	"github.com/apv022/raygent/internal/sollink"
 	"github.com/apv022/raygent/internal/tools"
 	"github.com/apv022/sol/sdk/go/sol"
 )
@@ -492,7 +493,7 @@ func (a *App) actSol(ctx context.Context, _ sol.Call) (any, error) {
 	if err != nil {
 		return nil, sol.Errorf("unavailable", err.Error())
 	}
-	return map[string]any{"sol": env, "report": env.Report(), "changes": env.Changes(), "agent_key_command": env.KeyCommand()}, nil
+	return map[string]any{"sol": env, "report": env.Report(), "changes": env.Changes(), "agent_key_command": env.KeyCommand(), "agent_key_help": sollink.KeyHelp}, nil
 }
 
 func (a *App) settings() (SettingsPanel, error) {

@@ -105,10 +105,21 @@ func (c *envCache) drop() {
 	c.mu.Unlock()
 }
 
-func (c *envCache) me() string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.id
+// me is the owner's id.
+func (l *Link) me(ctx context.Context) string {
+	l.env.mu.Lock()
+	id := l.env.id
+	l.env.mu.Unlock()
+	if id != "" || l.api == nil {
+		return id
+	}
+	if who, err := l.api.WhoAmI(ctx); err == nil {
+		id = who.Person.ID
+		l.env.mu.Lock()
+		l.env.id = id
+		l.env.mu.Unlock()
+	}
+	return id
 }
 
 // Env returns the current picture. A recent one comes from memory at once. An older one also

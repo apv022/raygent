@@ -231,7 +231,6 @@ func TestSolDoBatchOf622(t *testing.T) {
 	r.key(`"zeta.*","person:` + r.w.Me.ID + `"`)
 	r.link = sollink.FromAPI(r.w.API("raygent"), "raygent")
 	r.cfg.Sol = r.link
-	r.link.Env(context.Background()) // learns whose person: scope that is
 	do = &solDoTool{r.cfg}
 	r.w.Fail("zeta.add", func(n int) error {
 		if n == 40 {
