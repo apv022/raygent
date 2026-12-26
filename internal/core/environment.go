@@ -80,7 +80,7 @@ func (a *Agent) environmentPrompt(ctx context.Context, m Mode, ts []tools.Tool) 
 func chatMounts(b *strings.Builder, st *AccessState, shell bool) {
 	if st == nil {
 		if shell {
-			b.WriteString("Shell and files: the Workbox, with your files at /work.\n")
+			b.WriteString("Shell and files: the Workbox, with the folder it may use at /work.\n")
 		}
 		return
 	}

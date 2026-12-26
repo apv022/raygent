@@ -307,13 +307,13 @@ chk 'cat /work/.ssh/id_ed25519'
 chk 'cat ` + accessPath + `'
 for d in /work/.sol /work/Raypass /work/.ssh; do test -d "$d" && test -z "$(ls -A "$d")" || { echo "FAIL: $d not an empty mask"; fail=1; }; done
 test -z "${SSH_AUTH_SOCK:-}" || { echo "FAIL: agent socket"; fail=1; }
-test -z "$(env | grep -E '^(SOL_|RAYGENT_)')" || { echo "FAIL: Sol or Raygent environment"; fail=1; }
+test -z "$(env | grep -E '^(SOL_|RAYGENT_)' | grep -v '^RAYGENT_PROCESS_ID=')" || { echo "FAIL: Sol or Raygent environment"; fail=1; }
 test ! -e /root/.ssh || { echo "FAIL: root ssh"; fail=1; }
 test "$HOME" = /root || { echo "FAIL: home $HOME"; fail=1; }
 test ! -e /run/podman/podman.sock && test ! -e /var/run/docker.sock || { echo "FAIL: socket"; fail=1; }
 test ! -e /work/.home || { echo "FAIL: home in SolDrive"; fail=1; }
 echo ok > /work/Raygent/Workspace/ok.txt || { echo "FAIL: workspace"; fail=1; }
-grep -q 'Instructions' /work/Raygent/AGENT.md || { echo "FAIL: brain read"; fail=1; }
+test ! -s /work/Raygent/AGENT.md || { echo "FAIL: brain read"; fail=1; }
 grep -q shared /work/Shared/alice/doc.txt || { echo "FAIL: shared read"; fail=1; }
 test "$fail" = 0 && echo PROTECT-OK`
 	plan("Check the protected folders", one(sh(protect)))

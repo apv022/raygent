@@ -100,6 +100,7 @@ type Process struct {
 	change chan struct{} // closed and replaced on every change
 	info   Info
 	box    Box
+	start  bool  // its keeper has not answered yet
 	gone   bool  // the keeper has let go of it: nothing more will come
 	seen   int64 // how far the model has read
 	wait   int   // callers watching it right now
@@ -280,7 +281,7 @@ func (m *Manager) Start(ctx context.Context, box Box, s Spec) (*Process, error) 
 		label = s.Command
 	}
 	p := m.newProcess(Info{ID: newID(), Session: s.Session, Box: box.Key(), Command: label, Dir: s.Dir, State: Running, PTY: s.PTY, Split: s.SplitStderr, Started: time.Now()})
-	p.box = box
+	p.box, p.start = box, true
 	if err := os.Mkdir(p.dir, 0o700); err != nil {
 		return nil, err
 	}
@@ -298,10 +299,26 @@ func (m *Manager) Start(ctx context.Context, box Box, s Spec) (*Process, error) 
 		m.prune()
 	}
 	uid, gid := box.User()
-	r, err := l.call(ctx, request{Op: "start", Proc: p.info.ID, Start: &startRequest{
+	q := request{Op: "start", Proc: p.info.ID, Start: &startRequest{
 		Command: s.Command, Dir: s.Dir, BaseEnv: box.Env(), Env: s.Env, Unset: s.Unset, PTY: s.PTY, Cols: s.Cols, Rows: s.Rows,
 		Stdin: s.Stdin, OpenStdin: s.OpenStdin, SplitStderr: s.SplitStderr, TimeoutMS: s.Timeout.Milliseconds(), ReadOnly: s.ReadOnly, UID: uid, GID: gid,
-	}})
+	}}
+	r, err := l.call(ctx, q)
+	if errors.Is(err, ErrGone) {
+		// The box had stopped and nobody had noticed yet. The id shows whether this command
+		// began there: only one that did not is started in the new one.
+		if l, err = m.link(ctx, box, true); err == nil {
+			var known reply
+			if known, err = l.call(ctx, request{Op: "list"}); err == nil {
+				if i := slices.IndexFunc(known.Procs, func(s procStatus) bool { return s.Proc == p.info.ID }); i >= 0 {
+					r.Pid = known.Procs[i].Pid
+					_, err = l.call(ctx, request{Op: "follow", Proc: p.info.ID})
+				} else {
+					r, err = l.call(ctx, q)
+				}
+			}
+		}
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			// The answer may still come: make sure nothing is left running unseen.
@@ -315,10 +332,15 @@ func (m *Manager) Start(ctx context.Context, box Box, s Spec) (*Process, error) 
 		return nil, err
 	}
 	p.mu.Lock()
-	p.info.Pid = r.Pid
+	p.info.Pid, p.start = r.Pid, false
 	p.save()
 	i := p.info
 	p.mu.Unlock()
+	select {
+	case <-l.dead: // it dropped in between, when this one did not count yet
+		go m.rejoin(box)
+	default:
+	}
 	m.changed(i)
 	return p, nil
 }
@@ -749,7 +771,7 @@ func (m *Manager) unsettled(key string) []*Process {
 	var out []*Process
 	for _, p := range m.procs {
 		p.mu.Lock()
-		if p.info.Box == key && !p.gone {
+		if p.info.Box == key && !p.gone && !p.start {
 			out = append(out, p)
 		}
 		p.mu.Unlock()
