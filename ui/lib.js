@@ -390,7 +390,7 @@ export function speakable(md, max = 1200) {
 
 /**
  * speechParts splits text for the voice engine at word boundaries: each part is at most 330
- * characters (the host caps a request by its UTF-8 worst case) and breaks after 210 when it can.
+ * characters (the host caps a request by its UTF-8 worst case) and ends with a sentence when it can.
  */
 export function speechParts(text, short = false) {
   const parts = [];
@@ -402,9 +402,9 @@ export function speechParts(text, short = false) {
     const first = parts.length && !short ? -1 : chars.slice(0, stop).join('').search(/[.!?](\s|$)/);
     if (first >= 15 && first + 1 < stop) stop = Array.from(chars.join('').slice(0, first + 1)).length;
     else if (stop < chars.length) {
-      for (let i = stop - 1; i >= (short ? 65 : 210); i--) {
-        if (/\s/.test(chars[i])) { stop = i + 1; break; }
-      }
+      // Best between two sentences, else between two words.
+      const at = (from, fits) => { for (let i = stop - 1; i >= from; i--) if (/\s/.test(chars[i]) && fits(chars[i - 1])) return i + 1; return 0; };
+      stop = (!short && at(100, (c) => /[.!?]/.test(c))) || at(short ? 65 : 210, () => true) || stop;
     }
     const part = chars.slice(0, stop).join('').trim();
     chars = chars.slice(stop);

@@ -201,7 +201,7 @@ func SentenceEnd(text string, from int) int {
 // SpeechParts splits text for the speech engine at word boundaries. The first part is the first
 // sentence, so a reply starts early; the others hold at most 330 characters.
 func SpeechParts(text string) []string {
-	const most, least = 330, 210
+	const most = 330
 	var parts []string
 	for chars := []rune(text); len(chars) > 0; {
 		stop := min(most, len(chars))
@@ -215,12 +215,19 @@ func SpeechParts(text string) []string {
 		}
 		if first >= 0 {
 			stop = first + 1
-		} else if stop < len(chars) {
-			for i := stop - 1; i >= least; i-- {
-				if unicode.IsSpace(chars[i]) {
-					stop = i + 1
-					break
+		} else if stop < len(chars) { // best between two sentences, else between two words
+			at := func(from int, fits func(rune) bool) int {
+				for i := stop - 1; i >= from; i-- {
+					if unicode.IsSpace(chars[i]) && fits(chars[i-1]) {
+						return i + 1
+					}
 				}
+				return 0
+			}
+			if i := at(100, func(r rune) bool { return strings.ContainsRune(".!?", r) }); i > 0 {
+				stop = i
+			} else if i := at(210, func(rune) bool { return true }); i > 0 {
+				stop = i
 			}
 		}
 		if p := strings.TrimSpace(string(chars[:stop])); p != "" {
