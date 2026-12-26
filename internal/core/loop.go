@@ -710,7 +710,9 @@ func (a *Agent) execute(ctx context.Context, s *session, t *task, info ToolCallI
 		tr.Output = a.red.String(text)
 		if !res.IsError {
 			t.okCalls++
-			t.gate.progressed()
+			if r := t.repeated[callKey(raw.Tool, raw.Arguments)]; r == nil || r.count < 2 {
+				t.gate.progressed() // the same answer again is no progress
+			}
 		}
 	}
 	if res.IsError {

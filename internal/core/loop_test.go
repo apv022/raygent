@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -704,5 +705,20 @@ func TestWaitingForABackgroundCommandIsNotAPromise(t *testing.T) {
 	}
 	if nudge, _ := a.decideFinish(s, &task{okCalls: 1}, "Next I will fix the parser.", "", false); nudge == "" {
 		t.Fatal("other work is still a promise")
+	}
+}
+
+// A model that only looks at the same thing between its promises is let go after a few nudges.
+func TestLookingAgainIsNoProgress(t *testing.T) {
+	sc := &script{}
+	for i := range 20 {
+		sc.steps = append(sc.steps, call(sh("c"+strconv.Itoa(i), "cat out.txt 2>&1; true")), say("Not there yet. I will add up the numbers when it ends."))
+	}
+	a := shellAgent(t, sc, t.TempDir(), t.TempDir())
+	if _, _, err := run(t, a, "Run the job, then add up its numbers"); err != nil {
+		t.Fatal(err)
+	}
+	if left := len(sc.steps); left < 30 {
+		t.Fatalf("%d replies used", 40-left)
 	}
 }
