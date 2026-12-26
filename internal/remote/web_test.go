@@ -46,7 +46,14 @@ func (f *publicFixture) Stream(_ context.Context, r llm.Request, _ func(llm.Even
 	if i >= 4 {
 		zone = "Asia/Tokyo"
 	}
-	if !strings.Contains(r.Messages[len(r.Messages)-1].Content, zone) {
+	// The clock goes out with the owner's message and stands until it is stale.
+	clock := ""
+	for _, m := range r.Messages {
+		if strings.Contains(m.Content, "Current clock") {
+			clock = m.Content
+		}
+	}
+	if !strings.Contains(clock, zone) {
 		return nil, io.ErrUnexpectedEOF
 	}
 	if step > 0 && f.policy == rules.Allow && f.calls.Load() > 0 && !strings.Contains(r.Messages[len(r.Messages)-1].Content, "Public evidence") {

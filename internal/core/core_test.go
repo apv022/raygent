@@ -503,6 +503,9 @@ func TestCompactionKeepsOwnerWordsFactsAndSummary(t *testing.T) {
 	}
 	// The same view comes back from the log.
 	s, _ := a.get(info.ID)
+	for i := range s.history {
+		s.history[i].Tail = "" // state of the running engine, sent again after a restart
+	}
 	live, _ := json.Marshal(s.history)
 	a.Close()
 	b, err := New(Options{Node: "desk", AgentDir: a.dir, Decider: decider(allowAll), Models: a.models})

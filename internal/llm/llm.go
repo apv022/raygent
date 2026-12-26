@@ -43,6 +43,9 @@ type Message struct {
 	// signatures) that must go back unchanged. Send it only to the same StateModel.
 	State      json.RawMessage
 	StateModel string
+	// Tail is engine text the core sends after Content (clock, plan). Adapters never see it:
+	// the core folds it into Content when it builds a request.
+	Tail string
 	// Error marks a tool result that failed, for providers with a field for it.
 	Error bool
 }
@@ -70,6 +73,8 @@ type EffortPreset struct {
 type ModelChoice struct {
 	ID      string         `json:"id"`
 	Efforts []EffortPreset `json:"supported_reasoning_levels"`
+	// Window is the context window the endpoint advertises, 0 when it doesn't.
+	Window int `json:"context_window,omitempty"`
 }
 
 // ReasoningLevels extracts only actual wire values, not descriptions, unknown values
@@ -126,7 +131,9 @@ type Error struct {
 	Status     int // HTTP status, 0 when none
 	RetryAfter time.Duration
 	Partial    string
-	Err        error
+	// Limit is the context window an overflow error named, 0 when it named none.
+	Limit int
+	Err   error
 }
 
 func (e *Error) Error() string { return e.Err.Error() }
@@ -155,6 +162,8 @@ type Response struct {
 	FinishReason string
 	// Usage is nil when the provider reported none.
 	Usage *Usage
+	// Model is the model that answered when it is not the requested one (a configured fallback).
+	Model string
 }
 
 // EventKind says what a streamed Event carries.
@@ -167,6 +176,9 @@ const (
 	EventReasoning
 	// EventToolCallStart announces a tool call by index and name; arguments follow in the Response.
 	EventToolCallStart
+	// EventRetry says in Text why a call is being sent again and after how long. Nothing of the
+	// answer had arrived, so nothing shown so far is taken back.
+	EventRetry
 )
 
 // Event is one streamed piece of a response, for showing progress as it happens.

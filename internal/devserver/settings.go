@@ -121,7 +121,7 @@ func (s *settings) model(role string) map[string]any {
 	if !ok {
 		return nil
 	}
-	return map[string]any{"base_url": m.BaseURL, "model": m.Model, "api": m.API, "reasoning_effort": m.ReasoningEffort, "raypass": false}
+	return map[string]any{"base_url": m.BaseURL, "model": m.Model, "provider": m.Provider, "api": m.API, "reasoning_effort": m.ReasoningEffort, "raypass": false}
 }
 
 func (s *settings) Settings(context.Context) (map[string]any, error) {
@@ -205,7 +205,7 @@ func (s *settings) Setup(_ context.Context, in solapp.Setup) error {
 	if role == "" {
 		role = config.RoleMain
 	}
-	return cli.SetupRoleOptions(s.paths, role, in.BaseURL, in.Model, in.Key, cli.ModelOptions{API: in.API, ReasoningEffort: in.ReasoningEffort})
+	return cli.SetupRoleOptions(s.paths, role, in.BaseURL, in.Model, in.Key, cli.ModelOptions{API: in.API, ReasoningEffort: in.ReasoningEffort, Provider: in.Provider})
 }
 
 func (s *settings) remote() (string, bool) {

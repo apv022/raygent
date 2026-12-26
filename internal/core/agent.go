@@ -57,6 +57,9 @@ type Model struct {
 	MaxTokens int
 	// ContextWindow is the model's context size in tokens; zero means Limits.ContextWindow.
 	ContextWindow int
+	// Window is ContextWindow for another model of the same endpoint (a chat's own choice);
+	// nil or 0 means unknown.
+	Window func(model string) int
 }
 
 // ModelFunc returns the model for a role (config.RoleMain, RoleCheap, RoleCompaction).

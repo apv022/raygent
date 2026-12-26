@@ -242,6 +242,9 @@ model = "qwen/qwen3-coder:free"
 key = "main"
 ```
 
+`provider = "anthropic"` and `provider = "google"` use those vendors' own APIs. See
+[model providers](docs/PROVIDERS.md) for every setting, local servers, retries and fallback.
+
 <p align="center"><img src="docs/img/phone.png" alt="Raygent on a phone" width="300"></p>
 
 ## Build from source (developers only)

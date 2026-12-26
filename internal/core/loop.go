@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -129,6 +130,9 @@ func (a *Agent) runTask(ctx context.Context, s *session, t *task, prompts []foll
 		}
 		if selected != "" {
 			m.Name = selected
+			if m.Window != nil {
+				m.ContextWindow = m.Window(selected)
+			}
 		}
 		if effort != nil && effort.Model == m.Name && effort.Scope == m.EffortScope && m.allowsEffort(m.Name, effort.Value) {
 			m.ReasoningEffort = effort.Value
@@ -324,24 +328,57 @@ const (
 	tailClose = "[end of runner state]"
 )
 
-// requestLocked builds the messages of the next call. s.mu must be held.
+// How long a sent tail stands for later calls when nothing in it changed.
+const (
+	tailMessages = 16
+	tailAge      = 10 * time.Minute
+)
+
+// stickyTailLocked returns the runner state to send with the newest message, "" when what was
+// sent before still holds. A tail once sent stays on its message: providers that sign or
+// encrypt their reasoning drop it when anything before it changes, and the prompt cache stops
+// matching there. s.mu must be held.
+func (a *Agent) stickyTailLocked(s *session, t *task) string {
+	full := a.tailLocked(s, t)
+	_, state, _ := strings.Cut(full, "\n") // the first line is the clock
+	n := len(s.history)
+	last := s.history[n-1]
+	sent := &s.sentTail
+	now := a.now()
+	if last.Tail == "" && last.Role == llm.RoleTool && sent.at != 0 && sent.state == state &&
+		n-sent.at < tailMessages && n > sent.at && now.Sub(sent.time) < tailAge {
+		return ""
+	}
+	*sent = sentTail{at: n, state: state, time: now}
+	return tailOpen + full + tailClose
+}
+
+type sentTail struct {
+	at    int // length of the history it was sent with
+	state string
+	time  time.Time
+}
+
+// messagesLocked builds the messages of the next call. s.mu must be held.
 func (a *Agent) messagesLocked(s *session, t *task, model string) []llm.Message {
 	h := trimView(s.history, s.trimTo)
 	msgs := make([]llm.Message, 0, len(h)+2)
 	msgs = append(msgs, llm.Message{Role: llm.RoleSystem, Content: s.system})
 	msgs = append(msgs, h...)
+	if n := len(s.history); n > 0 && (s.history[n-1].Role == llm.RoleUser || s.history[n-1].Role == llm.RoleTool) {
+		if tail := a.stickyTailLocked(s, t); tail != "" {
+			s.history[n-1].Tail = tail
+			msgs[len(msgs)-1].Tail = tail
+		}
+	} else { // after a reply the request needs something to answer
+		msgs = append(msgs, llm.Message{Role: llm.RoleUser, Content: runnerMark + "Go on.", Tail: tailOpen + a.tailLocked(s, t) + tailClose})
+	}
 	for i := range msgs {
 		if msgs[i].State != nil && msgs[i].StateModel != model {
 			msgs[i].State, msgs[i].StateModel = nil, ""
 		}
-	}
-	tail := tailOpen + a.tailLocked(s, t) + tailClose
-	// Added to the last message, so every provider accepts it; after a reply it needs a
-	// message of its own, and the request then ends with something to answer.
-	if last := &msgs[len(msgs)-1]; last.Role == llm.RoleUser || last.Role == llm.RoleTool {
-		last.Content += tail
-	} else {
-		msgs = append(msgs, llm.Message{Role: llm.RoleUser, Content: runnerMark + "Go on." + tail})
+		msgs[i].Content += msgs[i].Tail
+		msgs[i].Tail = ""
 	}
 	return msgs
 }
@@ -374,6 +411,8 @@ func (a *Agent) callModel(ctx context.Context, s *session, t *task, m Model) (_ 
 			s.emit(Event{Type: EvText, Text: a.red.String(e.Text)})
 		case llm.EventReasoning:
 			s.emit(Event{Type: EvReasoning, Text: a.red.String(e.Text)})
+		case llm.EventRetry:
+			s.emit(Event{Type: EvRetry, Text: a.red.String(e.Text)})
 		}
 	})
 	if err != nil {
@@ -396,7 +435,7 @@ func (a *Agent) callModel(ctx context.Context, s *session, t *task, m Model) (_ 
 	}
 	s.awaiting = nil
 	s.mu.Unlock()
-	a.recordUsage(s, t, config.RoleMain, m.Name, resp.Usage, time.Since(start), first)
+	a.recordUsage(s, t, config.RoleMain, cmp.Or(resp.Model, m.Name), resp.Usage, time.Since(start), first)
 	msg := resp.Message
 	msg.Role = llm.RoleAssistant
 	if resp.FinishReason == llm.FinishLength && len(msg.ToolCalls) > 0 {

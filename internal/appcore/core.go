@@ -232,7 +232,7 @@ func (h *hotCore) Setup(ctx context.Context, s solapp.Setup) error {
 		return errors.New("role is main or cheap")
 	}
 	var err error
-	opts := cli.ModelOptions{API: s.API, ReasoningEffort: s.ReasoningEffort}
+	opts := cli.ModelOptions{API: s.API, ReasoningEffort: s.ReasoningEffort, Provider: s.Provider}
 	if (s.SolCrypt || s.Raypass) && s.Key != "" {
 		err = cli.SetupRoleRaypassOptions(ctx, h.paths, role, s.BaseURL, s.Model, s.Key, opts)
 	} else {
@@ -268,7 +268,7 @@ func (h *hotCore) Settings(context.Context) (map[string]any, error) {
 		if !ok {
 			return nil
 		}
-		return map[string]any{"base_url": m.BaseURL, "model": m.Model, "api": m.API, "reasoning_effort": m.ReasoningEffort, "solcrypt": cli.VaultReference(m.Key), "raypass": cli.VaultReference(m.Key)}
+		return map[string]any{"base_url": m.BaseURL, "model": m.Model, "provider": m.Provider, "api": m.API, "reasoning_effort": m.ReasoningEffort, "solcrypt": cli.VaultReference(m.Key), "raypass": cli.VaultReference(m.Key)}
 	}
 	h.mu.RLock()
 	b := h.built

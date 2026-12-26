@@ -77,7 +77,7 @@ func TestTrimmingFollowsTheBudgetNotTheMessageCount(t *testing.T) {
 func TestContextWindowOfAModel(t *testing.T) {
 	a := newAgent(t, &script{}, allowAll)
 	a.limits.windowSet, a.limits.ContextWindow = false, 128_000
-	for name, want := range map[string]int{"gpt-4.1-mini": 1_000_000, "openai/gpt-6-sol": 272_000, "claude-opus": 200_000, "my-model": 128_000} {
+	for name, want := range map[string]int{"gpt-4.1-mini": llm.ContextWindow("gpt-4.1"), "openai/gpt-6-sol": llm.ContextWindow("gpt-6-sol"), "my-model": 128_000} {
 		if got := a.contextWindow(Model{Name: name}); got != want {
 			t.Errorf("%s: %d, want %d", name, got, want)
 		}

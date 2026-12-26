@@ -377,7 +377,7 @@ func TestGrantChangesApplyOnTheNextTurnOfTheSameChat(t *testing.T) {
 	if !strings.Contains(lastTool(sc.reqs[2]), "cube-shaped") {
 		t.Fatalf("the granted tool did not run: %q", lastTool(sc.reqs[2]))
 	}
-	if first := sc.reqs[1].Messages[1].Content; first != "hi" {
+	if first := noTail(sc.reqs[1].Messages[1].Content); first != "hi" {
 		t.Fatalf("history was lost: %q", first)
 	}
 	// Revoke, and the model (holding an older idea of its tools) calls it anyway.

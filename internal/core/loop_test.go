@@ -489,7 +489,7 @@ func TestRequestPrefixIsStable(t *testing.T) {
 	now := time.Date(2026, 12, 26, 9, 0, 0, 0, time.UTC)
 	sc := &script{steps: []func(llm.Request) llm.Response{call(sh("a", "true")), call(sh("b", "true")), say("ok"), say("ok")}}
 	a := shellAgent(t, sc, t.TempDir(), t.TempDir(), func(o *Options) {
-		o.Now = func() time.Time { now = now.Add(time.Minute); return now }
+		o.Now = func() time.Time { now = now.Add(time.Second); return now }
 	})
 	info, _, err := run(t, a, "go")
 	if err != nil {
@@ -512,15 +512,18 @@ func TestRequestPrefixIsStable(t *testing.T) {
 	}
 	for i := 1; i < len(sc.reqs); i++ {
 		prev, cur := sc.reqs[i-1], sc.reqs[i]
-		p, _ := json.Marshal(prev.Messages[:len(prev.Messages)-1])
-		q, _ := json.Marshal(cur.Messages[:len(prev.Messages)-1])
+		p, _ := json.Marshal(prev.Messages)
+		q, _ := json.Marshal(cur.Messages[:len(prev.Messages)])
 		x, _ := json.Marshal(prev.Tools)
 		y, _ := json.Marshal(cur.Tools)
 		if string(p) != string(q) || string(x) != string(y) || cur.CacheKey == "" || cur.CacheKey != prev.CacheKey {
 			t.Fatalf("call %d changed what came before", i)
 		}
-		if !strings.Contains(cur.Messages[len(cur.Messages)-1].Content, "Current clock") {
-			t.Fatal("no clock at the end")
+	}
+	for i, want := range []bool{true, false, false, true} { // the state goes out again only when it changed or the owner wrote
+		r := sc.reqs[i]
+		if got := strings.Contains(r.Messages[len(r.Messages)-1].Content, "Current clock"); got != want {
+			t.Fatalf("call %d: clock sent %v", i, got)
 		}
 	}
 }

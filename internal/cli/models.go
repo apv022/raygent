@@ -26,6 +26,10 @@ func ListModelsFor(ctx context.Context, p config.Paths, role, baseURL, typedKey 
 	if key == "" {
 		key = savedKeyFor(p, role, base)
 	}
+	if pr := providerFor(p, role, base, ""); pr != "" {
+		choices, err := nativeClient(pr, base, key, "").Models(ctx)
+		return modelIDs(choices), err
+	}
 	return listModels(ctx, base, key)
 }
 
@@ -41,14 +45,14 @@ func savedKeyFor(p config.Paths, role, base string) string {
 	}
 	for _, r := range roles {
 		m, ok := l.cfg.Models[r]
-		if !ok || m.Provider != "" || normBase(m.BaseURL) != base {
+		if !ok || m.Provider == config.ProviderChatGPT || normBase(m.BaseURL) != base {
 			continue
 		}
-		c, _, err := l.client(r)
+		key, err := l.key(r, m)
 		if err != nil {
 			continue
 		}
-		return c.APIKey
+		return key
 	}
 	return ""
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/apv022/raygent/internal/chatgpt"
@@ -30,13 +31,43 @@ func SetupRole(p config.Paths, role, baseURL, model, key string) error {
 
 // ModelOptions distinguishes omitted fields (keep settings on the same endpoint)
 // from explicitly resetting a choice to automatic or provider defaults.
-type ModelOptions struct{ API, ReasoningEffort string }
+type ModelOptions struct {
+	API, ReasoningEffort string
+	// Provider is openai (any OpenAI-compatible endpoint), anthropic or google. Empty keeps the
+	// saved one on the same endpoint, else goes by the endpoint (see providerFor).
+	Provider string
+	runner   bool // for the node-local main table, which has no other role beside it
+}
 
-func (o ModelOptions) table(p config.Paths, role, base string) (string, error) {
+// providerFor is the provider of an endpoint being set up: the one asked for, the one a role was
+// saved with for this endpoint, or the vendor whose own address it is. "" is OpenAI-compatible.
+func providerFor(p config.Paths, role, base, asked string) string {
+	switch asked {
+	case "openai":
+		return ""
+	case "":
+	default:
+		return asked
+	}
+	for _, r := range []string{role, config.RoleMain, config.RoleCheap} {
+		if m, ok := ModelOf(p, r); ok && m.Provider != config.ProviderChatGPT && sameEndpoint(m.BaseURL, base) {
+			return m.Provider
+		}
+	}
+	return config.NativeProvider(base)
+}
+
+func (o ModelOptions) table(p config.Paths, role, base, model string) (string, error) {
 	var m config.ModelConfig
-	if old, ok := ModelOf(p, role); ok && old.Provider == "" && sameEndpoint(old.BaseURL, base) {
+	old, ok := ModelOf(p, role)
+	if ok && old.Provider != config.ProviderChatGPT && sameEndpoint(old.BaseURL, base) {
 		m = old
 	}
+	if old.Model != model {
+		m.ContextWindow = 0 // it was the other model's
+	}
+	m.Fallback = old.Fallback
+	m.Provider = providerFor(p, role, base, o.Provider)
 	if o.API != "" {
 		m.API = o.API
 	}
@@ -49,10 +80,24 @@ func (o ModelOptions) table(p config.Paths, role, base string) (string, error) {
 	if m.ReasoningEffort == "default" {
 		m.ReasoningEffort = ""
 	}
+	if m.Native() {
+		m.API = "" // they have one API each
+	} else if m.Provider != "" {
+		return "", errors.New("choose openai, anthropic or google as the provider")
+	}
 	if m.ValidateProtocol() != nil {
 		return "", errors.New("choose a valid API protocol and reasoning effort")
 	}
 	var table string
+	if m.Provider != "" {
+		table += fmt.Sprintf("provider = %q\n", m.Provider)
+	}
+	if m.ContextWindow != 0 {
+		table += fmt.Sprintf("context_window = %d\n", m.ContextWindow)
+	}
+	if m.Fallback != "" && role == config.RoleMain && !o.runner {
+		table += fmt.Sprintf("fallback = %q\n", m.Fallback)
+	}
 	if m.API != "" {
 		table += fmt.Sprintf("api = %q\n", m.API)
 	}
@@ -92,7 +137,7 @@ func SetupRoleRaypassOptions(ctx context.Context, p config.Paths, role, baseURL,
 	if modelFile(p, role) == planFile(p) {
 		return errors.New("restore the runner API settings before linking a SolCrypt key")
 	}
-	if _, err := o.table(p, role, baseURL); err != nil {
+	if _, err := o.table(p, role, baseURL, strings.TrimSpace(model)); err != nil {
 		return err
 	}
 	if strings.TrimSpace(key) == "" {
@@ -137,7 +182,7 @@ func setupRole(p config.Paths, role, baseURL, model, key, keyRef string, o Model
 			return err
 		}
 	}
-	extra, err := o.table(p, role, baseURL)
+	extra, err := o.table(p, role, baseURL, strings.TrimSpace(model))
 	if err != nil {
 		return err
 	}
@@ -185,12 +230,12 @@ func savedKey(p config.Paths, role, baseURL string) (string, error) {
 	}
 	from := role
 	prev, ok := c.Models[role]
-	if !ok || prev.Provider != "" {
+	if !ok || prev.Provider == config.ProviderChatGPT {
 		if role == config.RoleMain {
 			return "", nil
 		}
 		from, prev, ok = config.RoleMain, c.Models[config.RoleMain], true
-		if prev.Provider != "" {
+		if prev.Provider == config.ProviderChatGPT {
 			return "", nil
 		}
 	}
@@ -316,6 +361,9 @@ func dropRole(p config.Paths, role string) error {
 	skip := false
 	for _, line := range strings.Split(string(old), "\n") {
 		t := strings.TrimSpace(line)
+		if key, val, ok := strings.Cut(t, "="); ok && strings.TrimSpace(key) == "fallback" && strings.TrimSpace(val) == fmt.Sprintf("%q", role) {
+			continue // main can't fall back to a role that is gone
+		}
 		if strings.HasPrefix(t, "[") {
 			skip = t == "[models."+role+"]"
 		}
@@ -351,22 +399,33 @@ func setModelName(file, role, name string) error {
 		return err
 	}
 	lines := strings.Split(string(old), "\n")
-	in, done := false, false
-	for i, line := range lines {
+	in, done, same, window := false, false, false, -1
+	var out []string
+	for _, line := range lines {
 		t := strings.TrimSpace(line)
 		if strings.HasPrefix(t, "[") {
 			in = t == "[models."+role+"]"
-			continue
 		}
-		if in && !done && (strings.HasPrefix(t, "model ") || strings.HasPrefix(t, "model=")) {
-			lines[i] = fmt.Sprintf("model = %q", name)
-			done = true
+		if key, val, ok := strings.Cut(t, "="); ok && in {
+			switch strings.TrimSpace(key) {
+			case "model":
+				if !done {
+					same = strings.TrimSpace(val) == fmt.Sprintf("%q", name)
+					line, done = fmt.Sprintf("model = %q", name), true
+				}
+			case "context_window":
+				window = len(out)
+			}
 		}
+		out = append(out, line)
+	}
+	if window >= 0 && !same { // it was the other model's
+		out = slices.Delete(out, window, window+1)
 	}
 	if !done {
 		return fmt.Errorf("no model line in [models.%s]", role)
 	}
-	if err := os.WriteFile(file, []byte(strings.Join(lines, "\n")), 0o644); err != nil {
+	if err := os.WriteFile(file, []byte(strings.Join(out, "\n")), 0o644); err != nil {
 		return err
 	}
 	if _, err := config.Load(file); err != nil {

@@ -418,6 +418,10 @@ func (a *Agent) replaceLocked(s *session, cut int, summary string) (bool, error)
 		return false, err
 	}
 	s.history = append(h, s.history[cut:]...)
+	s.sentTail = sentTail{}
+	for i := range s.history {
+		s.history[i].Tail = ""
+	}
 	s.lastInput, s.lastEstimate, s.trimTo = 0, 0, 0
 	s.emitLocked(Event{Type: EvCompacted, Text: compactedText(e)})
 	return true, nil

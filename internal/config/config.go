@@ -64,9 +64,10 @@ type Runner struct {
 	Preview bool `toml:"preview"`
 }
 
-// ModelConfig is one role's OpenAI-compatible endpoint.
+// ModelConfig is one role's model endpoint.
 type ModelConfig struct {
-	// Provider is "" (an OpenAI-compatible chat-completions endpoint and a key) or "chatgpt":
+	// Provider is "" (an OpenAI-compatible endpoint and a key), "anthropic" or "google" (their
+	// own APIs with a key; base_url defaults to theirs), or "chatgpt":
 	// opt-in "Sign in with ChatGPT", where the owner's plan pays through the Responses API.
 	// With chatgpt, base_url defaults to https://api.openai.com/v1 and key must be empty: the
 	// sign-in's tokens live in the node-local config directory, never in config.toml.
@@ -77,8 +78,15 @@ type ModelConfig struct {
 	BaseURL string `toml:"base_url"`
 	Model   string `toml:"model"`
 	// Key names an entry in [keys] of the secrets file. Empty means no auth header.
-	Key       string `toml:"key"`
-	MaxTokens int    `toml:"max_tokens"`
+	Key string `toml:"key"`
+	// MaxTokens caps one answer; zero is the provider's or adapter's default.
+	MaxTokens int `toml:"max_tokens"`
+	// ContextWindow is the model's context size in tokens. Zero asks the built-in table, then
+	// the endpoint. Set it for a local model whose server was started with a smaller window.
+	ContextWindow int `toml:"context_window"`
+	// Fallback, on [models.main] only, names another configured role whose model answers while
+	// this one's provider is down. Never used for a used-up plan, a refusal or a wrong key.
+	Fallback string `toml:"fallback"`
 	// StreamUsage asks the server for token usage in the stream. Default true;
 	// turn off for servers that reject stream_options.
 	StreamUsage *bool `toml:"stream_usage"`
@@ -88,12 +96,9 @@ type ModelConfig struct {
 	// reasoning models on the official OpenAI endpoint and chat elsewhere.
 	API string `toml:"api"`
 	// ReasoningEffort is sent as the request's reasoning effort when set (none, minimal, low,
-	// medium, high, xhigh). Empty sends none, except GPT-6 Luna with tools on OpenAI's Chat
+	// medium, high, xhigh, max). Empty sends none, except GPT-6 Luna with tools on OpenAI's Chat
 	// Completions, which gets "none" (the only effort it takes with tools there).
 	ReasoningEffort string `toml:"reasoning_effort"`
-	// ContextWindow is the model's context size in tokens. Zero uses the size known for the
-	// model's name, or 128000.
-	ContextWindow int `toml:"context_window"`
 }
 
 // APIResponses is ModelConfig.API for the Responses API.
@@ -101,6 +106,39 @@ const APIResponses = "responses"
 
 // ProviderChatGPT is the "Sign in with ChatGPT" provider.
 const ProviderChatGPT = "chatgpt"
+
+// ProviderAnthropic and ProviderGoogle speak the vendors' own APIs.
+const (
+	ProviderAnthropic = "anthropic"
+	ProviderGoogle    = "google"
+)
+
+// defaultBase is each provider's own endpoint.
+var defaultBase = map[string]string{
+	ProviderChatGPT:   "https://api.openai.com/v1",
+	ProviderAnthropic: "https://api.anthropic.com",
+	ProviderGoogle:    "https://generativelanguage.googleapis.com",
+}
+
+// DefaultBaseURL is provider's own endpoint, "" when it has none.
+func DefaultBaseURL(provider string) string { return defaultBase[provider] }
+
+// Native reports whether the provider has its own API, used with a key.
+func (m ModelConfig) Native() bool {
+	return m.Provider == ProviderAnthropic || m.Provider == ProviderGoogle
+}
+
+// NativeProvider is the provider whose own endpoint base is, "" for any other. Their
+// OpenAI-compatible endpoints have a path (/v1, /v1beta/openai) and are not matched.
+func NativeProvider(base string) string {
+	base = strings.ToLower(strings.TrimRight(strings.TrimSpace(base), "/"))
+	for _, p := range []string{ProviderAnthropic, ProviderGoogle} {
+		if base == defaultBase[p] {
+			return p
+		}
+	}
+	return ""
+}
 
 // WantsStreamUsage reports whether to request usage in the stream.
 func (m ModelConfig) WantsStreamUsage() bool { return m.StreamUsage == nil || *m.StreamUsage }
@@ -130,9 +168,9 @@ type Price struct {
 // DefaultLimits are used for any limit left at zero.
 var DefaultLimits = Limits{
 	MaxIterations:  400,
-	MaxTaskTokens:  20_000_000,
+	MaxTaskTokens:  8_000_000,
 	MaxTaskSeconds: 4 * 3600,
-	DailyTokens:    100_000_000,
+	DailyTokens:    40_000_000,
 }
 
 // Older versions wrote their defaults into every new config.toml, where they look like a
@@ -170,8 +208,8 @@ func Load(path string) (*Config, error) {
 
 func (c *Config) applyDefaults() {
 	for role, m := range c.Models {
-		if m.Provider == ProviderChatGPT && m.BaseURL == "" {
-			m.BaseURL = "https://api.openai.com/v1"
+		if m.BaseURL == "" && defaultBase[m.Provider] != "" {
+			m.BaseURL = defaultBase[m.Provider]
 			c.Models[role] = m
 		}
 	}
@@ -213,6 +251,11 @@ func (c *Config) Validate() error {
 		if err := c.Models[role].validate(); err != nil {
 			return fmt.Errorf("[models.%s]: %w", role, err)
 		}
+		if f := c.Models[role].Fallback; f != "" {
+			if _, ok := c.Models[f]; role != RoleMain || f == RoleMain || !ok {
+				return fmt.Errorf("[models.%s]: fallback %q must be on main and name another configured role (cheap or compaction)", role, f)
+			}
+		}
 	}
 	l := c.Limits
 	if l.MaxIterations < 0 || l.MaxTaskTokens < 0 || l.MaxTaskSeconds < 0 || l.DailyTokens < 0 {
@@ -252,16 +295,23 @@ func (m ModelConfig) ValidateProtocol() error {
 		return fmt.Errorf(`api %q: want "chat" or "responses"`, m.API)
 	}
 	switch m.ReasoningEffort {
-	case "", "none", "minimal", "low", "medium", "high", "xhigh":
+	case "", "none", "minimal", "low", "medium", "high", "xhigh", "max":
 	default:
-		return fmt.Errorf("reasoning_effort %q: want none, minimal, low, medium, high or xhigh", m.ReasoningEffort)
+		return fmt.Errorf("reasoning_effort %q: want none, minimal, low, medium, high, xhigh or max", m.ReasoningEffort)
 	}
 	return nil
 }
 
 func (m ModelConfig) validateProvider() error {
+	if m.MaxTokens < 0 || m.ContextWindow < 0 {
+		return errors.New("max_tokens and context_window must not be negative")
+	}
 	switch m.Provider {
 	case "":
+	case ProviderAnthropic, ProviderGoogle:
+		if m.API != "" {
+			return fmt.Errorf("provider %q has one API of its own: remove api", m.Provider)
+		}
 	case ProviderChatGPT:
 		if m.Key != "" {
 			return errors.New(`provider "chatgpt" uses the ChatGPT sign-in, not a key: remove key (no API key is used or fallen back to)`)
@@ -275,9 +325,12 @@ func (m ModelConfig) validateProvider() error {
 			return nil
 		}
 	default:
-		return fmt.Errorf(`provider %q: want "" or "chatgpt"`, m.Provider)
+		return fmt.Errorf(`provider %q: want "", "anthropic", "google" or "chatgpt"`, m.Provider)
 	}
 	if m.BaseURL == "" {
+		if m.Native() {
+			return nil
+		}
 		return errors.New("base_url is required")
 	}
 	u, err := url.Parse(m.BaseURL)
@@ -292,9 +345,6 @@ func (m ModelConfig) validateProvider() error {
 		}
 	default:
 		return fmt.Errorf("base_url %q: scheme must be https or http", m.BaseURL)
-	}
-	if m.MaxTokens < 0 {
-		return errors.New("max_tokens must not be negative")
 	}
 	return nil
 }

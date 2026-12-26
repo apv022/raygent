@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -79,6 +80,7 @@ func trimView(h []llm.Message, upTo int) []llm.Message {
 }
 
 func trimMessage(m llm.Message, call llm.ToolCall, keepReply bool) llm.Message {
+	m.Tail = "" // long superseded
 	switch m.Role {
 	case llm.RoleTool:
 		limit := trimMinResult
@@ -145,19 +147,12 @@ func tailText(s string, n int) string {
 func estimateTokens(system string, h []llm.Message) int {
 	n := len(system)
 	for _, m := range h {
-		n += len(m.Content) + len(m.State)*3/4
+		n += len(m.Content) + len(m.Tail) + len(m.State)*3/4
 		for _, c := range m.ToolCalls {
 			n += len(c.Name) + len(c.Arguments)
 		}
 	}
 	return n / 4
-}
-
-// knownWindows are context sizes by the start of a model's name, for endpoints whose
-// configuration does not say. The longest match wins.
-var knownWindows = map[string]int{
-	"gpt-6": 272_000, "gpt-5": 272_000, "gpt-4.1": 1_000_000, "gpt-4o": 128_000, "o3": 200_000, "o4": 200_000,
-	"claude-": 200_000, "gemini-": 1_000_000, "deepseek": 128_000, "kimi-k2": 256_000, "glm-4": 128_000,
 }
 
 // contextWindow is the size the engine plans for.
@@ -168,17 +163,7 @@ func (a *Agent) contextWindow(m Model) int {
 	if a.limits.windowSet {
 		return a.limits.ContextWindow
 	}
-	name := strings.ToLower(m.Name)
-	if i := strings.LastIndexByte(name, '/'); i >= 0 { // "openai/gpt-6-sol" behind a gateway
-		name = name[i+1:]
-	}
-	best, size := 0, a.limits.ContextWindow
-	for prefix, n := range knownWindows {
-		if strings.HasPrefix(name, prefix) && len(prefix) > best {
-			best, size = len(prefix), n
-		}
-	}
-	return size
+	return cmp.Or(llm.ContextWindow(m.Name), a.limits.ContextWindow)
 }
 
 // fitContext keeps the next request inside the window: first by shortening old output, then,

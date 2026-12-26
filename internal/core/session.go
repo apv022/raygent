@@ -46,7 +46,8 @@ type session struct {
 	revoked map[string]bool
 	tsess   *tools.Session
 
-	history []llm.Message
+	history  []llm.Message
+	sentTail sentTail // the runner state the model last saw
 	// lastInput is the provider's count for the last main-model call and lastEstimate this
 	// engine's own for the same request; together they correct the next estimate. Reset by
 	// compaction. History before trimTo is sent shortened (trim.go).
