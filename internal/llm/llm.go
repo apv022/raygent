@@ -126,7 +126,9 @@ type Error struct {
 	Status     int // HTTP status, 0 when none
 	RetryAfter time.Duration
 	Partial    string
-	Err        error
+	// Limit is the context window an overflow error named, 0 when it named none.
+	Limit int
+	Err   error
 }
 
 func (e *Error) Error() string { return e.Err.Error() }
@@ -155,6 +157,8 @@ type Response struct {
 	FinishReason string
 	// Usage is nil when the provider reported none.
 	Usage *Usage
+	// Model is the model that answered when it is not the requested one (a configured fallback).
+	Model string
 }
 
 // EventKind says what a streamed Event carries.
@@ -167,6 +171,9 @@ const (
 	EventReasoning
 	// EventToolCallStart announces a tool call by index and name; arguments follow in the Response.
 	EventToolCallStart
+	// EventRetry says in Text why a call is being sent again and after how long. Nothing of the
+	// answer had arrived, so nothing shown so far is taken back.
+	EventRetry
 )
 
 // Event is one streamed piece of a response, for showing progress as it happens.
