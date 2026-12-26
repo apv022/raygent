@@ -315,6 +315,15 @@ func (t *ui) apply(e core.Event) {
 				b.reason = e.Decision.Reason
 			}
 		}
+	case core.EvToolOutput:
+		if e.Call != nil && e.Text != "" {
+			if b := t.tools[e.Call.ID]; b != nil && b.result == nil {
+				b.text += e.Text
+				if len(b.text) > 4096 {
+					b.text = strings.ToValidUTF8(b.text[len(b.text)-4096:], "")
+				}
+			}
+		}
 	case core.EvConfirm:
 		push(&block{kind: bConfirm, conf: e.Confirm, status: "pending"})
 	case core.EvConfirmed:

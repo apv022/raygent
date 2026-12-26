@@ -867,6 +867,40 @@ func (h *hotCore) WorkspaceDiff(ctx context.Context, id core.SessionID, path str
 	return workspace.FileDiff{}, workspace.ErrNotChanged
 }
 
+var _ core.ProcessKeeper = (*hotCore)(nil)
+
+var errNoProcesses = errors.New("this agent can't show running commands")
+
+func (h *hotCore) processes() (core.ProcessKeeper, error) {
+	if p, ok := h.cur().(core.ProcessKeeper); ok {
+		return p, nil
+	}
+	return nil, errNoProcesses
+}
+
+// Processes, ProcessLog and StopProcess forward to the current core, local or remote.
+func (h *hotCore) Processes(ctx context.Context, id core.SessionID) ([]core.ProcessInfo, error) {
+	p, err := h.processes()
+	if err != nil {
+		return nil, err
+	}
+	return p.Processes(ctx, id)
+}
+func (h *hotCore) ProcessLog(ctx context.Context, id core.SessionID, q core.ProcessQuery) (core.ProcessLog, error) {
+	p, err := h.processes()
+	if err != nil {
+		return core.ProcessLog{}, err
+	}
+	return p.ProcessLog(ctx, id, q)
+}
+func (h *hotCore) StopProcess(ctx context.Context, id core.SessionID, process string) (core.ProcessInfo, error) {
+	p, err := h.processes()
+	if err != nil {
+		return core.ProcessInfo{}, err
+	}
+	return p.StopProcess(ctx, id, process)
+}
+
 // Learning: memory and skills of the real agent (nil-safe until a model is set up).
 
 func (h *hotCore) learner() *cli.BuiltCore {

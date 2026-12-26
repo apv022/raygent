@@ -340,7 +340,7 @@ func (t *ui) convLines(w int) []string {
 	return out
 }
 
-var toolNames = map[string]string{"shell": "Shell", "read": "Read", "list": "List", "write": "Write", "edit": "Edit", "fetch": "Fetch", "sol": "Sol", "delegate": "Delegate"}
+var toolNames = map[string]string{"shell": "Shell", "read": "Read", "list": "List", "write": "Write", "edit": "Edit", "fetch": "Fetch", "sol": "Sol", "delegate": "Delegate", "process": "Process", "search": "Search", "patch": "Patch"}
 
 func (t *ui) toolLines(b *block, w int) []string {
 	icon := accent + spinner[t.spin%len(spinner)] + reset + toolBg
@@ -384,6 +384,12 @@ func (t *ui) toolLines(b *block, w int) []string {
 			out = append(out, panel(toolBg, bar, muted+"  "+trunc(strings.ReplaceAll(l, "\t", "  "), w-8), w))
 		}
 	}
+	if b.result == nil && strings.TrimSpace(b.text) != "" { // still running: the newest lines
+		ls := strings.Split(strings.TrimRight(b.text, "\n"), "\n")
+		for _, l := range ls[max(0, len(ls)-5):] {
+			out = append(out, panel(toolBg, bar, muted+"  "+trunc(strings.ReplaceAll(l, "\t", "  "), w-8), w))
+		}
+	}
 	return out
 }
 
@@ -418,7 +424,7 @@ func markdownLines(s string, w int) []string {
 // argSummary turns JSON tool arguments into the part worth reading.
 func argSummary(args string, n int) string {
 	s := strings.TrimSpace(args)
-	for _, k := range []string{`"command":`, `"path":`, `"url":`, `"args":`, `"prompt":`} {
+	for _, k := range []string{`"command":`, `"path":`, `"url":`, `"args":`, `"prompt":`, `"pattern":`, `"input":`, `"action":`} {
 		if i := strings.Index(s, k); i >= 0 {
 			v := strings.TrimSpace(s[i+len(k):])
 			if strings.HasPrefix(v, `"`) {
