@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"time"
 )
 
 // Errors from listing an endpoint's models (GET /models), so a settings panel can say what to
@@ -38,6 +39,12 @@ type Message struct {
 	ToolCalls []ToolCall
 	// ToolCallID links a tool message to the call it answers.
 	ToolCallID string
+	// State is opaque provider data of an assistant message (encrypted reasoning, thinking
+	// signatures) that must go back unchanged. Send it only to the same StateModel.
+	State      json.RawMessage
+	StateModel string
+	// Error marks a tool result that failed, for providers with a field for it.
+	Error bool
 }
 
 // ToolCall is a model's request to run a tool. Arguments is the raw JSON text
@@ -87,6 +94,51 @@ type Request struct {
 	Messages        []Message
 	Tools           []Tool
 	MaxTokens       int
+	// CacheKey is stable per conversation, for providers that route prompt caching by key.
+	CacheKey string
+}
+
+// Finish reasons, normalized by every adapter. Anything else is passed through.
+const (
+	FinishStop    = "stop"
+	FinishLength  = "length"     // cut at the output limit: text and tool calls may be incomplete
+	FinishTools   = "tool_calls" // the model wants tools run
+	FinishRefusal = "refusal"
+	// FinishContinue: the provider ended the response but the model's turn is not over.
+	FinishContinue = "continue"
+)
+
+// ErrorKind says what a failed model call means for the loop.
+type ErrorKind string
+
+const (
+	ErrRetry    ErrorKind = "retry"    // transport, 5xx, overload, rate limit, broken or idle stream
+	ErrOverflow ErrorKind = "overflow" // the request does not fit the context window
+	ErrQuota    ErrorKind = "quota"    // the plan or balance is used up; RetryAfter may say until when
+	ErrAuth     ErrorKind = "auth"     // sign in again or fix the key
+	ErrInvalid  ErrorKind = "invalid"  // the request itself is wrong; retrying cannot help
+)
+
+// Error is a classified failure of a model call. Adapters return it for every failure they can
+// classify; Partial is text already streamed before the failure.
+type Error struct {
+	Kind       ErrorKind
+	Status     int // HTTP status, 0 when none
+	RetryAfter time.Duration
+	Partial    string
+	Err        error
+}
+
+func (e *Error) Error() string { return e.Err.Error() }
+func (e *Error) Unwrap() error { return e.Err }
+
+// KindOf returns the kind of a model error, "" when it is not classified.
+func KindOf(err error) ErrorKind {
+	var e *Error
+	if errors.As(err, &e) {
+		return e.Kind
+	}
+	return ""
 }
 
 // Usage is the token count the provider reported. Cached is nil when the

@@ -58,7 +58,10 @@ const (
 	StateIdle       State = "idle"       // waiting for a prompt
 	StateRunning    State = "running"    // the loop is working
 	StateConfirming State = "confirming" // paused on a confirmation
-	StateFailed     State = "failed"     // the last task ended in an error or a limit
+	StateFailed     State = "failed"     // the last task ended in an error
+	// StatePaused: work stopped at a limit, a provider outage or a restart with its plan and
+	// progress saved. Sending any message (or Resume) continues the same work.
+	StatePaused State = "paused"
 )
 
 // SessionInfo is a session as listed.
@@ -95,8 +98,12 @@ type SessionInfo struct {
 	State    State     `json:"state"`
 	Tainted  bool      `json:"tainted"`
 	Parent   SessionID `json:"parent,omitempty"`
-	Created  time.Time `json:"created"`
-	Updated  time.Time `json:"updated"`
+	// Plan is the current objective and progress, nil when the chat has none.
+	Plan *PlanInfo `json:"plan,omitempty"`
+	// Processes are this chat's live background processes.
+	Processes []ProcessInfo `json:"processes,omitempty"`
+	Created   time.Time     `json:"created"`
+	Updated   time.Time     `json:"updated"`
 }
 
 // EventType names what an Event carries.
@@ -124,6 +131,13 @@ const (
 	EvCompacted    EventType = "compacted"     // history was compacted
 	EvSessionTitle EventType = "session_title" // Text: new title
 	EvArtifact     EventType = "artifact"      // Artifact: an artifact or a new revision of one
+	EvPlan         EventType = "plan"          // Plan: the objective and its steps changed
+	EvToolOutput   EventType = "tool_output"   // Call.ID + Text: live output of a running call; never logged
+	EvProcess      EventType = "process"       // Process: a background process started, changed or ended
+	EvContinue     EventType = "continue"      // Text: why the engine kept the task going (shown quietly)
+	EvRetry        EventType = "retry"         // Text: a model call is being retried
+	EvNotice       EventType = "notice"        // Notice: a process, schedule or hook reported into this chat
+	EvOffer        EventType = "offer"         // Offer: a one-tap suggestion (task, reminder, schedule, skill)
 )
 
 // Event is one thing that happened in a session. Seq increases by one per
@@ -144,6 +158,96 @@ type Event struct {
 	State    State         `json:"state,omitempty"`
 	Usage    *UsageInfo    `json:"usage,omitempty"`
 	Artifact *ArtifactRef  `json:"artifact,omitempty"`
+	Plan     *PlanInfo     `json:"plan,omitempty"`
+	Process  *ProcessInfo  `json:"process,omitempty"`
+	Notice   *Notice       `json:"notice,omitempty"`
+	Offer    *OfferInfo    `json:"offer,omitempty"`
+	// Outcome qualifies EvDone and a pause.
+	Outcome Outcome `json:"outcome,omitempty"`
+}
+
+// Outcome is how a task ended, judged from recorded state and not from the model's wording.
+type Outcome string
+
+const (
+	OutcomeDone     Outcome = "done"     // answered, and nothing in the plan is open
+	OutcomePartial  Outcome = "partial"  // ended with open steps
+	OutcomeBlocked  Outcome = "blocked"  // needs something only the owner or the outside world can give
+	OutcomePaused   Outcome = "paused"   // a limit, outage or restart; progress is saved
+	OutcomeFailed   Outcome = "failed"   // an error that retrying will not fix
+	OutcomeCanceled Outcome = "canceled" // the owner stopped it
+)
+
+// PlanInfo is a session's durable objective and progress. It lives outside the model's
+// history, so neither compaction nor a restart can lose it.
+type PlanInfo struct {
+	Objective string     `json:"objective"`
+	Criteria  []string   `json:"criteria,omitempty"` // what must be true to call it done
+	Items     []PlanItem `json:"items,omitempty"`
+	Batch     *BatchInfo `json:"batch,omitempty"`
+	Outcome   Outcome    `json:"outcome,omitempty"` // empty while active
+	Blocker   string     `json:"blocker,omitempty"`
+	Updated   time.Time  `json:"updated"`
+}
+
+// PlanItem is one step. Status is open, active, done, blocked or dropped.
+type PlanItem struct {
+	ID       string `json:"id"`
+	Text     string `json:"text"`
+	Status   string `json:"status"`
+	Evidence string `json:"evidence,omitempty"` // what showed it was done
+}
+
+// BatchInfo is the counted progress of a job over many items. The engine counts it, never the model.
+type BatchInfo struct {
+	ID      string `json:"id"`
+	Total   int    `json:"total"`
+	Done    int    `json:"done"`
+	Failed  int    `json:"failed,omitempty"`
+	Skipped int    `json:"skipped,omitempty"`
+}
+
+// ProcessInfo is a background or interactive process of a session.
+type ProcessInfo struct {
+	ID       string    `json:"id"`
+	Command  string    `json:"command"` // redacted, shortened
+	State    string    `json:"state"`   // running, exited, killed, lost
+	PTY      bool      `json:"pty,omitempty"`
+	ExitCode *int      `json:"exit_code,omitempty"`
+	Started  time.Time `json:"started"`
+	Ended    time.Time `json:"ended,omitzero"`
+	Bytes    int64     `json:"bytes,omitempty"`
+	Tail     string    `json:"tail,omitempty"` // last lines, redacted
+}
+
+// Notice is something that happened while no one was typing: a process ended, a schedule or
+// hook fired. It enters the conversation as data from the runner, never as the owner's words.
+type Notice struct {
+	ID     string `json:"id"`   // deduplicates delivery across restarts
+	Kind   string `json:"kind"` // process, schedule, hook
+	Title  string `json:"title"`
+	Text   string `json:"text,omitempty"`
+	Source string `json:"source,omitempty"` // process or schedule id
+}
+
+// OfferInfo is a suggestion the owner can take with one tap or a plain "yes".
+type OfferInfo struct {
+	ID    string `json:"id"`
+	Kind  string `json:"kind"` // task, event, reminder, schedule, skill, memory
+	Text  string `json:"text"`
+	State string `json:"state"` // open, accepted, declined, expired
+}
+
+// Notifier delivers a Notice into a session. While a task runs the model sees it at its next
+// step; otherwise, with wake, a new task starts in the same chat with the chat's own tools,
+// access mode and ordinary limits. Delivering the same Notice.ID twice does nothing.
+type Notifier interface {
+	Notify(ctx context.Context, id SessionID, n Notice, wake bool) error
+}
+
+// Resumer continues paused work without a new prompt from the owner.
+type Resumer interface {
+	Resume(ctx context.Context, id SessionID) error
 }
 
 // ArtifactRef points at a saved artifact revision (internal/artifact holds the content). The
