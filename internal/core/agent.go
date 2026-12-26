@@ -139,6 +139,8 @@ type Options struct {
 	Notify func(kind, chat, event string, duration time.Duration)
 	// AfterTask is called in the background when a task ends (memory and skill learning).
 	AfterTask func(ctx context.Context, d TaskDone)
+	// Butler returns the owner's choices about suggestions; nil means the defaults.
+	Butler func() ButlerSettings
 	// OnRead is called with the path of every read the rules allowed (skill use tracking).
 	OnRead func(path string)
 	// Artifacts is the node's artifact store. With it, new sessions are offered the artifact
@@ -178,6 +180,8 @@ type Agent struct {
 	solIndex   func(context.Context) string
 	notify     func(kind, chat, event string, duration time.Duration)
 	onRead     func(string)
+	butler     func() ButlerSettings
+	ledger     *offerLedger
 	limits     Limits
 	resumes    bool // see Options.ResumeInterrupted
 	tools      *tools.Set
@@ -251,6 +255,8 @@ func New(o Options) (*Agent, error) {
 		solIndex:   o.SolIndex,
 		notify:     o.Notify,
 		onRead:     o.OnRead,
+		butler:     o.Butler,
+		ledger:     newOfferLedger(dir, o.Node),
 		arts:       o.Artifacts,
 		limits:     resolveLimits(o.Limits, o.Config),
 		sessions:   map[SessionID]*session{},
@@ -354,6 +360,7 @@ func (a *Agent) Close() error {
 	if a.stateLock != nil {
 		defer a.stateLock.Close()
 	}
+	a.toolCfg.MCP.Close()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	var errs []error

@@ -133,7 +133,7 @@ func describe(ctx context.Context, link SolApps, a sol.ActionSpec) string {
 	if a.Input == nil {
 		in = []byte("{}")
 	}
-	return fmt.Sprintf("%s [%s] %s\n  Runs: %s.\n  Input: %s", a.Name, effectWord(a), clip(a.Description, 600), runsHow(ctx, link, a), in)
+	return fmt.Sprintf("%s [%s] %s\n  Runs: %s.\n  Input: %s", a.Name, effectWord(a), clipLine(a.Description, 600), runsHow(ctx, link, a), in)
 }
 
 func effectWord(a sol.ActionSpec) string {
@@ -168,7 +168,7 @@ func runsHow(ctx context.Context, link SolApps, a sol.ActionSpec) string {
 
 // line is one action on one line: name, kind, inputs (required ones bare, others in brackets).
 func line(a sol.ActionSpec) string {
-	return strings.TrimRight(fmt.Sprintf("%s [%s] %s: %s", a.Name, effectWord(a), inputs(a.Input), clip(a.Description, 140)), ": ")
+	return strings.TrimRight(fmt.Sprintf("%s [%s] %s: %s", a.Name, effectWord(a), inputs(a.Input), clipLine(a.Description, 140)), ": ")
 }
 
 func inputs(s *sol.Schema) string {
@@ -191,7 +191,7 @@ func inputs(s *sol.Schema) string {
 	return strings.Join(append(req, opt...), " ")
 }
 
-func clip(s string, n int) string {
+func clipLine(s string, n int) string {
 	s = strings.Join(strings.Fields(s), " ")
 	if r := []rune(s); len(r) > n {
 		return string(r[:n-1]) + "…"

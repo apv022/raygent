@@ -17,6 +17,7 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"github.com/apv022/raygent/internal/config"
+	"github.com/apv022/raygent/internal/learn"
 	"github.com/apv022/raygent/internal/rules"
 	"github.com/apv022/raygent/internal/sollink"
 )
@@ -35,6 +36,12 @@ type Settings struct {
 	// Notify posts to the Sol inbox when a task needs the owner, fails or ends after a while.
 	NotifyDevice string `toml:"notify_device,omitempty" json:"notify_device"`
 	Notify       bool   `toml:"notify" json:"notify"`
+	// Offers lets Raygent suggest a task, event, reminder or skill it noticed; OffersPerDay
+	// caps them (0: the default). SkillsFromWork is offer, draft or off: what a finished
+	// multi-step task may turn into.
+	Offers         bool   `toml:"offers" json:"offers"`
+	OffersPerDay   int    `toml:"offers_per_day,omitempty" json:"offers_per_day"`
+	SkillsFromWork string `toml:"skills_from_work,omitempty" json:"skills_from_work"`
 	// Host is the Sol device id whose agent this device uses instead of its own (the phone
 	// using the desktop); HostName names it. Empty: this device runs its own agent.
 	Host     string `toml:"host,omitempty" json:"host"`
@@ -95,11 +102,20 @@ func CleanAgentName(s string) (string, error) {
 	return s, nil
 }
 
+// CleanSkillsFromWork checks the choice for finished work.
+func CleanSkillsFromWork(s string) (string, error) {
+	switch s {
+	case learn.SkillsOffer, learn.SkillsDraft, learn.SkillsOff:
+		return s, nil
+	}
+	return "", fmt.Errorf("choose offer, draft or off")
+}
+
 func settingsFile(p config.Paths) string { return filepath.Join(p.ConfigDir, "settings.toml") }
 
 // LoadSettings reads ConfigDir/settings.toml; new installations require explicit host shell opt-in.
 func LoadSettings(p config.Paths) Settings {
-	s := Settings{Auto: true, Notify: true}
+	s := Settings{Auto: true, Notify: true, Offers: true, SkillsFromWork: learn.SkillsOffer}
 	if p, err := config.ResolvePaths(p); err == nil {
 		_, _ = toml.DecodeFile(settingsFile(p), &s)
 	}

@@ -389,7 +389,7 @@ func (l *ledger) report(p *solPlan, before int, stop string) Result {
 				b.WriteString("- and more of these\n")
 				return
 			}
-			fmt.Fprintf(&b, "- item %d %s: %s\n", i+1, clip(string(l.head.Items[i]), 120), clip(it.Msg, 200))
+			fmt.Fprintf(&b, "- item %d %s: %s\n", i+1, clipLine(string(l.head.Items[i]), 120), clipLine(it.Msg, 200))
 		}
 	}
 	list(itemFailed, "Failed, nothing happened for these:")
@@ -401,7 +401,7 @@ func (l *ledger) report(p *solPlan, before int, stop string) Result {
 		for _, it := range l.items {
 			if it.State == itemOK && n < 3 {
 				n++
-				b.WriteString(clip(it.Out, 300) + "\n")
+				b.WriteString(clipLine(it.Out, 300) + "\n")
 			}
 		}
 	}
@@ -436,7 +436,7 @@ func runReads(ctx context.Context, link SolApps, p *solPlan, v view) Result {
 	ok, shown, cut := 0, 0, false
 	for i, g := range got {
 		if g.err != nil {
-			fmt.Fprintf(&bad, "- item %d %s: %v\n", i+1, clip(string(p.items[i]), 120), g.err)
+			fmt.Fprintf(&bad, "- item %d %s: %v\n", i+1, clipLine(string(p.items[i]), 120), g.err)
 			continue
 		}
 		ok++

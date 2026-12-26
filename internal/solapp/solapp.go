@@ -77,7 +77,11 @@ type SettingsChange struct {
 	WorkDir      *string `json:"workdir"`
 	AgentName    *string `json:"agent_name"`
 	AgentIcon    *string `json:"agent_icon"`
-	Host         *struct {
+	// Offers, OffersPerDay and SkillsFromWork are cli.Settings of the same name.
+	Offers         *bool   `json:"offers"`
+	OffersPerDay   *int    `json:"offers_per_day"`
+	SkillsFromWork *string `json:"skills_from_work"`
+	Host           *struct {
 		ID   string `json:"id"`
 		Name string `json:"name"`
 	} `json:"host"`

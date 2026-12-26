@@ -47,6 +47,14 @@ func (s *session) callTool(t *task, name string) tools.Tool {
 		}
 		return nil
 	}
+	if name == "offer" || name == keepSkill {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if name == keepSkill {
+			return s.keepToolLocked()
+		}
+		return s.offerToolLocked(t)
+	}
 	if name != "follow_up" && name != "wait_for_next_check" {
 		if t := s.tool(name); t != nil {
 			return t

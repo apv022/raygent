@@ -1,12 +1,10 @@
 package core
 
 import (
-	"bufio"
 	"context"
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"github.com/apv022/raygent/internal/learn"
@@ -22,7 +20,9 @@ const (
 	// agentMDLimit caps AGENT.md in the prefix; a longer file is cut with a note.
 	agentMDLimit = 16 << 10
 	// skillDescLimit is the most of a skill's description the index shows.
-	skillDescLimit = 60
+	skillDescLimit = 160
+	// skillIndexLimit ends the index; the rest is found by searching.
+	skillIndexLimit = 4 << 10
 )
 
 // VoiceTag ends a prompt the owner spoke on a call; the UI adds it and hides it again.
@@ -150,10 +150,13 @@ func (a *Agent) buildSystem(ctx context.Context, m Mode, ts []tools.Tool, dispat
 	if dispatched {
 		b.WriteString("- Only the reviewed project brief and project shell are available. Do not read or write personal memory or skills.\n")
 	} else {
-		b.WriteString(`- Facts and preferences worth keeping go in memory/ as small markdown files, one subject per file. Procedures live in skills/: read skills/<name>.md when a task matches its index entry below.
+		b.WriteString(`Procedures live in skills/ (index below).
 `)
 		b.WriteString(`- About yourself, when asked: you are Raygent (github.com/apv022/raygent). Your model and key are set in the UI (the info button) or in agent/config.toml; your permissions are in agent/rules/ (raygent rules explain shows why a call is allowed or denied); you learn memory/ and skills/ after each task, which the owner reviews under "Memory & skills". Do not guess about your own setup beyond this.
 `)
+	}
+	if !dispatched {
+		b.WriteString(butlerPrompt(ts))
 	}
 	if md := readCapped(filepath.Join(a.dir, "AGENT.md"), agentMDLimit); md != "" && !learn.Sensitive(md) && (a.red == nil || a.red.String(md) == md) {
 		b.WriteString("\n## Owner's standing instructions (AGENT.md)\n\n")
@@ -179,7 +182,7 @@ func (a *Agent) buildSystem(ctx context.Context, m Mode, ts []tools.Tool, dispat
 		b.WriteString("\n")
 	}
 	if idx := a.skillIndex(); idx != "" {
-		b.WriteString("\n## Skills (read skills/<name>.md before using one)\n\n")
+		b.WriteString("\n## Skills (skill_read one before doing what it covers)\n\n")
 		b.WriteString(idx)
 	}
 	return strings.TrimRight(b.String(), "\n") + "\n"
@@ -236,6 +239,7 @@ func (a *Agent) chatSystem(ts []tools.Tool) string {
 	if a.arts != nil {
 		b.WriteString(artifactRules)
 	}
+	b.WriteString(butlerPrompt(ts))
 	if md := readCapped(filepath.Join(a.dir, "AGENT.md"), agentMDLimit); md != "" && !learn.Sensitive(md) && (a.red == nil || a.red.String(md) == md) {
 		b.WriteString("\n## Owner's standing instructions (AGENT.md)\n\n")
 		b.WriteString(md)
@@ -297,66 +301,29 @@ func (a *Agent) memorySnapshot() string {
 			idx.Memories = append(idx.Memories, learn.Memory{Name: m.Name, Text: m.Text})
 		}
 	}
-	return idx.PromptSummary()
+	out := idx.PromptSummary()
+	if more := l.Overview(a.ctx, 500); more != "" {
+		out += "Also remembered, by subject (facts that match a message come with it; use memory search for more): " + more + "\n"
+	}
+	return out
 }
 
-// skillIndex lists skills/*.md as "- name: description". The description is the
-// frontmatter `description:` if present, else the first non-heading line.
+// skillIndex lists the active skills as "- name: when to use it", then the built-in guides.
 func (a *Agent) skillIndex() string {
+	l := learn.Learner{Dir: a.dir, StateDir: a.state, Redactor: a.red}
 	var b strings.Builder
-	for _, f := range mdFiles(filepath.Join(a.dir, "skills")) {
-		name := strings.TrimSuffix(filepath.Base(f), ".md")
-		desc := skillDescription(f)
-		if learn.Sensitive(name+desc) || a.red != nil && a.red.String(desc) != desc {
-			continue
+	hits := l.Find("", 0)
+	for i, h := range hits {
+		if b.Len() > skillIndexLimit {
+			fmt.Fprintf(&b, "- %d more: use skill_search\n", len(hits)-i)
+			break
 		}
-		fmt.Fprintf(&b, "- %s: %s\n", name, oneLine(desc, skillDescLimit))
+		fmt.Fprintf(&b, "- %s: %s\n", h.Name, oneLine(h.Description, skillDescLimit))
+	}
+	if a.toolCfg.Skills != nil {
+		fmt.Fprintf(&b, "Built-in guides: %s.\n", strings.Join(learn.PlaybookNames(), ", "))
 	}
 	return b.String()
-}
-
-func skillDescription(p string) string {
-	fh, err := os.Open(p)
-	if err != nil {
-		return ""
-	}
-	defer fh.Close()
-	sc := bufio.NewScanner(fh)
-	inFront := false
-	first := ""
-	for n := 0; sc.Scan() && n < 40; n++ {
-		line := strings.TrimSpace(sc.Text())
-		switch {
-		case n == 0 && line == "---":
-			inFront = true
-		case inFront && line == "---":
-			inFront = false
-		case inFront:
-			if v, ok := strings.CutPrefix(line, "description:"); ok {
-				return strings.Trim(strings.TrimSpace(v), `"'`)
-			}
-		case first == "" && line != "" && !strings.HasPrefix(line, "#"):
-			first = line
-		}
-	}
-	return first
-}
-
-// mdFiles lists the .md files directly in dir, sorted.
-func mdFiles(dir string) []string {
-	ents, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
-	}
-	var out []string
-	for _, e := range ents {
-		// SolDrive's conflict copies ("x (conflict from laptop …).md") are not skills or memories.
-		if e.Type().IsRegular() && strings.HasSuffix(e.Name(), ".md") && !strings.Contains(e.Name(), " (conflict from ") {
-			out = append(out, filepath.Join(dir, e.Name()))
-		}
-	}
-	sort.Strings(out)
-	return out
 }
 
 // oneLine joins s onto one line and cuts it at n runes.

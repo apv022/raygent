@@ -97,7 +97,7 @@ func TestChatUsesTheOwnersSol(t *testing.T) {
 	if strings.Contains(prefix, w.Me.ID) || strings.Contains(prefix, w.Friend.ID) || strings.Contains(prefix, "Grace") {
 		t.Error("a person is in the prompt")
 	}
-	if len(prefix) > 6500 {
+	if len(prefix) > 9000 {
 		t.Errorf("prompt is %d bytes", len(prefix))
 	}
 }

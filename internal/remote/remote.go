@@ -157,7 +157,7 @@ func serveConn(ctx context.Context, c core.Core, conn net.Conn, caller sol.Calle
 		_ = conn.SetReadDeadline(time.Time{})
 		switch req.M {
 		case "hello", "node", "events", "sessions", "session", "prompt", "prompt-receipt", "wait",
-			"cancel", "confirm", "chat-model", "chat-effort", "chat-compress", "grant_status", "grant", "sol-view":
+			"cancel", "confirm", "chat-model", "chat-effort", "chat-compress", "grant_status", "grant", "sol-view", "offer":
 		case "start", "project-start":
 			if err := validateLocalStart(req); err != nil {
 				writeLine(conn, answer{E: err.Error()})
@@ -442,6 +442,15 @@ func serve(ctx context.Context, c core.Core, q request) (any, error) {
 			return nil, errNoArchive
 		}
 		return nil, ar.Archive(ctx, q.ID, q.Text == "archived")
+	case "offer":
+		o, ok := c.(core.OfferController)
+		if !ok {
+			return nil, core.ErrNoOffer
+		}
+		if q.Text == "accept" {
+			return o.AcceptOffer(ctx, q.ID, q.RequestID)
+		}
+		return o.DeclineOffer(ctx, q.ID, q.RequestID)
 	case "rename":
 		return nil, c.Rename(ctx, q.ID, q.Text)
 	case "delete", "project-delete-v2":
@@ -690,6 +699,20 @@ func (c *Client) Archive(ctx context.Context, id core.SessionID, archived bool) 
 		return errNoArchive
 	}
 	return err
+}
+
+var _ core.OfferController = (*Client)(nil)
+
+// AcceptOffer takes a suggestion in a chat on the host.
+func (c *Client) AcceptOffer(ctx context.Context, id core.SessionID, offer string) (out core.OfferInfo, err error) {
+	err = c.call(ctx, request{M: "offer", ID: id, RequestID: offer, Text: "accept"}, &out)
+	return out, err
+}
+
+// DeclineOffer turns one down.
+func (c *Client) DeclineOffer(ctx context.Context, id core.SessionID, offer string) (out core.OfferInfo, err error) {
+	err = c.call(ctx, request{M: "offer", ID: id, RequestID: offer, Text: "decline"}, &out)
+	return out, err
 }
 
 func (c *Client) Delete(ctx context.Context, id core.SessionID) error {

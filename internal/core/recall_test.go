@@ -145,3 +145,34 @@ func TestHistoryApprovalIsolation(t *testing.T) {
 		}
 	}
 }
+
+func TestRecallRanksAcrossChats(t *testing.T) {
+	env := &grantEnv{}
+	long := strings.Repeat("Filler about nothing in particular. ", 20) + "We chose the oak shelves for the north wall. " + strings.Repeat("More filler here. ", 20)
+	a := newGrantAgent(t, &script{steps: []func(llm.Request) llm.Response{
+		say(long), say("Shelves are flat things."), say("shelves"), say("shelves"), say("shelves"), say("x"),
+	}}, env)
+	ns := NewSession{Mode: ModeChat, Prompt: "which shelves go on the north wall?", Grants: []string{"skills"}}
+	want := startWait(t, a, ns)
+	ns.Prompt = "what are shelves?"
+	noisy := startWait(t, a, ns)
+	for range 3 {
+		prompt(t, a, noisy.ID, "tell me about shelves again")
+	}
+	ns.Prompt = "x"
+	caller, _ := a.get(startWait(t, a, ns).ID)
+	hits := a.recall(t.Context(), caller, "oak shelves for the north walls")
+	if len(hits) == 0 || hits[0].Session != string(want.ID) || hits[0].Title == "" {
+		t.Fatalf("%+v", hits)
+	}
+	if !strings.Contains(hits[0].Excerpt+hits[1].Excerpt, "oak shelves for the north wall") {
+		t.Fatal("the excerpt misses the point:", hits[0].Excerpt)
+	}
+	chats := map[string]int{}
+	for _, h := range hits[:min(3, len(hits))] {
+		chats[h.Session]++
+	}
+	if len(chats) < 2 {
+		t.Fatal("one chat took every place", hits)
+	}
+}

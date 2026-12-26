@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/apv022/raygent/internal/llm"
+	"github.com/apv022/raygent/internal/mcp"
 	"github.com/apv022/raygent/internal/preview"
 	"github.com/apv022/raygent/internal/rules"
 	"github.com/apv022/raygent/internal/runner"
@@ -83,6 +84,9 @@ type Session struct {
 	// CanRecall filters memory search hits through the session's file rules.
 	CanRecall   func(path string) bool
 	RecallChats func(context.Context, string) []ChatMatch
+	// OwnerWords are the messages the owner wrote in this conversation, without attached
+	// files: what a fact about them is checked against.
+	OwnerWords func() []string
 	// ID is the session's id, used to label sandbox connections and delegations.
 	ID string
 	// Tainted reports the session's current taint, for delegate.
@@ -174,6 +178,9 @@ type Config struct {
 	// nil leaves Sol out.
 	Sol SolActions
 
+	// MCP holds the owner's configured MCP servers; nil: none.
+	MCP *mcp.Manager
+
 	// Web configures the web_search and web_read grants.
 	Web WebConfig
 	// Skills is where the skills grant finds and saves procedures; nil: unavailable.
@@ -242,6 +249,9 @@ func NewSet(cfg Config) *Set {
 	}
 	if cfg.Delegate != nil {
 		s.tools = append(s.tools, &delegateTool{fn: cfg.Delegate})
+	}
+	if t := s.MCP(); t != nil {
+		s.tools = append(s.tools, t)
 	}
 	s.grants = newGrantTools(cfg)
 	return s

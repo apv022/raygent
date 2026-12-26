@@ -200,7 +200,7 @@ func (p *solPlan) ask() string {
 		fmt.Fprintf(&b, ", %d times. First ones:", n)
 	}
 	for _, it := range p.items[:min(3, len(p.items))] {
-		b.WriteString("\n" + clip(string(it), 400))
+		b.WriteString("\n" + clipLine(string(it), 400))
 	}
 	return b.String()
 }

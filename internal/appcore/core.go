@@ -282,6 +282,7 @@ func (h *hotCore) Settings(context.Context) (map[string]any, error) {
 		"main":  model(config.RoleMain), "cheap": model(config.RoleCheap),
 		"agent_md": cli.AgentMD(h.paths), "rules": files,
 		"workdir": st.WorkDir, "workdir_now": cli.ResolveWorkDir(h.paths, ""), "agent_name": st.AgentName, "agent_icon": st.AgentIcon,
+		"offers": st.Offers, "offers_per_day": st.OffersPerDay, "skills_from_work": st.SkillsFromWork,
 		"soldrive": config.SolDrive() != "", "brain": h.brainDir(),
 		"client_only": clientOnly(), "host_auto": st.HostAuto, "local_runner": st.Local, "sol": h.sol != nil, "host": st.Host, "host_name": st.HostName, "devices": h.devices(),
 	}
@@ -304,8 +305,24 @@ func (h *hotCore) SaveSettings(_ context.Context, c solapp.SettingsChange) error
 			return err
 		}
 	}
-	if c.Notify != nil || c.NotifyDevice != nil || c.Shell != nil || c.Auto != nil || c.WorkDir != nil || c.Host != nil || c.AgentName != nil || c.AgentIcon != nil {
+	if c.Notify != nil || c.NotifyDevice != nil || c.Shell != nil || c.Auto != nil || c.WorkDir != nil || c.Host != nil || c.AgentName != nil || c.AgentIcon != nil || c.Offers != nil || c.OffersPerDay != nil || c.SkillsFromWork != nil {
 		st := cli.LoadSettings(h.paths)
+		if c.Offers != nil {
+			st.Offers = *c.Offers
+		}
+		if c.OffersPerDay != nil {
+			if *c.OffersPerDay < 0 || *c.OffersPerDay > 20 {
+				return errors.New("choose 1 to 20 suggestions a day, or 0 for the default")
+			}
+			st.OffersPerDay = *c.OffersPerDay
+		}
+		if c.SkillsFromWork != nil {
+			v, err := cli.CleanSkillsFromWork(*c.SkillsFromWork)
+			if err != nil {
+				return err
+			}
+			st.SkillsFromWork = v
+		}
 		if c.AgentName != nil {
 			n, err := cli.CleanAgentName(*c.AgentName)
 			if err != nil {
@@ -714,6 +731,23 @@ func (h *hotCore) Archive(ctx context.Context, id core.SessionID, archived bool)
 	return errors.New("archiving isn't available until a model is set up")
 }
 
+var _ core.OfferController = (*hotCore)(nil)
+
+// AcceptOffer and DeclineOffer forward to the core that holds the chat, local or remote.
+func (h *hotCore) AcceptOffer(ctx context.Context, id core.SessionID, offer string) (core.OfferInfo, error) {
+	if c, ok := h.cur().(core.OfferController); ok {
+		return c.AcceptOffer(ctx, id, offer)
+	}
+	return core.OfferInfo{}, core.ErrNoOffer
+}
+
+func (h *hotCore) DeclineOffer(ctx context.Context, id core.SessionID, offer string) (core.OfferInfo, error) {
+	if c, ok := h.cur().(core.OfferController); ok {
+		return c.DeclineOffer(ctx, id, offer)
+	}
+	return core.OfferInfo{}, core.ErrNoOffer
+}
+
 func (h *hotCore) Delete(ctx context.Context, id core.SessionID) error {
 	h.mu.RLock()
 	c, remoteOn, lib := h.c, h.remoteOn, h.lib
@@ -885,6 +919,43 @@ func (h *hotCore) Forget(name string) error {
 		return b.Learner.Forget(name)
 	}
 	return errNoModel
+}
+
+// EditSkill, ImportSkill and ChangeFact are the owner's own edits in Memory & skills. They
+// need the runner that keeps the brain.
+func (h *hotCore) EditSkill(ctx context.Context, e learn.SkillEdit) error {
+	b := h.learner()
+	if b == nil {
+		return errNoModel
+	}
+	_, err := b.Learner.EditSkill(ctx, e)
+	return err
+}
+
+func (h *hotCore) ImportSkill(ctx context.Context, path string) (learn.Skill, error) {
+	if b := h.learner(); b != nil {
+		return b.Learner.Import(ctx, path)
+	}
+	return learn.Skill{}, errNoModel
+}
+
+func (h *hotCore) ChangeFact(ctx context.Context, op string, n learn.Note) (learn.Receipt, error) {
+	b := h.learner()
+	if b == nil {
+		return learn.Receipt{}, errNoModel
+	}
+	switch op {
+	case "remember", "correct":
+		if (op == "correct") != (n.Old != "") {
+			return learn.Receipt{}, errors.New("name the fact to correct")
+		}
+		return b.Learner.Remember(ctx, n)
+	case "forget":
+		return b.Learner.ForgetFact(ctx, n.Subject, n.Old)
+	case "done":
+		return b.Learner.CloseFact(ctx, n.Old)
+	}
+	return learn.Receipt{}, errors.New("unknown change")
 }
 
 func (h *hotCore) Draft(ctx context.Context, id core.SessionID) (string, error) {

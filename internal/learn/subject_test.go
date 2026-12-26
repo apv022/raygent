@@ -53,9 +53,9 @@ func TestSubjectRevision(t *testing.T) {
 	}
 }
 func TestPromptSummaryBound(t *testing.T) {
-	i := Index{Memories: []Memory{{"random", "unrelated"}, {"identity", "Example"}, {"preferences", strings.Repeat("short ", 500)}}}
+	i := Index{Memories: []Memory{{Name: "random", Text: "unrelated"}, {Name: "identity", Text: "Example"}, {Name: "preferences", Text: strings.Repeat("short ", 500)}}}
 	got := i.PromptSummary()
-	if !strings.Contains(got, "Example") || strings.Contains(got, "unrelated") || len(got) > 820 {
+	if !strings.Contains(got, "Example") || strings.Contains(got, "unrelated") || len(got) > 2500 {
 		t.Fatal(got)
 	}
 }

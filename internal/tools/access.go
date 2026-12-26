@@ -20,6 +20,9 @@ const (
 	// EffectExternal publishes, shares or transmits data to someone or somewhere outside the
 	// runner (invitations, shares, an upload from a networked Workbox). Full Access still asks.
 	EffectExternal
+	// EffectNotes changes one line of Raygent's own notes (memory, a suggestion). The owner
+	// gets a receipt and can undo it, so only Ask Every Time stops for it.
+	EffectNotes
 )
 
 func (e Effect) String() string {
@@ -28,6 +31,8 @@ func (e Effect) String() string {
 		return "read"
 	case EffectExternal:
 		return "external"
+	case EffectNotes:
+		return "notes"
 	}
 	return "change"
 }

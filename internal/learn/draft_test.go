@@ -54,7 +54,7 @@ func TestSaveDraftRiskySecretsAndUntested(t *testing.T) {
 		t.Fatal("an untested draft was saved")
 	}
 	d = draft("long")
-	d.Description = strings.Repeat("x", 61)
+	d.Description = strings.Repeat("x", 201)
 	if _, err := l.SaveDraft(d); err == nil {
 		t.Fatal("a long description was saved")
 	}
