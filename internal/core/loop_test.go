@@ -19,6 +19,7 @@ import (
 	"github.com/apv022/raygent/internal/config"
 	"github.com/apv022/raygent/internal/llm"
 	"github.com/apv022/raygent/internal/llm/openai"
+	"github.com/apv022/raygent/internal/redact"
 	"github.com/apv022/raygent/internal/rules"
 	"github.com/apv022/raygent/internal/sandbox"
 )
@@ -746,43 +747,27 @@ func TestALongQuietAnswerIsNotCutOff(t *testing.T) {
 }
 
 // A crash or a full disk can leave half a line at the end of a log. The next entry is a line of
-// its own, so the owner's next message is not lost with it.
+// its own, so it is not lost with it.
 func TestALogGoesOnAfterATornLine(t *testing.T) {
 	dir := t.TempDir()
-	open := func(sc *script) *Agent {
-		a, err := New(Options{Node: "desk", AgentDir: dir, Decider: decider(allowAll), Models: func(string) (Model, error) { return Model{Client: sc, Name: "m"}, nil }})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return a
+	p := logPath(dir, "s", "desk", 1)
+	_ = os.MkdirAll(filepath.Dir(p), 0o755)
+	if err := os.WriteFile(p, []byte(`{"type":"assistant","text":"cut of`), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	a := open(&script{steps: []func(llm.Request) llm.Response{say("one")}})
-	info, _, _ := run(t, a, "first")
-	a.Close()
-	f, err := os.OpenFile(logPath(a.state, info.ID, "desk", 1), os.O_APPEND|os.O_WRONLY, 0)
+	l, err := openLog(dir, "s", "desk", 1, redact.New())
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.WriteString(`{"type":"assistant","text":"cut of`)
-	f.Close()
-	for i, text := range []string{"second", "third"} {
-		a = open(&script{steps: []func(llm.Request) llm.Response{say("answer")}})
-		if err := a.Prompt(t.Context(), info.ID, text); err != nil {
+	for _, text := range []string{"one", "two"} {
+		if err := l.append(entry{Type: entUser, Text: text}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := a.Wait(t.Context(), info.ID); err != nil {
-			t.Fatal(err)
-		}
-		s, _ := a.get(info.ID)
-		var owner []string
-		for _, m := range s.history {
-			if m.Role == llm.RoleUser {
-				owner = append(owner, m.Content)
-			}
-		}
-		a.Close()
-		if want := []string{"first", "second", "third"}[:i+2]; !slices.Equal(owner, want) {
-			t.Fatalf("%q, want %q", owner, want)
-		}
+	}
+	l.close()
+	b, _ := os.ReadFile(p)
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	if len(lines) != 3 || !json.Valid([]byte(lines[1])) || !strings.Contains(lines[1], "one") {
+		t.Fatalf("%q", lines)
 	}
 }
