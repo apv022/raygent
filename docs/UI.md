@@ -21,7 +21,7 @@ Plain JavaScript modules in `ui/`, no build step. The Android app shows the same
 | Memory and skills | `memory.js` |
 | Settings | `settings.js` and one file for each larger section |
 | Pages, popovers, side pane | `pages.js`, `pop.js`, `canvas.js` |
-| Calls and dictation | `voice.js`, `voice-audio.js`, `dictation.js`, `read-aloud.js` |
+| Calls and dictation | `voice.js`, `call-words.js`, `voice-audio.js`, `dictation.js`, `read-aloud.js` |
 | Updating in place | `dom.js` (`patch`) |
 
 Requests for processes, logs, offers and Continue are only in `api-live.js`, those for schedules only in `api-schedules.js`. A runner that lacks one answers 501 and the page leaves the control out.

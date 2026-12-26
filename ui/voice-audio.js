@@ -73,15 +73,18 @@ export class CallAudio {
     this.onFrame = onFrame;
     this.track(true);
   }
-  capture(onSpeech, onPreview, onResume) {
+  // onNothing, when given, hears of a noise too short to be speech; otherwise it is skipped.
+  capture(onSpeech, onPreview, onResume, onNothing) {
     this.pause();
+    this.onNothing = onNothing;
     this.cb = onSpeech;
     this.onResume = onResume;
     this.preview = onPreview;
     this.track(true);
   }
   monitor(onInterrupt, playing) {
-    if (!(this.native ? this.echo : this.stream?.getAudioTracks()[0]?.getSettings?.().echoCancellation)) return;
+    // Without echo cancellation the microphone would hear the reply. Silence has no echo.
+    if (playing && !(this.native ? this.echo : this.stream?.getAudioTracks()[0]?.getSettings?.().echoCancellation)) return;
     this.pause();
     this.interrupt = onInterrupt;
     this.trigger = playing ? 0.035 : 0.015;
@@ -97,13 +100,13 @@ export class CallAudio {
   }
   pause() {
     this.track(false);
-    this.onFrame = this.cb = this.preview = this.interrupt = this.onResume = null;
+    this.onFrame = this.cb = this.preview = this.interrupt = this.onResume = this.onNothing = null;
     this.finishing = false;
     this.candidate = false;
     this.previewed = false;
     this.pre = [];
     this.frames = null;
-    this.quiet = this.loud = 0;
+    this.quiet = this.loud = this.idle = 0;
     this.wasVoiced = false;
   }
   frame(f) {
@@ -145,6 +148,8 @@ export class CallAudio {
       if (this.pre.length > 12) this.pre.shift();
       this.loud = voiced ? this.loud + 1 : 0;
       if (this.loud >= 3) this.frames = this.pre.slice();
+      // Speech over a reply starts at once; one second of nothing means there was none.
+      else if (this.onNothing && ++this.idle > 50) this.onNothing();
       return;
     }
     this.frames.push(f);
@@ -173,7 +178,10 @@ export class CallAudio {
       return;
     }
     const cb = this.cb, frames = this.frames, reuse = this.candidate;
-    if (n - this.quiet < 13) { this.capture(cb, this.preview, this.onResume); return; }
+    if (n - this.quiet < 13) {
+      if (this.onNothing) this.onNothing(); else this.capture(cb, this.preview, this.onResume);
+      return;
+    }
     if (this.onResume && n + 12 < (this.maxFrames || 775)) {
       this.finishing = true;
       this.pre = [];

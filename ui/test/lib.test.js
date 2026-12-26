@@ -4,6 +4,7 @@ import { test, assert } from '/kit/testing.js';
 import { Timeline, markdown, modeOf, artifactFileName, speakable, speechParts, agentName, agentIcon, spokenPrompt, unspoken, VOICE_TAG, runnerLabel, turnModel, clampPane, diffLines, changeGroups, taskChangeCount, handoff, fileBlock, splitAttachments, fileSize, artifactSegments, patchOf, Catalogs, pickerOptions, libraryTimeline, libraryPrompt, webLinks, needsYou } from '../lib.js';
 import { normal, specOf } from '/api-schedules.js';
 import { facts } from '/tools.js';
+import { approvalWords, endWords, sentenceEnd, spokenControl, statusWords } from '/call-words.js';
 
 const ev = (seq, type, extra = {}) => ({ seq, type, time: '2026-12-13T00:00:00Z', ...extra });
 
@@ -57,6 +58,32 @@ test('speakable keeps code, tables and links on screen', () => {
   assert.ok(s.includes('Run make check'), s);
   assert.ok(s.includes('code on the screen') && s.includes('table on the screen') && s.includes('the docs'), s);
   assert.ok(speakable('word. '.repeat(400)).endsWith('The rest is on the screen.'));
+});
+
+test('spoken control words, readable text and finished sentences follow the shared examples', async () => {
+  const cases = await (await fetch('/ui/test/speech.json')).json();
+  for (const [text, want] of cases.control) assert.equal(spokenControl(text), want, 'control: ' + text);
+  for (const [md, want] of cases.speakable) assert.equal(speakable(md), want, 'speakable: ' + md);
+  for (const [text, want] of cases.ends) assert.equal(text.slice(0, sentenceEnd(text)), want, 'sentence end: ' + text);
+  assert.equal(sentenceEnd('One. Two. Three', 5), 10);
+});
+
+test('status, approvals and endings are said from recorded state', () => {
+  const tl = new Timeline();
+  tl.apply(ev(1, 'state', { state: 'running' }));
+  tl.apply(ev(2, 'plan', { plan: { objective: 'Translate', items: [{ id: '1', text: 'Collect the pages', status: 'done' }, { id: '2', text: 'Translate each page', status: 'active' }], batch: { total: 48, done: 31, failed: 2 } } }));
+  tl.apply(ev(3, 'tool_start', { call: { id: 'a', tool: 'shell', arguments: '{"command":"make pages"}' } }));
+  tl.apply(ev(4, 'process', { process: { id: 'p1', command: 'npm run dev', state: 'running' } }));
+  const now = Date.parse('2026-12-13T00:04:00Z');
+  assert.equal(statusWords(tl, now), 'Still working, for about 4 minutes now. 31 of 48 are done, 2 failed. The current step is: Translate each page. Right now I am running make pages. One command runs in the background, npm run dev.');
+  const c = { id: 'c1', call: { id: 'b', tool: 'shell', arguments: '{"command":"rm old.txt"}' }, reason: 'it deletes a file' };
+  tl.apply(ev(5, 'confirm', { confirm: c }));
+  tl.apply(ev(6, 'state', { state: 'confirming' }));
+  assert.equal(statusWords(tl, now), approvalWords(c));
+  assert.equal(approvalWords(c), 'I need your approval first. I want to run the command rm old.txt. It deletes a file. Allow it on the screen, or say no.');
+  assert.equal(endWords({ type: 'done', outcome: 'paused', text: 'The endpoint is overloaded. Say continue to go on.' }, null, false), 'I had to pause. The endpoint is overloaded. Say continue to go on.');
+  assert.ok(endWords({ type: 'done', outcome: 'partial', text: '' }, tl.plan, true).includes('31 of 48'));
+  assert.equal(endWords({ type: 'done', outcome: 'done', text: 'Hi.' }, null, true), '');
 });
 
 test('speechParts keeps every word and breaks at spaces within the engine limit', () => {

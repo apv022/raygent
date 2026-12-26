@@ -364,19 +364,22 @@ export function artifactSegments(text) {
 /**
  * speakable turns a Markdown reply into text for a voice to read: code, tables and links stay
  * on screen and are named instead of read out, and markup is dropped. Long replies are cut.
+ * voice.Speakable in Go does the same for the phone's own call (examples: ui/test/speech.json).
  */
 export function speakable(md, max = 1200) {
   let t = artifactSegments(md).map((s) => (s.kind === 'artifact' ? `\n${s.title} is on the screen.\n` : s.text)).join('\n');
   t = t.replace(/```[\s\S]*?(```|$)/g, ' I put some code on the screen. ');
-  t = t.replace(/(^|\n)\|.*\|[ \t]*(?=\n|$)(\n\|.*\|[ \t]*(?=\n|$))*/g, '$1 There is a table on the screen. ');
-  t = t.replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1');
-  t = t.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1');
-  t = t.replace(/https?:\/\/\S+/g, 'a link on the screen');
-  t = t.replace(/`([^`]*)`/g, '$1');
-  t = t.replace(/^\s{0,3}#{1,6}\s+/gm, '').replace(/^\s*[-*+]\s+/gm, '').replace(/^\s*>\s?/gm, '');
-  t = t.replace(/(\*\*|__|\*|_|~~)(?=\S)([\s\S]*?\S)\1/g, '$2');
-  t = t.replace(/\$\$?([^$]+)\$\$?/g, '$1');
-  t = t.replace(/[ \t]+/g, ' ').replace(/\n{2,}/g, '\n').trim();
+  t = t.replace(/^\|.*\|[ \t]*$(\n\|.*\|[ \t]*$)*/gm, ' There is a table on the screen. ');
+  t = t.replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1');
+  t = t.replace(/https?:\/\/\S+/g, 'a link on the screen').replace(/`([^`]*)`/g, '$1');
+  t = t.replace(/^[ \t]*(?:[-*_][ \t]*){3,}$/gm, '').replace(/^[ \t]{0,3}#{1,6}[ \t]+/gm, '');
+  t = t.replace(/^[ \t]*[-*+][ \t]+(?:\[[ xX]\][ \t]+)?/gm, '').replace(/^[ \t]*>[ \t]?/gm, '');
+  // Underscores inside a name such as my_file_name are not emphasis, and $5 is not a formula.
+  t = t.replace(/\*\*(\S(?:[^\n]*?\S)?)\*\*/g, '$1').replace(/\*(\S(?:[^*\n]*?\S)?)\*/g, '$1').replace(/~~(\S(?:[^\n]*?\S)?)~~/g, '$1');
+  t = t.replace(/\b__(\S(?:[^\n]*?\S)?)__\b/g, '$1').replace(/\b_(\S(?:[^\n]*?\S)?)_\b/g, '$1');
+  t = t.replace(/\$\$([^$]+)\$\$/g, '$1').replace(/\$(\S|\S[^$\n]*\S)\$(\D|$)/g, '$1$2');
+  // A heading or a list item ends like a sentence, so the voice pauses there.
+  t = t.replace(/[ \t]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/([\p{L}\p{N})%"'”’])\n+([^\p{Ll}\n])/gu, '$1.\n$2').replace(/\n{2,}/g, '\n').trim();
   if (t.length > max) {
     const cut = t.slice(0, max);
     const end = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('\n'));

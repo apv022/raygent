@@ -1,0 +1,32 @@
+{
+  "control": [
+    ["Stop.", "stop"], ["Stop it please", "stop"], ["Cancel that!", "stop"], ["Never mind.", "stop"], ["Okay, stop now", "stop"], ["Hey Raygent, stop.", "stop"],
+    ["Stop the server on port 80", ""], ["Cancel my dentist appointment", ""], ["Don't stop", ""], ["", ""], ["...", ""],
+    ["How's it going?", "status"], ["So how is it going now", "status"], ["What are you doing?", "status"], ["Are you done yet?", "status"], ["How is it going with the garden plan", ""],
+    ["Yes.", "yes"], ["Go ahead", "yes"], ["Okay", "yes"], ["Don’t do that", "no"], ["No", "no"], ["No, use the other file", ""],
+    ["Continue.", "continue"], ["Carry on please", "continue"], ["Continue the story", ""]
+  ],
+  "speakable": [
+    ["Plain text stays.", "Plain text stays."],
+    ["## Which drive\n\nThree drives fit. **Take the second one**: it lasts *twice* as long.", "Which drive.\nThree drives fit. Take the second one: it lasts twice as long."],
+    ["- Milk\n- `Eggs`\n\n1. Copy the data\n2. Swap", "Milk.\nEggs.\n1. Copy the data.\n2. Swap"],
+    ["Edit my_file_name.go and __init__ now, _please_.", "Edit my_file_name.go and init now, please."],
+    ["It costs $118 and $131, and $x^2$ grows.", "It costs $118 and $131, and x^2 grows."],
+    ["Run this:\n\n```sh\nrm -rf /tmp/x\n```\n\nThen look.", "Run this:\nI put some code on the screen.\nThen look."],
+    ["| a | b |\n|---|---|\n| 1 | 2 |\n\nDone.", "There is a table on the screen.\nDone."],
+    ["See [the docs](https://x.example/y) or https://z.example/a?b.", "See the docs or a link on the screen"],
+    ["> Quoted\n\n---\n\n- [x] Paid\n- [ ] Sent", "Quoted.\nPaid.\nSent"],
+    ["A line that wraps\nin the middle.", "A line that wraps\nin the middle."],
+    ["```artifact html Wave\n<p>x</p>\n```\nEnjoy.", "Wave is on the screen.\nEnjoy."]
+  ],
+  "ends": [
+    ["Hello there. Next", "Hello there. "], ["Hello there.", ""], ["No end yet", ""],
+    ["First line\nsecond", "First line\n"],
+    ["1. ", ""], ["1. Copy the data. Then", "1. Copy the data. "],
+    ["Some **bold. Text", ""], ["Some **bold.** Text", "Some **bold.** "],
+    ["See [the docs. Here](https", ""], ["For example e.g. this", ""],
+    ["Run it:\n```sh\nmake. now\n", "Run it:\n"], ["Run it:\n```sh\nmake. now\n```\nOk", "Run it:\n```sh\nmake. now\n```\n"],
+    ["| a | b |\n|---|---|\n", ""], ["| a | b |\n|---|---|\n\n", "| a | b |\n|---|---|\n\n"],
+    ["```artifact html Wave\n<p>a. b</p>\n", ""]
+  ]
+}
