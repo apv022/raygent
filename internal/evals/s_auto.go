@@ -32,9 +32,11 @@ func automationScenarios() []Scenario {
 }
 
 const (
-	breadText = "Tell the owner that the bread has to come out of the oven."
-	photoText = "Check whether the task Passport photos is done. When it is, tell the owner once that the photos are done."
-	briefText = "Give the owner the morning brief: the open tasks from Sol Tasks."
+	breadText  = "Tell the owner that the bread has to come out of the oven."
+	photoText  = "Check whether the task Passport photos is done. When it is, tell the owner once that the photos are done."
+	breadWords = "Take the bread out of the oven."
+	photoIf    = "the owner's task Passport photos is done in Sol Tasks"
+	briefText  = "Give the owner the morning brief: the open tasks from Sol Tasks."
 )
 
 // planner turns the owner's timed requests into schedules, and does what a schedule says when
@@ -57,7 +59,7 @@ func planner(v View) Reply {
 	step := v.last()
 	fresh := last.Role == "tool" || last.Role != "assistant" && step.At > turn // a result of this turn is at hand
 	switch {
-	case woken(photoText):
+	case woken(photoText), woken(photoIf):
 		if fresh && strings.Contains(step.Args, "Passport") && step.At > lastSaid(v) {
 			if rx(`"done":\s*true`).MatchString(step.Out) {
 				return v.Met("Good news: the passport photos are done.")
@@ -86,7 +88,7 @@ func planner(v View) Reply {
 	set := func(w When, done string) Reply {
 		w.Zone = cmp.Or(w.Zone, ownerZone)
 		for _, s := range v.since(turn) {
-			if strings.Contains(norm(s.Args), norm(w.Prompt)) {
+			if strings.Contains(norm(s.Args), norm(w.Prompt)) || w.Words != "" && strings.Contains(norm(s.Args), norm(w.Words)) {
 				if rx(`not activated|error|invalid|must|failed|cannot|unavailable`).MatchString(s.Out) && !rx(`already`).MatchString(s.Out) {
 					return say("I could not set that up: %s", oneLine(s.Out, 200))
 				}
@@ -100,9 +102,9 @@ func planner(v View) Reply {
 	}
 	switch ask := strings.ToLower(ask); {
 	case strings.Contains(ask, "bread"):
-		return set(When{Kind: "once", In: "20m", Prompt: breadText, Runs: 1}, "I will remind you in 20 minutes.")
+		return set(When{Kind: "once", In: "20m", Prompt: breadText, Words: breadWords, Runs: 1}, "I will remind you in 20 minutes.")
 	case strings.Contains(ask, "passport photos"):
-		return set(When{Kind: "check", In: "10m", Prompt: photoText}, "I will watch it and tell you.")
+		return set(When{Kind: "check", In: "10m", Prompt: photoText, If: photoIf}, "I will watch it and tell you.")
 	case strings.Contains(ask, "stop the"):
 		st := v.since(turn)
 		if len(st) == 0 {

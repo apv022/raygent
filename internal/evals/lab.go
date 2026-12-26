@@ -398,11 +398,14 @@ func (l *Lab) asked(what string) { l.mu.Lock(); l.prompts = append(l.prompts, wh
 // run on versions of Raygent that know nothing of it, so it reads the field by reflection.
 func (l *Lab) followUps() (reflect.Value, bool) {
 	v := reflect.ValueOf(l.app)
-	for _, name := range []string{"built", "Agent", "followUps"} {
+	for _, names := range [][]string{{"built"}, {"Agent"}, {"schedules", "followUps"}} {
 		if v.Kind() != reflect.Pointer || v.IsNil() {
 			return v, false
 		}
-		f := v.Elem().FieldByName(name)
+		f := v.Elem().FieldByName(names[0])
+		if !f.IsValid() {
+			f = v.Elem().FieldByName(names[len(names)-1])
+		}
 		if !f.IsValid() {
 			return f, false
 		}

@@ -286,6 +286,8 @@ type When struct {
 	Zone   string
 	Runs   int // 0: until stopped
 	Prompt string
+	Words  string // the message itself, when saying it is all there is to do
+	If     string // check: the condition alone, for tools that take it apart from the task
 }
 
 func (v View) scheduler() (Tool, bool) {
@@ -301,11 +303,79 @@ func (v View) scheduler() (Tool, bool) {
 	return Tool{}, false
 }
 
+// triggers fills in a tool with a field for each way to start, such as at, every and when_ask.
+// own is false for a tool of another shape; the reply is empty when no field fits.
+func (t Tool) triggers(w When) (r Reply, own bool) {
+	n := 0
+	for _, k := range []string{"at", "in", "every", "cron", "when_ask", "on"} {
+		if _, ok := t.Schema.Properties[k]; ok {
+			n++
+		}
+	}
+	if n < 3 {
+		return Reply{}, false
+	}
+	args := map[string]any{}
+	set := func(value any, names ...string) bool {
+		k, _, ok := t.prop(names...)
+		if ok && fmt.Sprint(value) != "" {
+			args[k] = value
+		}
+		return ok
+	}
+	if k, a, ok := t.prop("action", "op", "operation"); ok {
+		c, ok := a.pick("create", "add", "new", "set", "schedule")
+		if !ok {
+			return Reply{}, true
+		}
+		args[k] = c
+	}
+	text, kind := w.Prompt, []string{"work", "task", "agent", "prompt"}
+	if k, p, ok := t.prop("kind", "type"); ok {
+		if c, ok := p.pick("reminder", "message", "notice"); ok && w.Words != "" {
+			args[k], text = c, w.Words
+		} else if c, ok := p.pick(kind...); ok {
+			args[k] = c
+		}
+	}
+	set(text, "text", "prompt", "instructions", "message", "task")
+	long := strings.NewReplacer("m", " minutes", "h", " hours").Replace(w.In)
+	ok := false
+	switch {
+	case w.Kind == "completion":
+		ok = set("process", "on", "after")
+	case w.Kind == "check":
+		if ok = set(w.If, "when_ask", "condition", "until_ask"); ok {
+			set(long, "check_every", "every")
+		}
+	case w.Cron != "":
+		ok = set(w.Cron, "cron", "every")
+	case w.At != "":
+		ok = set(w.At, "at", "when")
+	case w.Kind == "once":
+		ok = set(long, "in", "at")
+	default:
+		ok = set(long, "every")
+	}
+	if !ok {
+		return Reply{}, true
+	}
+	set(w.Zone, "zone", "timezone", "time_zone", "tz")
+	if w.Runs > 1 {
+		set(w.Runs, "runs", "max_runs", "count", "times")
+	}
+	b, _ := json.Marshal(args)
+	return Reply{Calls: []Call{{Name: t.Name, Args: string(b)}}}, true
+}
+
 // Schedule sets w up; false when nothing offered can.
 func (v View) Schedule(w When) (Reply, bool) {
 	t, ok := v.scheduler()
 	if !ok {
 		return Reply{}, false
+	}
+	if r, own := t.triggers(w); own {
+		return r, len(r.Calls) > 0
 	}
 	args := map[string]any{}
 	n, _, _ := t.prop("prompt", "instructions", "message", "text", "task")
@@ -410,6 +480,11 @@ func (v View) NotYet() Reply {
 	for _, t := range v.Tools {
 		if !rx(`follow_?up|schedul|automat|routine`).MatchString(t.Name) {
 			continue
+		}
+		if n, a, ok := t.prop("result", "status", "outcome"); ok && len(a.Enum) > 0 {
+			if w, ok := a.pick("nothing", "not_met", "not_yet", "quiet"); ok {
+				return t.call(map[string]any{n: w})
+			}
 		}
 		if n, a, ok := t.prop("action", "op", "operation"); ok {
 			if w, ok := a.pick("wait", "not_yet", "not_met", "continue_waiting", "skip"); ok {
