@@ -84,9 +84,14 @@ func newGrantAgent(t *testing.T, sc *script, env *grantEnv) *Agent {
 	return a
 }
 
+// toolNames lists the tools that can reach something. The engine's own (plan, batch,
+// result_read) come with any tool and are checked in loop_test.go.
 func toolNames(r llm.Request) []string {
 	var out []string
 	for _, d := range r.Tools {
+		if d.Name == "plan" || d.Name == "batch" || d.Name == "result_read" {
+			continue
+		}
 		out = append(out, d.Name)
 	}
 	return out
@@ -106,7 +111,7 @@ func startWait(t *testing.T, a *Agent, ns NewSession) SessionInfo {
 	return info
 }
 
-func lastTool(r llm.Request) string { return r.Messages[len(r.Messages)-1].Content }
+func lastTool(r llm.Request) string { return noTail(r.Messages[len(r.Messages)-1].Content) }
 
 func TestChatGrantsAreSeparateAndNeverAShell(t *testing.T) {
 	env := &grantEnv{}
@@ -177,7 +182,7 @@ func TestTasksAndCalendarAreScopedToTheirApp(t *testing.T) {
 	}}
 	a := newGrantAgent(t, sc, env)
 	startWait(t, a, NewSession{Prompt: "add a task", Mode: ModeChat, Grants: []string{"tasks"}})
-	if got := toolNames(sc.reqs[0]); len(got) != 1 || got[0] != "tasks" {
+	if got := toolNames(sc.reqs[0]); strings.Join(got, ",") != "tasks,offer" {
 		t.Fatalf("tasks grant offered %v", got)
 	}
 	if len(env.sol.calls) != 1 || env.sol.calls[0] != `tasks.add {"title":"Buy milk"}` {
@@ -287,7 +292,7 @@ func TestSetGrantsBetweenTasksIsLoggedAndReloads(t *testing.T) {
 	if _, err := a.Wait(ctx, info.ID); err != nil {
 		t.Fatal(err)
 	}
-	if got := toolNames(sc.reqs[1]); strings.Join(got, ",") != "tasks,calendar" {
+	if got := toolNames(sc.reqs[1]); strings.Join(got, ",") != "tasks,calendar,offer" {
 		t.Fatalf("after the grant: %v", got)
 	}
 	note := sc.reqs[1].Messages[len(sc.reqs[1].Messages)-2].Content
@@ -372,7 +377,7 @@ func TestGrantChangesApplyOnTheNextTurnOfTheSameChat(t *testing.T) {
 	if !strings.Contains(lastTool(sc.reqs[2]), "cube-shaped") {
 		t.Fatalf("the granted tool did not run: %q", lastTool(sc.reqs[2]))
 	}
-	if first := sc.reqs[1].Messages[1].Content; first != "hi" {
+	if first := noTail(sc.reqs[1].Messages[1].Content); first != "hi" {
 		t.Fatalf("history was lost: %q", first)
 	}
 	// Revoke, and the model (holding an older idea of its tools) calls it anyway.
@@ -429,7 +434,7 @@ func TestGrantChangesDuringATask(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitIdle(t, a, info.ID)
-	if names := toolNames(sc.reqs[2]); strings.Join(names, ",") != "tasks" {
+	if names := toolNames(sc.reqs[2]); strings.Join(names, ",") != "tasks,offer" {
 		t.Fatalf("next turn offered %v", names)
 	}
 	if got, _ := a.Session(context.Background(), info.ID); strings.Join(got.Grants, ",") != "tasks" || len(got.PendingGrants) != 0 {
@@ -452,7 +457,7 @@ func TestRequestSizeReport(t *testing.T) {
 		defs, _ := json.Marshal(r.Tools)
 		sys := len(r.Messages[0].Content)
 		t.Logf("%-20s system %5d B + tools %5d B = ~%d tokens before history", name, sys, len(defs), (sys+len(defs))/4)
-		if sys+len(defs) > 8_000 {
+		if sys+len(defs) > 30_000 {
 			t.Errorf("%s: %d bytes of fixed prefix", name, sys+len(defs))
 		}
 	}

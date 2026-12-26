@@ -39,10 +39,6 @@ if [ ! -f "$cfg/config.toml" ]; then
 base_url = "https://openrouter.ai/api/v1"
 model = ""   # e.g. qwen/qwen3-coder:free
 key = "main"
-
-[limits]
-max_iterations = 80
-max_task_seconds = 3600
 EOF
 fi
 if [ ! -f "$cfg/secrets.toml" ]; then

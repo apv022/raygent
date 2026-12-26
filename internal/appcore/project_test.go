@@ -67,6 +67,8 @@ func projectStart(t *testing.T, legacy bool) {
 			return
 		}
 		last := q.Messages[len(q.Messages)-1]
+		// What changes per call (clock, plan, schedule) follows the last message.
+		last.Content, _, _ = strings.Cut(last.Content, "\n\n[Raygent runner state")
 		if last.Content == "cancel child" || last.Content == "progress" {
 			action := "cancel"
 			if last.Content == "progress" {
@@ -86,7 +88,8 @@ func projectStart(t *testing.T, legacy bool) {
 			return
 		}
 		if last.Content == "Patch fixture\nRun checks" {
-			if len(q.Tools) != 1 || q.Tools[0].Function.Name != "shell" {
+			// The shell, and the engine's own plan, batch and result_read.
+			if len(q.Tools) != 4 || q.Tools[0].Function.Name != "shell" {
 				t.Errorf("dispatch tools %v", q.Tools)
 			}
 			select {

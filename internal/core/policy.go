@@ -98,5 +98,8 @@ func decidePolicy(in policyInput) policyResult {
 	if in.Effect == tools.EffectRead && in.Review == "" {
 		return allow(label + ": this only reads")
 	}
+	if in.Effect == tools.EffectNotes && in.Review == "" {
+		return allow(label + ": one line of Raygent's own notes, with a receipt")
+	}
 	return ask(reason("this may change files or state"))
 }

@@ -56,6 +56,12 @@ func (a *Agent) runCall(ctx context.Context, s *session, t *task, c llm.ToolCall
 	if !chat && a.access != nil && workboxTool(c.Name) {
 		return a.reject(s, info, "the Chat Workbox is unavailable in Coder")
 	}
+	s.mu.Lock()
+	stuck := t.stuckLocked(ToolCallInfo{Tool: c.Name, Arguments: c.Arguments})
+	s.mu.Unlock()
+	if stuck != "" && d.Action != rules.Deny {
+		return a.reject(s, info, stuck)
+	}
 
 	effect := tools.Classify(c.Name, c.Arguments, prep)
 	in := policyInput{Rule: d, NoRule: prep.NoRule != "", Effect: effect, Review: prep.ConfirmOnce,
@@ -75,7 +81,7 @@ func (a *Agent) runCall(ctx context.Context, s *session, t *task, c llm.ToolCall
 			return a.deny(s, t, info, di, rules.Decision{Action: rules.Deny, Rules: d.Rules, Reason: v.Reason})
 		}
 		if v.Action == rules.Allow {
-			return a.runAllowed(ctx, s, t, info, di, d, prep, gate)
+			return a.runAllowed(ctx, s, t, info, c.Arguments, di, d, prep, gate)
 		}
 		if t.unattended() {
 			return a.skipForOwner(s, t, info, prep.Rule, d, v, scope)
@@ -105,7 +111,7 @@ func (a *Agent) runCall(ctx context.Context, s *session, t *task, c llm.ToolCall
 			s.mu.Unlock()
 		}
 		di.Action = string(rules.Allow)
-		return a.runAllowed(ctx, s, t, info, di, d, prep, gate)
+		return a.runAllowed(ctx, s, t, info, c.Arguments, di, d, prep, gate)
 	}
 }
 
@@ -162,7 +168,7 @@ func (a *Agent) leaksSecret(c llm.ToolCall, prep *tools.Prepared, effect tools.E
 }
 
 // runAllowed runs a decided call, unless access narrowed in the meantime.
-func (a *Agent) runAllowed(ctx context.Context, s *session, t *task, info ToolCallInfo, di *DecisionInfo, d rules.Decision, prep *tools.Prepared, gate accessGate) string {
+func (a *Agent) runAllowed(ctx context.Context, s *session, t *task, info ToolCallInfo, args string, di *DecisionInfo, d rules.Decision, prep *tools.Prepared, gate accessGate) string {
 	check := func() error {
 		if s.callTool(t, info.Tool) == nil {
 			return errors.New("tool access revoked. Nothing ran.")
@@ -175,7 +181,7 @@ func (a *Agent) runAllowed(ctx context.Context, s *session, t *task, info ToolCa
 	if err := check(); err != nil {
 		return a.reject(s, info, err.Error())
 	}
-	return a.finishCall(runner.WithAccessCheck(ctx, check), s, t, info, di, d, prep)
+	return a.finishCall(runner.WithAccessCheck(ctx, check), s, t, info, args, di, d, prep)
 }
 
 // skipForOwner declines a call that needs an answer nobody is there to give. The run goes on,
@@ -206,11 +212,11 @@ func (a *Agent) skipForOwner(s *session, t *task, info ToolCallInfo, rc rules.Ca
 }
 
 // finishCall runs a decided call.
-func (a *Agent) finishCall(ctx context.Context, s *session, t *task, info ToolCallInfo, di *DecisionInfo, d rules.Decision, prep *tools.Prepared) string {
+func (a *Agent) finishCall(ctx context.Context, s *session, t *task, info ToolCallInfo, args string, di *DecisionInfo, d rules.Decision, prep *tools.Prepared) string {
 	if a.onRead != nil && prep.Rule.Tool == "read" && prep.Rule.Path != "" {
 		a.onRead(prep.Rule.Path)
 	}
-	return a.execute(ctx, s, t, info, di, d, prep.Run)
+	return a.execute(ctx, s, t, info, args, di, d, prep.Run)
 }
 
 // reject answers a call that was never decided: unknown tool or bad arguments.
@@ -241,6 +247,7 @@ func (a *Agent) deny(s *session, t *task, info ToolCallInfo, di *DecisionInfo, d
 	if len(d.Rules) == 0 {
 		t.denials["(floor)"]++
 	}
+	s.work.observe(info, ToolResult{Output: msg, IsError: true}, false)
 	a.logEntry(s, entry{Type: entDenied, Call: &info, Decision: di, Text: msg})
 	s.emitLocked(Event{Type: EvToolDenied, Call: &info, Decision: di})
 	return msg

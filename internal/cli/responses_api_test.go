@@ -71,7 +71,7 @@ func TestResponsesAPIWithKey(t *testing.T) {
 		t.Fatal(got)
 	}
 	// Bad values are refused when the config loads.
-	for _, bad := range []string{"api = \"assistants\"\n", "reasoning_effort = \"max\"\n"} {
+	for _, bad := range []string{"api = \"assistants\"\n", "reasoning_effort = \"extreme\"\n"} {
 		_ = os.WriteFile(f, append(b, []byte(bad)...), 0o644)
 		if _, err := config.Load(f); err == nil || !strings.Contains(err.Error(), strings.SplitN(bad, " ", 2)[0]) {
 			t.Fatalf("%q: %v", bad, err)
@@ -174,7 +174,7 @@ func TestProtocolSaveAndRedirectIsolation(t *testing.T) {
 	defer src.Close()
 	base := src.URL + "/v1"
 	for _, api := range []string{"auto", "responses", "chat"} {
-		if err := SetupRoleOptions(p, "main", base, "gpt-6.2-sol", "synthetic-key", ModelOptions{api, "medium"}); err != nil {
+		if err := SetupRoleOptions(p, "main", base, "gpt-6.2-sol", "synthetic-key", ModelOptions{API: api, ReasoningEffort: "medium"}); err != nil {
 			t.Fatal(err)
 		}
 		if err := SetupRole(p, "main", base, "gpt-6.2-sol", ""); err != nil {
@@ -199,7 +199,7 @@ func TestProtocolSaveAndRedirectIsolation(t *testing.T) {
 			t.Fatal("catalog redirect")
 		}
 	}
-	if err := SetupRoleOptions(p, "main", base, "gpt-6.2-sol", "", ModelOptions{"auto", "default"}); err != nil {
+	if err := SetupRoleOptions(p, "main", base, "gpt-6.2-sol", "", ModelOptions{API: "auto", ReasoningEffort: "default"}); err != nil {
 		t.Fatal(err)
 	}
 	if m, _ := ModelOf(p, "main"); m.API != "" || m.ReasoningEffort != "" || m.Key != "main" {
@@ -223,7 +223,7 @@ func TestRoleProtocolMigrationAndCredentialIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := SetupRoleOptions(p, "main", a, "gpt-6.2-sol", "", ModelOptions{"chat", "low"}); err != nil {
+	if err := SetupRoleOptions(p, "main", a, "gpt-6.2-sol", "", ModelOptions{API: "chat", ReasoningEffort: "low"}); err != nil {
 		t.Fatal(err)
 	}
 	if m, _ := ModelOf(p, "main"); m.API != "chat" || m.ReasoningEffort != "low" || m.MaxTokens != 700 || m.WantsStreamUsage() {
@@ -244,7 +244,7 @@ func TestRoleProtocolMigrationAndCredentialIsolation(t *testing.T) {
 	if !ChangeRunnerPlan(t.Context(), p, "plan-model", func() error { return nil }) {
 		t.Fatal("plan setup")
 	}
-	if err := SetupRoleOptions(p, "main", a, "gpt-6.2-sol", "runner-key", ModelOptions{"responses", "medium"}); err != nil {
+	if err := SetupRoleOptions(p, "main", a, "gpt-6.2-sol", "runner-key", ModelOptions{API: "responses", ReasoningEffort: "medium"}); err != nil {
 		t.Fatal(err)
 	}
 	if m, source, _ := RunnerMain(p); m.API != "responses" || m.Provider != "" || source != "runner" {

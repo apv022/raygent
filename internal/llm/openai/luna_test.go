@@ -95,10 +95,16 @@ func TestLunaToolsRequestShape(t *testing.T) {
 	}
 }
 
-// A 400 about reasoning says what to change.
+// A 400 about reasoning says what to change, and is not retried without the owner's effort.
 func TestReasoning400IsActionable(t *testing.T) {
-	e := &APIError{Status: 400, Body: `{"error":{"message":"reasoning_effort is not supported with tools"}}`}
-	if !strings.Contains(e.Error(), `api = "responses"`) {
-		t.Fatal(e.Error())
+	n := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n++
+		http.Error(w, `{"error":{"message":"reasoning_effort is not supported with tools"}}`, 400)
+	}))
+	defer srv.Close()
+	_, err := (&Client{BaseURL: srv.URL, ReasoningEffort: "high"}).Stream(t.Context(), llm.Request{Model: "m"}, nil)
+	if llm.KindOf(err) != llm.ErrInvalid || !strings.Contains(err.Error(), `api = "responses"`) || n != 1 {
+		t.Fatal(err, n)
 	}
 }

@@ -10,6 +10,8 @@ import (
 	"github.com/apv022/raygent/internal/core"
 	"github.com/apv022/raygent/internal/learn"
 	"github.com/apv022/raygent/internal/llm"
+	"github.com/apv022/raygent/internal/remote"
+	"github.com/apv022/raygent/internal/sollink"
 	"github.com/apv022/raygent/internal/tools"
 	"github.com/apv022/sol/sdk/go/sol"
 )
@@ -51,6 +53,10 @@ func (a *App) registerActions(act *sol.Actions) {
 	act.Handle("raygent.learned", a.actLearned)
 	act.Handle("raygent.skill", a.actSkill)
 	act.Handle("raygent.forget", a.actForget)
+	act.Handle("raygent.skill_edit", a.actSkillEdit)
+	act.Handle("raygent.skill_import", a.actSkillImport)
+	act.Handle("raygent.fact", a.actFact)
+	act.Handle("raygent.offer", a.actOffer)
 	act.Handle("raygent.draft_skill", a.actDraftSkill)
 	act.Handle("raygent.artifacts", a.actArtifacts)
 	act.Handle("raygent.artifact", a.actArtifact)
@@ -63,6 +69,7 @@ func (a *App) registerActions(act *sol.Actions) {
 	act.Handle("raygent.coder_prepare", a.actCoderPrepare)
 	act.Handle("raygent.grants", a.actGrants)
 	act.Handle("raygent.grant", a.actGrant)
+	act.Handle("raygent.sol", a.actSol)
 	act.Handle("raygent.chatgpt", a.actChatGPT)
 	act.Handle("raygent.chatgpt_login", a.actChatGPTLogin)
 	act.Handle("raygent.chatgpt_wait", a.actChatGPTWait)
@@ -110,7 +117,7 @@ func (a *App) actSkill(ctx context.Context, c sol.Call) (any, error) {
 	if err := c.Decode(&in); err != nil {
 		return nil, sol.Errorf("bad_request", "bad arguments")
 	}
-	if (in.Action == "approve" || in.Action == "restore") && (!c.Caller.Self || c.Caller.IsAgent()) {
+	if (in.Action == "approve" || in.Action == "restore" || in.Action == "enable" || in.Action == "remove") && (!c.Caller.Self || c.Caller.IsAgent()) {
 		return nil, sol.ErrForbidden
 	}
 	if c.DryRun {
@@ -166,7 +173,10 @@ func (a *App) actDraftSkill(ctx context.Context, c sol.Call) (any, error) {
 // Setup is a new main model: an OpenAI-compatible endpoint, a model name and, when not empty,
 // its key (written to the node-local secrets file, never shown again).
 type Setup struct {
-	API             string `json:"api,omitempty"`
+	API string `json:"api,omitempty"`
+	// Provider is openai (any OpenAI-compatible endpoint), anthropic or google; empty goes by
+	// the endpoint.
+	Provider        string `json:"provider,omitempty"`
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 	// Role is main (default) or cheap; an empty model for cheap removes it.
 	Role    string `json:"role"`
@@ -476,7 +486,21 @@ func (a *App) actStatus(ctx context.Context, _ sol.Call) (any, error) {
 		"model":            st.Model,
 		"sandbox":          sandboxInfo{Available: sb.Available, Reason: sb.Reason, Landlock: sb.Landlock, NetNS: sb.NetNS, RootFS: sb.RootFS},
 		"note":             st.Note,
+		"runner":           st.Runner,
 	}, nil
+}
+
+// actSol is what the selected runner can see of the owner's Sol, for Settings.
+func (a *App) actSol(ctx context.Context, _ sol.Call) (any, error) {
+	v, ok := a.cfg.Core.(remote.SolViewer)
+	if !ok {
+		return nil, sol.Errorf("not_implemented", "this Raygent cannot describe Sol")
+	}
+	env, err := v.SolView(ctx)
+	if err != nil {
+		return nil, sol.Errorf("unavailable", err.Error())
+	}
+	return map[string]any{"sol": env, "report": env.Report(), "changes": env.Changes(), "agent_key_command": env.KeyCommand(), "agent_key_help": sollink.KeyHelp}, nil
 }
 
 func (a *App) settings() (SettingsPanel, error) {

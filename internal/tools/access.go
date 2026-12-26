@@ -18,6 +18,9 @@ const (
 	// runner (invitations, shares, pushes, uploads). Every level asks, unless the owner already
 	// answered for that kind of call.
 	EffectExternal
+	// EffectNotes changes one line of Raygent's own notes (memory, a suggestion). The owner
+	// gets a receipt and can undo it, so only Ask Every Time stops for it.
+	EffectNotes
 )
 
 func (e Effect) String() string {
@@ -26,6 +29,8 @@ func (e Effect) String() string {
 		return "read"
 	case EffectExternal:
 		return "external"
+	case EffectNotes:
+		return "notes"
 	}
 	return "change"
 }

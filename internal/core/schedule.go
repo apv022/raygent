@@ -216,8 +216,6 @@ func oneLineText(s string, n int) string {
 	return s
 }
 
-const jobIdle = 10 * time.Minute
-
 // scheduleDone lets a scheduled run end quietly or end its schedule.
 type scheduleDone struct {
 	s    *session

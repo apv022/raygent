@@ -152,29 +152,44 @@ func TestDirectFilesStatMiss(t *testing.T) {
 	}
 }
 
-func TestPlannerOwnerBoundary(t *testing.T) {
+// Auto mode runs only routine edits as the owner. Everything that deletes, shares, pays, holds a
+// secret, belongs to Sol or a vault, or has an unknown verb goes to Sol's own approval.
+func TestAutoModeOwnerBoundary(t *testing.T) {
+	t.Setenv("RAYGENT_SOL_AGENT_KEY", "off")
+	ctx := context.Background()
+	people := &sol.Schema{Type: "object", Properties: map[string]*sol.Schema{"people": {Type: "array"}}}
+	secret := &sol.Schema{Type: "object", Properties: map[string]*sol.Schema{"pass": {Type: "string", Secret: true}}}
 	for _, tc := range []struct {
-		name, person string
-		want         bool
+		spec sol.ActionSpec
+		want Route
 	}{
-		{"tasks.add", "", true}, {"calendar.update", "", true}, {"tasks.add", "other", false},
-		{"tasks.delete", "", false}, {"calendar.share", "", false}, {"calendar.invite", "", false}, {"tasks.future", "", false},
+		{sol.ActionSpec{Name: "tasks.add", Effect: "write"}, RouteOwner},
+		{sol.ActionSpec{Name: "calendar.update", Effect: "write", Approval: "never"}, RouteOwner},
+		{sol.ActionSpec{Name: "zeta.create_thing", Effect: "write"}, RouteOwner},
+		{sol.ActionSpec{Name: "zeta.launch", Effect: "write"}, RouteInbox},
+		{sol.ActionSpec{Name: "tasks.delete", Effect: "destructive"}, RouteInbox},
+		{sol.ActionSpec{Name: "files.delete", Effect: "destructive", Approval: "agents"}, RouteInbox},
+		{sol.ActionSpec{Name: "calendar.share", Effect: "write"}, RouteInbox},
+		{sol.ActionSpec{Name: "calendar.add_guests", Effect: "write", Input: people}, RouteInbox},
+		{sol.ActionSpec{Name: "coin.send", Effect: "write"}, RouteInbox},
+		{sol.ActionSpec{Name: "tasks.add", Effect: "write", Approval: "always"}, RouteInbox},
+		{sol.ActionSpec{Name: "tasks.add", Effect: "write", OutputSecret: true}, RouteInbox},
+		{sol.ActionSpec{Name: "zeta.add", Effect: "write", Input: secret}, RouteInbox},
+		{sol.ActionSpec{Name: "solcrypt.add", Effect: "write"}, RouteInbox},
+		{sol.ActionSpec{Name: "sol.theme.set", Effect: "write"}, RouteInbox},
+		{sol.ActionSpec{Name: "solcrypt.get", Effect: "read", OutputSecret: true}, RouteInbox},
+		{sol.ActionSpec{Name: "tasks.list", Effect: "read"}, RouteRead},
 	} {
-		a := sol.ActionSpec{Name: tc.name, Effect: sol.EffectWrite}
-		l := Link{catalog: []sol.ActionSpec{a}, fetched: time.Now()}
-		check := func(want bool) {
-			t.Helper()
-			if l.useOwner(context.Background(), tc.name, tc.person) != want {
-				t.Errorf("%s %q owner expected %v", tc.name, tc.person, want)
+		for _, confirmed := range []bool{false, true} { // a yes in Raygent never widens Auto mode
+			if got := (&Link{Direct: true}).Route(ctx, tc.spec, "", confirmed); got != tc.want {
+				t.Errorf("%s: %s, want %s", tc.spec.Name, got, tc.want)
 			}
 		}
-		check(false)
-		l.Direct = true
-		check(tc.want)
-		l.catalog[0].OutputSecret = true
-		check(false)
-		l.catalog[0].OutputSecret = false
-		l.catalog[0].Approval = sol.ApprovalAlways
-		check(false)
+		if got := (&Link{}).Route(ctx, tc.spec, "", false); got == RouteOwner {
+			t.Errorf("%s ran as the owner without Auto mode", tc.spec.Name)
+		}
+		if got := (&Link{Direct: true}).Route(ctx, tc.spec, "bob", true); got != RoutePerson {
+			t.Errorf("%s for a contact: %s", tc.spec.Name, got)
+		}
 	}
 }

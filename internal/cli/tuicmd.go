@@ -106,13 +106,21 @@ func askModel(g globals, env Env) error {
 		}
 		return line
 	}
-	fmt.Fprintln(env.Stderr, "Raygent needs a model: any OpenAI-compatible endpoint.")
+	fmt.Fprintln(env.Stderr, "Raygent needs a model: any OpenAI-compatible endpoint, or Anthropic or Gemini directly.")
 	fmt.Fprintln(env.Stderr, "  OpenAI      https://api.openai.com/v1      e.g. gpt-4.1-mini")
 	fmt.Fprintln(env.Stderr, "  OpenRouter  https://openrouter.ai/api/v1   e.g. qwen/qwen3-coder")
+	fmt.Fprintln(env.Stderr, "  Anthropic   https://api.anthropic.com       e.g. claude-opus-5-6")
+	fmt.Fprintln(env.Stderr, "  Gemini      https://generativelanguage.googleapis.com   e.g. gemini-3.8-flash")
+	fmt.Fprintln(env.Stderr, "  Ollama      http://127.0.0.1:11434/v1      e.g. qwen3-coder:30b")
 	url := ask("Endpoint", "https://api.openai.com/v1")
 	def := "gpt-4.1-mini"
-	if strings.Contains(url, "openrouter") {
+	switch {
+	case strings.Contains(url, "openrouter"):
 		def = "qwen/qwen3-coder"
+	case config.NativeProvider(url) == config.ProviderAnthropic:
+		def = "claude-opus-5-6"
+	case config.NativeProvider(url) == config.ProviderGoogle:
+		def = "gemini-3.8-flash"
 	}
 	model := ask("Model", def)
 	fmt.Fprint(env.Stderr, "API key (not shown): ")

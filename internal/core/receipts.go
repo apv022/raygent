@@ -23,12 +23,19 @@ var validRequest = regexp.MustCompile("^[0-9a-f]{32}$")
 const entAdmission = "follow_up"
 const entReceipt = "follow_up_result"
 
+// followUp is one thing that starts or joins a task: a message of the owner, or a schedule, a
+// notice or a message of the engine's own.
 type followUp struct {
-	zone     string
-	job      *scheduled
-	id, text string
-	queued   bool
+	zone        string
+	job         *scheduled
+	notice      *Notice
+	runner, why string // the engine's message and why, shown quietly
+	id, text    string
+	queued      bool
 }
+
+func (f followUp) fromOwner() bool { return f.job == nil && f.notice == nil && f.runner == "" }
+
 type receipt struct {
 	digest string
 	state  EventType
