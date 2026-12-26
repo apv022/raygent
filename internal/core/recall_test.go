@@ -30,6 +30,7 @@ func TestRecallAfterRestart(t *testing.T) {
 		sc := &script{steps: []func(llm.Request) llm.Response{step, say("ok")}}
 		b := newGrantAgent(t, sc, env)
 		defer b.Close()
+		b.access = (&memAccess{}).ctl() // Ask Before Changes
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
 		info, err := b.Start(ctx, NewSession{Mode: ModeChat, Prompt: "find it", Grants: []string{"skills"}})
@@ -103,6 +104,7 @@ func TestHistoryApprovalIsolation(t *testing.T) {
 	}
 	sc.steps = append(sc.steps, say("done"))
 	a := newGrantAgent(t, sc, &grantEnv{})
+	a.access = (&memAccess{}).ctl()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	info, err := a.Start(ctx, NewSession{Mode: ModeChat, Prompt: "look up missing", Grants: []string{"skills"}})
@@ -122,10 +124,10 @@ func TestHistoryApprovalIsolation(t *testing.T) {
 			continue
 		}
 		count++
-		if !e.Confirm.OnceOnly || !strings.Contains(e.Confirm.Reason, "dated excerpts") {
+		if !strings.Contains(e.Confirm.Reason, "dated excerpts") {
 			t.Fatal(e.Confirm)
 		}
-		if err = a.Confirm(ctx, info.ID, e.Confirm.ID, AnswerTask); err != nil {
+		if err = a.Confirm(ctx, info.ID, e.Confirm.ID, AnswerOnce); err != nil {
 			t.Fatal(err)
 		}
 	}

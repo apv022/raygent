@@ -106,6 +106,12 @@ func testChatDispatch(t *testing.T, ctx context.Context, client, host *hotCore, 
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Full Access cancels without asking. There is no Podman to stop in this fixture, so the
+	// level is saved and the stop is reported as unconfirmed.
+	_, _ = client.SetChatAccess(ctx, "changes")
+	if st, err := client.ChatAccess(ctx); err != nil || st.Mode != core.AccessChanges {
+		t.Fatal(st, err)
+	}
 	sawStatus := false
 	for _, answer := range []core.Answer{core.AnswerDeny, core.AnswerOnce} {
 		if err := client.Prompt(ctx, chat.ID, "cancel child"); err != nil {
@@ -124,7 +130,7 @@ func testChatDispatch(t *testing.T, ctx context.Context, client, host *hotCore, 
 				if ev.Type != core.EvConfirm {
 					continue
 				}
-				if !sawStatus || !ev.Confirm.OnceOnly || ev.Confirm.Call.Tool != "coder_task" {
+				if !sawStatus || ev.Confirm.Call.Tool != "coder_task" {
 					t.Fatal(ev.Confirm)
 				}
 				if err := client.Confirm(ctx, chat.ID, ev.Confirm.ID, answer); err != nil {

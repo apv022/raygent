@@ -1,9 +1,6 @@
 package tools
 
-import (
-	"path"
-	"strings"
-)
+import "strings"
 
 // Effect is what a prepared call can do, for the Chat access levels (docs/CHAT-ACCESS.md). The
 // core compares it with the owner's chosen level at the execution boundary; the model never
@@ -18,7 +15,8 @@ const (
 	// misclassified command still cannot write there.
 	EffectRead
 	// EffectExternal publishes, shares or transmits data to someone or somewhere outside the
-	// runner (invitations, shares, an upload from a networked Workbox). Full Access still asks.
+	// runner (invitations, shares, pushes, uploads). Every level asks, unless the owner already
+	// answered for that kind of call.
 	EffectExternal
 	// EffectNotes changes one line of Raygent's own notes (memory, a suggestion). The owner
 	// gets a receipt and can undo it, so only Ask Every Time stops for it.
@@ -326,63 +324,4 @@ func splitShell(script string) ([][]shellWord, bool) {
 	}
 	endSeg()
 	return segs, true
-}
-
-// outboundCommands send data off the runner from a networked Workbox.
-var outboundCommands = map[string]bool{"scp": true, "sftp": true, "rsync": true, "ssh": true, "nc": true, "ncat": true, "socat": true, "ftp": true, "sol": true, "curl": true, "wget": true, "git": true, "npm": true, "yarn": true, "pnpm": true, "cargo": true, "twine": true, "gh": true, "docker": true, "podman": true, "gem": true, "uv": true}
-
-// Outbound reports whether a script in a networked Workbox plainly sends data away: an upload,
-// a push or a remote shell, in command position. It cannot see what a program does at run
-// time; the default Workbox is offline, and docs/CHAT-ACCESS.md says what Full Access leaves to
-// the owner.
-func Outbound(script string) bool {
-	pieces := strings.FieldsFunc(script, func(r rune) bool { return strings.ContainsRune(";&|\n()`", r) })
-	for _, piece := range pieces {
-		f := strings.Fields(piece)
-		for len(f) > 0 && (f[0] == "sudo" || f[0] == "exec" || f[0] == "then" || f[0] == "do" || f[0] == "time" || f[0] == "!" || strings.Contains(f[0], "=")) {
-			f = f[1:]
-		}
-		if len(f) == 0 {
-			continue
-		}
-		f[0] = path.Base(f[0])
-		if !outboundCommands[f[0]] {
-			continue
-		}
-		rest := " " + strings.Join(f[1:], " ") + " "
-		switch f[0] {
-		case "npm", "pnpm", "yarn", "cargo", "twine", "podman", "docker", "gem", "uv", "git":
-			if hasAny(rest, " push ", " send-email ", " remote add ", " publish ", " upload ", " release ", " unpublish ", " login ") {
-				return true
-			}
-		case "curl":
-			for _, arg := range f[1:] {
-				if strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && strings.ContainsAny(arg, "dFTXHKb") {
-					return true
-				}
-			}
-			if hasAny(rest, " --request", " --header", " --cookie", " --config", " --url-query", " --user") {
-				return true
-			}
-			if hasAny(rest, " -d", " --data", " -F", " --form", " -T", " --upload-file", " -X POST", " -X PUT", " -XPOST", " -XPUT", " --json") {
-				return true
-			}
-		case "wget":
-			if hasAny(rest, " --post-data", " --post-file", " --method=POST", " --method=PUT", " --body-") {
-				return true
-			}
-		default:
-			return true
-		}
-	}
-	return false
-}
-
-func hasAny(s string, subs ...string) bool {
-	for _, x := range subs {
-		if strings.Contains(s, x) {
-			return true
-		}
-	}
-	return false
 }

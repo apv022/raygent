@@ -76,7 +76,7 @@ func TestChatUsesTheOwnersSol(t *testing.T) {
 		call(tc("c", "sol_do", map[string]any{"action": "zeta.add", "items": []any{map[string]string{"name": "fern"}, map[string]string{"name": "moss"}}})),
 		say("Added both."))
 	got := asks(t, a, ModeChat, "Add my fern and moss")
-	if len(got) != 1 || !strings.Contains(got[0], "sol do zeta.add (2 items)") {
+	if len(got) != 1 || !strings.Contains(got[0], "zeta.add") {
 		t.Fatalf("asked: %q", got)
 	}
 	if n := len(w.Rows("zeta")); n != 2 {

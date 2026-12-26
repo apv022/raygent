@@ -21,14 +21,12 @@ func AccessProject(ctx context.Context) SessionID {
 }
 
 func (s *session) projectAccessLocked() AccessState {
-	m := s.info.ProjectAccess
-	label := AccessLabels[m]
-	if m == "" {
-		label = "Project rules"
-	}
+	// A task without a choice runs at Full Access: the project folder is its whole world.
+	m := s.modeLocked()
 	return AccessState{
 		Project: s.info.ID, Root: s.info.Project, RootKind: "project", Node: s.a.node,
-		Network: s.info.ProjectNetwork == "pasta", Mode: m, Label: label, Default: m == "", Available: true,
+		Network: s.info.ProjectNetwork == "pasta", Mode: m, Label: AccessLabels[m], Default: s.info.ProjectAccess == "", Available: true,
+		Always:   s.a.approvals.list(s.placeLocked()),
 		Revision: s.a.accessID + "/" + string(s.info.ID) + "/" + s.projectRev,
 	}
 }
@@ -57,12 +55,19 @@ func (a *Agent) projectAccess(ctx context.Context, set AccessMode) (AccessState,
 		return AccessState{}, err
 	}
 	s.info.ProjectAccess, s.projectRev = set, rev
-	// Never widen an in-flight request or reuse an old confirmation.
-	if s.task != nil {
-		s.task.cancel(ErrCanceled)
-		clear(s.task.pending)
+	narrowed := set == AccessOff || set.rank() < before.Mode.rank()
+	if set == AccessOff {
+		if err := a.approvals.drop(s.placeLocked()); err != nil {
+			a.log.Error("standing approvals not cleared", "err", err)
+		}
 	}
-	if set == AccessOff || set.rank() < before.Mode.rank() || before.Default && set != AccessFull {
+	// Widening applies from the next call and answers an open prompt. Narrowing ends the task,
+	// because its container may hold work started under the wider level.
+	s.accessChangedLocked(narrowed)
+	if narrowed {
+		if s.task != nil {
+			s.task.cancel(ErrCanceled)
+		}
 		stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer cancel()
 		if p.StopTask(stop, string(id), s.info.Project) != nil {

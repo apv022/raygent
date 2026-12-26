@@ -5,16 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-
-	"github.com/apv022/raygent/internal/rules"
-	"github.com/apv022/raygent/internal/tools"
 )
 
-// AccessMode is the owner's Chat access level on this runner (docs/CHAT-ACCESS.md). It is set
-// only through SetChatAccess, which the authenticated owner reaches through the UI or a paired
-// device's Settings; no tool offers it, and it is stored on the runner, outside SolDrive and
-// outside anything the Workbox mounts. The core enforces it for Chat sessions at the tool
-// boundary, on top of the rules (whichever is stricter wins).
+// AccessMode is the owner's access level (docs/CHAT-ACCESS.md): one for Chat on this runner, one
+// for each Coder task. It is set only through SetChatAccess, which the authenticated owner
+// reaches through the UI or a paired device's Settings; no tool offers it, and it is stored on
+// the runner, outside SolDrive and anything the Workbox mounts. decidePolicy gives the three
+// levels the same meaning everywhere.
 type AccessMode string
 
 const (
@@ -23,8 +20,8 @@ const (
 	// AccessChanges runs reads without asking and asks before anything that may change state.
 	// It is the default when nothing was chosen.
 	AccessChanges AccessMode = "changes"
-	// AccessFull runs reads and changes without asking; publication, sharing and other
-	// transmission to someone else still ask.
+	// AccessFull never asks for ordinary work. Publishing, messages to other people, acting on
+	// another machine and sending a secret out still ask.
 	AccessFull AccessMode = "full"
 	// AccessOff revokes the Workbox: no shell, no files, no previews in Chat on this runner.
 	// Other Chat tools follow Ask Before Changes.
@@ -82,6 +79,8 @@ type AccessState struct {
 	Network   bool       `json:"network,omitempty"`
 	Available bool       `json:"available"`
 	Reason    string     `json:"reason,omitempty"`
+	// Always lists the kinds of call the owner allowed for good here. Revoking access clears them.
+	Always []string `json:"always,omitempty"`
 }
 
 // ChatAccess connects the core to the runner's stored level and Workbox.
@@ -131,6 +130,7 @@ func (a *Agent) accessLocked() AccessState {
 		st.Mode, st.Reason = AccessOff, "Chat file access is blocked because the stored choice or mount could not be verified."
 	}
 	st.Label = AccessLabels[st.Mode]
+	st.Always = a.approvals.list("chat")
 	return st
 }
 
@@ -179,8 +179,14 @@ func (a *Agent) SetChatAccess(ctx context.Context, mode string) (AccessState, er
 	}
 	a.accessGen++
 	a.accessMu.Unlock()
-	a.dropTaskApprovals()
-	if (m == AccessOff || m.rank() < before.Mode.rank()) && a.access.Tighten != nil {
+	narrowed := m == AccessOff || m.rank() < before.Mode.rank()
+	if m == AccessOff {
+		if err := a.approvals.drop("chat"); err != nil {
+			a.log.Error("standing approvals not cleared", "err", err)
+		}
+	}
+	a.chatAccessChanged(narrowed)
+	if narrowed && a.access.Tighten != nil {
 		if err := a.access.Tighten(context.WithoutCancel(ctx)); err != nil {
 			return AccessState{}, fmt.Errorf("level saved, but stopping running jobs is unconfirmed. Retry revocation: %w", err)
 		}
@@ -189,7 +195,7 @@ func (a *Agent) SetChatAccess(ctx context.Context, mode string) (AccessState, er
 	return a.ChatAccess(ctx)
 }
 
-func (a *Agent) dropTaskApprovals() {
+func (a *Agent) chatAccessChanged(narrowed bool) {
 	a.mu.Lock()
 	ss := make([]*session, 0, len(a.sessions))
 	for _, s := range a.sessions {
@@ -198,12 +204,8 @@ func (a *Agent) dropTaskApprovals() {
 	a.mu.Unlock()
 	for _, s := range ss {
 		s.mu.Lock()
-		if s.task != nil && s.info.Mode == ModeChat {
-			s.task.approvals = map[string]bool{}
-			for id, ch := range s.task.pending {
-				delete(s.task.pending, id)
-				ch <- AnswerDeny
-			}
+		if s.info.Mode == ModeChat {
+			s.accessChangedLocked(narrowed)
 		}
 		s.mu.Unlock()
 	}
@@ -212,51 +214,4 @@ func (a *Agent) dropTaskApprovals() {
 // workboxTool reports whether a Chat tool uses the Workbox (the grant AccessOff revokes).
 func workboxTool(name string) bool {
 	return name == "run" || name == "preview_start" || name == "preview_stop"
-}
-
-// accessDecision is the level's answer for one call: allow, confirm or deny, with the reason
-// the owner and the model see.
-func accessDecision(m AccessMode, tool string, e tools.Effect) rules.Decision {
-	label := "Chat access " + AccessLabels[m]
-	if tool == "shell" {
-		label = "Project access " + AccessLabels[m]
-	}
-	what := map[tools.Effect]string{
-		tools.EffectRead:     "it reads",
-		tools.EffectChange:   "it may change files or state",
-		tools.EffectExternal: "it may publish, share or send data to someone else",
-		tools.EffectNotes:    "it changes one line of Raygent's own notes",
-	}[e]
-	allow := rules.Decision{Action: rules.Allow, Reason: label + ": " + what}
-	ask := rules.Decision{Action: rules.Confirm, Reason: label + ": " + what + ", so it waits for the owner"}
-	if tool == "shell" && m == AccessOff {
-		return rules.Decision{Action: rules.Deny, Reason: "project shell access revoked"}
-	}
-	if workboxTool(tool) && m == AccessOff {
-		return rules.Decision{Action: rules.Deny, Reason: "the owner revoked Chat file access on this runner: nothing was run. Say that file access is revoked and that the owner can choose an access level in Chat"}
-	}
-	switch m {
-	case AccessFull:
-		if e == tools.EffectExternal {
-			return ask
-		}
-		return allow
-	case AccessChanges, AccessOff:
-		if e == tools.EffectRead || e == tools.EffectNotes {
-			return allow
-		}
-		return ask
-	}
-	return ask
-}
-
-// stricter combines the rules' decision with the access level's: deny over confirm over allow.
-func stricter(d, acc rules.Decision) (rules.Decision, bool) {
-	order := map[rules.Action]int{rules.Allow: 0, rules.Confirm: 1, rules.Deny: 2}
-	if order[acc.Action] > order[d.Action] || acc.Action == rules.Confirm && d.Action == rules.Confirm {
-		acc.Rules = d.Rules
-		acc.Taints = d.Taints
-		return acc, true
-	}
-	return d, false
 }

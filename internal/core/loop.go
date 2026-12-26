@@ -32,10 +32,10 @@ var errInterrupted = errors.New("interrupted by the owner's new message")
 func (a *Agent) startTaskLocked(s *session, prompts []followUp) {
 	ctx, cancel := context.WithCancelCause(a.ctx)
 	t := &task{
+		clock:     time.Now(),
 		cancel:    cancel,
 		done:      make(chan struct{}),
 		started:   a.now(),
-		clock:     time.Now(),
 		pending:   map[string]chan Answer{},
 		approvals: map[string]bool{},
 		denials:   map[string]int{},
@@ -68,9 +68,9 @@ func (a *Agent) startTaskLocked(s *session, prompts []followUp) {
 	a.wg.Add(1)
 	go func() {
 		defer a.wg.Done()
-		defer cancel(nil)
 		stopTimer := a.watchTime(s, t)
 		defer stopTimer()
+		defer cancel(nil)
 		answer, err := a.runTask(ctx, s, t, prompts)
 		if note, paused := a.pauseNote(s, t, err); paused {
 			answer, t.outcome = note, OutcomePaused
@@ -83,17 +83,18 @@ func (a *Agent) startTaskLocked(s *session, prompts []followUp) {
 // to answer a confirmation does not count.
 func (a *Agent) watchTime(s *session, t *task) func() bool {
 	var timer *time.Timer
+	s.mu.Lock() // the callback below takes it, so timer is set by then
+	defer s.mu.Unlock()
 	timer = time.AfterFunc(a.limits.MaxTaskTime, func() {
 		s.mu.Lock()
-		left := a.limits.MaxTaskTime - t.activeLocked()
-		s.mu.Unlock()
-		if left > 0 {
+		defer s.mu.Unlock()
+		if left := a.limits.MaxTaskTime - t.activeLocked(); left > 0 {
 			timer.Reset(max(left, 10*time.Millisecond))
 			return
 		}
 		t.cancel(errTimeLimit)
 	})
-	return func() bool { return timer.Stop() }
+	return timer.Stop
 }
 
 // activeLocked is the task's working time so far. s.mu must be held.

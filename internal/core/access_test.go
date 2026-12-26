@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -259,8 +260,7 @@ func TestRevokeDuringTask(t *testing.T) {
 	}
 }
 
-// "For this task" approvals end when access narrows; Always from an access prompt is never
-// saved as a rule.
+// Approvals end when access narrows; Always from an access prompt is never saved as a rule.
 func TestNarrowingDropsTaskApprovals(t *testing.T) {
 	saved := 0
 	e := newAccessAgent(t, call(runCall("a", "touch /work/x")), call(runCall("b", "touch /work/x")), say("done"))
@@ -282,7 +282,7 @@ func TestNarrowingDropsTaskApprovals(t *testing.T) {
 		if ev.Type == EvConfirm {
 			asks++
 			if asks == 1 {
-				e.a.Confirm(ctx, info.ID, ev.Confirm.ID, AnswerAlways) // becomes "for this task"
+				e.a.Confirm(ctx, info.ID, ev.Confirm.ID, AnswerAlways)
 				continue
 			}
 			e.a.Confirm(ctx, info.ID, ev.Confirm.ID, AnswerDeny)
@@ -309,26 +309,141 @@ func TestParseAccess(t *testing.T) {
 	}
 }
 
-func TestEachApprovalIsForOneInvocation(t *testing.T) {
+// One answer covers the same kind of call for the task, or for good with "always".
+func TestApprovalCoversTheSameKind(t *testing.T) {
 	for _, m := range []string{"ask", "changes", "full"} {
-		for _, ans := range []Answer{AnswerTask, AnswerAlways} {
-			c := runCall("a", "touch /work/note")
-			if m == "ask" {
-				c = runCall("a", "ls /work")
-			}
+		for _, ans := range []Answer{AnswerOnce, AnswerTask, AnswerAlways} {
+			c, next, other := runCall("a", "touch /work/note"), runCall("b", "touch /work/second"), runCall("c", "mkdir /work/dir")
 			if m == "full" {
-				c = tc("a", "calendar", map[string]any{"action": "calendar.share", "args": map[string]string{"person": "fixture"}})
+				share := func(id, who string) llm.ToolCall {
+					return tc(id, "calendar", map[string]any{"action": "calendar.share", "args": map[string]string{"person": who}})
+				}
+				c, next, other = share("a", "ana"), share("b", "ana"), share("c", "bo")
 			}
-			next := c
-			next.ID = "b"
-			e := newAccessAgent(t, call(c), call(next), say("done"))
+			e := newAccessAgent(t, call(c), call(next), call(other), say("done"), call(next), say("again"))
 			if _, err := e.a.SetChatAccess(t.Context(), m); err != nil {
 				t.Fatal(err)
 			}
-			if _, n := e.drive(t, "repeat", ans); n != 2 {
-				t.Fatalf("%s %s: %d prompts", m, ans, n)
+			want := map[Answer]int{AnswerOnce: 3, AnswerTask: 2, AnswerAlways: 2}[ans]
+			if _, n := e.drive(t, "repeat", ans); n != want {
+				t.Fatalf("%s %s: %d prompts, want %d", m, ans, n, want)
+			}
+			// A new chat remembers only "always".
+			want = 1
+			if ans == AnswerAlways {
+				want = 0
+			}
+			if _, n := e.drive(t, "later", ans); n != want {
+				t.Fatalf("%s %s: %d prompts in a later chat, want %d", m, ans, n, want)
 			}
 		}
+	}
+}
+
+// Always is remembered across a restart, ends at a stricter level and is cleared by revoking.
+func TestAlwaysPersistsAndRevokes(t *testing.T) {
+	e := newAccessAgent(t, call(runCall("a", "touch /work/x")), say("done"))
+	if _, n := e.drive(t, "first", AnswerAlways); n != 1 {
+		t.Fatal(n)
+	}
+	st, err := e.a.ChatAccess(t.Context())
+	if err != nil || len(st.Always) != 1 || !strings.Contains(st.Always[0], "touch") {
+		t.Fatal(st, err)
+	}
+	fresh := openApprovals(e.a.state)
+	if !fresh.allows("chat", AccessChanges, []string{"run touch"}) || !fresh.allows("chat", AccessFull, []string{"run touch"}) {
+		t.Fatal("lost after a restart")
+	}
+	if fresh.allows("chat", AccessAsk, []string{"run touch"}) || fresh.allows("project:/x", AccessFull, []string{"run touch"}) || fresh.allows("chat", AccessFull, []string{"run touch", "run rm"}) || fresh.allows("chat", AccessFull, nil) {
+		t.Fatal("too wide")
+	}
+	if _, err := e.a.SetChatAccess(t.Context(), "off"); err != nil {
+		t.Fatal(err)
+	}
+	if openApprovals(e.a.state).allows("chat", AccessFull, []string{"run touch"}) {
+		t.Fatal("survived revocation")
+	}
+}
+
+// Widening while a prompt is open answers it at the new level, and the task goes on.
+func TestWideningAnswersOpenPrompt(t *testing.T) {
+	e := newAccessAgent(t, call(runCall("a", "touch /work/note")), say("done"))
+	ctx := t.Context()
+	info, err := e.a.Start(ctx, NewSession{Prompt: "pending", Mode: ModeChat, Grants: []string{"run"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch, _ := e.a.Events(ctx, info.ID, 0)
+	asks := 0
+	for ev := range ch {
+		if ev.Type == EvConfirm {
+			asks++
+			if _, err := e.a.SetChatAccess(ctx, "full"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if ev.Type == EvError {
+			t.Fatal(ev.Text)
+		}
+		if ev.Type == EvDone {
+			break
+		}
+	}
+	if asks != 1 || e.run.count() != 1 {
+		t.Fatal(asks, e.run.count())
+	}
+}
+
+// Ten calls of one kind in one reply need one answer.
+func TestOneAnswerForParallelCalls(t *testing.T) {
+	var calls []llm.ToolCall
+	for i := range 10 {
+		calls = append(calls, runCall(fmt.Sprint("c", i), fmt.Sprintf("touch /work/%d", i)))
+	}
+	e := newAccessAgent(t, call(calls...), say("done"))
+	ctx := t.Context()
+	info, _ := e.a.Start(ctx, NewSession{Prompt: "many", Mode: ModeChat, Grants: []string{"run"}})
+	ch, _ := e.a.Events(ctx, info.ID, 0)
+	answered := false
+	for ev := range ch {
+		if ev.Type == EvConfirm && !answered {
+			answered = true
+			if err := e.a.Confirm(ctx, info.ID, ev.Confirm.ID, AnswerTask); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if ev.Type == EvDone || ev.Type == EvError {
+			break
+		}
+	}
+	if e.run.count() != 10 {
+		t.Fatal(e.run.count())
+	}
+}
+
+// Time spent waiting for the owner does not use up the task.
+func TestWaitingDoesNotCountAgainstTheTask(t *testing.T) {
+	e := newAccessAgent(t, call(runCall("a", "touch /work/note")), say("done"))
+	e.a.limits.MaxTaskTime = 300 * time.Millisecond
+	ctx := t.Context()
+	info, _ := e.a.Start(ctx, NewSession{Prompt: "slow owner", Mode: ModeChat, Grants: []string{"run"}})
+	ch, _ := e.a.Events(ctx, info.ID, 0)
+	for ev := range ch {
+		if ev.Type == EvConfirm {
+			time.Sleep(600 * time.Millisecond)
+			if err := e.a.Confirm(ctx, info.ID, ev.Confirm.ID, AnswerOnce); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if ev.Type == EvError {
+			t.Fatal(ev.Text)
+		}
+		if ev.Type == EvDone {
+			break
+		}
+	}
+	if e.run.count() != 1 {
+		t.Fatal("not run")
 	}
 }
 
@@ -342,9 +457,6 @@ func TestApprovalDoesNotSurviveSwitchAndBack(t *testing.T) {
 	ch, _ := e.a.Events(ctx, info.ID, 0)
 	for ev := range ch {
 		if ev.Type == EvConfirm {
-			if !ev.Confirm.OnceOnly {
-				t.Fatal("offered reusable approval")
-			}
 			for _, mode := range []string{"ask", "changes"} {
 				if _, err := e.a.SetChatAccess(ctx, mode); err != nil {
 					t.Fatal(err)

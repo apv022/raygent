@@ -201,7 +201,7 @@ func TestNativeFollowUp(t *testing.T) {
 			for ev := range ch {
 				if ev.Type == core.EvConfirm {
 					approvals++
-					if ev.Confirm.Call.Tool != "follow_up" || !ev.Confirm.OnceOnly {
+					if ev.Confirm.Call.Tool != "follow_up" {
 						t.Fatalf("unexpected approval %s", ev.Confirm.Call.Tool)
 					}
 					answer := core.AnswerOnce

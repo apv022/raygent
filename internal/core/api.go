@@ -98,6 +98,9 @@ type SessionInfo struct {
 	State    State     `json:"state"`
 	Tainted  bool      `json:"tainted"`
 	Parent   SessionID `json:"parent,omitempty"`
+	// WaitingApprovals are steps an unattended run skipped because they needed the owner.
+	// Confirm answers them; allowing one tells the chat to do that step now.
+	WaitingApprovals []ConfirmInfo `json:"waiting_approvals,omitempty"`
 	// Plan is the current objective and progress, nil when the chat has none.
 	Plan *PlanInfo `json:"plan,omitempty"`
 	// Processes are this chat's live background processes.
@@ -299,13 +302,16 @@ type DecisionInfo struct {
 
 // ConfirmInfo is a pending confirmation.
 type ConfirmInfo struct {
-	OnceOnly bool         `json:"once_only,omitempty"`
-	ID       string       `json:"id"`
-	Call     ToolCallInfo `json:"call"`
-	Rules    []string     `json:"rules"`
-	Reason   string       `json:"reason"`
-	Node     string       `json:"node"`
-	Match    string       `json:"match"` // what "always" would save, shown before saving
+	OnceOnly bool `json:"once_only,omitempty"`
+	// Later is set when an unattended run skipped the step: nothing is waiting, and the owner
+	// can answer at any time, also after the run ended.
+	Later  bool         `json:"later,omitempty"`
+	ID     string       `json:"id"`
+	Call   ToolCallInfo `json:"call"`
+	Rules  []string     `json:"rules"`
+	Reason string       `json:"reason"`
+	Node   string       `json:"node"`
+	Match  string       `json:"match"` // what "for this task" and "always" cover, in words
 }
 
 // Answer to a confirmation.
