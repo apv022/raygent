@@ -4,6 +4,8 @@
 // starts the page: each part lives in its own module.
 import { open, renderAll, renderHead, restoreDraft } from '/chat.js';
 import { enterCoder } from '/coder.js';
+import { startTicks } from '/dom.js';
+import { fmtClock, fmtSpan } from '/lib.js';
 import { loadLearned } from '/memory.js';
 import { loadSettings, loadStatus, showStatus } from '/settings.js';
 import { listStream, renderSessions } from '/sidebar.js';
@@ -15,6 +17,7 @@ import '/panes.js';
 // ---------- start ----------
 
 listStream();
+startTicks((ms, t) => (t.classList.contains('plan-e') ? fmtSpan : fmtClock)(ms));
 loadStatus().then((s) => {
   if (s && !s.remote) loadLearned();
   renderHead();

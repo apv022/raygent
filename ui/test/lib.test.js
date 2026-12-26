@@ -1,7 +1,9 @@
 // Tests for ui/lib.js: the timeline reducer, the markdown renderer and helpers. Run with
 // `make browser-test` (headless Firefox, no Node).
 import { test, assert } from '/kit/testing.js';
-import { Timeline, markdown, modeOf, artifactFileName, speakable, speechParts, agentName, agentIcon, spokenPrompt, unspoken, VOICE_TAG, runnerLabel, turnLabel, turnModel, clampPane, diffLines, changeGroups, taskChangeCount, handoff, fileBlock, splitAttachments, fileSize, artifactSegments, patchOf, Catalogs, pickerOptions, libraryTimeline, libraryPrompt, webLinks } from '../lib.js';
+import { Timeline, markdown, modeOf, artifactFileName, speakable, speechParts, agentName, agentIcon, spokenPrompt, unspoken, VOICE_TAG, runnerLabel, turnModel, clampPane, diffLines, changeGroups, taskChangeCount, handoff, fileBlock, splitAttachments, fileSize, artifactSegments, patchOf, Catalogs, pickerOptions, libraryTimeline, libraryPrompt, webLinks, needsYou } from '../lib.js';
+import { normal, specOf } from '/api-schedules.js';
+import { facts } from '/tools.js';
 
 const ev = (seq, type, extra = {}) => ({ seq, type, time: '2026-12-13T00:00:00Z', ...extra });
 
@@ -290,16 +292,15 @@ test('host and phone retain the last model until the next request and its usage 
     tl.apply(ev(1, 'user', {text:'hello'}));
     tl.apply(ev(2, 'usage', {usage:{role:'main', model:'provider/luna'}}));
     tl.apply(ev(3, 'usage', {usage:{role:'compaction', model:'cheap'}}));
-    assert.equal(turnLabel(tl.items,'desk',true),'provider/luna · desk');
-    assert.equal(turnLabel(tl.items,'desk',false),'Offline · desk');
+    assert.equal(turnModel(tl.items).model,'provider/luna');
     tl.apply(ev(4, 'user', {text:'next'}));
-    assert.equal(turnLabel(tl.items,'desk',true,true),'provider/luna · desk');
+    assert.equal(turnModel(tl.items).model,'provider/luna');
     assert.ok(turnModel(tl.items).previous);
     tl.apply(ev(5, 'model_start', {text:'requested/next'}));
-    assert.equal(turnLabel(tl.items,'desk',true,true),'requested/next · desk');
+    assert.equal(turnModel(tl.items).model,'requested/next');
     assert.ok(turnModel(tl.items).requested);
     tl.apply(ev(6, 'usage', {usage:{role:'main', model:'second'}}));
-    assert.equal(turnLabel(tl.items,'desk',true),'second · desk');
+    assert.equal(turnModel(tl.items).model,'second');
   }
 });
 
@@ -378,4 +379,24 @@ test('public links exclude local names, numeric hosts, credentials and executabl
     assert.ok(!markdown('[bad](' + url + ')').includes('<a '), url);
     assert.equal(webLinks('<a href="' + url + '">bad</a>', 'html').length, 0);
   }
+});
+
+test('a schedule travels as the runner writes it and comes back in the page\'s words', () => {
+  const j = normal({ id: 'a', title: 'Backup', session: 's', kind: 'work', text: 'Check it', state: 'waiting', trigger: { type: 'cron', cron: '0 7 * * 1-5', label: 'every weekday at 07:00', zone: 'UTC' }, last: { status: 'failed', why: 'failed · no disk', ended: '2026-12-26T07:00:00Z' } });
+  assert.deepEqual([j.enabled, j.running, j.when, j.label, j.last.status, j.last.text], [true, true, '0 7 * * 1-5', 'Every weekday at 07:00', 'failed', 'Failed · no disk']);
+  assert.equal(normal({ id: 'b', state: 'done', trigger: { type: 'when', command: 'test -e x' } }).when, '', 'a condition has no clock');
+  assert.deepEqual(specOf({ prompt: 'x', zone: 'UTC', when: '6h', perDay: '', quiet: true }), { kind: 'work', text: 'x', zone: 'UTC', title: '', every: '6 hours', quiet: true });
+  assert.equal(specOf({ prompt: 'x', zone: 'UTC', when: '2026-12-30T07:00:00Z', reminder: true }).at, '2026-12-30T07:00:00Z');
+  assert.equal(specOf({ prompt: 'x', zone: 'UTC', when: '', event: 'done' }).on, 'event:done');
+});
+
+test('a call\'s arguments read as short rows, and a hostile value stays text', () => {
+  const call = { tool: 'sol_call', arguments: JSON.stringify({ action: 'files.share', args: { path: 'a.txt', people: ['Sam', 'Ada'], note: '<img onerror=x>' }, dry_run: false, empty: '' }) };
+  assert.deepEqual(facts(call), [['action', 'files.share'], ['path', 'a.txt'], ['people', 'Sam, Ada'], ['note', '<img onerror=x>'], ['dry run', 'false']]);
+  assert.deepEqual(facts({ arguments: 'not json' }), [['', 'not json']]);
+});
+
+test('a chat needs the owner for an open question or a step an unattended run left', () => {
+  assert.ok(needsYou({ state: 'confirming' }) && needsYou({ state: 'idle', waiting_approvals: [{}] }));
+  assert.ok(!needsYou({ state: 'running' }));
 });

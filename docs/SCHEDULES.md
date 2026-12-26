@@ -119,7 +119,7 @@ Input is at most 8192 bytes. Ids use up to 128 letters, digits, `.`, `_`, `:` or
 
 ## Files from older versions
 
-State is in `schedules/jobs.json` in the runner's private state folder, not in the synced brain. Jobs of the earlier `follow_up` tool and of **Settings → Schedules & hooks** load as they are and keep their history, limits and one-time completion signals. That settings panel still uses `POST /api/schedules` with `jobs.Request`. Schedules enabled before v0.3.31 pause once for review.
+State is in `schedules/jobs.json` in the runner's private state folder, not in the synced brain. Jobs of the earlier `follow_up` tool and of **Settings → Schedules & hooks** load as they are and keep their history, limits and one-time completion signals. The **Schedules** page of the web UI uses `POST /api/automations` with a `jobs.Action`; `POST /api/schedules` with a `jobs.Request` stays for events and older callers. Schedules enabled before v0.3.31 pause once for review.
 
 ## Which clock is used?
 

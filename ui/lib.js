@@ -89,24 +89,6 @@ export function callSummary(call, n = 70) {
   return r.length > n ? r.slice(0, n - 1).join('') + '…' : s;
 }
 
-/** The label of a session state. */
-export function stateLabel(s) {
-  return { idle: 'Idle', running: 'Running', confirming: 'Needs you', failed: 'Failed', paused: 'Paused' }[s] || String(s || '');
-}
-
-/** The badge class of a session state. */
-export function stateClass(s) {
-  return { running: 'tint', confirming: 'warn', failed: 'err' }[s] || '';
-}
-
-/** The answer buttons of a confirmation, in order; always says what it will save. */
-export const ANSWERS = [
-  { answer: 'once', label: 'Once' },
-  { answer: 'task', label: 'For this task' },
-  { answer: 'deny', label: 'Deny' },
-  { answer: 'always', label: 'Always' },
-];
-
 /** What the person said, for a resolved confirmation. */
 export function answerLabel(a) {
   return { once: 'Allowed once', task: 'Allowed for this task', deny: 'Denied', always: 'Always allowed' }[a] || String(a || '');
@@ -706,10 +688,4 @@ export function turnModel(items) {
         && !/sk-|bearer |:\/\//i.test(model)) return { model, previous, requested };
   }
   return null;
-}
-
-export function turnLabel(items, owner, online, running = false) {
-  if (!online) return 'Offline · ' + owner;
-  const m = turnModel(items);
-  return (m?.model || (running ? 'Selecting model…' : 'Model not reported')) + ' · ' + owner;
 }

@@ -44,8 +44,8 @@ function node(a, b) {
   children(a, b);
 }
 
-/** ticking elements show time passing: <time data-since="ISO"> is updated once a second. */
+/** startTicks keeps <time data-since="ISO"> up to date, once a second. */
 export function startTicks(format) {
-  const tick = () => { for (const t of document.querySelectorAll('[data-since]')) { const v = format(Date.now() - Date.parse(t.dataset.since)); if (t.textContent !== v) t.textContent = v; } };
+  const tick = () => { for (const t of document.querySelectorAll('[data-since]')) { const v = format(Date.now() - Date.parse(t.dataset.since), t); if (t.textContent !== v) t.textContent = v; } };
   setInterval(() => { if (!document.hidden) tick(); }, 1000);
 }

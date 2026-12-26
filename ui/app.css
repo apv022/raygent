@@ -795,7 +795,6 @@ details[open] > summary > .tc-c, [aria-expanded="true"] > .tc-c { transform: rot
 .agent-face-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
 .agent-face { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 1px var(--rule); }
 .agent-face-row label.mini { cursor: pointer; }
-.grant-row, .sec .grant { font-size: var(--t-small); }
 
 .page-body > * + .group, .group + .group { margin-top: 24px; }
 .page-search { margin-bottom: 12px; min-height: 36px; }

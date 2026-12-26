@@ -9,11 +9,11 @@ import { Timeline, modeOf } from '/lib.js';
 import { followLibrary, renderLibNote } from '/library.js';
 import { $menu, hideMenu } from '/menus.js';
 import { $mm } from '/models.js';
-import { closePage, showPage } from '/pages.js';
+import { closePage, page, showPage } from '/pages.js';
 import { flushQueue, renderPlan, renderQueue } from '/plan.js';
 import { closePop } from '/pop.js';
 import { sawProcess } from '/processes.js';
-import { loadSettings } from '/settings.js';
+import { loadSettings, settingsBack } from '/settings.js';
 import { closeDrawer, renderSessions, seeSchedule, startNew } from '/sidebar.js';
 import { html, render } from '/sol.js';
 import { $, $app, $cancel, $text, $who, enc, info, libOnly, startingCoders, state } from '/state.js';
@@ -78,6 +78,7 @@ globalThis.raygentBack = () => {
   if (!$mm.hidden) { $mm.hidden = true; return true; }
   if (closeDrawer()) return true;
   if (state.canvas) { closeCanvas(); return true; }
+  if (page() === 'settings') { settingsBack(); return true; }
   if (closePage()) return true;
   if (state.assistantPrompt || state.cur || state.mode !== 'chat') { startNew('chat'); return true; }
   return false;

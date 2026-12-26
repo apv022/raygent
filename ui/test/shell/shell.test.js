@@ -2495,6 +2495,8 @@ for (const w of [390, 1280]) test(`${w}: a command shows live output, a process 
   const a = await app(w, 800);
   await demo(a, 'build');
   await until(() => a.$('.tool-peek')?.textContent.trim(), 'the live line');
+  const clock = a.$('.tool time[data-since]')?.textContent;
+  await until(() => a.$('.tool time[data-since]')?.textContent !== clock, 'the elapsed time to pass');
   await until(() => !a.$('#work-chip').hidden, 'what is running');
   click(a, '#work-chip');
   const proc = await until(() => [...a.d.querySelectorAll('#pop .pop-row')].find((b) => /npm run dev/.test(b.textContent)), 'the process');
