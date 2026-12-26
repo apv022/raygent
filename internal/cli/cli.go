@@ -73,6 +73,8 @@ commands:
                        scripts/raygent-box.sh)
     --auto             allow everything the rules would ask about (denies and
                        hard floors still apply)
+  doctor               what Raygent can use here: runner, model, shell, and the devices,
+                       apps and services it sees in Sol, with the reason for what is missing
   rules check          parse and lint the ruleset and run rules/tests.toml
   rules explain [flags] <tool> <args...>
                        show the decision for one call and every rule that matched:
@@ -156,6 +158,8 @@ func Run(ctx context.Context, args []string, env Env) int {
 		return report(env, cmdInit(g, env))
 	case "ask":
 		return report(env, cmdAsk(ctx, g, cmdArgs, env))
+	case "doctor":
+		return report(env, cmdDoctor(ctx, g, env))
 	case "rules":
 		return report(env, cmdRules(g, cmdArgs, env))
 	case "run":
