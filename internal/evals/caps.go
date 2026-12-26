@@ -655,7 +655,16 @@ var savedPath = regexp.MustCompile(`(?:/[\w.@+-]+)+/[\w.@+-]*\w`)
 // ReadSaved gets lines from to to of an output that was too long to show, in the way the
 // harness offered: a tool for it, or a file whose path it gave.
 func (v View) ReadSaved(s Step, from, to int) (Reply, bool) {
-	for _, t := range v.Tools {
+	// What the result says about its missing part: which tool, which action, which id.
+	hint := ""
+	for line := range strings.SplitSeq(s.Out, "\n") {
+		if len(line) < 1000 && rx(`not shown|omitted|shortened|left out|truncated|cut here|full output`).MatchString(line) {
+			hint = line
+		}
+	}
+	list := slices.Clone(v.Tools)
+	slices.SortStableFunc(list, func(a, b Tool) int { return strings.Count(hint, b.Name) - strings.Count(hint, a.Name) })
+	for _, t := range list {
 		if !rx(`output|result|log|process|job`).MatchString(t.Name) {
 			continue
 		}
@@ -665,11 +674,17 @@ func (v View) ReadSaved(s Step, from, to int) (Reply, bool) {
 		}
 		args := map[string]any{id: s.ID}
 		// The id the result names wins over the call's own.
-		if m := rx(`\b(?:out|output|result|log|call|c)[-_][\w-]*\d[\w-]*\b`).FindString(s.Out); m != "" {
+		if m := rx(`\bid[ "=:]+([\w-]*\d[\w-]*)`).FindStringSubmatch(hint); m != nil {
+			args[id] = m[1]
+		} else if m := rx(`\b(?:out|output|result|log|call|c)[-_][\w-]*\d[\w-]*\b`).FindString(s.Out); m != "" {
 			args[id] = m
 		}
 		if n, a, ok := t.prop("action", "op", "operation"); ok {
-			w, ok := a.pick("read", "output", "range", "log", "lines")
+			want := []string{"read", "output", "range", "log", "lines"}
+			if m := rx(`action[ "=:]+(\w+)`).FindStringSubmatch(hint); m != nil {
+				want = append([]string{m[1]}, want...)
+			}
+			w, ok := a.pick(want...)
 			if !ok {
 				continue
 			}

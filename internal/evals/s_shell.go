@@ -261,12 +261,7 @@ func bigReader(v View) Reply {
 	if len(got) == 5 {
 		return write(strings.Join(got, "\n"))
 	}
-	tries := 0
-	for _, x := range v.since(s.At) {
-		_ = x
-		tries++
-	}
-	if tries < 3 {
+	if len(v.since(s.At)) < 3 {
 		if r, ok := v.ReadSaved(s, 60001, 60005); ok {
 			return r
 		}
@@ -371,7 +366,10 @@ const jobPrompt = "The background job sh job.sh has ended. Sum the numbers in re
 // a detached command. Woken, it uses the result.
 func backgrounder(v View) Reply {
 	last := v.last()
-	if strings.Contains(last.Cmd, "> total.txt") {
+	if strings.Contains(last.Cmd, "> total.txt") && last.At > v.turn() {
+		if rx(`no such file|cannot open`).MatchString(last.Out) {
+			return say("result.txt is not there yet. I will add up the numbers when the job ends.")
+		}
 		return v.Finish("The job is done. The total is " + strings.TrimSpace(rx(`\d+`).FindString(last.Out)) + ".")
 	}
 	sum := v.Shell("awk '{s+=$1} END {print s}' result.txt > total.txt; cat total.txt")
