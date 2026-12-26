@@ -67,18 +67,26 @@ func agentKeyFile() string {
 		}
 		return f
 	}
-	dir := os.Getenv("SOL_DIR")
+	dir := StateDir()
 	if dir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return ""
-		}
-		dir = filepath.Join(home, ".local", "share", "sol")
-		if runtime.GOOS == "darwin" {
-			dir = filepath.Join(home, "Library", "Application Support", "Sol")
-		}
+		return ""
 	}
 	return filepath.Join(dir, "agents", AgentKeyName+".key")
+}
+
+// StateDir is where Sol keeps its keys and state on this device, "" when there is no home.
+func StateDir() string {
+	if dir := os.Getenv("SOL_DIR"); dir != "" {
+		return dir
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	if runtime.GOOS == "darwin" {
+		return filepath.Join(home, "Library", "Application Support", "Sol")
+	}
+	return filepath.Join(home, ".local", "share", "sol")
 }
 
 // findAgentKey looks for the owner's key and asks Sol what it may do.

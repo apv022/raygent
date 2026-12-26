@@ -381,7 +381,7 @@ func TestOldSolToolsStayForOldSessions(t *testing.T) {
 		t.Fatal(names)
 	}
 	for _, n := range []string{"sol_call", "sol_actions", "tasks", "calendar", "sol_do"} {
-		if set.Lookup(n) == nil {
+		if set.Lookup(n, false) == nil {
 			t.Errorf("%s is gone for old sessions", n)
 		}
 	}

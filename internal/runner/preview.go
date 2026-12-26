@@ -5,7 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -136,4 +139,51 @@ func (t *tailBuf) String() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return strings.TrimSpace(t.b.String())
+}
+
+var safeName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
+// cleanProject validates a project subfolder: relative, plain names, at most 4 levels, nothing
+// hidden (so never .raygent-jobs or .home) and no "..".
+func cleanProject(p string) (string, error) {
+	p = strings.Trim(strings.TrimSpace(p), "/")
+	if p == "" {
+		return "", nil
+	}
+	parts := strings.Split(p, "/")
+	if len(parts) > 4 {
+		return "", fmt.Errorf("project %q is nested too deep", p)
+	}
+	for _, c := range parts {
+		if !safeName.MatchString(c) || strings.HasPrefix(c, ".") {
+			return "", fmt.Errorf("project %q: folder names are plain letters, digits, dot-inside, dash or underscore", p)
+		}
+	}
+	return strings.Join(parts, "/"), nil
+}
+
+// makeProject creates the project folder inside the work directory, refusing any link on the
+// way (the folder syncs, so a peer could have planted one to point outside it).
+func (p *Podman) makeProject(rel string) error {
+	root, err := os.OpenRoot(p.WorkDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	cur := ""
+	for _, c := range strings.Split(rel, "/") {
+		cur = filepath.Join(cur, c)
+		fi, err := root.Lstat(cur)
+		switch {
+		case os.IsNotExist(err):
+			if err := root.Mkdir(cur, 0o755); err != nil {
+				return err
+			}
+		case err != nil:
+			return err
+		case fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir():
+			return fmt.Errorf("project %q: %s is not a plain folder", rel, c)
+		}
+	}
+	return nil
 }

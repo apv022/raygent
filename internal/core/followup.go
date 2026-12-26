@@ -206,7 +206,7 @@ func (f followUpTool) Prepare(ts *tools.Session, args string) (*tools.Prepared, 
 		}
 		if root == "" {
 			box, ok := f.s.a.toolCfg.Runner.(*runner.Podman)
-			if !ok || box.Layout == nil || f.s.tool("run") == nil {
+			if !ok || box.Layout == nil || f.s.tool("shell") == nil && f.s.tool("run") == nil {
 				return nil, errors.New("Chat requires the run grant to signal completion")
 			}
 			root, mount = box.Layout.Scratch, "/scratch"
@@ -252,7 +252,7 @@ func (f followUpTool) Prepare(ts *tools.Session, args string) (*tools.Prepared, 
 			return tools.Result{Output: "Enabled for this conversation. No other scheduling needed."}
 		}
 		base := mount + "/" + name
-		return tools.Result{Output: fmt.Sprintf("One completion armed for 48h. No process started yet. Now use the normal shell (Chat: run with language sh). Substitute your foreground command and log path: nohup sh -c 'if COMMAND; then touch %s.ok; else touch %s.failed; fi' </dev/null >LOG 2>&1 & echo $!\nFor an existing process, signal from a bounded watcher of its actual exit status. Do not signal on launch. End this turn after verifying launch. The signal triggers a new turn here. Verify output in that turn.", base, base)}
+		return tools.Result{Output: fmt.Sprintf("One completion armed for 48h. A command you start in the background with shell wakes this chat by itself and needs none of this. For anything else, substitute your foreground command and log path: nohup sh -c 'if COMMAND; then touch %s.ok; else touch %s.failed; fi' </dev/null >LOG 2>&1 & echo $!\nFor an existing process, signal from a bounded watcher of its actual exit status. Do not signal on launch. End this turn after verifying launch. The signal triggers a new turn here. Verify output in that turn.", base, base)}
 	}
 	return p, nil
 }

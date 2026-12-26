@@ -1,5 +1,5 @@
-// Package tools implements the tools Raygent offers the model (spec section 4):
-// shell, read, write, edit, fetch, sol and delegate, with their JSON Schemas.
+// Package tools implements the tools Raygent offers the model (spec section 4), with their JSON
+// Schemas. docs/SHELL.md describes shell, process and the file tools.
 //
 // A tool call goes through two steps, so the rules engine always sees a call
 // before anything happens:
@@ -18,10 +18,13 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -29,6 +32,7 @@ import (
 	"github.com/apv022/raygent/internal/llm"
 	"github.com/apv022/raygent/internal/mcp"
 	"github.com/apv022/raygent/internal/preview"
+	"github.com/apv022/raygent/internal/proc"
 	"github.com/apv022/raygent/internal/rules"
 	"github.com/apv022/raygent/internal/runner"
 	"github.com/apv022/raygent/internal/sandbox"
@@ -54,6 +58,11 @@ func errorf(format string, a ...any) Result {
 type Prepared struct {
 	// PublicLookup qualifies an external web GET for Chat's read policy only.
 	PublicLookup bool
+	// Also are further calls the rules decide on, for a tool that touches several files. The
+	// strictest answer holds for all.
+	Also []rules.Call
+	// Folder marks a call that acts through the workbox or project folder.
+	Folder bool
 	// ConfirmOnce requires explicit one-time approval even with full access.
 	ConfirmOnce string
 	// Rule is the call as the rules engine sees it.
@@ -92,27 +101,119 @@ type Session struct {
 	// Tainted reports the session's current taint, for delegate.
 	Tainted func() bool
 
-	mu                      sync.Mutex
-	shellDir                string
-	lastProject             string
-	patchMu                 sync.Mutex
-	previewPatch, undoPatch patch
-	tested                  fixture
-	untrusted               atomic.Bool // a call of this session brings in untrusted content
+	// CanRead says whether the session's rules allow reading a path, for the files a search
+	// finds. nil allows every path.
+	CanRead func(path string) bool
+	// ReadsOnly says whether a change would need the owner's yes right now. Commands that count
+	// as reads then run without the right to write. nil means yes.
+	ReadsOnly func() bool
+	// StateFile keeps the shell's folder and exported variables across restarts; "" does not.
+	StateFile string
+	// Secret reports a value that must not be written to StateFile.
+	Secret func(string) bool
+
+	mu          sync.Mutex
+	shellDir    string
+	shellEnv    map[string]string
+	shellUnset  map[string]bool
+	shellLoaded bool
+	lastProject string
+	tested      fixture
+	untrusted   atomic.Bool // a call of this session brings in untrusted content
 }
 
-// ShellDir returns the shell working directory remembered for the session.
-func (s *Session) ShellDir() string {
+// shellState is what the shell of a session carries from one call to the next.
+type shellState struct {
+	Dir   string            `json:"dir,omitempty"`
+	Env   map[string]string `json:"env,omitempty"`
+	Unset []string          `json:"unset,omitempty"`
+}
+
+func (s *Session) loadShellLocked() {
+	if s.shellLoaded {
+		return
+	}
+	s.shellLoaded = true
+	s.shellEnv, s.shellUnset = map[string]string{}, map[string]bool{}
+	var st shellState
+	if b, err := os.ReadFile(s.StateFile); s.StateFile == "" || err != nil || json.Unmarshal(b, &st) != nil {
+		return
+	}
+	s.shellDir = st.Dir
+	for k, v := range st.Env {
+		s.shellEnv[k] = v
+	}
+	for _, k := range st.Unset {
+		s.shellUnset[k] = true
+	}
+}
+
+func (s *Session) saveShellLocked() {
+	if s.StateFile == "" {
+		return
+	}
+	st := shellState{Dir: s.shellDir, Env: map[string]string{}, Unset: sortedKeys(s.shellUnset)}
+	for k, v := range s.shellEnv {
+		if s.Secret == nil || !s.Secret(k+"="+v) {
+			st.Env[k] = v
+		}
+	}
+	if b, err := json.Marshal(st); err == nil && os.WriteFile(s.StateFile+".tmp", b, 0o600) == nil {
+		_ = os.Rename(s.StateFile+".tmp", s.StateFile)
+	}
+}
+
+// exported returns the variables the next command gets, and those it does not get any more.
+func (s *Session) exported() (map[string]string, []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.loadShellLocked()
+	return maps.Clone(s.shellEnv), sortedKeys(s.shellUnset)
+}
+
+// left records what a command left behind for the next one. sameDir keeps the folder: the call
+// had one of its own.
+func (s *Session) left(st proc.State, sameDir bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loadShellLocked()
+	if (sameDir || st.Dir == "" || st.Dir == s.shellDir) && len(st.Env) == 0 && len(st.Unset) == 0 {
+		return
+	}
+	if st.Dir != "" && !sameDir {
+		s.shellDir = st.Dir
+	}
+	for k, v := range st.Env {
+		s.shellEnv[k] = v
+		delete(s.shellUnset, k)
+	}
+	for _, k := range st.Unset {
+		delete(s.shellEnv, k)
+		s.shellUnset[k] = true
+	}
+	s.saveShellLocked()
+}
+
+func (s *Session) guarded() bool { return s.ReadsOnly == nil || s.ReadsOnly() }
+
+// ShellDir returns the shell working directory remembered for the session, "" for the start.
+func (s *Session) ShellDir() string {
+	if s == nil {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loadShellLocked()
 	return s.shellDir
 }
 
 // SetShellDir records the shell working directory for the next call.
 func (s *Session) SetShellDir(d string) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loadShellLocked()
 	s.shellDir = d
-	s.mu.Unlock()
+	s.saveShellLocked()
 }
 
 func (s *Session) tainted() bool { return s != nil && s.Tainted != nil && s.Tainted() }
@@ -146,17 +247,22 @@ type Config struct {
 	// SecretsPath is the secrets file, which read refuses (a hard floor).
 	SecretsPath string
 
+	// Procs starts and keeps the commands of every session. core.New makes it.
+	Procs *proc.Manager
+	// Private are folders and files of this machine no tool reads or writes, beside Raygent's own.
+	Private []string
+
 	// Sandbox runs shell; nil means no shell tool (a phone node).
 	Sandbox sandbox.Runner
 	// WorkDir is where the agent works: relative file paths resolve here and the shell
 	// starts here. Empty means agent/workspace.
 	WorkDir string
-	// ShellDir is the starting working directory inside the sandbox. Default /workspace.
+	// ShellDir is where a session's shell starts. Default WorkDir.
 	ShellDir string
 	// ShellUID and ShellGID, when ShellUID > 0, are the user shell commands run as. File tools
 	// then act as that user inside the workspace, the part of the disk that user can change.
 	ShellUID, ShellGID int
-	// ShellTimeout is the per-call shell timeout. Default 2 minutes.
+	// ShellTimeout is how long a call waits for its command. Default 2 minutes.
 	ShellTimeout time.Duration
 
 	// Now is the device clock (and, through its Location, time zone) for relative dates such as
@@ -219,30 +325,25 @@ func NewSet(cfg Config) *Set {
 	if cfg.ShellDir == "" && cfg.WorkDir != "" {
 		cfg.ShellDir = cfg.WorkDir
 	}
-	if cfg.ShellDir == "" {
-		cfg.ShellDir = "/workspace"
-	}
-	if cfg.ShellTimeout == 0 {
-		cfg.ShellTimeout = 2 * time.Minute
-	}
 	if cfg.SolTimeout == 0 {
 		cfg.SolTimeout = 60 * time.Second
 	}
 	s := &Set{cfg: cfg}
+	here := &place{cfg: &s.cfg, start: cmp.Or(cfg.ShellDir, cfg.base())}
 	if cfg.Sandbox != nil {
-		s.tools = append(s.tools, &shellTool{cfg: cfg})
+		here.boxes = cfg.Sandbox
+		s.tools = append(s.tools, &shellTool{here}, &processTool{here})
 	}
+	if cfg.Sandbox != nil || !cfg.WorkboxOnly {
+		s.tools = append(s.tools, fileTools(here)...)
+		s.legacy = append(s.legacy, &listTool{here})
+	}
+	s.tools = append(s.tools, newFetchTool(cfg.Fetch))
 	if !cfg.WorkboxOnly {
-		s.tools = append(s.tools,
-			&readTool{cfg: cfg},
-			&listTool{cfg: cfg},
-			&writeTool{cfg: cfg},
-			&editTool{cfg: cfg}, newFetchTool(cfg.Fetch), &solTool{cfg: cfg})
-	} else {
-		s.tools = append(s.tools, newFetchTool(cfg.Fetch))
+		s.tools = append(s.tools, &solTool{cfg: cfg})
 	}
 	if cfg.Sol != nil {
-		s.legacy = []Tool{&solActionsTool{cfg: cfg}, &solCallTool{cfg: cfg}}
+		s.legacy = append(s.legacy, &solActionsTool{cfg: cfg}, &solCallTool{cfg: cfg})
 	}
 	if cfg.solApps() != nil {
 		s.tools = append(s.tools, &solFindTool{cfg: cfg}, &solDoTool{cfg: cfg})
@@ -253,26 +354,45 @@ func NewSet(cfg Config) *Set {
 	if t := s.MCP(); t != nil {
 		s.tools = append(s.tools, t)
 	}
-	s.grants = newGrantTools(cfg)
+	s.grants = newGrantTools(&s.cfg)
 	return s
 }
 
-// Available returns the tools to offer a session starting now. shell is left
-// out when the sandbox reports it is unavailable, so the model never tries it.
+// Available returns the tools to offer a session starting now. The shell, and the file tools
+// where they need its box, are left out when it cannot run, so the model never tries them.
 func (s *Set) Available() []Tool {
 	out := make([]Tool, 0, len(s.tools))
+	down := s.cfg.Sandbox != nil && !s.cfg.Sandbox.Status().Available
 	for _, t := range s.tools {
-		if _, ok := t.(*shellTool); ok && !s.cfg.Sandbox.Status().Available {
-			continue
+		if b, ok := t.(boxed); ok && down {
+			if _, shell := t.(*shellTool); shell || !b.where().host() {
+				continue
+			}
+			if _, process := t.(*processTool); process {
+				continue
+			}
 		}
 		out = append(out, t)
 	}
 	return out
 }
 
+// boxed is a tool that works in a session's place.
+type boxed interface{ where() *place }
+
+func (t *shellTool) where() *place   { return t.p }
+func (t *processTool) where() *place { return t.p }
+
+// Close lets go of the running commands; they go on.
+func (s *Set) Close() {
+	if s.cfg.Procs != nil {
+		s.cfg.Procs.Close()
+	}
+}
+
 // NewSession returns fresh per-session tool state.
 func (s *Set) NewSession(id string, tainted func() bool) *Session {
-	return &Session{ID: id, Tainted: tainted, shellDir: s.cfg.ShellDir}
+	return &Session{ID: id, Tainted: tainted}
 }
 
 // Defs returns the definitions of tools, for the model request.
@@ -309,6 +429,9 @@ func schema(props map[string]any, required ...string) json.RawMessage {
 }
 
 func str(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
+func boolean(desc string) map[string]any {
+	return map[string]any{"type": "boolean", "description": desc}
+}
 func integer(desc string) map[string]any {
 	return map[string]any{"type": "integer", "description": desc}
 }

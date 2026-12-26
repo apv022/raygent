@@ -124,6 +124,37 @@ func escape(b []byte) (args []int, final byte, n int) {
 	return nil, 0, 2
 }
 
+// Plain is a piece of output without escape codes, for showing it as it comes.
+func Plain(b []byte) string {
+	end := bytes.HasSuffix(b, []byte{'\n'})
+	lines := bytes.Split(bytes.TrimSuffix(b, []byte{'\n'}), []byte{'\n'})
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		out[i] = CleanLine(l)
+	}
+	s := strings.Join(out, "\n")
+	if end {
+		s += "\n"
+	}
+	return s
+}
+
+// Draws reports whether output places text on the screen instead of printing lines.
+func Draws(b []byte) bool {
+	for {
+		i := bytes.IndexByte(b, 0x1b)
+		if i < 0 {
+			return false
+		}
+		_, final, n := escape(b[i:])
+		switch final {
+		case 'H', 'f', 'J', 'A', 'd':
+			return true
+		}
+		b = b[i+max(n, 1):]
+	}
+}
+
 func clip(s string) string {
 	if len(s) <= maxLineShown {
 		return s

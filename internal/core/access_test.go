@@ -9,22 +9,31 @@ import (
 	"time"
 
 	"github.com/apv022/raygent/internal/llm"
-	"github.com/apv022/raygent/internal/runner"
+	"github.com/apv022/raygent/internal/proc"
 	"github.com/apv022/raygent/internal/tools"
 )
 
-// recRunner records the jobs it was asked to run; a job can block until released.
+// recRunner is a Workbox that records its commands and runs none; one can block until released.
 type recRunner struct {
 	mu      sync.Mutex
-	jobs    []runner.Job
+	jobs    []recJob
 	block   chan struct{}
 	started chan struct{}
 }
 
+type recJob struct {
+	Script   string
+	ReadOnly bool
+}
+
 func (r *recRunner) Status(context.Context) error { return nil }
-func (r *recRunner) Run(ctx context.Context, j runner.Job) (runner.Result, error) {
+func (r *recRunner) Mount(string) string          { return "" }
+func (r *recRunner) Box(context.Context, string) (proc.Box, error) {
+	return &proc.Scripted{Name: "chat", Run: r.run}, nil
+}
+func (r *recRunner) run(ctx context.Context, cmd string, readOnly bool) (string, int) {
 	r.mu.Lock()
-	r.jobs = append(r.jobs, j)
+	r.jobs = append(r.jobs, recJob{cmd, readOnly})
 	block, started := r.block, r.started
 	r.mu.Unlock()
 	if started != nil {
@@ -34,10 +43,10 @@ func (r *recRunner) Run(ctx context.Context, j runner.Job) (runner.Result, error
 		select {
 		case <-block:
 		case <-ctx.Done():
-			return runner.Result{}, ctx.Err()
+			return "", 1
 		}
 	}
-	return runner.Result{Output: "ran"}, nil
+	return "ran", 0
 }
 func (r *recRunner) count() int { r.mu.Lock(); defer r.mu.Unlock(); return len(r.jobs) }
 
@@ -90,7 +99,7 @@ func newAccessAgent(t *testing.T, steps ...func(llm.Request) llm.Response) *acce
 }
 
 func runCall(id, script string) llm.ToolCall {
-	return tc(id, "run", map[string]string{"language": "sh", "script": script})
+	return tc(id, "shell", map[string]string{"command": script})
 }
 
 // drive starts a Chat and answers every confirmation with ans ("" fails the test on one).

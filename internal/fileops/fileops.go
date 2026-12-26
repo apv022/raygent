@@ -41,7 +41,7 @@ type Edit struct {
 	All bool   `json:"all,omitempty"`
 }
 
-// Request is one operation: read, list, write, edit, patch or search.
+// Request is one operation: read, list, write, edit, patch or search, or raw for the engine.
 type Request struct {
 	Op   string `json:"op"`
 	Dir  string `json:"dir"` // relative paths start here
@@ -52,6 +52,7 @@ type Request struct {
 	Region [4]int `json:"region,omitzero"` // image: x, y, width, height
 
 	Content string `json:"content,omitempty"`
+	Data    []byte `json:"data,omitempty"` // write: instead of Content, byte for byte
 	Edits   []Edit `json:"edits,omitempty"`
 	Patch   string `json:"patch,omitempty"`
 
@@ -67,6 +68,8 @@ type Request struct {
 	NoFollow bool `json:"no_follow,omitempty"`
 	// Check, on the host, is asked about every path a patch names, resolved. It returns the path to use.
 	Check func(path string) (string, error) `json:"-"`
+	// Allow, on the host, says whether a search may show a file it finds.
+	Allow func(path string) bool `json:"-"`
 }
 
 // Change is one file changed.
@@ -81,6 +84,8 @@ type Result struct {
 	Text    string   `json:"text"`
 	Error   bool     `json:"error,omitempty"`
 	Changes []Change `json:"changes,omitempty"`
+	Data    []byte   `json:"data,omitempty"` // raw: the whole file
+	Missing bool     `json:"missing,omitempty"`
 }
 
 func failf(format string, a ...any) Result {
@@ -117,12 +122,36 @@ func Do(ctx context.Context, q Request) Result {
 		return write(q)
 	case "edit":
 		return edit(q)
+	case "raw":
+		return raw(q)
 	case "patch":
 		return patch(q)
 	case "search":
 		return search(ctx, q)
 	}
 	return failf("unknown file operation %q", q.Op)
+}
+
+// raw returns a whole file as it is, up to Limit bytes.
+func raw(q Request) Result {
+	st, err := os.Stat(q.Path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return Result{Text: q.show(q.Path) + " does not exist", Error: true, Missing: true}
+	}
+	if err != nil {
+		return q.why(q.Path, err)
+	}
+	if !st.Mode().IsRegular() {
+		return failf("%s is not an ordinary file", q.show(q.Path))
+	}
+	if q.Limit > 0 && st.Size() > int64(q.Limit) {
+		return failf("%s has %d bytes; at most %d. Split it, or keep only the fields that matter", q.show(q.Path), st.Size(), q.Limit)
+	}
+	b, err := os.ReadFile(q.Path)
+	if err != nil {
+		return q.why(q.Path, err)
+	}
+	return Result{Data: b}
 }
 
 func (q Request) abs(p string) string {
@@ -528,6 +557,9 @@ var umask = sync.OnceValue(func() fs.FileMode {
 })
 
 func write(q Request) Result {
+	if q.Data != nil {
+		q.Content = string(q.Data)
+	}
 	defer lock(q.Path)()
 	f, err := load(q.Path, q.NoFollow)
 	if err != nil {

@@ -1,163 +1,71 @@
 package sandbox
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"os"
-	"os/exec"
-	"syscall"
-	"time"
+
+	"github.com/apv022/raygent/internal/proc"
 )
 
-// Host runs commands directly on this machine with /bin/sh: no isolation at all.
-// It is the `--dev-unsandboxed` mode of milestone M1. Commands can touch every
-// file the process can, so run Raygent inside a throwaway container or VM when
-// using it (see scripts/raygent-box.sh).
+// Host runs commands directly on this machine: no isolation at all (`--dev-unsandboxed`, the
+// terminal's host mode, or a box made for Raygent: scripts/raygent-box.sh). Commands can touch
+// every file their user can.
 type Host struct {
-	// Workspace replaces the sandbox path /workspace in Request.Dir, so the
-	// tools' default working directory lands in the agent's workspace.
-	Workspace string
-	// DefaultTimeout applies when a request has none. Default 2 minutes.
-	DefaultTimeout time.Duration
-	// MaxOutput caps captured output in bytes. Default 4 MiB.
-	MaxOutput int
+	// Dir is the private, node-local folder of the process keeper.
+	Dir string
 	// UID and GID, when UID > 0, are the user commands run as (the core runs as root in the
 	// box and drops to this user for every command, with no capabilities).
 	UID, GID int
 	// Env is the environment for commands; nil means a minimal one
-	// (PATH, HOME, LANG, TERM) so the core's own secrets are not inherited.
+	// (PATH, HOME, LANG) so the core's own secrets are not inherited.
 	Env []string
 }
 
 var _ Runner = (*Host)(nil)
 
 func (h *Host) Status() Status {
-	if h.UID > 0 {
+	switch {
+	case !proc.Supported():
+		return Status{Reason: proc.ErrUnsupported.Error()}
+	case h.UID > 0:
 		return Status{Available: true, Reason: "shell runs as its own user, without access to keys, rules or sessions"}
 	}
 	return Status{Available: true, Reason: "UNSANDBOXED: shell runs directly on the host (--dev-unsandboxed)"}
 }
 
-func (h *Host) Run(ctx context.Context, r Request) (Result, error) {
-	timeout := r.Timeout
-	if timeout == 0 {
-		timeout = h.DefaultTimeout
-	}
-	if timeout == 0 {
-		timeout = 2 * time.Minute
-	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
+func (h *Host) Mount(string) string { return HostMount }
 
-	dir := r.Dir
-	if h.Workspace != "" {
-		if dir == "" || dir == "/workspace" {
-			dir = h.Workspace
-		} else if len(dir) > len("/workspace/") && dir[:len("/workspace/")] == "/workspace/" {
-			dir = h.Workspace + dir[len("/workspace"):]
-		}
+func (h *Host) Box(context.Context, string) (proc.Box, error) {
+	if h.Dir == "" {
+		return nil, errors.New("the host shell has no folder for its keeper")
 	}
-	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
-		dir = h.Workspace
+	env := h.Env
+	if env == nil {
+		env = minimalEnv()
 	}
-
-	cmd := exec.Command(shellPath(), "-c", r.Command)
-	cmd.Dir = dir
-	cmd.Env = h.Env
-	if cmd.Env == nil {
-		cmd.Env = minimalEnv()
-	}
-	cmd.Stdin = nil
-	limit := h.MaxOutput
-	if limit == 0 {
-		limit = 4 << 20
-	}
-	out := &capped{max: limit}
-	cmd.Stdout, cmd.Stderr = out, out
-	// Own process group, so a timeout kills the whole tree.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if h.UID > 0 {
-		cmd.SysProcAttr.Credential = &syscall.Credential{Uid: uint32(h.UID), Gid: uint32(h.GID), Groups: []uint32{}}
-	}
-
-	start := time.Now()
-	if err := cmd.Start(); err != nil {
-		return Result{}, err
-	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	var err error
-	select {
-	case err = <-done:
-	case <-ctx.Done():
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		err = <-done
-	}
-	res := Result{Output: out.Bytes(), Duration: time.Since(start), TimedOut: errors.Is(ctx.Err(), context.DeadlineExceeded)}
-	var ee *exec.ExitError
-	switch {
-	case err == nil:
-	case errors.As(err, &ee):
-		res.ExitCode = ee.ExitCode()
-		if res.ExitCode < 0 {
-			res.ExitCode = 128 + int(syscall.SIGKILL)
-		}
-	default:
-		return res, err
-	}
-	return res, nil
+	return &proc.HostBox{Dir: h.Dir, Environ: env, UID: h.UID, GID: h.GID}, nil
 }
 
-func minimalEnv() []string {
-	env := []string{"PATH=" + firstNonEmpty(os.Getenv("PATH"), "/usr/local/bin:/usr/bin:/bin:/system/bin"), "LANG=C.UTF-8", "TERM=dumb"}
-	if h := os.Getenv("HOME"); h != "" {
-		env = append(env, "HOME="+h)
-	}
-	return env
-}
-
-func firstNonEmpty(a, b string) string {
-	if a != "" {
-		return a
+// Again is the box of a command that ran before Raygent restarted.
+func (h *Host) Again(string, string) proc.Box {
+	b, err := h.Box(context.Background(), "")
+	if err != nil {
+		return nil
 	}
 	return b
 }
 
-// capped is a buffer that keeps the first max bytes and notes the rest was cut.
-type capped struct {
-	buf bytes.Buffer
-	max int
-	cut bool
-}
-
-func (c *capped) Write(p []byte) (int, error) {
-	if room := c.max - c.buf.Len(); room > 0 {
-		if len(p) > room {
-			c.buf.Write(p[:room])
-			c.cut = true
-		} else {
-			c.buf.Write(p)
-		}
-	} else if len(p) > 0 {
-		c.cut = true
+func minimalEnv() []string {
+	path := os.Getenv("PATH")
+	if path == "" {
+		path = "/usr/local/bin:/usr/bin:/bin:/system/bin"
 	}
-	return len(p), nil
-}
-
-func (c *capped) Bytes() []byte {
-	if c.cut {
-		return append(c.buf.Bytes(), []byte("\n[output cut at the runner's limit]\n")...)
-	}
-	return c.buf.Bytes()
-}
-
-// shellPath is /bin/sh, or Android's /system/bin/sh where there is no /bin/sh.
-func shellPath() string {
-	if _, err := os.Stat("/bin/sh"); err != nil {
-		if _, err := os.Stat("/system/bin/sh"); err == nil {
-			return "/system/bin/sh"
+	env := []string{"PATH=" + path, "LANG=C.UTF-8"}
+	for _, k := range []string{"HOME", "USER", "LOGNAME", "TMPDIR", "TZ"} {
+		if v := os.Getenv(k); v != "" {
+			env = append(env, k+"="+v)
 		}
 	}
-	return "/bin/sh"
+	return env
 }

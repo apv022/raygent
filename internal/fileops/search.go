@@ -84,7 +84,7 @@ func (c *collector) result(none string, err error) Result {
 }
 
 func searchRg(ctx context.Context, q Request, rg string, limit int) Result {
-	args := []string{"--no-config", "--no-heading", "--with-filename", "--line-number", "--color=never", "--hidden", "--glob=!.git", "--max-columns=400", "--max-columns-preview", "--sort=path"}
+	args := []string{"--no-config", "--no-heading", "--with-filename", "--line-number", "--color=never", "--null", "--hidden", "--glob=!.git", "--max-columns=400", "--max-columns-preview", "--sort=path"}
 	if q.IgnoreCase {
 		args = append(args, "-i")
 	}
@@ -124,8 +124,16 @@ func searchRg(ctx context.Context, q Request, rg string, limit int) Result {
 		if err != nil || !ok {
 			break
 		}
-		line = strings.TrimPrefix(line, "./")
-		if !c.add(line, rgHit.MatchString(line)) {
+		hit := false
+		if name, rest, ok := strings.Cut(line, "\x00"); ok { // name, NUL, number, then : for a match or - around it
+			n := strings.TrimLeft(rest, "0123456789")
+			if n == "" || !q.allowed(q.abs(name)) {
+				continue
+			}
+			hit = n[0] == ':'
+			line = strings.TrimPrefix(name, "./") + n[:1] + rest
+		}
+		if !c.add(line, hit) {
 			break
 		}
 	}
@@ -145,7 +153,7 @@ func searchRg(ctx context.Context, q Request, rg string, limit int) Result {
 	return c.result(q.none(), nil)
 }
 
-var rgHit = regexp.MustCompile(`^.*?:\d+:`)
+func (q Request) allowed(p string) bool { return q.Allow == nil || q.Allow(p) }
 
 func (q Request) none() string {
 	s := "no matches in " + q.show(q.Path)
@@ -168,7 +176,7 @@ func files(ctx context.Context, root string, all bool, each func(rel string) boo
 			check := exec.CommandContext(ctx, git, "rev-parse", "--is-inside-work-tree")
 			check.Dir = root
 			if check.Run() == nil {
-				return eachLine(ctx, root, each, git, "-c", "safe.directory=*", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--deduplicate")
+				return eachLine(ctx, root, each, git, "-c", "safe.directory=*", "-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--deduplicate")
 			}
 		}
 	}
@@ -245,8 +253,12 @@ func searchNames(ctx context.Context, q Request, isDir bool, limit int) Result {
 		mod  time.Time
 	}
 	var hits []hit
+	part := ""
+	if q.Glob != "" {
+		part = strings.ToLower(q.Pattern)
+	}
 	err := files(ctx, q.Path, q.All, func(rel string) bool {
-		if match(rel) {
+		if match(rel) && strings.Contains(strings.ToLower(rel), part) && q.allowed(filepath.Join(q.Path, rel)) {
 			hits = append(hits, hit{path: rel})
 		}
 		return len(hits) < 200000
@@ -434,7 +446,11 @@ func searchWalk(ctx context.Context, q Request, isDir bool, limit int) Result {
 	})
 	sort.Strings(names)
 	for _, n := range names {
-		if ferr = ctx.Err(); ferr != nil || !one(filepath.Join(q.Path, n)) {
+		p := filepath.Join(q.Path, n)
+		if st, err := os.Lstat(p); err != nil || !st.Mode().IsRegular() || !q.allowed(p) {
+			continue // links are not followed, as ripgrep does
+		}
+		if ferr = ctx.Err(); ferr != nil || !one(p) {
 			break
 		}
 	}

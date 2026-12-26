@@ -676,9 +676,6 @@ func (a *Agent) execute(ctx context.Context, s *session, t *task, info ToolCallI
 	if res.IsError && info.Tool == "skill_save" {
 		res.Output = "skill_save FAILED. Nothing saved. " + res.Output
 	}
-	if res.IsError && info.Tool == "run" {
-		res.Output = "run FAILED. " + res.Output
-	}
 	if res.IsError && errors.Is(context.Cause(ctx), errInterrupted) {
 		res.Output += "\n[stopped because the owner sent a new message; what it did so far stays]"
 	}
@@ -793,6 +790,7 @@ func (a *Agent) finishTask(s *session, t *task, answer string, err error) {
 		// The call context may be cancelled. Stop the verified box independently
 		// before reporting a terminal outcome, including for detached commands.
 		stopCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		_ = a.stopProcesses(stopCtx, s.info.ID, "stopped with the finished task")
 		projects, ok := a.toolCfg.Sandbox.(approvedProjects)
 		if !ok || projects.StopTask(stopCtx, string(s.info.ID), s.info.Project) != nil {
 			err = errors.New("Coder container stop unconfirmed. Check the original runner before resuming")

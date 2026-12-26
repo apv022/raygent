@@ -87,7 +87,7 @@ func workflow(events []Event) (learn.Draft, error) {
 			if !done || r == nil || r.IsError || r.Interrupted || r.Truncated || e.Call == nil {
 				return learn.Draft{}, invalid
 			}
-			if result == nil && e.Call.Tool == "run" {
+			if result == nil && (e.Call.Tool == "shell" || e.Call.Tool == "run") {
 				result = e
 			}
 		case EvUser:

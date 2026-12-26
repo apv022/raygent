@@ -37,8 +37,8 @@ func TestMCPToolIsExternalUnlessMarkedReadOnly(t *testing.T) {
 	}))
 	defer srv.Close()
 	set := NewSet(Config{AgentDir: "/a", MCP: mcp.New(mcp.Server{Name: "notes", URL: srv.URL})})
-	tool := set.Lookup("mcp")
-	if tool == nil || NewSet(Config{AgentDir: "/a"}).Lookup("mcp") != nil {
+	tool := set.Lookup("mcp", false)
+	if tool == nil || NewSet(Config{AgentDir: "/a"}).Lookup("mcp", false) != nil {
 		t.Fatal("offered without a server, or not with one")
 	}
 	prep := func(args string) *Prepared {

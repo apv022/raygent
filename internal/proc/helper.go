@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"sync"
 )
 
 // helperArg marks a start of this binary as a helper. Any program that imports this package can
@@ -29,24 +28,19 @@ func init() {
 // are in dir, speaking on its stdin and stdout.
 func ServeArgs(dir string) []string { return []string{helperArg, "serve", dir} }
 
-// Helper is this binary, for copying into a box: its path and a name that changes with its content.
-var Helper = sync.OnceValues(func() (h HelperFile, err error) {
-	h.Path, err = os.Executable()
+// Helper names the program at path after its content, for copying it into a box.
+func Helper(path string) (HelperFile, error) {
+	f, err := os.Open(path)
 	if err != nil {
-		return h, err
-	}
-	f, err := os.Open(h.Path)
-	if err != nil {
-		return h, err
+		return HelperFile{}, err
 	}
 	defer f.Close()
 	sum := sha256.New()
 	if _, err = io.Copy(sum, f); err != nil {
-		return h, err
+		return HelperFile{}, err
 	}
-	h.Name = "helper-" + hex.EncodeToString(sum.Sum(nil))[:16]
-	return h, nil
-})
+	return HelperFile{Path: path, Name: "helper-" + hex.EncodeToString(sum.Sum(nil))[:16]}, nil
+}
 
-// HelperFile is the helper binary on this machine.
+// HelperFile is a helper program on this machine and its name in a box.
 type HelperFile struct{ Path, Name string }

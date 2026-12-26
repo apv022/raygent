@@ -134,7 +134,8 @@ func (s *Session) MarkUntrusted() {
 func (s *Session) untrustedSeen() bool { return s != nil && s.untrusted.Load() }
 
 // newGrantTools builds the tools of each grant.
-func newGrantTools(cfg Config) map[string][]Tool {
+func newGrantTools(c *Config) map[string][]Tool {
+	cfg := *c
 	w := newWebClient(cfg.Web)
 	g := map[string][]Tool{
 		GrantWebSearch: {&webSearchTool{cfg: cfg.Web, client: w}},
@@ -143,13 +144,24 @@ func newGrantTools(cfg Config) map[string][]Tool {
 		GrantTasks:     {&solScopedTool{app: "tasks", cfg: cfg}},
 		GrantCalendar:  {&solScopedTool{app: "calendar", cfg: cfg}},
 		GrantSkills:    {&skillSearchTool{cfg: cfg}, &skillReadTool{cfg: cfg}, &skillSaveTool{cfg: cfg}, &skillRunTool{cfg: cfg}, &skillEditTool{cfg: cfg}},
-		GrantRun:       {&runTool{cfg: cfg}, &previewStartTool{cfg: cfg}, &previewStopTool{cfg: cfg}},
 	}
+	box := &place{cfg: c, chat: true, start: "/work"}
+	if cfg.Runner != nil {
+		box.boxes = cfg.Runner
+	}
+	if at, ok := cfg.Runner.(interface{ Start() string }); ok {
+		box.start = at.Start()
+	}
+	g[GrantRun] = append([]Tool{&shellTool{box}, &processTool{box}}, fileTools(box)...)
+	if pod, ok := cfg.Runner.(*runner.Podman); !ok || pod.Layout == nil {
+		g[GrantRun] = append(g[GrantRun], &previewStartTool{cfg: cfg}, &previewStopTool{cfg: cfg})
+	}
+	if cfg.Runner != nil {
+		g[GrantSkills] = append(g[GrantSkills], &skillTestTool{box})
+	}
+	g[legacyRun] = []Tool{&runTool{box}}
 	if l, ok := cfg.Skills.(*learn.Learner); ok && l != nil {
 		g[GrantSkills] = append(g[GrantSkills], &memoryTool{l})
-	}
-	if box, ok := cfg.Runner.(*runner.Podman); ok && box.Layout != nil {
-		g[GrantRun] = g[GrantRun][:1]
 	}
 	return g
 }
@@ -172,26 +184,41 @@ func (s *Set) ForGrants(grants []string) []Tool {
 	return out
 }
 
-// Lookup returns any tool of the node by name (base or grant), for replaying a session log.
-func (s *Set) Lookup(name string) Tool {
-	for _, t := range s.Available() {
-		if t.Def().Name == name {
-			return t
-		}
-	}
-	for _, g := range GrantNames {
-		for _, t := range s.grants[g] {
+// legacyRun is where the Chat shell of older sessions lives: its call becomes a shell command.
+const legacyRun = "run (older sessions)"
+
+// Lookup returns any tool of the node by name, for replaying a session log. The shell and file
+// tools exist twice, so chat says which place the session works in.
+func (s *Set) Lookup(name string, chat bool) Tool {
+	in := func(ts []Tool) Tool {
+		for _, t := range ts {
 			if t.Def().Name == name {
 				return t
 			}
 		}
+		return nil
 	}
-	for _, t := range s.legacy {
-		if t.Def().Name == name {
+	if !chat {
+		if t := in(s.Available()); t != nil {
 			return t
 		}
 	}
-	return nil
+	for _, g := range append([]string{legacyRun}, GrantNames...) {
+		if !chat && (g == GrantRun || g == legacyRun) {
+			continue // a Coder session has its own box
+		}
+		if t := in(s.grants[g]); t != nil {
+			return t
+		}
+	}
+	if chat {
+		if t := in(s.Available()); t != nil {
+			if _, box := t.(boxed); !box {
+				return t
+			}
+		}
+	}
+	return in(s.legacy)
 }
 
 // GrantInfo is a grant as the UI lists it: whether it can work on this node right now.
@@ -962,7 +989,7 @@ func (t *skillSaveTool) Def() llm.Tool {
 			"body":           str("Markdown: when to use it, then numbered steps"),
 			"tools":          map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Grants the procedure needs (e.g. run); empty if none"},
 			"steps":          map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": []string{"trim", "lowercase", "uppercase", "collapse_space"}}, "description": "Optional deterministic string recipe; fixture must match and owner review is required"},
-			"fixture_id":     str("Latest run receipt to attach tested source for review"),
+			"fixture_id":     str("Latest skill_test receipt to attach tested source for review"),
 			"example_input":  str("Exact input"),
 			"example_output": str("Exact output"),
 		}, "name", "description", "body", "example_input", "example_output"),
@@ -1007,114 +1034,6 @@ func (t *skillSaveTool) Prepare(s *Session, args string) (*Prepared, error) {
 		}
 		b, _ := json.Marshal(saved)
 		return Result{Output: string(b)}
-	}}, nil
-}
-
-// ---- run ----
-
-type runTool struct{ cfg Config }
-
-func (t *runTool) Def() llm.Tool {
-	desc := "Shell (sh) or Python in the runner's persistent Workbox. /work is its SolDrive root; Raygent/ is read-only except Raygent/Workspace. " +
-		"Jobs start in /scratch; caches go under /root. Unfamiliar installers or project code: suggest a Coder task. " +
-		"Plain read-only sh lines run read-only; others follow the owner's Chat access level."
-	if box, ok := t.cfg.Runner.(*runner.Podman); ok {
-		if box.Layout == nil {
-			desc = "Use this shell (language sh) or Python on the selected runner. Only Workspace is mounted at /work. Jobs start in their own folder unless project is supplied. Inspect /work and check git status before claiming access to a repository. No host home, keys, sockets or other repositories. Packages persist across calls."
-		}
-		desc += " " + box.Description()
-	}
-	return llm.Tool{
-		Name:        "run",
-		Description: desc,
-		Parameters: schema(map[string]any{
-			"language": map[string]any{"type": "string", "enum": []string{"python", "sh"}, "description": "Default python"},
-			"script":   str("The program"),
-			"expect":   str("Exact test output including newline. Only files.input.txt, no project. Returns fixture_id."),
-			"files":    map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "Input files beside the script, name -> text"},
-			"project":  map[string]any{"type": "string", "description": "Relative /work folder (created if missing), @last for this chat's last successful project, omit for scratch"},
-		}, "script"),
-	}
-}
-
-func (t *runTool) Prepare(s *Session, args string) (*Prepared, error) {
-	var a struct {
-		Language string            `json:"language"`
-		Script   string            `json:"script"`
-		Expect   *string           `json:"expect"`
-		Files    map[string]string `json:"files"`
-		Project  string            `json:"project"`
-	}
-	if err := decode(args, &a); err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(a.Script) == "" {
-		return nil, errors.New("script is empty")
-	}
-	if a.Project == "@last" {
-		return nil, errors.New("no successful project in this live chat. Supply an explicit relative folder under /work")
-	}
-	if red := t.cfg.Web.Redactor; red != nil {
-		// Check decoded arguments as well as the transport representation.
-		for _, v := range []string{a.Script, a.Project} {
-			if red.String(v) != v {
-				return nil, learn.ErrSecret
-			}
-		}
-		for n, v := range a.Files {
-			if red.String(n) != n || red.String(v) != v {
-				return nil, learn.ErrSecret
-			}
-		}
-	}
-	var test fixture
-	if a.Expect != nil {
-		var err error
-		test, err = prepareFixture(s, t.cfg.Runner, a.Language, a.Script, a.Project, a.Files, *a.Expect)
-		if err != nil {
-			return nil, err
-		}
-	}
-	// Only a plain sh line that provably reads, with no input files to write and no project
-	// folder to create, is a read. It then runs in the read-only view of /work.
-	effect := EffectChange
-	if a.Language == "sh" && len(a.Files) == 0 && strings.TrimSpace(a.Project) == "" {
-		effect = ClassifyShell(a.Script)
-	}
-	if box, ok := t.cfg.Runner.(*runner.Podman); ok && box.Network && effect != EffectRead {
-		effect = EffectExternal
-	}
-	readOnly := effect == EffectRead
-	// To the rules this is a shell call, so rules written for shell (such as "confirm shell in
-	// scheduled sessions") hold for it too.
-	return &Prepared{Effect: effect, Rule: rules.Call{Tool: "shell"}, Run: func(ctx context.Context) Result {
-		if t.cfg.Runner == nil {
-			return errorf("%v: no runner is configured", runner.ErrUnavailable)
-		}
-		r, err := t.cfg.Runner.Run(ctx, runner.Job{Language: a.Language, Script: a.Script, Files: a.Files, Project: a.Project, ReadOnly: readOnly})
-		if err != nil {
-			return errorf("%v", err)
-		}
-		if a.Expect != nil {
-			return s.recordFixture(test, r)
-		}
-		if r.ExitCode == 0 && !r.TimedOut {
-			s.rememberProject(a.Project)
-		}
-		out := r.Output
-		if r.ExitCode == 127 {
-			out += "\nCommand missing. Check command -v and PATH inside the Workbox. The host's tools are separate."
-		}
-		if r.ExitCode != 0 && strings.Contains(out, "not a git repository") {
-			out += "\nInspect /work for a provided checkout. Ask the owner where the repository is if absent."
-		}
-		if readOnly && r.ExitCode != 0 && strings.Contains(out, "Read-only file system") {
-			out += "\nThis ran in the read-only view of /work. Run the change as its own step; it follows the owner's Chat access level."
-		}
-		if r.TimedOut {
-			out += "\n[timed out]"
-		}
-		return Result{Output: fmt.Sprintf("%s\n[exit %d]", strings.TrimRight(out, "\n"), r.ExitCode), IsError: r.ExitCode != 0}
 	}}, nil
 }
 

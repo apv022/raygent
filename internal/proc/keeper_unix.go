@@ -234,8 +234,12 @@ func (k *keeper) answer(ctx context.Context, c *conn, q request) {
 	r := reply{ID: q.ID}
 	if err := k.do(ctx, c, q, &r); err != nil {
 		r.Error = err.Error()
-		if errors.Is(err, ErrNoReadOnly) {
+		var dir noDir
+		switch {
+		case errors.Is(err, ErrNoReadOnly):
 			r.Code = codeLandlock
+		case errors.As(err, &dir):
+			r.Code = codeNoDir
 		}
 	}
 	_ = c.json(r)
@@ -414,12 +418,23 @@ func safeID(id string) bool {
 	return strings.Trim(id, "abcdefghijklmnopqrstuvwxyz0123456789-") == ""
 }
 
+type noDir string
+
+func (d noDir) Error() string { return string(d) }
+
 func (k *keeper) start(id string, q *startRequest) (*kproc, error) {
 	if !safeID(id) || q == nil {
 		return nil, errors.New("bad process id")
 	}
+	if q.Dir == "~" || strings.HasPrefix(q.Dir, "~/") {
+		for _, kv := range buildEnv(id, q) {
+			if h, ok := strings.CutPrefix(kv, "HOME="); ok {
+				q.Dir = h + q.Dir[1:]
+			}
+		}
+	}
 	if st, err := os.Stat(q.Dir); err != nil || !st.IsDir() {
-		return nil, fmt.Errorf("working directory does not exist: %s", q.Dir)
+		return nil, noDir(q.Dir)
 	}
 	dir := filepath.Join(k.dir, id)
 	if err := os.Mkdir(dir, 0o700); err != nil {

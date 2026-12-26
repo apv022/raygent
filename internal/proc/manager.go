@@ -15,6 +15,7 @@ import (
 	"slices"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -54,6 +55,7 @@ type Manager struct {
 	links map[string]*link
 	open  map[string]*sync.Mutex // one connect at a time per box
 	stop  bool
+	ready chan struct{} // closed once Reattach has looked at every box
 }
 
 // New loads the registry in o.Dir. Live processes stay "running" until Reattach asks their boxes.
@@ -64,7 +66,7 @@ func New(o Options) (*Manager, error) {
 	if o.Log == nil {
 		o.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	m := &Manager{o: o, procs: map[string]*Process{}, links: map[string]*link{}, open: map[string]*sync.Mutex{}}
+	m := &Manager{o: o, procs: map[string]*Process{}, links: map[string]*link{}, open: map[string]*sync.Mutex{}, ready: make(chan struct{})}
 	dirs, err := os.ReadDir(o.Dir)
 	if err != nil {
 		return nil, err
@@ -406,30 +408,56 @@ func (p *Process) Kill(ctx context.Context, reason string) error {
 	return p.send(ctx, request{Op: "signal", Signal: "KILL", Reason: reason})
 }
 
-// KillSession stops everything a session left running and forgets its records.
-func (m *Manager) KillSession(ctx context.Context, session string) {
+// StopSession ends everything a session left running, without announcing it. Records and logs
+// stay. It returns how many it stopped, and an error when some did not end in time.
+func (m *Manager) StopSession(ctx context.Context, session, reason string) (int, error) {
+	ps := m.ofSession(session)
+	var wg sync.WaitGroup
+	var n, left atomic.Int32
+	for _, p := range ps {
+		p.mu.Lock()
+		p.info.Reported = true
+		p.save()
+		i := p.info
+		p.mu.Unlock()
+		if i.Done() && i.Children == 0 {
+			continue
+		}
+		n.Add(1)
+		wg.Go(func() {
+			err := p.Kill(ctx, reason)
+			if !p.Watch(ctx, 5*time.Second, func(i Info, _ int64) bool { return i.Done() && i.Children == 0 }) {
+				left.Add(1)
+				m.o.Log.Warn("a process did not stop", "id", i.ID, "err", err)
+			}
+		})
+	}
+	wg.Wait()
+	if k := left.Load(); k > 0 {
+		return int(n.Load()), fmt.Errorf("%d processes did not confirm that they stopped", k)
+	}
+	return int(n.Load()), nil
+}
+
+// Forget stops everything of a session and drops its records and logs.
+func (m *Manager) Forget(ctx context.Context, session string) error {
+	_, err := m.StopSession(ctx, session, "stopped with its chat")
+	for _, p := range m.ofSession(session) {
+		m.drop(p)
+	}
+	return err
+}
+
+func (m *Manager) ofSession(session string) []*Process {
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	var ps []*Process
 	for _, p := range m.procs {
 		if p.info.Session == session {
 			ps = append(ps, p)
 		}
 	}
-	m.mu.Unlock()
-	var wg sync.WaitGroup
-	for _, p := range ps {
-		p.Report()
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if i := p.Info(); !i.Done() || i.Children > 0 {
-				_ = p.Kill(ctx, "stopped with its chat")
-				p.Watch(ctx, 5*time.Second, func(Info, int64) bool { p.mu.Lock(); defer p.mu.Unlock(); return p.gone })
-			}
-			m.drop(p)
-		}()
-	}
-	wg.Wait()
+	return ps
 }
 
 // File runs a file operation inside the box.
@@ -517,8 +545,11 @@ func (l *link) call(ctx context.Context, q request) (reply, error) {
 	}
 	select {
 	case r := <-ch:
-		if r.Code == codeLandlock {
+		switch r.Code {
+		case codeLandlock:
 			return r, ErrNoReadOnly
+		case codeNoDir:
+			return r, fmt.Errorf("%w: %s", ErrNoDir, r.Error)
 		}
 		if r.Error != "" {
 			return r, errors.New(r.Error)
@@ -774,9 +805,19 @@ func (m *Manager) rejoin(box Box) {
 	}
 }
 
-// Reattach joins the boxes of processes that were live when Raygent last stopped. box finds the
+// Ready waits until the processes of an earlier run have been looked for, or ctx ends.
+func (m *Manager) Ready(ctx context.Context) {
+	select {
+	case <-m.ready:
+	case <-ctx.Done():
+	}
+}
+
+// Reattach joins the boxes of processes that were live when Raygent last stopped. It is called
+// once, also when there is nothing to join. box finds the
 // box of a process again, nil when it is no more. Ends that were never announced are announced.
 func (m *Manager) Reattach(box func(Info) Box) {
+	defer close(m.ready)
 	m.mu.Lock()
 	var ps []*Process
 	for _, p := range m.procs {

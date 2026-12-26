@@ -1,23 +1,29 @@
 package tools
 
 import (
-	"bufio"
-	"bytes"
+	"cmp"
 	"context"
 	"errors"
-	"fmt"
-	"io"
-	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/apv022/raygent/internal/fileops"
 	"github.com/apv022/raygent/internal/llm"
 	"github.com/apv022/raygent/internal/rules"
 )
 
-// maxReadBytes bounds what read loads into memory. The core caps what the model
-// sees much lower; this only protects the process from a huge file.
-const maxReadBytes = 8 << 20
+// The file tools complement the shell in the same place (place.go): read, search, edit, write
+// and patch. internal/fileops does the work; here arguments become a request and a rules.Call.
+
+func fileTools(p *place) []Tool {
+	return []Tool{&readTool{p}, &searchTool{p}, &editTool{p}, &writeTool{p}, &patchTool{p}}
+}
+
+func (t *readTool) where() *place   { return t.p }
+func (t *searchTool) where() *place { return t.p }
+func (t *editTool) where() *place   { return t.p }
+func (t *writeTool) where() *place  { return t.p }
+func (t *patchTool) where() *place  { return t.p }
 
 // workspace is where relative paths point.
 func (c Config) workspace() string { return filepath.Join(c.stateDir(), "workspace") }
@@ -51,113 +57,168 @@ func (c Config) fsAs(p string, f func() error) error {
 // there (saved outputs).
 func (c Config) AsShellUser(p string, f func() error) error { return c.fsAs(p, f) }
 
-func (c Config) run(p string, f func() Result) Result {
-	var r Result
-	if err := c.fsAs(p, func() error { r = f(); return nil }); err != nil {
-		return errorf("%v", err)
+// prepared is a file call: a request for the place, decided on by the rules as one path.
+func (p *place) prepared(s *Session, tool string, q fileops.Request, rule string) *Prepared {
+	effect := EffectChange
+	if tool == "read" {
+		effect = EffectRead
 	}
-	return r
+	return &Prepared{Effect: effect, Folder: !p.host(), Rule: rules.Call{Tool: tool, Path: rule},
+		Run: func(ctx context.Context) Result { return p.file(ctx, s, q) }}
 }
 
-// readTool reads a text file, optionally a range of lines.
-type readTool struct{ cfg Config }
+// readTool reads a file or lists a folder.
+type readTool struct{ p *place }
 
 func (t *readTool) Def() llm.Tool {
-	return llm.Tool{
-		Name:        "read",
-		Description: "Read a text file. Relative paths are in the working directory.",
+	return llm.Tool{Name: "read",
+		Description: "Read a text file with line numbers, list a folder, or describe an image or PDF. Relative paths start in the shell's folder.",
 		Parameters: schema(map[string]any{
-			"path":   str("File path"),
-			"offset": integer("First line, from 1"),
+			"path":   str("File or folder"),
+			"offset": integer("First line, from 1; negative counts from the end. PDF: page"),
 			"limit":  integer("Number of lines"),
-		}, "path"),
-	}
+			"region": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "minItems": 4, "maxItems": 4, "description": "Image part to enlarge: x, y, width, height"},
+		}, "path")}
 }
 
-func (t *readTool) Prepare(_ *Session, args string) (*Prepared, error) {
+func (t *readTool) Prepare(s *Session, args string) (*Prepared, error) {
 	var a struct {
 		Path   string `json:"path"`
 		Offset int    `json:"offset"`
 		Limit  int    `json:"limit"`
+		Region []int  `json:"region"`
 	}
 	if err := decode(args, &a); err != nil {
 		return nil, err
 	}
-	if a.Offset < 0 || a.Limit < 0 {
-		return nil, errors.New("offset and limit must not be negative")
+	if a.Limit < 0 {
+		return nil, errors.New("limit must not be negative")
 	}
-	p, err := ResolvePath(t.cfg.base(), a.Path)
-	if err != nil {
+	q := fileops.Request{Op: "read", Offset: a.Offset, Limit: a.Limit}
+	if len(a.Region) > 0 {
+		if len(a.Region) != 4 || a.Region[0] < 0 || a.Region[1] < 0 || a.Region[2] <= 0 || a.Region[3] <= 0 {
+			return nil, errors.New("region needs x, y, width and height")
+		}
+		copy(q.Region[:], a.Region)
+	}
+	var rule string
+	var err error
+	if q.Path, rule, err = t.p.path(s, a.Path, false); err != nil {
 		return nil, err
 	}
-	if err := checkReadable(t.cfg.SecretsPath, p); err != nil {
-		return nil, err
-	}
-	return &Prepared{
-		Rule: rules.Call{Tool: "read", Path: p},
-		Run: func(context.Context) Result {
-			return t.cfg.run(p, func() Result { return readLines(p, a.Offset, a.Limit) })
-		},
-	}, nil
+	return t.p.prepared(s, "read", q, rule), nil
 }
 
-// readLines returns lines offset..offset+limit-1 (1-based; zero means from the
-// start / to the end) of the file at p.
-func readLines(p string, offset, limit int) Result {
-	f, err := os.Open(p)
+// searchTool finds text or files.
+type searchTool struct{ p *place }
+
+func (t *searchTool) Def() llm.Tool {
+	return llm.Tool{Name: "search",
+		Description: "Find text in files (regular expression), or with files true find files by name. Leaves out what git ignores.",
+		Parameters: schema(map[string]any{
+			"pattern":     str("What to find; with files true a name or part of a path"),
+			"path":        str("File or folder to look in; default the shell's folder"),
+			"glob":        str("Only files like this, e.g. *.go or src/**/*.ts"),
+			"files":       boolean("Find files by name, not contents"),
+			"context":     integer("Lines around each match"),
+			"ignore_case": boolean("Ignore case"),
+			"literal":     boolean("Take pattern as plain text"),
+			"all":         boolean("Include ignored files"),
+			"limit":       integer("Most matches, default 200"),
+		})}
+}
+
+func (t *searchTool) Prepare(s *Session, args string) (*Prepared, error) {
+	var a struct {
+		Pattern    string `json:"pattern"`
+		Path       string `json:"path"`
+		Glob       string `json:"glob"`
+		Files      bool   `json:"files"`
+		Context    int    `json:"context"`
+		IgnoreCase bool   `json:"ignore_case"`
+		Literal    bool   `json:"literal"`
+		All        bool   `json:"all"`
+		Limit      int    `json:"limit"`
+	}
+	if err := decode(args, &a); err != nil {
+		return nil, err
+	}
+	if a.Pattern == "" && a.Glob == "" {
+		return nil, errors.New("pattern is empty. To list files give files true with a glob such as **/*.go")
+	}
+	if a.Pattern == "" {
+		a.Files = true
+	}
+	path, rule, err := t.p.path(s, cmp.Or(a.Path, "."), false)
 	if err != nil {
-		return errorf("%v", err)
+		return nil, err
 	}
-	defer f.Close()
-	if st, err := f.Stat(); err == nil && st.IsDir() {
-		return errorf("%s is a directory; use shell to list it", p)
+	return t.p.prepared(s, "read", fileops.Request{Op: "search", Path: path, Pattern: a.Pattern, Glob: a.Glob, Files: a.Files, Context: max(a.Context, 0),
+		IgnoreCase: a.IgnoreCase, Literal: a.Literal, All: a.All, Limit: max(a.Limit, 0)}, rule), nil
+}
+
+// editTool replaces pieces of text in one file.
+type editTool struct{ p *place }
+
+func (t *editTool) Def() llm.Tool {
+	return llm.Tool{Name: "edit",
+		Description: "Replace text in a file. old must match one place, so copy enough of it from the file. Several edits apply in order, all or none.",
+		Parameters: schema(map[string]any{
+			"path": str("File"),
+			"old":  str("Text to replace"),
+			"new":  str("New text"),
+			"all":  boolean("Replace every match"),
+			"edits": map[string]any{"type": "array", "description": "Several replacements, instead of old and new", "items": map[string]any{"type": "object",
+				"properties": map[string]any{"old": map[string]any{"type": "string"}, "new": map[string]any{"type": "string"}, "all": map[string]any{"type": "boolean"}}, "required": []string{"old", "new"}, "additionalProperties": false}},
+		}, "path")}
+}
+
+func (t *editTool) Prepare(s *Session, args string) (*Prepared, error) {
+	var a struct {
+		Path  string         `json:"path"`
+		Old   string         `json:"old"`
+		New   *string        `json:"new"`
+		All   bool           `json:"all"`
+		Edits []fileops.Edit `json:"edits"`
 	}
-	br := bufio.NewReader(f)
-	if head, _ := br.Peek(8000); bytes.IndexByte(head, 0) >= 0 {
-		return errorf("%s looks binary; not shown", p)
+	if err := decode(args, &a); err != nil {
+		return nil, err
 	}
-	start := max(offset, 1)
-	var out strings.Builder
-	for n := 1; ; n++ {
-		line, err := br.ReadString('\n')
-		if n >= start {
-			out.WriteString(line)
+	if a.Old != "" || a.New != nil && len(a.Edits) == 0 {
+		if a.Old == "" || a.New == nil {
+			return nil, errors.New("old (not empty) and new are required. Use write to create a file")
 		}
-		if out.Len() > maxReadBytes {
-			out.WriteString("\n[stopped reading at 8 MiB; use offset and limit]")
-			break
-		}
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return errorf("%v", err)
-		}
-		if limit > 0 && n >= start+limit-1 {
-			break
-		}
+		a.Edits = append([]fileops.Edit{{Old: a.Old, New: *a.New, All: a.All}}, a.Edits...)
 	}
-	if out.Len() == 0 {
-		return Result{Output: "(empty)"}
+	if len(a.Edits) == 0 {
+		return nil, errors.New("give old and new, or edits")
 	}
-	return Result{Output: out.String()}
+	var values []string
+	for _, e := range a.Edits {
+		if e.Old == "" {
+			return nil, errors.New("old must not be empty")
+		}
+		values = append(values, e.New)
+	}
+	if err := t.p.clean(values...); err != nil {
+		return nil, err
+	}
+	path, rule, err := t.p.path(s, a.Path, true)
+	if err != nil {
+		return nil, err
+	}
+	return t.p.prepared(s, "edit", fileops.Request{Op: "edit", Path: path, Edits: a.Edits}, rule), nil
 }
 
 // writeTool creates or replaces a file.
-type writeTool struct{ cfg Config }
+type writeTool struct{ p *place }
 
 func (t *writeTool) Def() llm.Tool {
-	return llm.Tool{
-		Name:        "write",
-		Description: "Create or replace a file. Relative paths are in the working directory.",
-		Parameters: schema(map[string]any{
-			"path":    str("File path"),
-			"content": str("Full file content"),
-		}, "path", "content"),
-	}
+	return llm.Tool{Name: "write", Description: "Create a file, or replace all of it. Missing folders are made.",
+		Parameters: schema(map[string]any{"path": str("File"), "content": str("The whole content")}, "path", "content")}
 }
 
-func (t *writeTool) Prepare(_ *Session, args string) (*Prepared, error) {
+func (t *writeTool) Prepare(s *Session, args string) (*Prepared, error) {
 	var a struct {
 		Path    string  `json:"path"`
 		Content *string `json:"content"`
@@ -168,179 +229,80 @@ func (t *writeTool) Prepare(_ *Session, args string) (*Prepared, error) {
 	if a.Content == nil {
 		return nil, errors.New("content is required")
 	}
-	p, err := t.cfg.writablePath(a.Path)
+	if err := t.p.clean(*a.Content); err != nil {
+		return nil, err
+	}
+	path, rule, err := t.p.path(s, a.Path, true)
 	if err != nil {
 		return nil, err
 	}
-	return &Prepared{
-		Rule: rules.Call{Tool: "write", Path: p},
-		Run: func(context.Context) Result {
-			return t.cfg.run(p, func() Result {
-				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-					return errorf("%v", err)
-				}
-				if err := writeFile(p, []byte(*a.Content), 0o644); err != nil {
-					return errorf("%v", err)
-				}
-				return Result{Output: fmt.Sprintf("wrote %d bytes to %s", len(*a.Content), p)}
-			})
-		},
-	}, nil
+	return t.p.prepared(s, "write", fileops.Request{Op: "write", Path: path, Content: *a.Content}, rule), nil
 }
 
-// writablePath resolves p and applies the write hard floor.
-func (c Config) writablePath(p string) (string, error) {
-	r, err := ResolvePath(c.base(), p)
-	if err != nil {
-		return "", err
-	}
-	for _, d := range []string{c.AgentDir, c.stateDir()} {
-		if err := checkWritable(d, r); err != nil {
-			return "", err
-		}
-	}
-	return r, nil
+// patchTool changes several files at once.
+type patchTool struct{ p *place }
+
+const patchHelp = `Change several files at once, all or none. Format:
+*** Begin Patch
+*** Update File: path
+@@ a line above the change, to find the place
+ unchanged line
+-old line
++new line
+*** Add File: path
++every line of it
+*** Delete File: path
+*** End Patch
+After Update File, "*** Move to: path" renames it.`
+
+func (t *patchTool) Def() llm.Tool {
+	return llm.Tool{Name: "patch", Description: patchHelp, Parameters: schema(map[string]any{"patch": str("The patch")}, "patch")}
 }
 
-// writeFile writes without following a symlink at p.
-func writeFile(p string, b []byte, mode os.FileMode) error {
-	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|oNoFollow, mode)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(b); err != nil {
-		f.Close()
-		return err
-	}
-	return f.Close()
-}
-
-// editTool replaces one exact, unique piece of text in a file.
-type editTool struct{ cfg Config }
-
-func (t *editTool) Def() llm.Tool {
-	return llm.Tool{
-		Name:        "edit",
-		Description: "Replace one exact, unique occurrence of old with new in a file.",
-		Parameters: schema(map[string]any{
-			"path": str("File path"),
-			"old":  str("Exact text to replace; must occur once"),
-			"new":  str("Replacement text"),
-		}, "path", "old", "new"),
-	}
-}
-
-func (t *editTool) Prepare(_ *Session, args string) (*Prepared, error) {
+func (t *patchTool) Prepare(s *Session, args string) (*Prepared, error) {
 	var a struct {
-		Path string  `json:"path"`
-		Old  string  `json:"old"`
-		New  *string `json:"new"`
+		Patch string `json:"patch"`
 	}
 	if err := decode(args, &a); err != nil {
 		return nil, err
 	}
-	if a.Old == "" || a.New == nil {
-		return nil, errors.New("old (non-empty) and new are required")
-	}
-	p, err := t.cfg.writablePath(a.Path)
+	paths, err := fileops.PatchPaths(a.Patch)
 	if err != nil {
 		return nil, err
 	}
-	return &Prepared{
-		Rule: rules.Call{Tool: "edit", Path: p},
-		Run:  func(context.Context) Result { return t.cfg.run(p, func() Result { return editFile(p, a.Old, *a.New) }) },
-	}, nil
+	if err := t.p.clean(a.Patch); err != nil {
+		return nil, err
+	}
+	var calls []rules.Call
+	for _, f := range paths {
+		_, rule, err := t.p.path(s, f, true)
+		if err != nil {
+			return nil, err
+		}
+		calls = append(calls, rules.Call{Tool: "edit", Path: rule})
+	}
+	pr := t.p.prepared(s, "edit", fileops.Request{Op: "patch", Patch: a.Patch}, calls[0].Path)
+	pr.Also = calls[1:]
+	return pr, nil
 }
 
-func editFile(p, old, repl string) Result {
-	f, err := os.OpenFile(p, os.O_RDONLY|oNoFollow, 0)
-	if err != nil {
-		return errorf("%v", err)
-	}
-	st, err := f.Stat()
-	if err != nil {
-		f.Close()
-		return errorf("%v", err)
-	}
-	b, err := io.ReadAll(io.LimitReader(f, maxReadBytes+1))
-	f.Close()
-	if err != nil {
-		return errorf("%v", err)
-	}
-	if len(b) > maxReadBytes {
-		return errorf("%s is larger than 8 MiB; edit it with shell", p)
-	}
-	switch n := strings.Count(string(b), old); n {
-	case 0:
-		return errorf("old text not found in %s", p)
-	case 1:
-	default:
-		return errorf("old text occurs %d times in %s; include more context so it is unique", n, p)
-	}
-	out := strings.Replace(string(b), old, repl, 1)
-	if err := writeFile(p, []byte(out), st.Mode().Perm()); err != nil {
-		return errorf("%v", err)
-	}
-	return Result{Output: "edited " + p}
-}
-
-// listTool lists a directory, so a node without a shell can still look around.
-type listTool struct{ cfg Config }
+// listTool is the older name for reading a folder.
+type listTool struct{ p *place }
 
 func (t *listTool) Def() llm.Tool {
-	return llm.Tool{
-		Name:        "list",
-		Description: "List a directory: names, with / after folders and sizes for files. Relative paths are in the working directory.",
-		Parameters:  schema(map[string]any{"path": str("Directory path; default the workspace")}),
-	}
+	return llm.Tool{Name: "list", Description: "List a folder.", Parameters: schema(map[string]any{"path": str("Folder")})}
 }
 
-func (t *listTool) Prepare(_ *Session, args string) (*Prepared, error) {
+func (t *listTool) Prepare(s *Session, args string) (*Prepared, error) {
 	var a struct {
 		Path string `json:"path"`
 	}
 	if err := decode(args, &a); err != nil {
 		return nil, err
 	}
-	if a.Path == "" {
-		a.Path = "."
-	}
-	p, err := ResolvePath(t.cfg.base(), a.Path)
+	path, rule, err := t.p.path(s, cmp.Or(a.Path, "."), false)
 	if err != nil {
 		return nil, err
 	}
-	if err := checkReadable(t.cfg.SecretsPath, p); err != nil {
-		return nil, err
-	}
-	return &Prepared{
-		// Listing is reading, as far as the rules are concerned.
-		Rule: rules.Call{Tool: "read", Path: p},
-		Run: func(context.Context) Result {
-			return t.cfg.run(p, func() Result {
-				ents, err := os.ReadDir(p)
-				if err != nil {
-					return errorf("%v", err)
-				}
-				var b strings.Builder
-				for i, e := range ents {
-					if i == 500 {
-						fmt.Fprintf(&b, "… and %d more\n", len(ents)-500)
-						break
-					}
-					switch info, err := e.Info(); {
-					case e.IsDir():
-						b.WriteString(e.Name() + "/\n")
-					case err == nil && info.Mode().IsRegular():
-						fmt.Fprintf(&b, "%s  %d\n", e.Name(), info.Size())
-					default:
-						b.WriteString(e.Name() + "\n")
-					}
-				}
-				if b.Len() == 0 {
-					return Result{Output: "(empty)"}
-				}
-				return Result{Output: b.String()}
-			})
-		},
-	}, nil
+	return t.p.prepared(s, "read", fileops.Request{Op: "list", Path: path}, rule), nil
 }

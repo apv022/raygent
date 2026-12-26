@@ -90,7 +90,7 @@ func TestChatControlsContinue(t *testing.T) {
 func TestControlsLeaveApprovalPending(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	sc := &script{steps: []func(llm.Request) llm.Response{call(tc("a", "run", map[string]string{"script": "print(1)"})), say("declined")}}
+	sc := &script{steps: []func(llm.Request) llm.Response{call(tc("a", "shell", map[string]string{"command": "true"})), say("declined")}}
 	env := &grantEnv{}
 	a := newGrantAgent(t, sc, env)
 	a.decider = decider(confirmDecider)
@@ -163,7 +163,7 @@ func TestWorkflowWorkbox(t *testing.T) {
 		t.Skip("requires an existing isolated offline test Workbox")
 	}
 	env := &grantEnv{}
-	sc := &script{steps: []func(llm.Request) llm.Response{call(tc("a", "run", map[string]string{"script": `print(" ".join("  HELLO   World  ".split()).lower())`})), say("hello world")}}
+	sc := &script{steps: []func(llm.Request) llm.Response{call(tc("a", "shell", map[string]string{"command": `python3 -c 'print(" ".join("  HELLO   World  ".split()).lower())'`})), say("hello world")}}
 	a := newGrantAgent(t, sc, env)
 	env.learn.AutoApprove = true
 	a.toolCfg.Runner = &runner.Podman{WorkDir: dir, Image: os.Getenv("RAYGENT_TEST_IMAGE"), Name: os.Getenv("RAYGENT_TEST_NAME")}

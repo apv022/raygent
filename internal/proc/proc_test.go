@@ -30,7 +30,7 @@ func hostBench(t *testing.T) *bench {
 	dir := t.TempDir()
 	b := &bench{t: t, dir: dir, box: &HostBox{Dir: filepath.Join(dir, "keeper"), Environ: []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir}}}
 	b.manager()
-	t.Cleanup(func() { b.m.KillSession(context.Background(), "s"); b.m.Close() })
+	t.Cleanup(func() { b.m.Forget(context.Background(), "s"); b.m.Close() })
 	return b
 }
 

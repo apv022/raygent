@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/apv022/raygent/internal/proc"
 	"github.com/apv022/raygent/internal/sandbox"
 )
 
@@ -50,7 +51,7 @@ func (p *Projects) selectDir(dir string) (binding, error) {
 	if err := p.validateLocation(dir); err != nil {
 		return binding{}, err
 	}
-	for _, n := range []string{".ssh", ".gnupg", ".aws", ".docker", ".kube", ".netrc", ".git-credentials", "secrets.toml", "id_rsa", "id_ed25519", ".env"} {
+	for _, n := range []string{".ssh", ".gnupg", ".aws", ".kube", ".netrc", ".git-credentials", "secrets.toml", "id_rsa", "id_ed25519"} {
 		if _, err := os.Lstat(filepath.Join(dir, n)); !os.IsNotExist(err) {
 			return binding{}, errors.New("project contains private configuration")
 		}
@@ -103,7 +104,7 @@ func (p *Projects) BindApproved(ctx context.Context, id, dir, identity, network 
 	if identity != "" && (identity != b.Identity || network != p.NewProjectNetwork()) {
 		return "", errors.New("project or network policy changed; review the task again")
 	}
-	if err = checkProjectTree(ctx, b.Dir); err != nil {
+	if err = checkProjectTree(ctx, b.Dir, true); err != nil {
 		return "", err
 	}
 	b.Network = p.NewProjectNetwork()
@@ -180,17 +181,32 @@ func (p *Projects) Check(id, dir string) error {
 func (p *Projects) Status() sandbox.Status {
 	return sandbox.Status{Available: true, Reason: "Dedicated rootless project container at /work"}
 }
-func (p *Projects) Run(ctx context.Context, r sandbox.Request) (sandbox.Result, error) {
-	box, err := p.lookup(r.Session)
+
+// Box is the task's own container.
+func (p *Projects) Box(ctx context.Context, session string) (proc.Box, error) {
+	box, err := p.lookup(session)
 	if err != nil {
-		return sandbox.Result{}, err
+		return nil, err
 	}
-	if err := checkProjectTree(ctx, box.WorkDir); err != nil {
-		return sandbox.Result{}, err
-	}
-	return (CoderShell{Box: box}).Run(ctx, r)
+	return box.Box(ctx, session)
 }
 
+// Again is the box of a command that ran before Raygent restarted.
+func (p *Projects) Again(session, key string) proc.Box {
+	if box, err := p.lookup(session); err == nil {
+		return box.Again(session, key)
+	}
+	return nil
+}
+
+// Mount is the task's project folder.
+func (p *Projects) Mount(session string) string {
+	var b binding
+	if data, err := os.ReadFile(p.file(session)); err != nil || json.Unmarshal(data, &b) != nil {
+		return ""
+	}
+	return b.Dir
+}
 func validID(id string) bool {
 	_, err := hex.DecodeString(id)
 	return len(id) == 64 && err == nil && id == strings.ToLower(id)
@@ -295,20 +311,27 @@ func (p *Projects) validateLocation(dir string) error {
 	return nil
 }
 
-func checkProjectTree(ctx context.Context, dir string) error {
-	// Inspect metadata only. A socket in a nested folder can grant host authority.
+// checkProjectTree looks at names and kinds only. Before a project is first mounted (fresh) it
+// must hold no private configuration, and no socket or device, which can grant authority over the
+// host. Later a task makes its own .env files and sockets, so then only credentials that no
+// project makes for itself are refused.
+func checkProjectTree(ctx context.Context, dir string, fresh bool) error {
 	return filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
-		if err != nil {
-			return errors.New("cannot verify the entire project tree")
-		}
 		if e := ctx.Err(); e != nil {
 			return e
 		}
-		if entry.Type()&(os.ModeSocket|os.ModeDevice|os.ModeNamedPipe) != 0 {
-			return errors.New("project contains a socket, device or pipe")
+		if err != nil {
+			if !fresh && errors.Is(err, os.ErrNotExist) {
+				return nil // work goes on in there
+			}
+			return errors.New("cannot verify the entire project tree")
 		}
-		if privateEntry(entry.Name()) {
-			return errors.New("project contains private configuration. Choose a clean project directory")
+		rel, _ := filepath.Rel(dir, path)
+		if fresh && entry.Type()&(os.ModeSocket|os.ModeDevice|os.ModeNamedPipe) != 0 {
+			return fmt.Errorf("project contains a socket, device or pipe: %s", rel)
+		}
+		if name := entry.Name(); rel != "." && (credentialEntry(name) || fresh && privateEntry(name)) {
+			return fmt.Errorf("project contains private configuration: %s. Move it out of the project, or choose a clean project directory", rel)
 		}
 		return nil
 	})

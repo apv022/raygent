@@ -185,8 +185,14 @@ type procStatus struct {
 	Unset []string          `json:"unset,omitempty"`
 }
 
-// codeLandlock marks a read-only start this kernel cannot enforce.
-const codeLandlock = "landlock"
+// Codes of the errors a caller handles.
+const (
+	codeLandlock = "landlock"
+	codeNoDir    = "no_dir"
+)
+
+// ErrNoDir is returned when the working directory does not exist.
+var ErrNoDir = errors.New("working directory does not exist")
 
 // ErrNoReadOnly is returned for a ReadOnly command where the kernel has no Landlock.
 var ErrNoReadOnly = errors.New("this kernel cannot enforce a read-only command")

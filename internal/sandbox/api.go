@@ -1,47 +1,30 @@
-// Package sandbox runs `shell` commands in a fresh, locked-down process
-// (spec section 5): an Alpine root filesystem, its own user, mount and network
-// namespaces, Landlock, seccomp and resource limits. Network traffic leaves only
-// through the core's egress proxy.
-//
-// This file is the contract the core codes against.
+// Package sandbox is the contract between the core's shell and the places its commands run in
+// (internal/runner has the containers), and the host itself as such a place.
 package sandbox
 
 import (
 	"context"
-	"time"
+
+	"github.com/apv022/raygent/internal/proc"
 )
 
-// Request is one shell command.
-type Request struct {
-	Command string        // run with /bin/sh -c
-	Dir     string        // working directory inside the sandbox, e.g. /workspace
-	Timeout time.Duration // zero means the runner's default
-	// Hand lists the handed-over folders granted to this session: name -> host path.
-	// Each appears inside the sandbox at /hand/<name>.
-	Hand map[string]string
-	// Session is used to label egress connections back to their session.
-	Session string
-}
-
-// Result is the outcome of a command.
-type Result struct {
-	Output   []byte // stdout and stderr interleaved, as a terminal would show them
-	ExitCode int
-	TimedOut bool
-	Duration time.Duration
-}
-
-// Status reports what isolation is available, for the UI and for failing closed.
+// Status reports whether commands can run and how they are kept apart, for the UI.
 type Status struct {
 	Available bool
 	Reason    string // why not, when not available
 	Landlock  int    // Landlock ABI version, 0 if none
-	NetNS     bool   // own network namespace (else Landlock network rules)
-	RootFS    string // the Alpine root filesystem in use
+	NetNS     bool   // own network namespace
+	RootFS    string // the root filesystem in use
 }
 
-// Runner runs shell commands.
+// HostMount is what Mount answers when commands see this machine's own files.
+const HostMount = "/"
+
+// Runner is where Coder's commands run.
 type Runner interface {
-	Run(ctx context.Context, r Request) (Result, error)
 	Status() Status
+	// Box is the place of one session's commands, checked and ready to connect to.
+	Box(ctx context.Context, session string) (proc.Box, error)
+	// Mount is the folder of this machine seen at /work in the box, or HostMount.
+	Mount(session string) string
 }

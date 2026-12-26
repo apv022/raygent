@@ -338,7 +338,7 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 		b.WorkDir, b.Shell, b.Sandbox = "/work", true, projects.Status()
 	} else if o.Unsandboxed {
 		ws := filepath.Join(l.paths.StateDir, "workspace")
-		h := &sandbox.Host{Workspace: ws, DefaultTimeout: 2 * time.Minute}
+		h := &sandbox.Host{Dir: filepath.Join(l.paths.StateDir, "sessions", ".keeper")}
 		if uid, gid, ok := shellUser(); ok {
 			// The box: the core is root, the shell its own user (scripts/raygent-box.sh).
 			if err := handOver(l.paths.StateDir, uid, gid); err != nil {
@@ -354,15 +354,15 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 			if path == "" {
 				path = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 			}
-			h.Env = []string{"PATH=" + path, "HOME=" + home, "LANG=C.UTF-8", "TERM=dumb", "USER=agent"}
+			h.Env = []string{"PATH=" + path, "HOME=" + home, "LANG=C.UTF-8", "USER=agent"}
 		}
 		opts.Sandbox = h
 		opts.Tools.ShellDir = opts.Tools.WorkDir
 		// RAYGENT_SHELL_DIR starts the shell in a subfolder, such as a mounted project.
 		if d := os.Getenv("RAYGENT_SHELL_DIR"); d != "" && strings.HasPrefix(filepath.Clean(d)+"/", ws+"/") {
 			opts.Tools.ShellDir, opts.Tools.WorkDir = filepath.Clean(d), filepath.Clean(d)
-			h.Workspace = ws
 		}
+		opts.Tools.Private = []string{sollink.StateDir(), l.paths.ConfigDir}
 		b.Sandbox = h.Status()
 		b.Shell = true
 		b.HostShell = true
@@ -370,7 +370,7 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 	} else {
 		// The terminal's Coder keeps the v1 Workbox on Workspace: never the broad SolDrive
 		// mount, which belongs to Chat and its access levels.
-		shell := runner.CoderShell{Box: &runner.Podman{Image: l.cfg.Runner.Image, WorkDir: workboxDir(l.paths), Network: l.cfg.Runner.Network}}
+		shell := runner.CoderShell{Podman: &runner.Podman{Image: l.cfg.Runner.Image, WorkDir: workboxDir(l.paths), Network: l.cfg.Runner.Network}}
 		opts.Sandbox = shell
 		opts.Tools.WorkboxOnly = true
 		opts.Tools.WorkDir, opts.Tools.ShellDir = "/work", "/work"

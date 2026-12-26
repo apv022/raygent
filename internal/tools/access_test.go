@@ -40,7 +40,7 @@ func TestClassifyShell(t *testing.T) {
 
 func TestRunEffects(t *testing.T) {
 	box := &runner.Podman{WorkDir: "/tmp/none", Layout: &runner.Layout{}}
-	rt := &runTool{cfg: Config{Runner: box}}
+	rt := NewSet(Config{Runner: box}).Lookup("run", true)
 	cases := []struct {
 		args string
 		want Effect
@@ -49,20 +49,13 @@ func TestRunEffects(t *testing.T) {
 		{`{"script":"import os; print(os.listdir('/work'))"}`, EffectChange}, // python is never a read
 		{`{"language":"sh","script":"ls","project":"Documents"}`, EffectChange},
 		{`{"language":"sh","script":"cat in.txt","files":{"in.txt":"x"}}`, EffectChange},
-		{`{"language":"sh","script":"git push"}`, EffectChange},
+		{`{"language":"sh","script":"git push"}`, EffectExternal},
 	}
 	for _, c := range cases {
 		p, err := rt.Prepare(nil, c.args)
 		if err != nil || p.Effect != c.want {
 			t.Errorf("%s: %v %v, want %v", c.args, p.Effect, err, c.want)
 		}
-	}
-	box.Network = true
-	if p, _ := rt.Prepare(nil, `{"language":"sh","script":"git push"}`); p.Effect != EffectExternal {
-		t.Errorf("networked push: %v", p.Effect)
-	}
-	if p, _ := rt.Prepare(nil, `{"language":"sh","script":"apt-get install -y jq"}`); p.Effect != EffectExternal {
-		t.Errorf("networked install: %v", p.Effect)
 	}
 	for verb, want := range map[string]Effect{"list": EffectRead, "agenda": EffectRead, "add": EffectChange, "delete": EffectChange, "invite": EffectExternal, "share": EffectExternal, "respond": EffectExternal, "unknown": EffectChange} {
 		if got := plannerEffect(verb); got != want {

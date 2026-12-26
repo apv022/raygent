@@ -16,6 +16,7 @@ import (
 
 	"github.com/apv022/raygent/internal/learn"
 	"github.com/apv022/raygent/internal/llm"
+	"github.com/apv022/raygent/internal/proc"
 	"github.com/apv022/raygent/internal/runner"
 	"github.com/apv022/raygent/internal/sollink"
 	"github.com/apv022/raygent/internal/tools"
@@ -43,8 +44,9 @@ type downRunner struct{ ran int }
 func (r *downRunner) Status(context.Context) error {
 	return fmt.Errorf("%w: podman info: exec: \"newuidmap\": executable file not found in $PATH", runner.ErrUnavailable)
 }
-func (r *downRunner) Run(ctx context.Context, j runner.Job) (runner.Result, error) {
-	return runner.Result{}, r.Status(ctx)
+func (r *downRunner) Mount(string) string { return "" }
+func (r *downRunner) Box(ctx context.Context, _ string) (proc.Box, error) {
+	return nil, r.Status(ctx)
 }
 
 type grantEnv struct {
@@ -157,7 +159,7 @@ func TestChatGrantsAreSeparateAndNeverAShell(t *testing.T) {
 func TestWebReadRefusesLocalAddressesUnlessAllowed(t *testing.T) {
 	cfg := tools.WebConfig{}
 	set := tools.NewSet(tools.Config{Web: cfg})
-	tl := set.Lookup("web_read")
+	tl := set.Lookup("web_read", true)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "secret admin page") }))
 	defer srv.Close()
 	if _, err := tl.Prepare(nil, fmt.Sprintf(`{"url":%q}`, srv.URL)); err == nil {
@@ -316,7 +318,7 @@ func TestSetGrantsBetweenTasksIsLoggedAndReloads(t *testing.T) {
 func TestRunGrantFailsClearlyWhenPodmanCant(t *testing.T) {
 	env := &grantEnv{}
 	sc := &script{steps: []func(llm.Request) llm.Response{
-		call(tc("a", "run", map[string]string{"script": "print(1)"})),
+		call(tc("a", "shell", map[string]string{"command": "true"})),
 		say("the runner is down"),
 	}}
 	a := newGrantAgent(t, sc, env)
@@ -478,7 +480,7 @@ func TestResumeChatWithAutomaticTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := sc.reqs[1]
-	if !strings.Contains(r.Messages[0].Content, "You have a shell via run") || !strings.Contains(strings.Join(toolNames(r), ","), "tasks") {
+	if !strings.Contains(r.Messages[0].Content, "You have a shell on the selected runner") || !strings.Contains(strings.Join(toolNames(r), ","), "tasks") {
 		t.Fatal("old tool-free instructions persisted")
 	}
 }

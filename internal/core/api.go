@@ -252,6 +252,40 @@ type Notifier interface {
 	Notify(ctx context.Context, id SessionID, n Notice, wake bool) error
 }
 
+// ProcessKeeper is implemented by a Core whose chats run commands that outlive a call. The owner
+// lists them, reads their output and stops them. Older hosts lack it.
+type ProcessKeeper interface {
+	// Processes lists a chat's background and terminal commands, newest first.
+	Processes(ctx context.Context, id SessionID) ([]ProcessInfo, error)
+	// ProcessLog reads the output of one, running or ended.
+	ProcessLog(ctx context.Context, id SessionID, q ProcessQuery) (ProcessLog, error)
+	// StopProcess ends one and everything it started, and returns how it ended.
+	StopProcess(ctx context.Context, id SessionID, process string) (ProcessInfo, error)
+}
+
+// ProcessQuery says which part of a process's output to read. With only ID it is the end of it;
+// give Next of the last answer as After to follow it.
+type ProcessQuery struct {
+	ID    string `json:"id"`
+	After int64  `json:"after,omitempty"`
+	// From and Count read numbered lines; a negative From counts from the end.
+	From  int64 `json:"from,omitempty"`
+	Count int64 `json:"count,omitempty"`
+	// Grep returns only matching lines, numbered.
+	Grep string `json:"grep,omitempty"`
+	// Screen returns a terminal as it looks now.
+	Screen bool `json:"screen,omitempty"`
+}
+
+// ProcessLog is a piece of a process's output, redacted and without escape codes.
+type ProcessLog struct {
+	Process ProcessInfo `json:"process"`
+	Text    string      `json:"text"`
+	Next    int64       `json:"next"`          // After for what comes next
+	Lines   int64       `json:"lines"`         // in the whole output
+	Cut     bool        `json:"cut,omitempty"` // earlier output is not in Text
+}
+
 // Interrupter stops the step a task is in and hands it the owner's new message at once,
 // instead of at the next step. The task, its plan and its progress go on. When nothing runs it
 // is an ordinary Prompt.
