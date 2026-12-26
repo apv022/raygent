@@ -4,7 +4,7 @@ EXE := $(shell $(GO) env GOEXE)
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X github.com/apv022/raygent/internal/version.Version=$(VERSION)
 
-.PHONY: check build dev browser-test coder-smoke alfred-smoke terminal-smoke evals package package-voice apk clean
+.PHONY: check build dev browser-test coder-smoke alfred-smoke terminal-smoke evals evals-box evals-fixture package package-voice apk clean
 
 # gofmt + go vet + tests with -race. Must pass before a change is done.
 check:
@@ -27,9 +27,18 @@ coder-smoke:
 alfred-smoke:
 	scripts/alfred-smoke.sh
 
-# Acceptance scenarios on the real core with flawed mock models; prints what got done on disk.
+# Acceptance scenarios on the real app with flawed mock models; prints what got done
+# (docs/EVALS.md). ARGS holds flags, such as ARGS="-run shell,batch -keep".
 evals:
-	$(GO) run ./internal/evals/run
+	$(GO) run ./internal/evals/run $(ARGS)
+
+# The scenarios that need rootless Podman.
+evals-box:
+	internal/evals/box.sh $(ARGS)
+
+# Folders written by this version, for the upgrade scenarios of later ones: OUT=folder.
+evals-fixture:
+	$(GO) run ./internal/evals/run -fixture $(OUT)
 
 # One packaged executable, headless terminal and Web with shared live history.
 terminal-smoke:

@@ -17,8 +17,7 @@ import (
 	"github.com/apv022/raygent/internal/core"
 )
 
-// Migration: a runner's folders written by master a8ddf12's own code (make evals-fixture in a
-// checkout of it) open in this version with everything in them. The files hold synthetic data
+// Migration: a runner's folders written by master a8ddf12's own code (see docs/EVALS.md) open in this version with everything in them. The files hold synthetic data
 // only. Two things are filled in on the way: the folder they are in and nothing else; the
 // model's address is fixed, since a schedule is bound to it.
 
@@ -285,7 +284,7 @@ func openMaster(ctx context.Context, l *Lab) (Expected, error) {
 		return want, err
 	}
 	if len(want.Sessions) == 0 {
-		return want, fmt.Errorf("no fixture: run make evals-fixture in a checkout of master")
+		return want, fmt.Errorf("no fixture: see docs/EVALS.md")
 	}
 	if err := l.Mock.move(fixtureAddr); err != nil {
 		return want, err

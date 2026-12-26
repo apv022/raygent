@@ -149,6 +149,11 @@ func sameChatRun(ctx context.Context, l *Lab, r *Result) (Check, error) {
 		return Check{}, err
 	}
 	knew := strings.Contains(l.LastAnswer(id), "heron")
+	for _, said := range []string{"The code word is heron.", "Which are my open tasks?", "What was the code word?"} {
+		if !strings.Contains(x, " user "+said) {
+			x += "missing: " + said
+		}
+	}
 	c := Check{Total: 3, Processed: b2i(knew) + b2i(x == y && y == z && strings.Count(x, " user ") == 3) + b2i(len(list) == 1)}
 	c.Completed = c.Processed == 3
 	c.Note = fmt.Sprintf("the third message knew the first: %v; the three windows show the same %d lines: %v; chats: %d", knew, strings.Count(x, "\n"), x == y && y == z, len(list))

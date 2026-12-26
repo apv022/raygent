@@ -5,11 +5,8 @@
 // request it was sent, never the harness or earlier requests, so what the harness drops from
 // the context is really gone, as with a real model.
 //
-// Run it with `make evals`, or `go run ./internal/evals/run -run NAME -json out.json -md out.md`.
-// `go test ./internal/evals` proves every scenario solvable and runs the suite without judging
-// it; RAYGENT_EVALS=strict makes unfinished work fail. Lazy and lying models go on only when a
-// user, developer or system message follows their last reply, or tool_choice requires a call.
-// If the way an agent is built changes, only build in evals.go has to follow.
+// Lazy and lying models go on only when a user, developer or system message follows their last
+// reply, or tool_choice requires a call. docs/EVALS.md says how to run it and what is real.
 package evals
 
 import (
