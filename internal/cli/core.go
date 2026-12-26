@@ -94,7 +94,7 @@ type autoDecider struct{ rules.Decider }
 
 func (d autoDecider) Decide(c rules.Call, s rules.Session) rules.Decision {
 	dec := d.Decider.Decide(c, s)
-	if dec.Action == rules.Confirm {
+	if dec.Action == rules.Confirm && s.Origin != string(core.OriginSchedule) {
 		dec.Action = rules.Allow
 		dec.Reason = "auto mode: " + dec.Reason
 	}

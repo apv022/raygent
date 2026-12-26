@@ -21,6 +21,7 @@ import (
 	"github.com/apv022/raygent/internal/config"
 	"github.com/apv022/raygent/internal/core"
 	"github.com/apv022/raygent/internal/fakecore"
+	"github.com/apv022/raygent/internal/jobs"
 	"github.com/apv022/raygent/internal/learn"
 	"github.com/apv022/raygent/internal/planning"
 	"github.com/apv022/raygent/internal/remote"
@@ -36,6 +37,8 @@ import (
 // banner that says so; saving a model (raygent.setup) builds the real agent and swaps it in,
 // with no restart. Sessions live on disk, so the new agent sees the old ones.
 type hotCore struct {
+	jobs         *jobs.Manager
+	stopJobs     context.CancelFunc
 	planner      *planning.Manager
 	speechPack   kokoroJob
 	voiceClient  *remote.Client
@@ -69,6 +72,10 @@ func New(_ context.Context, paths config.Paths, link *sollink.Link, extraArgs ..
 	if p, err := config.ResolvePaths(paths); err == nil && p.StateDir != "" {
 		if !clientOnly() {
 			if link != nil {
+				h.jobs, err = jobs.Open(filepath.Join(p.StateDir, "schedules"))
+				if err != nil {
+					log.Print("schedules unavailable on this runner")
+				}
 				h.planner, err = planning.Open(filepath.Join(p.StateDir, "daily-planning"), h.planningCheck, h.planningNotice)
 				if err != nil {
 					log.Print("daily planning unavailable on this runner")
@@ -85,6 +92,11 @@ func New(_ context.Context, paths config.Paths, link *sollink.Link, extraArgs ..
 		}
 	}
 	h.Rebuild()
+	if h.jobs != nil {
+		ctx, stop := context.WithCancel(context.Background())
+		h.stopJobs = stop
+		go h.jobs.Serve(ctx, jobHost{h})
+	}
 	if h.planner != nil {
 		h.planner.Start()
 	}
@@ -470,6 +482,10 @@ func (h *hotCore) Reachable(ctx context.Context) error {
 }
 
 func (h *hotCore) Close() error {
+	if h.jobs != nil {
+		h.stopJobs()
+		h.jobs.Close()
+	}
 	if h.planner != nil {
 		h.planner.Close()
 	}

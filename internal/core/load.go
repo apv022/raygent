@@ -238,6 +238,12 @@ func (r *replay) entry(e entry) {
 			return
 		}
 		ev.Type, ev.Artifact = EvArtifact, e.Artifact
+	case "scheduled":
+		r.flushOutstanding()
+		ev.Type, ev.Text = "scheduled", e.Text
+	case "schedule_notice":
+		s.info.ScheduleNotice = e.RequestID
+		ev.Type, ev.RequestID = "schedule_notice", e.RequestID
 	case entUser:
 		if s.info.ChatParent != "" {
 			s.info.CoderStatus = "interrupted"

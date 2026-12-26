@@ -53,6 +53,7 @@ const usage = `usage: raygent [global flags] [command] [args]
 
 commands:
   init                 create the agent directory and a secrets file
+  jobs list|dry ID|emit ID   local Sol runner schedules (JSON event on stdin)
   import-plan DIR      inspect OpenCode Markdown locally without importing anything
   --runner auto|local|DEVICE  place immediately after ask, run or tui
   ask <prompt>         send one prompt to the main model and stream the answer
@@ -148,6 +149,8 @@ func Run(ctx context.Context, args []string, env Env) int {
 		return exitOK
 	case "import-plan":
 		return report(env, importPlan(cmdArgs, env))
+	case "jobs":
+		return report(env, cmdJobs(ctx, cmdArgs, env))
 	case "init":
 		return report(env, cmdInit(g, env))
 	case "ask":

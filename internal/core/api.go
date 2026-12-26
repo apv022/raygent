@@ -64,6 +64,7 @@ const (
 
 // SessionInfo is a session as listed.
 type SessionInfo struct {
+	ScheduleNotice  string    `json:"schedule_notice,omitempty"`
 	ChatParent      SessionID `json:"chat_parent,omitempty"`
 	CoderStatus     string    `json:"coder_status,omitempty"`
 	ProjectNetwork  string    `json:"project_network,omitempty"`

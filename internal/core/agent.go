@@ -426,6 +426,9 @@ func (a *Agent) Prompt(ctx context.Context, id SessionID, text string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if s.task != nil && s.task.job != nil {
+		return errors.New("scheduled turn in progress. Stop it or wait before sending")
+	}
 	f := followUp{id: RequestID(ctx), text: text, queued: s.task != nil}
 	if f.queued && f.id == "" {
 		f.id = randomHex(16)

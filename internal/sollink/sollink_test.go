@@ -119,7 +119,7 @@ func TestTaskNotice(t *testing.T) {
 	link, me := setup(t)
 	d := me.AddDevice("phone", false)
 	ctx := context.Background()
-	for _, kind := range []string{"confirm", "done", "failed"} {
+	for _, kind := range []string{"confirm", "done", "failed", "scheduled"} {
 		for range 2 {
 			if err := link.TaskNotice(ctx, d.ID, kind, "test-123", kind); err != nil {
 				t.Fatal(err)
@@ -127,7 +127,7 @@ func TestTaskNotice(t *testing.T) {
 		}
 	}
 	rows, err := d.Client("raygent").Inbox(ctx)
-	if err != nil || len(rows) != 3 {
+	if err != nil || len(rows) != 4 {
 		t.Fatal(rows, err)
 	}
 	for _, r := range rows {

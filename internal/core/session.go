@@ -64,6 +64,7 @@ type session struct {
 
 // task is the state of one running task.
 type task struct {
+	job     *scheduled
 	cancel  context.CancelCauseFunc
 	done    chan struct{} // closed when the task has ended
 	started time.Time
@@ -175,6 +176,9 @@ func (s *session) subscribe(ctx context.Context, after int64) <-chan Event {
 func (s *session) rulesSession() rules.Session {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.task != nil && s.task.job != nil {
+		return rules.Session{Tainted: true, Origin: string(OriginSchedule), Node: s.a.node}
+	}
 	return rules.Session{Tainted: s.info.Tainted, Origin: string(s.info.Origin), Node: s.a.node}
 }
 

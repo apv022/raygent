@@ -1,5 +1,10 @@
 # TASKS.md
 
+## Owner schedules and hooks
+
+- [x] Deliver owner-enabled schedules and count-only local events to existing runner-bound Chat and dedicated Coder sessions. See [setup and limits](docs/SCHEDULES.md). Tested the paired owner UI route, CLI, restart, one-time Coder review and synthetic delivery.
+- [ ] Check a physical paired device, offline Inbox delivery and an owner-authorized morning run on a real runner.
+
 ## Android system bars
 
 - [x] Match the standalone WebView surface and icon contrast to the active page. Fit controls inside system bars, cutouts and keyboard without stacking overlapping insets. Check light and dark navigation fixtures.

@@ -24,6 +24,7 @@ const entAdmission = "follow_up"
 const entReceipt = "follow_up_result"
 
 type followUp struct {
+	job      *scheduled
 	id, text string
 	queued   bool
 }

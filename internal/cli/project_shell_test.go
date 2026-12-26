@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/apv022/raygent/internal/core"
 	"github.com/apv022/raygent/internal/llm"
@@ -154,6 +155,52 @@ func TestProjectShellProtocols(t *testing.T) {
 			if got, err := peer.Wait(t.Context(), s.ID); err != nil || got != "done" || calls.Load() != 2 || s.ProjectNetwork != "none" {
 				t.Fatalf("result %q, calls %d, network %q, err %v", got, calls.Load(), s.ProjectNetwork, err)
 			}
+			// Repeat as a scheduled turn. Even this fixture's unconditional allow
+			// decider cannot bypass the owner's one-operation review.
+			calls.Store(0)
+			target, e := agent.ScheduleTarget(string(s.ID), "Review the synthetic pass")
+			if e != nil {
+				t.Fatal(e)
+			}
+			run, e := agent.StartSchedule(target, "Review the synthetic pass", `{"new":2}`)
+			if e != nil {
+				t.Fatal(e)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			stream, e := peer.Events(ctx, s.ID, 0)
+			if e != nil {
+				t.Fatal(e)
+			}
+			ownerMessages := 0
+			for ev := range stream {
+				if ev.Type == core.EvUser {
+					ownerMessages++
+				}
+				if ev.Type != core.EvConfirm {
+					continue
+				}
+				if !ev.Confirm.OnceOnly || ownerMessages != 1 {
+					t.Fatal("expected one-time review without a new user prompt")
+				}
+				if e := peer.Prompt(ctx, s.ID, "do not merge this"); e == nil {
+					t.Fatal("overlap")
+				}
+				if e := peer.Confirm(ctx, s.ID, ev.Confirm.ID, core.AnswerOnce); e != nil {
+					t.Fatal(e)
+				}
+				select {
+				case status := <-run.Done:
+					if status != "completed" || calls.Load() != 2 {
+						t.Fatal(status)
+					}
+				case <-ctx.Done():
+					t.Fatal(ctx.Err())
+				}
+				return
+			}
+			t.Fatal("no project confirmation")
+
 		})
 	}
 }

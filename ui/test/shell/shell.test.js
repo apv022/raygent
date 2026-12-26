@@ -2399,3 +2399,57 @@ test('Live WebRTC overlaps captions, requires project approval and hangs up inde
     await ctx.close();
   }
 });
+
+for (const host of ['', 'anchor']) test('owner saves a disabled schedule then enables it on '+(host||'local'), async () => {
+  const a=await app(host?360:1440,800);
+  const s=await until(()=>a.$('.sess-open'),'chat');
+  const id=s.dataset.id;
+  s.click();
+  await until(()=>a.w.location.hash.includes(id),'opened target');
+  const original=a.w.fetch.bind(a.w);
+  let saved, enabled;
+  a.w.fetch=async (url,opts)=>{
+    const req=typeof opts?.body==='string'?JSON.parse(opts.body):{};
+    if(req.action==='raygent.settings')return Response.json({sol:true,host,host_name:host,rules:[],devices:[]});
+    if(url==='/api/schedules'){
+      if(req.Op==='create')saved={...req,ID:'fixture',History:['disabled'],Revision:'token'};
+      if(req.Op==='enable')enabled=req;
+      return Response.json({Jobs:saved?[saved]:[]});
+    }
+    return original(url,opts);
+  };
+  click(a,'#status-btn');
+  await until(()=>a.$('[data-job-form]'),'schedules');
+  await sleep(100);
+  const f=a.$('[data-job-form]');
+  f.elements.Prompt.value='Morning review';
+  f.elements.Zone.value='America/Vancouver';
+  f.elements.When.value='0 7 * * *';
+  f.requestSubmit();
+  await until(()=>a.$('[data-job="enable"]'),'disabled schedule');
+  assert.equal(saved.Device,host);
+  assert.equal(saved.Session,id);
+  assert.equal(saved.Zone,'America/Vancouver');
+  assert.ok(!enabled);
+  a.$('[data-job="enable"]').click();
+  await until(()=>enabled,'enabled');
+  assert.equal(enabled.Revision,'token');
+  assert.equal(enabled.Device,host);
+  noSideScroll(a);
+});
+
+test('a scheduled update renders in the open chat without fabricating an owner message', async () => {
+  const a=await app(1440,900);
+  let stream;
+  a.w.EventSource=class { constructor(){stream=this;} close(){} };
+  const row=await until(()=>a.$('.sess-open'),'existing conversation');
+  const key='raygent.seen.'+row.dataset.id;
+  row.click();
+  await until(()=>stream?.onmessage,'stream');
+  const events=[{type:'scheduled',text:'Scheduled run'},{type:'text',text:'Morning summary'},{type:'done'}, {type:'schedule_notice',request_id:'fixture-notice'}];
+  events.forEach((ev,i)=>stream.onmessage({data:JSON.stringify({seq:i+1,...ev})}));
+  await until(()=>a.$('#timeline').textContent.includes('Morning summary'),'autonomous reply');
+  assert.ok(!a.$('#timeline .msg-user'));
+  assert.equal(a.w.localStorage.getItem(key),'fixture-notice');
+  a.w.localStorage.removeItem(key);
+});

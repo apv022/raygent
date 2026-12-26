@@ -240,6 +240,7 @@ export class Timeline {
     this.lastSeq = e.seq;
     const last = this.items[this.items.length - 1];
     switch (e.type) {
+      case 'scheduled':
       case 'coder_status':
         this._push({kind:'notice', text:e.text});
         break;

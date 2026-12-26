@@ -786,3 +786,9 @@ sol-toast, sol-toast .toast { pointer-events: none; }
 #cf-create:not([hidden]) { display: grid; gap: 8px; min-width: 0; }
 #cf-parent { width: 100%; min-width: 0; }
 #cf-path { overflow-wrap: anywhere; }
+
+[data-jobs] { overflow-wrap: anywhere; }
+[data-jobs] article, [data-jobs] form { border-top: 1px solid var(--rule); margin-top: 16px; }
+[data-jobs] label { display: block; margin: 12px 0; }
+[data-jobs] input, [data-jobs] textarea { display: block; width: 100%; box-sizing: border-box; border: 1px solid var(--rule); border-radius: 8px; padding: 10px; margin-top: 4px; font: inherit; color: inherit; background: var(--card); }
+[data-jobs] summary { cursor: pointer; margin: 10px 0; }

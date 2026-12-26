@@ -209,6 +209,7 @@ func (a *App) buildHandler() http.Handler {
 	mux.HandleFunc("POST /api/runner-model", a.runnerModel)
 	mux.HandleFunc("POST /api/runner-plan", a.runnerModel)
 	mux.HandleFunc("POST /api/daily-planning", a.daily)
+	mux.HandleFunc("POST /api/schedules", a.schedules)
 	mux.HandleFunc("POST /api/runner-kokoro", a.runnerKokoro)
 	mux.HandleFunc("POST /api/memory-correction", a.correctMemory)
 	mux.HandleFunc("POST /api/drive-selection", a.browseSelection)

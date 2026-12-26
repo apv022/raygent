@@ -24,6 +24,7 @@ import (
 
 	"github.com/apv022/raygent/internal/artifact"
 	"github.com/apv022/raygent/internal/core"
+	"github.com/apv022/raygent/internal/jobs"
 	"github.com/apv022/raygent/internal/learn"
 	"github.com/apv022/raygent/internal/planning"
 	"github.com/apv022/raygent/internal/runner"
@@ -47,6 +48,7 @@ var errNoArchive = errors.New("the agent on that device can't archive chats yet 
 const Path = "/_raygent/remote"
 
 type request struct {
+	Jobs       *jobs.Request         `json:"jobs,omitempty"`
 	Daily      *planning.Request     `json:"daily,omitempty"`
 	Deletion   *core.DeleteOptions   `json:"deletion,omitempty"`
 	Folder     *runner.FolderRequest `json:"folder,omitempty"`
@@ -130,6 +132,14 @@ func serveConn(ctx context.Context, c core.Core, conn net.Conn, caller sol.Calle
 	var req request
 	if err := json.Unmarshal(line, &req); err != nil {
 		writeLine(conn, answer{E: "bad request"})
+		return
+	}
+	if req.M == "jobs" {
+		if len(line) > 16384 {
+			writeLine(conn, answer{E: "request too large"})
+			return
+		}
+		writeLine(conn, jobRequest(ctx, c, caller, local, req.Jobs))
 		return
 	}
 	if local {

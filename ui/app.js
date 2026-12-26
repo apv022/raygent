@@ -109,6 +109,7 @@ function renderSessions() {
         ${state.renaming === s.id
           ? html`<input class="rename" data-rename="${s.id}" value="${s.title || ''}" aria-label="Title">`
           : html`<button type="button" class="sess-open" data-id="${s.id}" title="${listTime(s.updated)}${s.owner ? ' · ' + s.owner : ''}${s.library ? ' · in your library' : ''}"><span class="sess-title">${s.title || 'Untitled'}</span>
+            ${s.schedule_notice && localStorage.getItem('raygent.seen.'+s.id)!==s.schedule_notice ? html`<span class="sess-mode">Unread</span>` : ''}
             ${modeOf(s) === 'coder' ? html`<span class="sess-mode">Coder</span>` : ''}
             ${s.library ? html`<span class="sess-mode" title="Read from your chat library">Library</span>` : ''}
             ${s.state === 'running' || s.state === 'confirming' ? html`<span class="sess-dot" aria-label="${s.state === 'running' ? 'Working' : 'Waiting for you'}"></span>` : ''}</button>
@@ -332,6 +333,16 @@ $('side').addEventListener('keydown', (e) => { if (e.key === 'Escape' && drawerO
 $('side-new').addEventListener('click', () => { startNew('chat'); $text.focus(); });
 $('search').addEventListener('input', (e) => { state.q = e.target.value; renderSessions(); });
 
+// Only acknowledge a delivered update once its conversation is visible.
+let deliveredSchedule;
+function seeSchedule() {
+  if (!deliveredSchedule || deliveredSchedule.id !== state.cur || document.hidden || $('chat').hidden) return;
+  localStorage.setItem('raygent.seen.' + state.cur, deliveredSchedule.notice);
+  deliveredSchedule = null;
+  renderSessions();
+}
+document.addEventListener('visibilitychange', seeSchedule);
+
 function listStream() {
   const es = new EventSource('/api/sessions/stream');
   es.addEventListener('sessions', (m) => {
@@ -521,6 +532,7 @@ function follow(id) {
       let ev;
       try { ev = JSON.parse(m.data); } catch { return; }
       if (state.tl.apply(ev)) {
+        if (ev.type === 'schedule_notice') { deliveredSchedule = {id, notice:ev.request_id}; seeSchedule(); }
         if (ev.type === 'artifact') loadArts(id);
         if ((ev.type === 'done' || ev.type === 'error' || (ev.type === 'tool_result' && state.canvas?.changes)) && curMode() === 'coder') wsSoon(id);
         voiceSaw(id, ev);
@@ -2567,6 +2579,7 @@ function closeSettings() {
   if (key) key.value = '';
   $('settings').hidden = true;
   $('chat').hidden = false;
+  seeSchedule();
 }
 
 // iconDataURL turns a chosen image into a square PNG data URL, cropped to the centre and
@@ -3012,6 +3025,7 @@ function renderSettings() {
   const rf = st.rules.find((r) => r.name === sel);
   render($('settings-body'), html`
     ${runnerPanel(st, s)}
+    ${st.sol && (!st.client_only || st.host) ? html`<section class="sec" data-jobs></section>` : ""}
     ${st.sol && (!st.client_only || st.host) ? html`<section class="sec" data-daily>Checking daily planning…</section>` : ""}
     <section class="sec">
       <h2>Voice calls</h2>
@@ -3178,7 +3192,77 @@ function speechSetup(picker, note, controls) {
   check();
 }
 
+function schedulesPanel(panel, st) {
+  const Session = state.libChat ? '' : state.cur;
+  const Device = st.host || '';
+  const target = state.sessions.find(s => s.id === Session && !s.archived && !s.chat_parent);
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  let rows = [], busy = false;
+  function show(edit = {}) {
+    render(panel, html`<h2>Schedules &amp; hooks</h2>
+      <p class="why">${st.host_name || 'This runner'} · Open a chat or dedicated Coder task to add a schedule. Saved jobs start disabled. Enabling permits metered model calls with that conversation’s history. Each project command needs your approval.</p>
+      <button class="mini" data-job="list">Refresh status</button>
+      ${rows.map(j => html`<article>
+        <h3>${state.sessions.find(s => s.id === j.Session)?.title || j.Session}</h3>
+        <p>${j.Enabled ? 'Enabled' : 'Disabled'} · ${j.Kind || j.When} · ${j.Zone} · ${j.Model}</p>
+        <p class="why">${j.Project || 'Chat'} · ${j.Node} · ID <code>${j.ID}</code></p>
+        <p>${j.Prompt}</p>
+        <p class="why">${j.Used}/${j.Limit} starts per UTC day ${j.Enabled && Date.parse(j.Next)>0 ? '· Next ' + new Date(j.Next).toLocaleString([], {timeZone:j.Zone}) : ''}</p>
+        <details><summary>${j.History[0]}</summary>${j.History.slice(1).map(h => html`<p>${h}</p>`)}</details>
+        ${j.Enabled ? html`<button class="mini" data-id="${j.ID}" data-job="pause">Pause</button>
+          <button class="mini" data-id="${j.ID}" data-job="cancel">Cancel run</button>`
+          : html`<button class="mini" data-id="${j.ID}" data-job="enable">Enable paid or local runs</button>
+          <button class="mini" data-id="${j.ID}" data-job="edit">Edit</button>
+          <button class="mini" data-id="${j.ID}" data-job="remove">Delete</button>`}
+      </article>`)}
+      ${target || edit.ID ? html`<form data-job-form>
+        <h3>${edit.ID ? 'Edit' : 'New'} · ${edit.Session || target.title || Session}</h3>
+        <label>Fixed owner instructions<textarea name="Prompt" required maxlength="4096" rows="3">${edit.Prompt || ''}</textarea></label>
+        <label>Time zone<input name="Zone" required value="${edit.Zone || zone}"></label>
+        <label>Schedule · leave empty for a hook<input name="When" placeholder="0 7 * * * or 6h or RFC3339" value="${edit.When || ''}"></label>
+        <label>Hook · exact event name<input name="Kind" placeholder="pass_complete" value="${edit.Kind || ''}"></label>
+        <label>Maximum starts per UTC day<input name="Limit" type="number" min="1" max="24" required value="${edit.Limit || 1}"></label>
+        <button class="mini mini-go" type="submit">Save disabled</button>
+      </form>` : ''}
+      <p role="status" class="why"></p>`);
+    const form = panel.querySelector('form');
+    if (form) form.onsubmit = e => {
+      e.preventDefault();
+      const fields = Object.fromEntries(new FormData(form));
+      change({ ...fields, Limit:Number(fields.Limit), Session:edit.Session || Session, ID:edit.ID, Revision:edit.Revision, Op:edit.ID?'edit':'create' });
+    };
+  }
+  async function change(q) {
+    if (busy || !panel.isConnected) return;
+    busy = true;
+    try {
+      const res = await fetch('/api/schedules', {method:'POST',headers:{'Content-Type':'application/json','X-Raygent-Settings':'access'},body:JSON.stringify({...q, Device})});
+      if (!res.ok) throw Error();
+      if (q.Op==='create' || q.Op==='edit') {
+        busy=false;
+        return change({Op:'list'});
+      }
+      rows = (await res.json()).Jobs || [];
+      show();
+    } catch {
+      panel.querySelector('[role=status]').textContent='Schedules unavailable or changed. Check the selected runner, permission and time zone. Choose either an event or a time.';
+    } finally { busy=false; }
+  }
+  panel.onclick = e => {
+    const b = e.target.closest('[data-job]');
+    if (!b || busy) return;
+    const Op=b.dataset.job, ID=b.dataset.id, row=rows.find(j=>j.ID===ID);
+    if (Op==='edit') return show(row);
+    if (Op==='remove' && !confirm('Delete this disabled schedule and its event history?')) return;
+    change({Op,ID,Revision:row?.Revision});
+  };
+  show();
+  change({Op:'list'});
+}
+
 function afterSettingsRender() {
+ const jobsPanel=$('settings-body').querySelector('[data-jobs]');
+ if(jobsPanel) schedulesPanel(jobsPanel,state.settings);
   const daily = $('settings-body').querySelector('[data-daily]');
   if (daily) planningPanel(daily, state.settings);
   const provider = $('settings-body').querySelector('[data-call-provider]');
