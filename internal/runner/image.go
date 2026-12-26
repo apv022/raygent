@@ -26,21 +26,19 @@ const coderImage = "localhost/raygent-coder:v1"
 // or retagged. /work stays at the same host path across image generations.
 const DefaultImage = "localhost/raygent-workbox:v1"
 
+// Description tells the model, and the owner in Settings, what the box offers.
 func (p *Podman) Description() string {
-	image := "Custom image. Check installed commands with command -v."
-	if p.Image == "" && p.Layout != nil {
-		image = "Debian v1 image with Git, curl, jq, Python 3 and venv; you are root inside the rootless container (no host sudo exists or is needed)."
-	} else if p.Image == "" {
-		image = "Debian v1 with Git, curl, jq, Python 3 and venv. First use builds the image on this runner and needs access to Docker Hub and Debian snapshots."
+	image := "Custom image: check installed commands with command -v."
+	if p.Image == "" {
+		image = "Debian with git, ripgrep, curl, jq, make, node and Python 3 (an older container may lack some: command -v). You are root in a rootless container."
 	}
-	network := "Jobs are offline. Use local .deb files or have the owner enable runner networking for apt downloads."
-	if p.Layout != nil {
-		network = "Chat runs offline. Use a separate Coder task for internet dependencies."
+	switch {
+	case p.Layout != nil:
+		return image + " Offline: internet dependencies need a Coder task."
+	case p.Network:
+		return image + " Networking enabled by the owner."
 	}
-	if p.Network {
-		network = "Job networking enabled by the owner."
-	}
-	return image + " " + network
+	return image + " Offline: use local packages, or have the owner enable runner networking."
 }
 
 func missing(err error) bool {
