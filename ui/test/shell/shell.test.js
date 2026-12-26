@@ -2086,7 +2086,7 @@ for (const width of [320, 360, 390, 1440]) test(`${width}: compact Chat access, 
     await until(() => !dialog.open && chip.textContent === label && a.d.activeElement === chip, label);
   }
   await open('changes');
-  assert.ok(body.textContent.includes('asks until you choose'));
+  if (width === 320) assert.ok(body.textContent.includes('asks until you choose')); // the later widths find a choice
   assert.ok(dialog.offsetHeight < 370, 'compact picker');
   click(a, '#access-details');
   assert.ok(body.textContent.includes('Raygent/Workspace stays writable') && body.textContent.includes('.sol'));
@@ -2094,17 +2094,17 @@ for (const width of [320, 360, 390, 1440]) test(`${width}: compact Chat access, 
   fits();
   click(a, '#access-back');
   assert.equal(a.d.activeElement.id, 'access-details');
-  click(a, '[data-access=changes]');
+  click(a, '[data-access=ask]');
   assert.equal(a.$('#access-root').textContent, '/home/runner/SolDrive');
   assert.ok(body.textContent.includes('model provider') && body.textContent.includes('sharing'));
   assert.equal(chip.textContent, 'Ask before changes');
   fits();
   click(a, '#access-cancel');
-  assert.equal(a.d.activeElement.dataset.access, 'changes');
+  assert.equal(a.d.activeElement.dataset.access, 'ask');
   assert.ok(a.w.raygentBack());
   await saved('Ask before changes');
   if (width === 320) a.d.documentElement.style.fontSize = '160%';
-  for (const [mode, next, label] of [['changes', 'changes', 'Ask before changes'], ['changes', 'full', 'Full access'], ['full', 'ask', 'Ask every time'], ['ask', 'changes', 'Ask before changes']]) {
+  for (const [mode, next, label] of [['changes', 'full', 'Full access'], ['full', 'ask', 'Ask every time'], ['ask', 'changes', 'Ask before changes']]) {
     await open(mode);
     click(a, '[data-access=' + next + ']');
     assert.ok(body.textContent.includes('model provider') && body.textContent.includes('sharing'));
@@ -2122,6 +2122,10 @@ for (const width of [320, 360, 390, 1440]) test(`${width}: compact Chat access, 
   await open('');
   a.$('#access-dialog').close();
   await saved('Files off');
+  await open('');
+  click(a, '[data-access=changes]');
+  click(a, '#access-apply');
+  await saved('Ask before changes');
   a.d.documentElement.style.removeProperty('font-size');
   noSideScroll(a);
   a.$('#app').dataset.mode = 'coder';
