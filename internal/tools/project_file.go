@@ -38,7 +38,7 @@ type patch struct {
 }
 
 func projectShellDef() llm.Tool {
-	return llm.Tool{Name: "shell", Description: "Project container. Send command OR file. Read before preview. Apply last preview by original revision. Undo last apply by resulting revision.", Parameters: schema(map[string]any{
+	return llm.Tool{Name: "shell", Description: "Project container. For shell commands omit file. For a file operation omit command and timeout. Never send both. Read before preview. Apply last preview by original revision. Undo last apply by resulting revision.", Parameters: schema(map[string]any{
 		"command": str("sh"), "timeout": integer("seconds"),
 		"file": map[string]any{"type": "object", "properties": map[string]any{
 			"region": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "minItems": 4, "maxItems": 4, "description": "Optional image rectangle x,y,width,height"},

@@ -2,6 +2,8 @@
 
 ## Daily-assistant reliability
 
+- [x] Keep shell arguments optional in Responses. In dedicated Coder only, recognize the exact empty read placeholder alongside a command. Reject mixed file actions and stop after three consecutive rounds of invalid shell arguments. Exercise the real offline project mount through paired Sol and both transports with synthetic files using `RAYGENT_TEST_CODER_PODMAN=1 go test -race -count=1 ./internal/cli -run TestProjectShellProtocols` with rootless Podman and the cached Coder image.
+
 - [x] Route API-key requests for known OpenAI reasoning IDs including `gpt-6.2-sol` to Responses on the official v1 endpoint when the protocol is unspecified. Preserve explicit protocols, independent ChatGPT sign-in and compatible provider defaults. Local and paired model forms support protocol and reasoning choices. The runner handshake checks support before forwarding new options with a key. Mock tests exercise the tools conflict, settings saves and a paired Chat turn without paid requests.
 
 - [x] Give the browser's 320 ms speculative transcription priority over a stalled display preview. Keep both endpoint thresholds, invalidate resumed turns, and compare bundled automatic and Tiny-only recognition with the [offline benchmark](docs/VOICE-BENCH.md#choosing-a-runner-profile).

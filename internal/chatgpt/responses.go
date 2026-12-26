@@ -278,6 +278,7 @@ type item struct {
 }
 
 type tool struct {
+	Strict      *bool           `json:"strict,omitempty"`
 	Type        string          `json:"type"`
 	Name        string          `json:"name"`
 	Description string          `json:"description,omitempty"`
@@ -325,7 +326,13 @@ func encode(req llm.Request) request {
 		if len(p) == 0 {
 			p = json.RawMessage(`{"type":"object","properties":{}}`)
 		}
-		w.Tools = append(w.Tools, tool{Type: "function", Name: t.Name, Description: t.Description, Parameters: p})
+		def := tool{Type: "function", Name: t.Name, Description: t.Description, Parameters: p}
+		// Responses can otherwise make every property required, including
+		// both mutually exclusive project shell operations.
+		if t.Name == "shell" {
+			def.Strict = new(bool)
+		}
+		w.Tools = append(w.Tools, def)
 	}
 	return w
 }

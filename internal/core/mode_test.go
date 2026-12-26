@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/apv022/raygent/internal/llm"
+	"github.com/apv022/raygent/internal/runner"
+	"github.com/apv022/raygent/internal/tools"
 )
 
 func reopen(t *testing.T, a *Agent, sc *script) *Agent {
@@ -137,5 +139,46 @@ func TestEveryPrefixKeepsSpokenRepliesShort(t *testing.T) {
 		if sys := sc.reqs[0].Messages[0].Content; !strings.Contains(sys, VoiceTag) || !strings.Contains(sys, "short spoken sentences") {
 			t.Fatalf("%s prefix lacks the spoken-reply rule", m)
 		}
+	}
+}
+
+func TestInvalidShellRoundsStopAndCanRecover(t *testing.T) {
+	invalid := func(id string) func(llm.Request) llm.Response {
+		return call(tc(id, "shell", map[string]any{"command": "pwd " + id, "file": map[string]string{"action": "read", "path": "README.md"}}))
+	}
+	sc := &script{steps: []func(llm.Request) llm.Response{invalid("a"), invalid("b"), invalid("c"), say("recovered")}}
+	a, err := New(Options{Node: "fixture", AgentDir: t.TempDir(), Sandbox: &runner.CoderShell{}, Models: func(string) (Model, error) { return Model{Client: sc, Name: "fixture"}, nil }, Decider: decider(allowAll), Tools: tools.Config{WorkboxOnly: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	info, _, err := run(t, a, "fixture")
+	if err == nil || !strings.Contains(err.Error(), "three consecutive invalid shell") || len(sc.reqs) != 3 {
+		t.Fatalf("%d requests: %v", len(sc.reqs), err)
+	}
+	if err := a.Prompt(t.Context(), info.ID, "try again"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := a.Wait(t.Context(), info.ID); err != nil || got != "recovered" {
+		t.Fatal(got, err)
+	}
+}
+
+func TestChatNeverGetsProjectShellFromPlaceholder(t *testing.T) {
+	sc := &script{steps: []func(llm.Request) llm.Response{
+		call(llm.ToolCall{ID: "a", Name: "shell", Arguments: `{"command":"pwd","file":{"action":"read","path":"","count":0,"start":0,"old":"","new":"","revision":"","region":[0,0,0,0]}}`}), say("done")}}
+	a, err := New(Options{Node: "fixture", AgentDir: t.TempDir(), Sandbox: &runner.Projects{State: t.TempDir(), Offline: true}, Models: func(string) (Model, error) { return Model{Client: sc, Name: "fixture"}, nil }, Decider: decider(allowAll), Tools: tools.Config{WorkboxOnly: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	startWait(t, a, NewSession{Mode: ModeChat, Prompt: "fixture"})
+	for _, tool := range sc.reqs[0].Tools {
+		if tool.Name == "shell" {
+			t.Fatal("project shell offered in Chat")
+		}
+	}
+	if !strings.Contains(lastTool(sc.reqs[1]), "unknown tool") {
+		t.Fatal("Chat project shell call was not rejected")
 	}
 }

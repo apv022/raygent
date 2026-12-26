@@ -1,7 +1,9 @@
 package tools
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -35,6 +37,38 @@ func (t *shellTool) Def() llm.Tool {
 	}
 }
 
+// The typed decoder has already checked JSON syntax. Reject duplicate keys
+// instead of letting a later default hide an earlier operation.
+func shellObject(raw string) map[string]json.RawMessage {
+	dec := json.NewDecoder(strings.NewReader(raw))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return nil
+	}
+	fields := map[string]json.RawMessage{}
+	for dec.More() {
+		k, err := dec.Token()
+		key, ok := k.(string)
+		var v json.RawMessage
+		if err != nil || !ok || fields[key] != nil || dec.Decode(&v) != nil {
+			return nil
+		}
+		fields[key] = v
+	}
+	return fields
+}
+
+// Some Responses models fill every optional field with a schema default.
+// Accept only the observed, completely inert read placeholder. Inspect the
+// original JSON so duplicate, unknown or null fields cannot hide a real edit.
+func emptyProjectRead(raw json.RawMessage) bool {
+	f := shellObject(string(raw))
+	var region bytes.Buffer
+	return len(f) == 8 && string(f["action"]) == `"read"` && string(f["path"]) == `""` &&
+		string(f["new"]) == `""` && string(f["old"]) == `""` && string(f["revision"]) == `""` &&
+		string(f["start"]) == "0" && string(f["count"]) == "0" &&
+		json.Compact(&region, f["region"]) == nil && region.String() == "[0,0,0,0]"
+}
+
 func (t *shellTool) Prepare(s *Session, args string) (*Prepared, error) {
 	var a struct {
 		File *struct {
@@ -48,9 +82,25 @@ func (t *shellTool) Prepare(s *Session, args string) (*Prepared, error) {
 	if err := decode(args, &a); err != nil {
 		return nil, err
 	}
+	fields := shellObject(args)
+	if fields == nil {
+		return nil, errors.New("send a single shell object without duplicate fields")
+	}
+	for name := range fields {
+		if name != "command" && name != "file" && name != "timeout" {
+			return nil, errors.New("unknown shell field. Send just command and optional timeout, or a project file operation")
+		}
+	}
+	_, project := t.cfg.Sandbox.(*runner.Projects)
+	if project && a.File != nil && strings.TrimSpace(a.Command) != "" && emptyProjectRead(fields["file"]) {
+		a.File = nil
+	}
 	if a.File != nil {
-		if _, ok := t.cfg.Sandbox.(*runner.Projects); !ok || a.Command != "" || a.Timeout != 0 {
-			return nil, errors.New("file requires dedicated project shell without command or timeout")
+		if !project {
+			return nil, errors.New("file requires a dedicated project shell")
+		}
+		if a.Command != "" || a.Timeout != 0 {
+			return nil, errors.New(`choose one operation. For a command omit file, e.g. {"command":"pwd"}. For a file omit command and timeout, e.g. {"file":{"action":"read","path":"README.md"}}. Nothing ran`)
 		}
 		if a.File.Replacement != nil {
 			a.File.New = *a.File.Replacement

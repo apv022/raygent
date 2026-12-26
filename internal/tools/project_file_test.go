@@ -167,3 +167,37 @@ func fixturePDF() string {
 	}
 	return pdf + xref + fmt.Sprintf("trailer << /Size 8 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(pdf))
 }
+
+func TestProjectShellResponsesPlaceholder(t *testing.T) {
+	const file = `{"action":"read","count":0,"new":"","old":"","path":"","region":[0,0,0,0],"revision":"","start":0}`
+	const request = `{"command":"pwd; git status --short; ls -la; find me -maxdepth 3 -type f | sort; cat AGENTS.md README.md","file":` + file + `,"timeout":10}`
+	s := &Session{}
+	tool := &shellTool{cfg: Config{Sandbox: &runner.Projects{}}}
+	for _, args := range []string{request, `{"command":"pwd","file":null}`, `{"command":"pwd"}`} {
+		p, err := tool.Prepare(s, args)
+		if err != nil || p.Rule.Tool != "shell" || p.Effect != EffectChange {
+			t.Fatalf("command: %v %v", p, err)
+		}
+	}
+	p, err := tool.Prepare(s, strings.Replace(request, "pwd;", "git push origin main;", 1))
+	if err != nil || p.Effect != EffectExternal {
+		t.Fatal("lost external action confirmation")
+	}
+	if _, err := tool.Prepare(s, `{"command":"pwd","file":{"action":"read","path":"README.md"},"file":null}`); err == nil {
+		t.Fatal("a duplicate field concealed a real file operation")
+	}
+	if _, err := (&shellTool{}).Prepare(s, request); err == nil {
+		t.Fatal("accepted file outside a project")
+	}
+	for _, change := range [][2]string{
+		{`"path":""`, `"path":"README.md"`}, {`"path":""`, `"path":"../outside"`}, {`"read"`, `"apply"`},
+		{`"count":0`, `"count":1`}, {`"new":""`, `"new":"text"`}, {`"old":""`, `"old":"x"`},
+		{`"revision":""`, `"revision":"x"`}, {"[0,0,0,0]", "[0,0,1,1]"},
+		{`"start":0`, `"start":1`}, {`"path":""`, `"path":"real","path":""`},
+		{`"path":""`, `"path":"","extra":1`}, {file, `{"action":"read","path":"README.md"}`},
+	} {
+		if _, err := tool.Prepare(s, strings.Replace(request, change[0], change[1], 1)); err == nil || !strings.Contains(err.Error(), "omit file") {
+			t.Fatal(change, err)
+		}
+	}
+}

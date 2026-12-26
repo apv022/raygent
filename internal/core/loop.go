@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/apv022/raygent/internal/runner"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -12,6 +12,7 @@ import (
 	"github.com/apv022/raygent/internal/config"
 	"github.com/apv022/raygent/internal/llm"
 	"github.com/apv022/raygent/internal/rules"
+	"github.com/apv022/raygent/internal/runner"
 	"github.com/apv022/raygent/internal/tools"
 )
 
@@ -55,6 +56,7 @@ func (a *Agent) runTask(ctx context.Context, s *session, t *task, prompts []foll
 	s.mu.Lock()
 	selected, effort := s.info.ModelOverride, s.effort
 	s.mu.Unlock()
+	invalidShellRounds := 0
 	for _, p := range prompts {
 		a.addUser(s, p.text)
 	}
@@ -83,7 +85,14 @@ func (a *Agent) runTask(ctx context.Context, s *session, t *task, prompts []foll
 			return "", err
 		}
 		if len(msg.ToolCalls) > 0 {
-			a.runCalls(ctx, s, t, msg.ToolCalls)
+			if a.runCalls(ctx, s, t, msg.ToolCalls) {
+				invalidShellRounds++
+				if invalidShellRounds >= repeatLimit {
+					return "", errors.New("stopped after three consecutive invalid shell requests. Send either a command or a file operation, never both")
+				}
+			} else {
+				invalidShellRounds = 0
+			}
 			a.drainQueue(s)
 			continue
 		}
@@ -267,8 +276,10 @@ func (a *Agent) cost(model string, u llm.Usage) (float64, bool) {
 }
 
 // runCalls runs one reply's tool calls in parallel and appends their results to
-// the history in the order the model asked for them.
-func (a *Agent) runCalls(ctx context.Context, s *session, t *task, calls []llm.ToolCall) {
+// the history in the order the model asked for them. Return true only if
+// every call failed shell argument validation, before any decision or run.
+func (a *Agent) runCalls(ctx context.Context, s *session, t *task, calls []llm.ToolCall) bool {
+	invalid := make([]bool, len(calls))
 	out := make([]string, len(calls))
 	// Mark untrusted content before any call of the reply runs, so a skill_save beside a
 	// web_read in the same reply is refused even when it happens to run first.
@@ -282,7 +293,7 @@ func (a *Agent) runCalls(ctx context.Context, s *session, t *task, calls []llm.T
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			out[i] = a.runCall(ctx, s, t, c)
+			out[i] = a.runCall(ctx, s, t, c, &invalid[i])
 		}()
 	}
 	wg.Wait()
@@ -291,10 +302,11 @@ func (a *Agent) runCalls(ctx context.Context, s *session, t *task, calls []llm.T
 		s.history = append(s.history, llm.Message{Role: llm.RoleTool, ToolCallID: c.ID, Content: out[i]})
 	}
 	s.mu.Unlock()
+	return !slices.Contains(invalid, false)
 }
 
 // runCall prepares, decides and runs one call and returns what the model sees.
-func (a *Agent) runCall(ctx context.Context, s *session, t *task, c llm.ToolCall) string {
+func (a *Agent) runCall(ctx context.Context, s *session, t *task, c llm.ToolCall, invalidShell *bool) string {
 	info := ToolCallInfo{ID: c.ID, Tool: c.Name, Arguments: a.red.String(c.Arguments)}
 	tool := s.tool(c.Name)
 	if tool == nil {
@@ -315,6 +327,7 @@ func (a *Agent) runCall(ctx context.Context, s *session, t *task, c llm.ToolCall
 	}
 	prep, err := tool.Prepare(s.tsess, c.Arguments)
 	if err != nil {
+		*invalidShell = c.Name == "shell"
 		return a.reject(s, info, "bad arguments: "+err.Error())
 	}
 	if err := context.Cause(ctx); err != nil {
