@@ -12,14 +12,14 @@ import { homeHTML } from '/home.js';
 import { toast } from '/kit/kit.js';
 import {
   answerLabel, artifactSegments, callSummary, clock, fileSize, fmtClock, fmtMillis, fmtSpan, markdown,
-  prettyArgs, publicLink, splitAttachments, unspoken, usageLine
+  publicLink, splitAttachments, unspoken, usageLine
 } from '/lib.js';
 import { openLog, openProcess } from '/processes.js';
 import { readKey, readReply, reader } from '/readaloud.js';
 import { openSchedules } from '/schedules.js';
 import { call, html, raw, render } from '/sol.js';
 import { $, $cancel, $scroll, $text, $timeline, fail, isOpen, state } from '/state.js';
-import { describe, group, plainOutput, readsLine } from '/tools.js';
+import { describe, facts, group, plainOutput, readsLine } from '/tools.js';
 import { dictating } from '/voice.js';
 import { handoffHTML } from '/workspace.js';
 
@@ -237,7 +237,7 @@ function bodyHTML(it, d) {
         ${long ? html`<div class="term-cmd"><pre>${d.command}</pre><button type="button" class="icon-btn" data-copy-cmd="${it.key}" aria-label="Copy the command"><sol-icon name="copy"></sol-icon></button></div>` : ''}
         ${denied ? '' : html`<pre class="term" data-tail tabindex="0" aria-label="Output">${text ? raw(ansi(text).html) : html`<span class="a-d">${running ? 'No output yet' : 'No output'}</span>`}</pre>`}</div>`
     : d.type === 'diff' && files.some((f) => f.rows.length) ? html`${files.map((f) => html`${files.length > 1 ? html`<p class="diff-name mono">${f.path}</p>` : ''}${raw(diffHTML(f.rows))}`)}${r?.is_error ? html`<pre class="term">${raw(ansi(text).html)}</pre>` : ''}`
-    : html`${d.type === 'other' ? html`<pre class="args">${prettyArgs(it.call.arguments)}</pre>` : ''}
+    : html`${d.type === 'other' ? factsHTML(it.call) : ''}
         ${text ? html`<pre class="term" ${running ? raw('data-tail') : ''} tabindex="0" aria-label="Result">${raw(ansi(text).html)}</pre>` : r ? html`<p class="why">No output</p>` : ''}`}
     <div class="tool-foot">
       ${r?.truncated ? html`<span class="why">Shortened for the model.</span>` : running && it.liveBytes > 24000 ? html`<span class="why">Showing the end of ${fileSize(it.liveBytes)}.</span>` : ''}
@@ -246,6 +246,8 @@ function bodyHTML(it, d) {
       ${(r?.truncated || (running && d.type === 'shell') || (it.liveBytes || 0) > 24000) && it.call.id && !state.libChat ? html`<button type="button" class="linkish" data-log="${it.key}">${running ? 'Open live' : 'Full log'}</button>` : ''}
       ${text ? html`<button type="button" class="linkish" data-copy-out="${it.key}">Copy output</button>` : ''}</div>`;
 }
+
+const factsHTML = (call, but = '') => { const rows = facts(call).filter(([k]) => k !== but || !but); return rows.length ? html`<dl class="facts">${rows.map(([k, v]) => html`<dt>${k}</dt><dd>${v}</dd>`)}</dl>` : ''; };
 
 // ---------- the line at the end ----------
 
@@ -270,7 +272,7 @@ function outcomeHTML(t, last) {
   const done = items.filter((i) => i.status === 'done').length;
   const say = [o.outcome === 'partial' && items.length ? `${done} of ${items.length} steps` : '', ['blocked', 'paused'].includes(o.outcome) ? o.blocker || o.text : '', t.tools ? `${t.tools} ${t.tools === 1 ? 'step' : 'steps'}` : '', o.ms >= 1000 ? fmtSpan(o.ms) : ''].filter(Boolean);
   return html`<div class="outcome o-${o.outcome}" data-key="${o.key}"><sol-icon name="${icon}"></sol-icon><span><strong>${word}</strong>${say.map((x) => html`<span class="outcome-x">${x}</span>`)}</span>
-    ${last && !state.libChat && (o.outcome === 'paused' && state.tl.state === 'paused') ? html`<button type="button" class="mini mini-go" data-resume>Continue</button>`
+    ${last && !state.libChat && (o.outcome === 'paused' && state.tl.state === 'paused' && !(state.tl.plan?.items?.length || state.tl.plan?.batch)) ? html`<button type="button" class="mini mini-go" data-resume>Continue</button>`
       : last && !state.libChat && ['partial', 'canceled'].includes(o.outcome) && !state.tl.running ? html`<button type="button" class="mini" data-retry="Continue with what is left.">Continue</button>` : ''}</div>`;
 }
 
@@ -320,19 +322,24 @@ async function answer(session, id, accept, btn) {
 
 // ---------- approvals ----------
 
-const ANSWER_COPY = { once: 'Allow once', task: 'For this chat', always: 'Always allow', deny: 'Deny' };
+const ANSWER_COPY = { once: 'Allow once', task: 'For this chat', always: 'Always', deny: 'Deny' };
+const ASK = { shell: 'Run this command?', web: 'Open this?' };
 function confirmHTML(it) {
   const c = it.confirm, d = describe({ call: c.call, status: 'ok' });
   if (it.status === 'answered') {
     return html`<p class="quiet" data-key="${it.key}"><sol-icon name="${it.answer === 'deny' ? 'lock' : 'check'}"></sol-icon><span>${answerLabel(it.answer)}: <code>${callSummary(c.call, 80) || c.call.tool}</code></span></p>`;
   }
-  const busy = state.busy.has(c.id), files = d.files || [];
+  const busy = state.busy.has(c.id), files = d.files || [], covers = !c.once_only && c.match;
+  const does = ['sol_call', 'sol_do', 'mcp'].includes(c.call.tool) && d.title.split(' · ')[0];
+  const q = d.type === 'diff' ? `Change ${d.title || 'this file'}?` : ASK[d.type] || `Allow ${does || c.call.tool.replace(/_/g, ' ')}?`;
   return html`<section class="gate" data-key="${it.key}" aria-label="Raygent is waiting for you">
-    <p class="gate-q">${{ shell: 'Run this command?', diff: `Change ${d.title || 'this file'}?`, web: 'Open this?' }[d.type] || 'Allow this?'}</p>
-    ${files.some((f) => f.rows.length) ? files.map((f) => raw(diffHTML(f.rows, 60))) : html`<pre class="gate-call">${d.command || (c.once_only || !d.title ? `${c.call.tool} ${prettyArgs(c.call.arguments)}` : `${c.call.tool} ${callSummary(c.call, 400)}`)}</pre>`}
-    ${c.reason ? html`<p class="why">${c.reason}</p>` : ''}
-    <div class="answers">${(c.once_only ? ['once','deny'] : ['once', 'task', 'always', 'deny']).map((a) => html`
-      <button type="button" class="ans ans-${a}" data-confirm="${c.id}" data-answer="${a}" ${a === 'always' && c.match ? html`title="Saves the rule ${c.match}"` : ''} ${busy ? raw('disabled') : ''}>${ANSWER_COPY[a]}</button>`)}</div>
+    <p class="gate-q">${q}</p>
+    ${c.later ? html`<p class="why">Skipped while you were away. Allowing it does it now.</p>` : ''}
+    ${files.some((f) => f.rows.length) ? files.map((f) => raw(diffHTML(f.rows, 60))) : d.command ? html`<pre class="gate-call">${d.command}</pre>` : factsHTML(c.call, does ? 'action' : '')}
+    ${c.reason ? html`<p class="why">${c.reason[0].toUpperCase() + c.reason.slice(1)}</p>` : ''}
+    <div class="answers">${(c.once_only ? ['once', 'deny'] : ['once', 'task', 'always', 'deny']).map((a) => html`
+      <button type="button" class="ans ans-${a}" data-confirm="${c.id}" data-answer="${a}" ${busy ? raw('disabled') : ''}>${ANSWER_COPY[a]}</button>`)}</div>
+    ${covers ? html`<p class="gate-covers">This chat and Always cover <code>${c.match}</code></p>` : ''}
   </section>`;
 }
 

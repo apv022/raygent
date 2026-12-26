@@ -731,6 +731,15 @@ func (h *hotCore) Archive(ctx context.Context, id core.SessionID, archived bool)
 	return errors.New("archiving isn't available until a model is set up")
 }
 
+// Resume goes on with paused work. A core that lacks the control, like an older paired runner,
+// continues on any message.
+func (h *hotCore) Resume(ctx context.Context, id core.SessionID) error {
+	if r, ok := h.cur().(core.Resumer); ok {
+		return r.Resume(ctx, id)
+	}
+	return h.Prompt(ctx, id, "Continue.")
+}
+
 var _ core.OfferController = (*hotCore)(nil)
 
 // AcceptOffer and DeclineOffer forward to the core that holds the chat, local or remote.

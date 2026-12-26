@@ -75,8 +75,14 @@ func New(ctx context.Context, o Options) (*Server, error) {
 		os.RemoveAll(dir)
 		return nil, err
 	}
+	brain, err := newLearning(filepath.Join(dir, "brain"), o.Showcase)
+	if err != nil {
+		stopProvs()
+		os.RemoveAll(dir)
+		return nil, err
+	}
 	fc := devCore{fakecore.New("laptop", fakecore.Options{Delay: o.Delay, Seed: true, Showcase: o.Showcase, Artifacts: arts}), set}
-	app := solapp.New(c, solapp.Config{Core: fc, Artifacts: artifact.Local{Store: arts}, Logf: o.Logf, Library: devLibrary{}, Settings: set, Setup: set.Setup,
+	app := solapp.New(c, solapp.Config{Core: fc, Artifacts: artifact.Local{Store: arts}, Logf: o.Logf, Library: devLibrary{}, Settings: set, Setup: set.Setup, Learning: brain,
 		Status: func(context.Context) solapp.Status {
 			note := o.Note
 			if name, on := set.unreachable(); on {

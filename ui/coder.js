@@ -2,6 +2,7 @@
 import { projectDraft } from '/access.js';
 import { keepDraft, renderHead } from '/chat.js';
 import { admitSend, autosize } from '/composer.js';
+import { recentProjects } from '/context.js';
 import { toast } from '/kit/kit.js';
 import { runnerLabel } from '/lib.js';
 import { hideMenu } from '/menus.js';
@@ -120,10 +121,10 @@ export async function openCoderDialog({ from = null }) {
   coderDlg.draft = from ? '' : $text.value.trim();
   const fromInfo = from && state.sessions.find((x) => x.id === from);
   $('coder-dialog').querySelector('h2').textContent = from ? 'Continue in Coder' : 'New coding task';
-  $('cf-intro').textContent = 'Project files persist. Installed packages stay with each task.';
   $('cf-carry').textContent = from
     ? `The title of “${fromInfo?.title || 'this chat'}” and its last exchange go into your first message as text, which you can edit before sending. No files, artifacts or permissions carry over.`
-    : coderDlg.draft ? 'Your draft goes into the first message; you can edit it before sending.' : 'Nothing: the task starts empty.';
+    : coderDlg.draft ? 'Your draft goes into the first message; you can edit it before sending.' : '';
+  $('cf-carry').hidden = !$('cf-carry').textContent;
   const pre = $('cf-preview');
   pre.hidden = true;
   $('cf-error').hidden = true;
@@ -268,9 +269,18 @@ $('cf-mkdir').addEventListener('click', async () => {
 function coderFields() {
   closeNewFolder();
   const label = $('cf-device').selectedOptions[0]?.textContent || 'selected runner';
-  $('cf-note').textContent = label + ' · Only this folder mounts at /work. New tasks have curl and internet unless restricted. Code can send data. Nothing runs until you send.';
+  $('cf-note').textContent = label + ' · Work stays in this folder, with internet on. Nothing runs until you send.';
+  const list = $('cf-device').value === (state.settings?.host || '') ? recentProjects() : [];
+  render($('cf-recent'), html`${list.slice(0, 4).map((s) => html`<button type="button" class="mini" data-cf-recent="${s.project}" title="${s.project}">${s.project.replace(/\/+$/, '').split('/').pop()}</button>`)}`);
 }
 
+$('cf-recent').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-cf-recent]');
+  if (!b) return;
+  $('cf-folder').value = b.dataset.cfRecent;
+  $('cf-folder').dispatchEvent(new Event('input'));
+  $('cf-open').focus();
+});
 $('cf-device').addEventListener('change', () => { $('cf-folder').value = ''; coderFields(); });
 export function newTask(prompt) {
   const mode = state.libChat ? 'chat' : state.mode;

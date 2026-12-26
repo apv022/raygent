@@ -3,7 +3,7 @@
 // access.js, the model list models.js.)
 import { open } from '/chat.js';
 import { openCoderDialog, useProject } from '/coder.js';
-import { fmtClock, modeOf, runnerLabel, taskChangeCount, turnModel } from '/lib.js';
+import { fmtClock, modeOf, needsYou, runnerLabel, taskChangeCount, turnModel } from '/lib.js';
 import { closePop, openPop, popAnchor, popOpen, setPop } from '/pop.js';
 import { allProcs, loadProcs, openProcess } from '/processes.js';
 import { chooseRunner, loadSettings, openSettings } from '/settings.js';
@@ -66,7 +66,7 @@ export function renderContext(c, mode) {
 /** work is everything going on now, in every chat of this runner. */
 export function work() {
   const live = state.sessions.filter((s) => !s.archived);
-  return { waiting: live.filter((s) => s.state === 'confirming'), running: live.filter((s) => s.state === 'running'), paused: live.filter((s) => s.state === 'paused'), procs: allProcs().filter((p) => p.state === 'running') };
+  return { waiting: live.filter(needsYou), running: live.filter((s) => s.state === 'running'), paused: live.filter((s) => s.state === 'paused'), procs: allProcs().filter((p) => p.state === 'running') };
 }
 
 const row = (o) => html`<button type="button" class="pop-row" data-pop="${o.id}" ${o.current !== undefined ? html`aria-current="${String(!!o.current)}"` : ''} ${o.disabled ? html`disabled` : ''}>

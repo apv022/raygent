@@ -39,7 +39,7 @@ function node(a, b) {
   for (const { name } of [...a.attributes]) if (!b.hasAttribute(name) && name !== 'style' && name !== 'data-tail') a.removeAttribute(name);
   for (const { name, value } of b.attributes) if (a.getAttribute(name) !== value && !(name === 'data-tail' && a.dataset.tail)) a.setAttribute(name, value);
   for (const p of b.style) a.style.setProperty(p, b.style.getPropertyValue(p));
-  if (a.hasAttribute('data-keep')) return; // this part is managed by its own code
+  if (a.hasAttribute('data-keep') || a.nodeName.includes('-')) return; // it, or the element itself (sol-icon), draws what is inside
   if (a === document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(a.nodeName)) return;
   children(a, b);
 }

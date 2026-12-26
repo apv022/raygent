@@ -488,8 +488,18 @@ func (c *Core) Resume(_ context.Context, id core.SessionID) error {
 	return nil
 }
 
-// AnswerOffer implements core.OfferAnswerer; answering twice changes nothing.
-func (c *Core) AnswerOffer(_ context.Context, id core.SessionID, offerID string, accept bool) (core.OfferInfo, error) {
+var _ core.OfferController = (*Core)(nil)
+
+// AcceptOffer and DeclineOffer implement core.OfferController; answering twice changes nothing.
+func (c *Core) AcceptOffer(_ context.Context, id core.SessionID, offer string) (core.OfferInfo, error) {
+	return c.answerOffer(id, offer, true)
+}
+
+func (c *Core) DeclineOffer(_ context.Context, id core.SessionID, offer string) (core.OfferInfo, error) {
+	return c.answerOffer(id, offer, false)
+}
+
+func (c *Core) answerOffer(id core.SessionID, offerID string, accept bool) (core.OfferInfo, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s, ok := c.sessions[id]
@@ -508,7 +518,7 @@ func (c *Core) AnswerOffer(_ context.Context, id core.SessionID, offerID string,
 		}
 		return *o, nil
 	}
-	return core.OfferInfo{}, errors.New("that offer is gone")
+	return core.OfferInfo{}, core.ErrNoOffer
 }
 
 // ToolLog implements core.ToolLogger with a made-up long log.

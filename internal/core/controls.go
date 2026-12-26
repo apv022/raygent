@@ -54,9 +54,3 @@ type ProcessController interface {
 type ToolLogger interface {
 	ToolLog(ctx context.Context, id SessionID, callID string, after int64, max int) (LogChunk, error)
 }
-
-// OfferAnswerer takes or declines an offer (EvOffer). Accepting does what the offer says, once;
-// answering twice changes nothing. The new state arrives as another EvOffer with the same id.
-type OfferAnswerer interface {
-	AnswerOffer(ctx context.Context, id SessionID, offerID string, accept bool) (OfferInfo, error)
-}

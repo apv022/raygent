@@ -1,4 +1,5 @@
 // Memory and skills.
+import { patch } from '/dom.js';
 import { toast } from '/kit/kit.js';
 import { showPage } from '/pages.js';
 import { call, html, raw, render } from '/sol.js';
@@ -8,7 +9,7 @@ import { $, fail, state } from '/state.js';
 
 const SKILL_GROUPS = [
   { state: 'pending', title: 'Waiting for your review', empty: '' },
-  { state: 'active', title: 'Skills', empty: 'No skills yet. Raygent drafts one when it does the same kind of work twice, or use “Make a skill” on a finished task.' },
+  { state: 'active', title: 'Skills', empty: 'None yet. Raygent offers one after work worth repeating.' },
   { state: 'candidate', title: 'Seen once', empty: '' },
   { state: 'archived', title: 'Turned off', empty: '' },
 ];
@@ -68,7 +69,7 @@ function renderLearned() {
   const many = L0.skills.length + L0.memories.length > 6;
   const box = many ? html`<label class="side-search page-search"><sol-icon name="search"></sol-icon><input type="search" data-find placeholder="Search memory and skills" aria-label="Search memory and skills" value="${find}"></label>` : '';
   if (L.shared || state.status?.remote || state.settings?.host) {
-    render($('learned-body'), html`${box}
+    patch($('learned-body'), html`${box}
       <p class="why">Shared memory and active skills on ${L.memory_name || state.settings?.host_name || state.status?.node || 'the runner'}.</p>
       <section class="group"><h3>Memory</h3>
         ${L.memories.map(m => html`<details class="item"><summary>${m.name}</summary>${memoryEditor(m, L)}</details>`)}
@@ -79,40 +80,130 @@ function renderLearned() {
       ${!L.memories.length && !L.skills.length ? html`<p class="why">No entries available. Check the runner connection and version.</p>` : ''}`);
     return;
   }
-  const skill = (s) => html`<details class="item" data-key="sk-${s.name}" ${state.open.has('sk-' + s.name) ? raw('open') : ''}>
-    <summary><span class="item-name">${s.name}</span><span class="item-desc">${s.description || ''}</span>
-      <span class="item-meta">${s.pinned ? 'pinned' : ''}${s.uses ? html` ${s.uses} use${s.uses === 1 ? '' : 's'}` : ''}</span></summary>
-    <pre class="item-body">${s.body}</pre>
-    <div class="item-actions">${{
+  const skill = (s) => {
+    const k = 'sk-' + s.name, acts = {
       pending: [['approve', 'Approve'], ['reject', 'Reject']],
       candidate: [['approve', 'Make it a skill'], ['reject', 'Dismiss']],
       active: [[s.pinned ? 'unpin' : 'pin', s.pinned ? 'Unpin' : 'Pin'], ['archive', 'Turn off']],
       archived: [['restore', 'Turn on'], ...(L.can_delete_skills ? [['delete', 'Delete']] : [])],
-    }[s.state].map(([a, label]) => html`<button type="button" class="mini ${a === 'approve' ? 'mini-go' : ''}" data-skill="${s.name}" data-revision="${s.revision || ''}" data-act="${a}">${label}</button>`)}</div>
+    }[s.state];
+    return html`<details class="item" data-key="${k}" ${state.open.has(k) ? raw('open') : ''}>
+    <summary><span class="item-name">${s.name}</span><span class="item-desc">${s.description || ''}</span>
+      <span class="item-meta">${[s.pinned && 'pinned', s.uses && `${s.uses} use${s.uses === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}</span></summary>
+    ${edit?.skill === s.name ? html`<form class="editor" data-skill-edit="${s.name}" data-revision="${s.revision || ''}">
+        <textarea class="code" rows="12" name="text" aria-label="Text of ${s.name}" spellcheck="false">${s.body}</textarea>
+        <p class="t-err" role="alert"></p><div class="row-actions"><button class="mini mini-go" type="submit">Save</button><button class="mini" type="button" data-edit-off>Cancel</button></div></form>`
+      : html`<pre class="item-body">${s.body}</pre>
+    <div class="item-actions">${acts.map(([a, label]) => html`<button type="button" class="mini ${a === 'approve' ? 'mini-go' : ''}" data-skill="${s.name}" data-revision="${s.revision || ''}" data-act="${a}">${label}</button>`)}
+      ${s.revision && s.state !== 'candidate' ? html`<button type="button" class="mini" data-edit-skill="${s.name}">Edit</button>` : ''}
+      ${s.learned_in && state.sessions.some((x) => x.id === s.learned_in) ? html`<button type="button" class="linkish" data-go="${s.learned_in}">From this chat</button>` : ''}</div>`}
   </details>`;
-  render($('learned-body'), html`${box}
-    <p class="why">Raygent learns after a finished task. A skill is a recipe it can follow again; it never gives permission for anything.</p>
-    ${SKILL_GROUPS.map((g) => {
-      const list = L.skills.filter((s) => s.state === g.state);
-      if (!list.length && !g.empty) return '';
-      return html`<section class="group"><h3>${g.title}</h3>${list.length ? list.map(skill) : html`<p class="why">${g.empty}</p>`}</section>`;
-    })}
-    <section class="group"><h3>Memory</h3>
-      ${L.memories.length ? L.memories.map((m) => html`<details class="item" data-key="mem-${m.name}" ${state.open.has('mem-' + m.name) ? raw('open') : ''}>
+  };
+  patch($('learned-body'), html`<div class="page-tools" data-key="tools">${box}<span class="grow"></span><button type="button" class="mini" data-fact-new>Add a fact</button></div>
+    ${edit?.add ? html`<form class="editor fact-form" data-fact-add data-key="add">
+        <textarea name="text" rows="2" maxlength="400" required aria-label="Fact" placeholder="Prefers metric units"></textarea>
+        <div class="row-actions"><select class="select" name="kind" aria-label="About">${KINDS.map(([v, t]) => html`<option value="${v}">${t}</option>`)}</select>
+          <input name="subject" class="fact-subject" aria-label="Project name" placeholder="Project name" hidden>
+          <button class="mini mini-go" type="submit">Remember</button><button class="mini" type="button" data-edit-off>Cancel</button></div>
+        <p class="t-err" role="alert"></p></form>` : ''}
+    ${skills('pending', skill)}
+    <section class="group" data-key="memory"><h3>Memory</h3>
+      ${L.memories.map((m) => m.facts?.length ? html`<div class="facts-of" data-key="mem-${m.name}"><p class="pop-label">${m.name.replace(/-/g, ' ')}</p><ul class="fact-list">${m.facts.map(factHTML)}</ul></div>`
+        : html`<details class="item" data-key="mem-${m.name}" ${state.open.has('mem-' + m.name) ? raw('open') : ''}>
         <summary><span class="item-name">${m.name}</span><span class="item-desc">${m.text.replace(/^#.*\n+/, '').split('\n')[0]}</span></summary>
         ${memoryEditor(m, L)}
         <div class="item-actions"><button type="button" class="mini mini-no" data-forget="${m.name}">Forget</button></div>
-      </details>`) : html`<p class="why">Nothing remembered yet. Facts about you and your projects show up here as Raygent learns them.</p>`}
-    </section>`);
+      </details>`)}
+      ${gone ? html`<p class="fact-gone" role="status" data-key="gone">Forgot “${gone.text}” <button type="button" class="linkish" data-fact-undo>Undo</button></p>` : ''}
+      ${!L.memories.length && !gone ? html`<p class="why">${q ? 'Nothing matches.' : 'Nothing yet. Say “remember that…” in a chat, or add a fact here.'}</p>` : ''}
+    </section>
+    ${skills('active', skill)}${skills('candidate', skill)}${skills('archived', skill)}`);
+
+  function skills(which, one) {
+    const g = SKILL_GROUPS.find((x) => x.state === which), list = L.skills.filter((s) => s.state === which);
+    if (!list.length && (!g.empty || q)) return '';
+    return html`<section class="group" data-key="g-${which}"><h3>${g.title}</h3>${list.length ? list.map(one) : html`<p class="why">${g.empty}</p>`}</section>`;
+  }
 }
+
+// ---------- facts ----------
+
+const KINDS = [['preference', 'My preferences'], ['identity', 'Me'], ['person', 'Someone I know'], ['project', 'A project'], ['decision', 'A decision'], ['commitment', 'Something to do'], ['work', 'Work done']];
+let edit = null; // { fact: key } | { skill: name } | { add: true }
+let gone = null; // the fact last forgotten, until the page is left
+const keyOf = (f) => f.subject + '\n' + f.text;
+
+function factHTML(f) {
+  const k = keyOf(f), day = f.date ? new Date(f.date + 'T12:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '';
+  const from = f.source && state.sessions.some((s) => s.id === f.source);
+  if (edit?.fact === k) {
+    return html`<li class="fact" data-key="${k}"><form class="editor" data-fact-edit="${k}"><textarea name="text" rows="2" maxlength="400" aria-label="Fact">${f.text}</textarea>
+      <p class="t-err" role="alert"></p><div class="row-actions"><button class="mini mini-go" type="submit">Save</button><button class="mini" type="button" data-edit-off>Cancel</button></div></form></li>`;
+  }
+  return html`<li class="fact ${f.closed ? 'is-closed' : ''}" data-key="${k}">
+    ${f.kind === 'commitment' ? html`<input type="checkbox" data-fact-done="${k}" aria-label="Done: ${f.text}" ${f.closed ? raw('checked disabled') : ''}>` : ''}
+    <span class="fact-t">${f.text} <span class="fact-m">${[f.basis === 'inferred' && 'Guessed', day].filter(Boolean).join(' · ')}${from ? html`${day || f.basis === 'inferred' ? ' · ' : ''}<button type="button" class="linkish" data-go="${f.source}">chat</button>` : ''}</span></span>
+    <button type="button" class="act" data-fact-open="${k}" aria-label="Edit: ${f.text}" title="Edit"><sol-icon name="edit"></sol-icon></button>
+    <button type="button" class="act" data-fact-forget="${k}" aria-label="Forget: ${f.text}" title="Forget"><sol-icon name="trash"></sol-icon></button></li>`;
+}
+
+const factOf = (k) => (state.learned?.memories || []).flatMap((m) => m.facts || []).find((f) => keyOf(f) === k);
+async function changeFact(q) {
+  const { receipt } = await call('raygent.fact', q);
+  await loadLearned();
+  return receipt;
+}
+document.addEventListener('leavepage', (e) => { if (e.detail === 'learned') { edit = null; gone = null; } });
+
+$('learned-body').addEventListener('change', async (e) => {
+  if (e.target.name === 'kind') { const i = e.target.form.elements.subject; i.hidden = e.target.value !== 'project'; i.required = !i.hidden; return; }
+  const k = e.target.dataset?.factDone;
+  if (!k) return;
+  e.target.disabled = true;
+  try { await changeFact({ op: 'done', old: factOf(k).text }); } catch (err) { e.target.disabled = false; e.target.checked = false; fail(err); }
+});
+$('learned-body').addEventListener('submit', async (e) => {
+  const f = e.target, add = f.matches('[data-fact-add]'), sk = f.dataset.skillEdit, was = f.dataset.factEdit && factOf(f.dataset.factEdit);
+  if (!add && !sk && !was) return;
+  e.preventDefault();
+  const text = f.elements.text.value.trim(), alert = f.querySelector('[role=alert]'), b = f.querySelector('[type=submit]');
+  if (!text) return;
+  b.disabled = true;
+  alert.textContent = '';
+  try {
+    if (sk) state.learned = await call('raygent.skill_edit', { name: sk, revision: f.dataset.revision, text });
+    else if (was) await call('raygent.fact', { op: 'correct', subject: was.subject, kind: was.kind, old: was.text, text, ...(was.due ? { due: was.due } : {}) });
+    else await call('raygent.fact', { op: 'remember', kind: f.elements.kind.value, subject: f.elements.kind.value === 'project' ? f.elements.subject.value.trim() : '', text });
+    edit = null;
+    await loadLearned();
+  } catch (err) { alert.textContent = err.message; b.disabled = false; }
+});
+$('learned-body').addEventListener('click', async (e) => {
+  const t = (q) => e.target.closest(q);
+  if (t('[data-edit-off]')) { edit = null; renderLearned(); return; }
+  if (t('[data-fact-new]')) { edit = { add: true }; renderLearned(); $('learned-body').querySelector('[data-fact-add] textarea').focus(); return; }
+  const es = t('[data-edit-skill]');
+  if (es) { edit = { skill: es.dataset.editSkill }; renderLearned(); return; }
+  const eo = t('[data-fact-open]');
+  if (eo) { edit = { fact: eo.dataset.factOpen }; renderLearned(); $('learned-body').querySelector('[data-fact-edit] textarea').focus(); return; }
+  const ff = t('[data-fact-forget]');
+  if (ff) {
+    const f = factOf(ff.dataset.factForget);
+    ff.disabled = true;
+    try { gone = f; await changeFact({ op: 'forget', subject: f.subject, old: f.text }); } catch (err) { gone = null; ff.disabled = false; fail(err); }
+    return;
+  }
+  if (t('[data-fact-undo]') && gone) {
+    const f = gone;
+    try { gone = null; await changeFact({ op: 'remember', subject: f.subject, kind: f.kind, text: f.text, ...(f.due ? { due: f.due } : {}) }); } catch (err) { gone = f; renderLearned(); fail(err); }
+  }
+});
 
 $('learned-btn').addEventListener('click', async () => { showPage('learned'); await loadLearned(); });
 $('learned-body').addEventListener('input', (e) => {
   if (!e.target.matches('[data-find]')) return;
   find = e.target.value;
   renderLearned();
-  const i = $('learned-body').querySelector('[data-find]');
-  if (i) { i.focus(); i.setSelectionRange(find.length, find.length); }
 });
 $('learned-body').addEventListener('toggle', (e) => {
   const d = e.target;

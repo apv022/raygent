@@ -10,7 +10,7 @@ import (
 	"github.com/apv022/raygent/internal/core"
 )
 
-// The page's own controls over a running chat: background processes, full tool logs, offers and
+// The page's own controls over a running chat: background processes, full tool logs and
 // continuing paused work. Like schedules they are owner-only requests from the page and stay out
 // of the model-callable action catalog.
 
@@ -101,24 +101,6 @@ func (a *App) toolLog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v, err := h.ToolLog(r.Context(), q.Session, q.Call, q.After, q.Max)
-	reply(w, v, err)
-}
-
-func (a *App) offer(w http.ResponseWriter, r *http.Request) {
-	var q struct {
-		Session core.SessionID `json:"session"`
-		ID      string         `json:"id"`
-		Accept  bool           `json:"accept"`
-	}
-	if !a.ownerJSON(w, r, 4<<10, &q) {
-		return
-	}
-	h, ok := a.cfg.Core.(core.OfferAnswerer)
-	if !ok {
-		reply(w, nil, errNoControl)
-		return
-	}
-	v, err := h.AnswerOffer(r.Context(), q.Session, q.ID, q.Accept)
 	reply(w, v, err)
 }
 

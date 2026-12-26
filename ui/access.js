@@ -42,7 +42,7 @@ async function request(init) {
   if (!task && draft && document.getElementById('app').dataset.mode === 'coder') {
     const {project, node} = draft;
     if (init.body) project.access = JSON.parse(init.body).mode;
-    return {project:'new', draft:true, node, root:project.path, mode:project.access || '', label:SHORT[project.access] || 'Project rules', revision:'new', available:true};
+    return {project:'new', draft:true, node, root:project.path, mode:project.access || 'full', label:SHORT[project.access || 'full'], revision:'new', available:true};
   }
   const res = await fetch('/api/chat-access' + (task ? '?project=' + encodeURIComponent(task) : ''), { cache: 'no-store', redirect: 'error', ...init });
   const text = await res.text();
@@ -94,8 +94,8 @@ async function setLevel(shown, mode) {
 function paint() {
   if (!chip) return;
   const a = state.access;
-  chip.classList.toggle('access-warn', !a || !a.available || a.mode === 'off');
-  chip.textContent = a ? SHORT[a.mode] || a.label : 'Access unavailable';
+  chip.classList.toggle('access-warn', a ? !a.available : !!state.error);
+  chip.lastChild.textContent = a ? SHORT[a.mode] || a.label : state.error ? 'Access unavailable' : 'Access';
   const name = task || a?.draft ? 'Coder' : 'Chat';
   chip.title = a ? `${name} access on ${a.node}: ${a.label}. /work is ${a.root || 'not set'}.` : name + ' access: ' + (state.error || 'the selected runner can’t be reached');
   chip.setAttribute('aria-label', chip.title);
@@ -225,11 +225,9 @@ function open() {
 }
 
 function init() {
-  const row = document.querySelector('#compose .field-row');
   const runner = document.getElementById('runner-chip');
-  if (!row || !runner || document.getElementById('access-chip')) return;
-  chip = el('button', { id: 'access-chip', class: 'chip', type: 'button', 'aria-haspopup': 'dialog', text: 'Access…' });
-  runner.before(chip);
+  chip = el('button', { id: 'access-chip', class: 'ctx', type: 'button', 'aria-haspopup': 'dialog' }, el('sol-icon', { name: 'lock' }), el('span', { class: 'ctx-t', text: 'Access' }));
+  document.getElementById('context').append(chip);
   dialog = el('sol-dialog', { id: 'access-dialog', heading: 'Chat access' });
   body = el('div', { id: 'access-body', class: 'access-body', tabindex: '-1' });
   dialog.append(body);

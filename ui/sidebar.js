@@ -2,7 +2,7 @@
 import { closeCanvas } from '/canvas.js';
 import { patch } from '/dom.js';
 import { follow, keepDraft, open, renderAll, renderHead, restoreDraft } from '/chat.js';
-import { listTime, modeOf } from '/lib.js';
+import { listTime, modeOf, needsYou } from '/lib.js';
 import { libraryTick, loadLibrary } from '/library.js';
 import { $menu, showMenu } from '/menus.js';
 import { loadSettings } from '/settings.js';
@@ -24,12 +24,15 @@ export function groupSessions(list, filter = 'all', now = new Date()) {
   const out = new Map(), today = midnight(now);
   const add = (k, s) => { if (!out.has(k)) out.set(k, []); out.get(k).push(s); };
   for (const s of list) {
-    if (s.state === 'confirming') add('Needs you', s);
-    else if (s.state === 'running') add('Running', s);
+    if (needsYou(s)) add('Needs you', s);
+  }
+  for (const s of list) {
+    if (needsYou(s)) continue;
+    if (s.state === 'running') add('Running', s);
     else if (s.state === 'paused') add('Paused', s);
   }
   for (const s of list) {
-    if (['confirming', 'running', 'paused'].includes(s.state)) continue;
+    if (needsYou(s) || ['running', 'paused'].includes(s.state)) continue;
     if (filter === 'coder') { add(s.project ? s.project.replace(/\/+$/, '').split('/').pop() : 'No project', s); continue; }
     const t = Date.parse(s.updated || 0), days = Math.round((today - midnight(new Date(t))) / DAY);
     add(days <= 0 ? 'Today' : days === 1 ? 'Yesterday' : days < 7 ? 'This week' : days < 31 ? 'This month' : 'Earlier', s);
@@ -40,7 +43,7 @@ export function groupSessions(list, filter = 'all', now = new Date()) {
 const TITLES = { failed: 'The last task failed', paused: 'Paused', confirming: 'Waiting for you', running: 'Working' };
 function rowHTML(s) {
   const unread = s.schedule_notice && localStorage.getItem('raygent.seen.'+s.id)!==s.schedule_notice;
-  const mark = s.state === 'running' ? html`<span class="spin" aria-label="Working"></span>` : s.state === 'confirming' ? html`<span class="dot dot-wait" aria-label="Waiting for you"></span>`
+  const mark = s.state === 'running' ? html`<span class="spin" aria-label="Working"></span>` : needsYou(s) ? html`<span class="dot dot-wait" aria-label="Waiting for you"></span>`
     : s.state === 'paused' ? html`<span class="dot dot-pause" aria-label="Paused"></span>` : s.state === 'failed' ? html`<span class="dot dot-bad" aria-label="The last task failed"></span>` : unread ? html`<span class="dot dot-new" aria-label="New result"></span>` : '';
   const b = s.plan?.batch, end = s.state === 'running' && b ? `${Math.floor((b.done / (b.total || 1)) * 100)}%` : listTime(s.updated);
   return html`<div class="sess st-${s.state}" role="listitem" data-key="${s.id}" aria-current="${s.id === state.cur ? 'page' : 'false'}">
@@ -79,7 +82,7 @@ export function renderSessions() {
       : groupSessions(list, state.filter).map((g) => html`<div class="sess-group" data-key="g-${g.label}"><p class="side-label">${g.label}</p>${g.items.map(rowHTML)}</div>`)}${toggle}`);
   const r = $sessions.querySelector('[data-rename]');
   if (r && document.activeElement !== r) { r.focus(); r.select(); }
-  const waiting = state.sessions.filter((s) => s.state === 'confirming').length;
+  const waiting = state.sessions.filter((s) => !s.archived && needsYou(s)).length;
   document.title = waiting ? `(${waiting}) Raygent` : 'Raygent';
 }
 

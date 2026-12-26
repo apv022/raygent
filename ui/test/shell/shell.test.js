@@ -263,11 +263,9 @@ for (const [w, h] of [[360, 740], [1440, 900]]) {
     reachable(a, '#cf-open');
     a.$('#cf-open').click();
     await until(() => a.$('#app').dataset.mode === 'coder' && !a.$('#coder-dialog dialog[open]'), 'the Coder task');
-    assert.ok(!a.$('#coder-bar').hidden, 'the Coder strip shows');
-    assert.ok(/Dedicated container/.test(a.$('#coder-bar .cb-access').textContent));
-    assert.ok(a.$('#coder-bar').textContent.includes('~/code/demo'));
-    assert.ok(/Nothing runs until you send/.test(a.$('#coder-bar').textContent));
-    await until(() => a.$('#access-chip').textContent === 'Project rules','draft access');
+    assert.ok(a.$('#project-chip').textContent.includes('demo'), 'the bar names the project');
+    assert.ok(/~\/code\/demo.*Nothing runs until you send/.test(a.$('#project-chip').title), a.$('#project-chip').title);
+    await until(() => a.$('#access-chip').textContent === 'Full access','a new task has full access to its folder');
     reachable(a, '#access-chip');
     click(a, '#access-chip');
     await until(() => a.$('[data-access=changes]'), 'choose before first prompt');
@@ -321,7 +319,7 @@ test('360×740: Create and select validates one name and keeps the selection on 
   assert.equal(count, 2);
   noSideScroll(a);
   click(a, '#cf-open');
-  await until(() => a.$('#coder-bar').textContent.includes(parent + '/created'), 'new selection');
+  await until(() => a.$('#project-chip').title.includes(parent + '/created'), 'new selection');
 });
 
 test('360×740: An absent typed Coder path is created only after explicit approval', async () => {
@@ -352,7 +350,7 @@ test('360×740: An absent typed Coder path is created only after explicit approv
   await until(() => a.$('#cf-create-path').hidden && !a.$('#cf-open').disabled, 'the selected directory');
   assert.equal(created, 1);
   click(a, '#cf-open');
-  await until(() => a.$('#coder-bar').textContent.includes(path), 'the Coder task');
+  await until(() => a.$('#project-chip').title.includes(path), 'the Coder task');
   assert.equal(await sessions(), before, 'nothing started');
 });
 
@@ -372,7 +370,7 @@ test('360×740: Existing Coder paths can still open with an older runner, but no
   assert.ok(a.$('#coder-dialog dialog[open]'));
   refused = false;
   click(a, '#cf-open');
-  await until(() => a.$('#coder-bar').textContent.includes('~/code/demo'), 'older runner compatibility');
+  await until(() => a.$('#project-chip').title.includes('~/code/demo'), 'older runner compatibility');
 });
 
 test('360×740: Continue in Coder carries the last exchange as an editable draft', async () => {

@@ -18,7 +18,10 @@ const VERBS = {
   tasks: ['Tasks', 'Tasks'], calendar: ['Calendar', 'Calendar'], memory: ['Memory', 'Memory'], history: ['Looked through past chats for', 'Looking through past chats for'],
   skill_search: ['Looked for a skill', 'Looking for a skill'], skill_read: ['Read skill', 'Reading skill'], skill_save: ['Saved skill', 'Saving skill'], skill_run: ['Ran skill', 'Running skill'],
   follow_up: ['Schedule', 'Schedule'], coder_task: ['Coder task', 'Coder task'], plan: ['Updated the plan', 'Updating the plan'], current_time: ['Checked the time', 'Checking the time'],
+  schedule: ['Schedule', 'Schedule'], schedule_done: ['Condition met', 'Condition met'], sol_find: ['Looked in Sol for', 'Looking in Sol for'], sol_do: ['Used', 'Using'], mcp: ['Used', 'Using'],
+  result_read: ['Read a saved result', 'Reading a saved result'], preview_start: ['Started a preview', 'Starting a preview'], preview_stop: ['Stopped a preview', 'Stopping a preview'], skill_edit: ['Changed skill', 'Changing skill'],
 };
+const PROCESS = { list: 'Listed processes', output: 'Read output of', wait: 'Waited for', input: 'Typed into', screen: 'Looked at', log: 'Read the log of', stop: 'Stopped' };
 
 /** exitCode finds the exit code a command's result states, or null. */
 export function exitCode(result) {
@@ -75,15 +78,37 @@ export function describe(it) {
   } else if (tool === 'fetch' || tool === 'web_read') {
     d.type = 'web';
     d.title = host(str(a.url));
+  } else if (tool === 'process') {
+    d.reads = !['input', 'stop'].includes(a.action);
+    d.verb = PROCESS[a.action] || 'Process';
+    d.title = oneLine([str(a.id), str(a.input, a.until, a.grep)].filter(Boolean).join(' · '));
+    if (a.action === 'wait' && running) d.verb = 'Waiting for';
   } else {
     d.title = oneLine(str(a.query, a.pattern, a.command, a.action, a.name, a.path, a.text, a.objective, a.brief) || '');
-    if (tool === 'sol_call' || tool === 'tasks' || tool === 'calendar') d.title = oneLine([str(a.action), str(a.title, a.args?.title, a.args?.path)].filter(Boolean).join(' · '));
+    if (['sol_call', 'sol_do', 'tasks', 'calendar', 'schedule', 'mcp'].includes(tool)) d.title = oneLine([str(a.server), str(a.action, a.tool), str(a.title, a.args?.title, a.args?.path, a.text)].filter(Boolean).join(' · '));
     d.mono = !['web_search', 'delegate', 'history', 'plan'].includes(tool);
     if (tool === 'web_search') d.type = 'web';
   }
   if (it.status === 'denied') d.verb = 'Refused';
   if (d.type === 'diff') { d.added = d.files.reduce((n, f) => n + f.added, 0); d.removed = d.files.reduce((n, f) => n + f.removed, 0); }
   return d;
+}
+
+/** facts lists a call's arguments as short label and value rows, nested ones by their own name. */
+export function facts(call, max = 14) {
+  let a;
+  try { a = JSON.parse(call?.arguments || '{}'); } catch { return [['', String(call?.arguments || '')]]; }
+  const out = [];
+  const walk = (v, name) => {
+    if (v === null || v === undefined || v === '') return;
+    if (Array.isArray(v) && v.every((x) => typeof x !== 'object')) out.push([name, v.join(', ')]);
+    else if (Array.isArray(v)) out.push([name, JSON.stringify(v, null, 1)]);
+    else if (typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, k);
+    else out.push([name, String(v)]);
+  };
+  walk(a, '');
+  const rows = out.map(([k, v]) => [k.replace(/_/g, ' '), v]);
+  return rows.length > max ? [...rows.slice(0, max), ['', `and ${rows.length - max} more`]] : rows;
 }
 
 /** group folds a run of tool items: consecutive reads become one line, everything else its own. */

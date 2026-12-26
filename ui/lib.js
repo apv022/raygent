@@ -75,11 +75,6 @@ export function usageLine(u) {
 
 // ---------- tool calls ----------
 
-/** Pretty-printed JSON arguments, or the text as it is when it is not JSON. */
-export function prettyArgs(text) {
-  try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return String(text ?? ''); }
-}
-
 /** A short description of a call for its card's title line: the argument that says most. */
 export function callSummary(call, n = 70) {
   let a;
@@ -339,6 +334,9 @@ export class Timeline {
 export function sendsOnKey(e) {
   return e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229;
 }
+
+/** Whether a chat waits for the owner: a question now, or steps an unattended run left for them. */
+export const needsYou = (s) => s.state === 'confirming' || !!s.waiting_approvals?.length;
 
 /** The workspace a session belongs to: sessions from before modes are Coder. */
 export function modeOf(s) { return s && s.mode === 'chat' ? 'chat' : 'coder'; }
@@ -647,6 +645,7 @@ export function libraryTimeline(messages) {
     else if (m.kind === 'error') tl.apply({ seq: ++n, type: 'error', text: m.text || 'Error', time });
     else if (m.kind === 'artifact' && m.artifact) tl.apply({ seq: ++n, type: 'artifact', artifact: m.artifact, time });
   }
+  tl.items = tl.items.filter((i) => i.kind !== 'outcome'); // the library doesn't say how work ended
   return tl;
 }
 

@@ -45,7 +45,8 @@ function place() {
   if (PHONE.matches || !cur.anchor.isConnected) { $pop.style.removeProperty('left'); $pop.style.removeProperty('top'); return; }
   const r = cur.anchor.getBoundingClientRect(), w = $pop.offsetWidth, h = $pop.offsetHeight;
   $pop.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
-  $pop.style.top = Math.max(8, r.bottom + 6 + h > innerHeight - 8 ? Math.min(r.bottom + 6, innerHeight - h - 8) : r.bottom + 6) + 'px';
+  const under = r.bottom + 6, over = r.top - h - 6; // over the button when there is no room under it
+  $pop.style.top = Math.max(8, under + h <= innerHeight - 8 ? under : over >= 8 ? over : innerHeight - h - 8) + 'px';
 }
 addEventListener('resize', place);
 

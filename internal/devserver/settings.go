@@ -254,9 +254,12 @@ func (c devCore) Prompt(ctx context.Context, id core.SessionID, text string) err
 }
 
 // ChatAccess is the synthetic runner's Chat access panel (fixture: no Workbox runs here).
-func (c devCore) ChatAccess(context.Context) (core.AccessState, error) {
+func (c devCore) ChatAccess(ctx context.Context) (core.AccessState, error) {
 	if err := c.unavailable(); err != nil {
 		return core.AccessState{}, err
+	}
+	if id := core.AccessProject(ctx); id != "" {
+		return c.projectAccess(ctx, id)
 	}
 	c.set.mu.Lock()
 	m := c.set.access
@@ -269,6 +272,20 @@ func (c devCore) ChatAccess(context.Context) (core.AccessState, error) {
 	}
 	st.Label = core.AccessLabels[st.Mode]
 	return st, nil
+}
+
+// projectAccess is the panel of one Coder task, at the level the demo task runs at.
+func (c devCore) projectAccess(ctx context.Context, id core.SessionID) (core.AccessState, error) {
+	s, err := c.Session(ctx, id)
+	if err != nil {
+		return core.AccessState{}, err
+	}
+	m := s.ProjectAccess
+	if m == "" {
+		m = core.AccessFull
+	}
+	return core.AccessState{Project: id, Root: s.Project, RootKind: "project", Node: "laptop", Network: true, Mode: m, Label: core.AccessLabels[m],
+		Available: true, Revision: "fixture-" + string(id)}, nil
 }
 
 func (c devCore) SetChatAccess(ctx context.Context, mode string) (core.AccessState, error) {
