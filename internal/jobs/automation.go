@@ -250,7 +250,7 @@ func (r *record) automation(now time.Time) Automation {
 	if r.Cap == 0 {
 		a.Starts = 0
 		for _, x := range r.Runs {
-			if x.Status != runSkipped {
+			if x.Status != runSkipped && !strings.HasSuffix(x.Slot, againMark) {
 				a.Starts++
 			}
 		}
