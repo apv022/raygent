@@ -61,7 +61,7 @@ func TestProjectShellProtocols(t *testing.T) {
 					found = true
 					params, _ := def["parameters"].(map[string]any)
 					props, _ := params["properties"].(map[string]any)
-					if props["file"] == nil || props["command"] == nil || params["required"] != nil || params["additionalProperties"] != false {
+					if props["pty"] == nil || props["command"] == nil || params["required"] == nil || params["additionalProperties"] != false {
 						t.Error("wrong project shell schema")
 					}
 					if (api == "responses" && def["strict"] != false) || (api == "chat" && def["strict"] != nil) {

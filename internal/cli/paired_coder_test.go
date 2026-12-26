@@ -44,7 +44,7 @@ func TestPairedCoderLegacySettingsFailClosed(t *testing.T) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		for _, d := range q.Tools {
 			switch d.Function.Name {
-			case "read", "list", "edit", "write", "sol":
+			case "list", "sol", "delegate":
 				t.Errorf("host tool exposed %s", d.Function.Name)
 			}
 		}

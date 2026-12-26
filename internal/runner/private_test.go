@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/apv022/raygent/internal/proc/proctest"
 )
 
 func TestNoPrivateWorkspace(t *testing.T) {
@@ -119,7 +121,7 @@ func TestSolDrivePodmanMount(t *testing.T) {
 	name := "raygent-mount-" + filepath.Base(d) + "-" + strconv.FormatInt(time.Now().UnixNano(), 10)
 	p := Podman{Name: name, WorkDir: work}
 	defer p.removePrivate(name)
-	r, err := p.Run(t.Context(), Job{Language: "sh", Script: `set -eu
+	out, code, err := proctest.Run(t, &p, "s", "/work", `set -eu
 test "$(cat /work/allowed.txt)" = synthetic
 test ! -e /work/../AGENT.md
 test ! -e /work/../secrets.toml
@@ -127,9 +129,9 @@ test ! -e /work/../../sibling.txt
 test ! -e /run/podman/podman.sock
 test -z "${SOL_APP_TOKEN:-}"
 git --version
-python3 -c 'print(6*7)' > /work/result.txt`})
-	if err != nil || r.ExitCode != 0 {
-		t.Fatal(err, r.Output)
+python3 -c 'print(6*7)' > /work/result.txt`, false)
+	if err != nil || code != 0 {
+		t.Fatal(err, out)
 	}
 	b, err := os.ReadFile(filepath.Join(work, "result.txt"))
 	if err != nil || string(b) != "42\n" {

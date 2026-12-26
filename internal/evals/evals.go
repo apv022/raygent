@@ -138,7 +138,7 @@ func Run(ctx context.Context, s Scenario, dir string) (Result, error) {
 		// What a killed process leaves: its files as they are now, before any shutdown code runs.
 		after := paths
 		after.StateDir = filepath.Join(dir, "state-after-crash")
-		if err := os.CopyFS(after.StateDir, os.DirFS(paths.StateDir)); err != nil {
+		if err := copyState(after.StateDir, paths.StateDir); err != nil {
 			stop()
 			return res, err
 		}
@@ -324,4 +324,28 @@ func (r Report) Markdown() string {
 		}
 	}
 	return b.String()
+}
+
+// copyState copies a state directory of a running agent, without the sockets in it.
+func copyState(to, from string) error {
+	return filepath.WalkDir(from, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(from, p)
+		if err != nil {
+			return err
+		}
+		switch {
+		case d.IsDir():
+			return os.MkdirAll(filepath.Join(to, rel), 0o755)
+		case !d.Type().IsRegular():
+			return nil
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(to, rel), b, 0o600)
+	})
 }

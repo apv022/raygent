@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/apv022/raygent/internal/sandbox"
+	"github.com/apv022/raygent/internal/proc/proctest"
 )
 
 func TestProjectPaths(t *testing.T) {
@@ -82,9 +82,9 @@ func TestProjectContainers(t *testing.T) {
 	}
 	run := func(id, command string) {
 		reconnected := Projects{State: p.State, Drive: drive}
-		res, err := reconnected.Run(ctx, sandbox.Request{Session: id, Dir: "/work", Command: "set -e\n" + command + "\necho success"})
-		if err != nil || res.ExitCode != 0 || !strings.Contains(string(res.Output), "success") {
-			t.Fatalf("%s: %v %d %s", id, err, res.ExitCode, res.Output)
+		out, code, err := proctest.Run(t, &reconnected, id, "/work", "set -e\n"+command+"\necho success", false)
+		if err != nil || code != 0 || !strings.Contains(out, "success") {
+			t.Fatalf("%s: %v %d %s", id, err, code, out)
 		}
 	}
 	first, second := ids[0], ids[1]
@@ -115,7 +115,7 @@ test ! -e /usr/local/task-marker`)
 	if err := os.Symlink(drive, project); err != nil {
 		t.Fatal(err)
 	}
-	if _, e := p.Run(ctx, sandbox.Request{Session: first, Command: "pwd"}); e == nil {
+	if _, e := p.Box(ctx, first); e == nil {
 		t.Fatal("followed replacement link")
 	}
 }
@@ -220,9 +220,9 @@ func TestExistingOfflineProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := func(cmd string) {
-		res, err := p.Run(ctx, sandbox.Request{Session: id, Command: cmd})
-		if err != nil || res.ExitCode != 0 {
-			t.Fatalf("%v %s", err, res.Output)
+		out, code, err := proctest.Run(t, &p, id, "/work", cmd, false)
+		if err != nil || code != 0 {
+			t.Fatalf("%v %s", err, out)
 		}
 	}
 	run("echo kept >/root/marker")
@@ -270,11 +270,11 @@ curl --version | head -1
 getent ahosts registry.npmjs.org >/dev/null
 curl -fsS --max-time 25 --proto '=https' https://registry.npmjs.org/is-number/-/is-number-7.0.0.tgz -o package.tgz
 echo '7b75c1057198cf97696909a9bee176c9c5e9bcb5b03bf3ecef2f484defadd51e  package.tgz' | sha256sum -c -`
-	res, err := p.Run(ctx, sandbox.Request{Session: id, Dir: "/work", Command: cmd})
-	if err != nil || res.ExitCode != 0 || !strings.Contains(string(res.Output), "package.tgz: OK") {
-		t.Fatalf("%v %s", err, res.Output)
+	out, code, err := proctest.Run(t, &p, id, "/work", cmd, false)
+	if err != nil || code != 0 || !strings.Contains(out, "package.tgz: OK") {
+		t.Fatalf("%v %s", err, out)
 	}
-	t.Log(string(res.Output))
+	t.Log(out)
 	if _, err := os.Stat(project + "/package.tgz"); err != nil {
 		t.Fatal(err)
 	}

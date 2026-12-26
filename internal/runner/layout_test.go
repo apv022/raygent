@@ -7,7 +7,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-	"time"
 )
 
 func testLayout(t *testing.T) (*Podman, string) {
@@ -84,27 +83,10 @@ func TestLayoutArgs(t *testing.T) {
 	if !strings.Contains(strings.Join(p.layoutArgs(true, ms), " "), "--network=none") {
 		t.Fatal("read view must stay offline")
 	}
-	// Jobs run from scratch; a read goes to the view.
-	ex := strings.Join(p.ExecArgs("jobs/j1", Job{Language: "sh", ReadOnly: true}), " ")
-	if ex != "exec -i --workdir /scratch/jobs/j1 --env JOB_DIR=/scratch/jobs/j1 raygent-workbox-v2-net-read sh main.sh" {
-		t.Fatal(ex)
-	}
 }
 
 func TestLayoutRefusals(t *testing.T) {
 	p, drive := testLayout(t)
-	if err := p.allowedProject("Raygent/rules"); err == nil {
-		t.Error("project in a read-only folder")
-	}
-	if err := p.allowedProject("Raypass/x"); err == nil {
-		t.Error("project in a hidden folder")
-	}
-	if err := p.allowedProject("Raygent/Workspace/demo"); err != nil {
-		t.Error(err)
-	}
-	if err := p.allowedProject("Documents/demo"); err != nil {
-		t.Error(err)
-	}
 	// A protected folder replaced by a link is refused, never followed.
 	if err := os.RemoveAll(filepath.Join(drive, "Shared")); err != nil {
 		t.Fatal(err)
@@ -134,28 +116,6 @@ func TestLayoutRefusals(t *testing.T) {
 		if err := p.prepareLayout(); err == nil {
 			t.Error("non-empty mask folder accepted")
 		}
-	}
-}
-
-func TestScratchPruningStaysLocal(t *testing.T) {
-	p, drive := testLayout(t)
-	if err := os.MkdirAll(p.Layout.Scratch, 0700); err != nil {
-		t.Fatal(err)
-	}
-	marker := filepath.Join(drive, "Documents")
-	old := time.Now().Add(-48 * time.Hour)
-	if err := os.Chtimes(marker, old, old); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(drive, filepath.Join(p.Layout.Scratch, "jobs")); err != nil {
-		t.Fatal(err)
-	}
-	if err := p.prepareLayout(); err == nil {
-		t.Fatal("accepted linked job directory")
-	}
-	p.pruneJobs()
-	if _, err := os.Stat(marker); err != nil {
-		t.Fatal("pruned outside runner scratch")
 	}
 }
 

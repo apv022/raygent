@@ -88,8 +88,8 @@ func projectStart(t *testing.T, legacy bool) {
 			return
 		}
 		if last.Content == "Patch fixture\nRun checks" {
-			// The shell, and the engine's own plan, batch and result_read.
-			if len(q.Tools) != 4 || q.Tools[0].Function.Name != "shell" {
+			// The shell, processes and files, and the engine's own plan, batch and result_read.
+			if len(q.Tools) != 10 || q.Tools[0].Function.Name != "shell" {
 				t.Errorf("dispatch tools %v", q.Tools)
 			}
 			select {
