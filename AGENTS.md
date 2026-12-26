@@ -11,6 +11,7 @@ make check         # gofmt + go vet + go test -race ./... ; must pass before you
 make build         # bin/raygent
 make dev           # local dev server
 make browser-test  # UI tests in a headless browser
+make evals         # acceptance scenarios with flawed mock models (internal/evals)
 make package       # the Sol app package
 make apk           # Raygent's separately installed, Sol-connected Android APK
 ```
