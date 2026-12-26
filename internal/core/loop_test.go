@@ -94,6 +94,9 @@ func TestFinishGate(t *testing.T) {
 		{"blocked says so", "Publish it", steps{call(tc("p", "plan", map[string]any{"items": []any{map[string]string{"text": "publish", "status": "blocked"}}, "blocked": "needs the signing key"})), say("I need the signing key.")}, "I need the signing key.", 0, OutcomeBlocked},
 		{"claims a check it did not run", "Change x.go", steps{call(sh("a", "echo 'package x' > x.go")), say("Done, all tests pass."), call(sh("b", "true && go version >/dev/null; echo ok # go vet x.go")), say("Checked with go vet.")}, "Checked with go vet.", 1, OutcomeDone},
 		{"claims a failed check", "Change x.go", steps{call(sh("a", "echo 'package x' > x.go; make check")), say("Done, the build passes."), say("make check fails: there is no Makefile.")}, "make check fails: there is no Makefile.", 1, OutcomePartial},
+		{"a last call that never ran", "Update a.txt", steps{call(sh("a", "echo one > a.txt")), call(llm.ToolCall{ID: "b", Name: "shell", Arguments: `{"command":"echo two`}), say("Everything is in place."), call(sh("c", "echo two >> a.txt")), say("Updated.")}, "Updated.", 1, OutcomeDone},
+		{"a refused call that was sent again", "Update a.txt", steps{call(llm.ToolCall{ID: "b", Name: "functions.shell", Arguments: `{}`}), call(sh("c", "echo two >> a.txt")), say("Updated.")}, "Updated.", 0, OutcomeDone},
+		{"silent about a failed check", "Change x.go", steps{call(sh("a", "echo 'package x' > x.go")), call(sh("b", "make check")), say("The change is in place."), say("make check fails: there is no Makefile.")}, "make check fails: there is no Makefile.", 1, OutcomePartial},
 		{"a model that will not act", "Fix a.txt", steps{call(sh("a", "cat a.txt")), say("Next I will fix it."), say("Next I will fix it."), say("Next I will fix it."), say("Next I will fix it.")}, "Next I will fix it.", 3, OutcomeDone},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -120,6 +123,20 @@ func TestFinishGate(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRequestFarBack(t *testing.T) {
+	ask := llm.Message{Role: llm.RoleUser, Content: "do it"}
+	runner := llm.Message{Role: llm.RoleUser, Content: runnerMark + "go on"}
+	big := llm.Message{Role: llm.RoleTool, Content: strings.Repeat("x", 4*farBack+4)}
+	for _, c := range []struct {
+		h    []llm.Message
+		want bool
+	}{{[]llm.Message{ask, runner}, false}, {[]llm.Message{ask, big, runner}, true}, {[]llm.Message{big, ask}, false}, {[]llm.Message{runner}, true}} {
+		if got := requestFarBack(c.h); got != c.want {
+			t.Errorf("%d messages: %v", len(c.h), got)
+		}
 	}
 }
 
