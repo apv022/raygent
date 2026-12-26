@@ -45,6 +45,26 @@ type Status struct {
 	Sandbox sandbox.Status
 	// Note is shown to the person as a banner, for example "demo core, not the real agent".
 	Note string
+	// Runner is where tasks run: chosen by whom, reachable or not, and why not.
+	Runner Runner
+}
+
+// Runner is the place this app's tasks run, spelled out so the UI never has to guess.
+type Runner struct {
+	// ID is the device's Sol id, "" for this device without Sol.
+	ID   string `json:"id,omitempty"`
+	Name string `json:"name"`
+	// Local: tasks run on the device that serves this page.
+	Local bool `json:"local"`
+	// Choice is "owner" (picked in Settings, never replaced), "automatic" (the Anchor or the only
+	// ready device, which may change) or "none" (nothing to run on).
+	Choice string `json:"choice"`
+	// State is ready, offline, no_app, not_running, denied, old or setup (no model there).
+	State string `json:"state"`
+	// Reason says in a sentence why it cannot run tasks now. Nothing runs elsewhere instead.
+	Reason string `json:"reason,omitempty"`
+	// Changed says that an automatic choice moved, and from where.
+	Changed string `json:"changed,omitempty"`
 }
 
 // SettingsChange is one save from the settings panel; nil fields are left alone.

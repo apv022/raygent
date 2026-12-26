@@ -2,6 +2,7 @@ package core
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -58,7 +59,7 @@ const runnerMarkPlain = "[Raygent runner, not the owner]"
 
 // systemFor builds the prefix of a session from what the session is.
 func (a *Agent) systemFor(s *session) string {
-	text := a.buildSystem(s.info.Mode, s.tools, s.info.ChatParent != "")
+	text := a.buildSystem(WithEnvProject(a.ctx, s.info.Project), s.info.Mode, s.tools, s.info.ChatParent != "")
 	switch s.info.ProjectNetwork {
 	case "pasta":
 		text += "\nThis project has outbound internet and curl for public dependencies. No extra network approval is needed. This never authorizes publishing or uploading private data. Tool approvals for changes still apply.\n"
@@ -109,7 +110,7 @@ func (a *Agent) refreshPromptLocked(s *session) {
 }
 
 // buildSystem returns the system message for a session of mode m offered ts.
-func (a *Agent) buildSystem(m Mode, ts []tools.Tool, dispatched bool) string {
+func (a *Agent) buildSystem(ctx context.Context, m Mode, ts []tools.Tool, dispatched bool) string {
 	if m == ModeChat {
 		return a.chatSystem(ts)
 	}
@@ -134,7 +135,7 @@ func (a *Agent) buildSystem(m Mode, ts []tools.Tool, dispatched bool) string {
 	section(&b, shellPrompt(ts))
 	if !dispatched {
 		section(&b, butlerPrompt(ts))
-		section(&b, a.environmentPrompt(a.ctx, m, ts))
+		section(&b, a.environmentPrompt(ctx, m, ts))
 	}
 	if a.arts != nil {
 		b.WriteString(artifactRules)
@@ -224,7 +225,6 @@ func (a *Agent) chatSystem(ts []tools.Tool) string {
 	}
 	section(&b, shellPrompt(ts))
 	section(&b, butlerPrompt(ts))
-	section(&b, a.environmentPrompt(a.ctx, ModeChat, ts))
 	if _, ok := a.toolCfg.Sandbox.(approvedProjects); ok {
 		b.WriteString("- For project delegation use coder_task propose with a short title and standalone brief without secrets. Only owner approval starts Coder.\n")
 	}
@@ -232,6 +232,7 @@ func (a *Agent) chatSystem(ts []tools.Tool) string {
 - Write clear Markdown: short paragraphs, lists and tables where they help, fenced code with a language.
 `)
 	b.WriteString(voiceRule)
+	section(&b, a.environmentPrompt(a.ctx, ModeChat, ts))
 	if a.arts != nil {
 		b.WriteString(artifactRules)
 	}

@@ -65,7 +65,10 @@ func (a *Agent) runCall(ctx context.Context, s *session, t *task, c llm.ToolCall
 	if !chat && a.access != nil && workboxTool(c.Name) {
 		return a.reject(s, info, "the Chat Workbox is unavailable in Coder")
 	}
-	if project && (prep.Effect == tools.EffectExternal || c.Name == "sol_call" || c.Name == "delegate") {
+	// A project's shell runs untrusted packages, so its changes to the owner's apps wait for a yes
+	// unless the owner gave this task full access. Reads run.
+	solChange := c.Name == "sol_do" && prep.Effect != tools.EffectRead && level != AccessFull
+	if project && (prep.Effect == tools.EffectExternal || solChange || c.Name == "sol_call" || c.Name == "delegate") {
 		d, fromAccess = stricter(d, rules.Decision{Action: rules.Confirm, Reason: "This Coder call may publish, transfer data or act outside the project. Check the complete command and destination."})
 	}
 	if chat && a.access != nil {

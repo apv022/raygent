@@ -157,7 +157,7 @@ func serveConn(ctx context.Context, c core.Core, conn net.Conn, caller sol.Calle
 		_ = conn.SetReadDeadline(time.Time{})
 		switch req.M {
 		case "hello", "node", "events", "sessions", "session", "prompt", "prompt-receipt", "wait",
-			"cancel", "confirm", "chat-model", "chat-effort", "chat-compress", "grant_status", "grant":
+			"cancel", "confirm", "chat-model", "chat-effort", "chat-compress", "grant_status", "grant", "sol-view":
 		case "start", "project-start":
 			if err := validateLocalStart(req); err != nil {
 				writeLine(conn, answer{E: err.Error()})
@@ -361,6 +361,12 @@ func serve(ctx context.Context, c core.Core, q request) (any, error) {
 			return nil, errors.New("host does not advertise tools")
 		}
 		return l.GrantStatus(ctx), nil
+	case "sol-view":
+		v, ok := c.(SolViewer)
+		if !ok {
+			return nil, errNoSolView
+		}
+		return v.SolView(ctx)
 	case "grant":
 		g, ok := c.(core.Granter)
 		if !ok {

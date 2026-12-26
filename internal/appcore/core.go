@@ -53,6 +53,7 @@ type hotCore struct {
 	mu         sync.RWMutex
 	remoteOn   string // the device whose agent this one uses; "" runs its own
 	phoneHost  string // explicit device ID associated with the installed remote client
+	moved      string // the last automatic change of runner, until the owner chooses one
 	c          core.Core
 	built      *cli.BuiltCore
 	libMu      sync.Mutex
@@ -120,6 +121,7 @@ func (h *hotCore) Rebuild() error {
 			return err
 		}
 		if anchor.ID != "" && (anchor.ID != st.Host || anchor.Name != st.HostName) {
+			h.noteMove(st.HostName, anchor.Name)
 			st.Host, st.HostName, st.HostAuto = anchor.ID, anchor.Name, true
 			if err := cli.SaveSettings(h.paths, st); err != nil {
 				log.Printf("could not remember the Anchor: %v", err)
@@ -135,6 +137,7 @@ func (h *hotCore) Rebuild() error {
 		cancel()
 		switch {
 		case r != nil:
+			h.noteMove(st.HostName, r.Name)
 			st.Host, st.HostName, st.HostAuto = r.ID, r.Name, true
 			if err := cli.SaveSettings(h.paths, st); err != nil {
 				log.Printf("could not remember the runner: %v", err)
@@ -341,6 +344,9 @@ func (h *hotCore) SaveSettings(_ context.Context, c solapp.SettingsChange) error
 			}
 			st.Local = c.Host.ID == "local" && !clientOnly()
 			st.Host, st.HostName, st.HostAuto = c.Host.ID, c.Host.Name, false
+			h.mu.Lock()
+			h.moved = ""
+			h.mu.Unlock()
 			if st.Local {
 				st.Host, st.HostName = "", ""
 			}
@@ -406,7 +412,67 @@ func (h *hotCore) Explain(_ context.Context, line string) (string, error) {
 	return cli.Explain(h.paths, strings.Fields(line))
 }
 
+// noteMove records an automatic change of runner, so the UI can say it happened.
+func (h *hotCore) noteMove(from, to string) {
+	if from == "" {
+		from = "this device"
+		if clientOnly() {
+			return // a client's first runner is not a change
+		}
+	}
+	if from == to {
+		return
+	}
+	h.mu.Lock()
+	h.moved = fmt.Sprintf("Tasks now run on %s instead of %s. Choose a runner yourself to keep it fixed.", to, from)
+	h.mu.Unlock()
+}
+
+// Status is the runner's state, with the runner itself spelled out.
 func (h *hotCore) Status(ctx context.Context) solapp.Status {
+	st := h.status(ctx)
+	set := cli.LoadSettings(h.paths)
+	h.mu.RLock()
+	c, on, moved := h.c, h.remoteOn, h.moved
+	h.mu.RUnlock()
+	r := solapp.Runner{Name: h.paths.Node, Local: on == "", Choice: "owner", State: remote.StateReady, Reason: st.Note, Changed: moved}
+	switch {
+	case on == "":
+		if !set.Local {
+			r.Choice = "automatic"
+		}
+		if c != nil && r.Name == "" {
+			r.Name = c.Node()
+		}
+		if h.sol != nil {
+			wctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			if me, err := h.sol.API().WhoAmI(wctx); err == nil {
+				r.ID, r.Name = me.Device.ID, me.Device.Name
+			}
+			cancel()
+		}
+		if !st.ModelConfigured {
+			r.State = "setup"
+		}
+	case set.Host == "":
+		r.Name, r.Choice, r.State = "", "none", remote.StateOffline
+	default:
+		r.ID, r.Name = set.Host, on
+		if set.HostAuto {
+			r.Choice = "automatic"
+		}
+		if !st.ModelConfigured {
+			r.State = st.Runner.State
+		}
+	}
+	if r.State == remote.StateReady {
+		r.Reason = ""
+	}
+	st.Runner = r
+	return st
+}
+
+func (h *hotCore) status(ctx context.Context) solapp.Status {
 	h.mu.RLock()
 	b, c, on := h.built, h.c, h.remoteOn
 	h.mu.RUnlock()
@@ -414,6 +480,7 @@ func (h *hotCore) Status(ctx context.Context) solapp.Status {
 		st := solapp.Status{Remote: true, Model: "agent on " + on}
 		switch c := c.(type) {
 		case remote.Unavailable:
+			st.Runner.State = remote.State(remote.Info{}, c.Cause)
 			if c.Say != "" {
 				st.Model, st.Note = "no computer to run on", c.Say
 				break
@@ -425,10 +492,13 @@ func (h *hotCore) Status(ctx context.Context) solapp.Status {
 			cancel()
 			switch {
 			case err != nil:
+				st.Runner.State = remote.State(info, err)
 				st.Note = "Cannot reach " + on + ". Nothing runs on this device. Check Run tasks on in Settings."
 			case remote.State(info, nil) != remote.StateReady:
+				st.Runner.State = remote.StateOld
 				st.Note = on + " cannot run this version of Raygent. Choose a compatible runner in Settings."
 			case !info.ModelConfigured:
+				st.Runner.State = "setup"
 				st.Note = "Check model setup on " + on + " or choose another runner in Settings."
 			default:
 				st.ModelConfigured = true
@@ -616,6 +686,22 @@ func (h *hotCore) GrantStatus(ctx context.Context) []tools.GrantInfo {
 		out = append(out, tools.GrantInfo{Name: g, Label: tools.GrantLabels[g], Reason: "not available until a model is set up here"})
 	}
 	return out
+}
+
+var _ remote.SolViewer = (*hotCore)(nil)
+
+// SolView is the owner's Sol as the selected runner sees it, read now.
+func (h *hotCore) SolView(ctx context.Context) (sollink.Env, error) {
+	h.mu.RLock()
+	c, on := h.c, h.remoteOn
+	h.mu.RUnlock()
+	if on != "" {
+		if v, ok := c.(remote.SolViewer); ok {
+			return v.SolView(ctx)
+		}
+		return sollink.Env{}, errors.New("the selected runner cannot be reached")
+	}
+	return remote.LookAtSol(ctx, h.sol)
 }
 
 var _ core.Archiver = (*hotCore)(nil)

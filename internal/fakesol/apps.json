@@ -1,0 +1,26 @@
+[
+{"id":"gitbox","name":"GitBox","version":"0.4.0","exec":"gitbox","description":"Git repositories on your own machines.","scopes":["actions"],"actions":[
+ {"name":"gitbox.repos","description":"List repositories with their default branch and last commit","input":{"type":"object"},"effect":"read"},
+ {"name":"gitbox.create_repo","description":"Create an empty repository","input":{"type":"object","required":["name"],"properties":{"name":{"type":"string"},"private":{"type":"boolean"}}},"effect":"write"},
+ {"name":"gitbox.publish","description":"Make a repository public","input":{"type":"object","required":["name"],"properties":{"name":{"type":"string"}}},"effect":"write","approval":"agents"},
+ {"name":"gitbox.delete_repo","description":"Delete a repository for good","input":{"type":"object","required":["name"],"properties":{"name":{"type":"string"}}},"effect":"destructive","approval":"always"}]},
+{"id":"thoth","name":"Thoth","version":"0.2.0","exec":"thoth","description":"An offline library of public domain texts.","scopes":["actions"],"actions":[
+ {"name":"thoth.search","description":"Full text search over the library","input":{"type":"object","required":["query"],"properties":{"query":{"type":"string"},"limit":{"type":"integer"}}},"effect":"read"},
+ {"name":"thoth.passage","description":"Read a passage by work and section","input":{"type":"object","required":["work"],"properties":{"work":{"type":"string"},"section":{"type":"string"}}},"effect":"read"}]},
+{"id":"raycut","name":"RayCut","version":"0.3.0","exec":"raycut","description":"Edit videos together with your agent.","scopes":["actions"],"actions":[
+ {"name":"raycut.projects","description":"List video projects","input":{"type":"object"},"effect":"read"},
+ {"name":"raycut.add_clip","description":"Put a clip on a project's timeline","input":{"type":"object","required":["project","path"],"properties":{"project":{"type":"string"},"path":{"type":"string"},"at":{"type":"number"}}},"effect":"write"},
+ {"name":"raycut.render","description":"Render a project to a video file","input":{"type":"object","required":["project"],"properties":{"project":{"type":"string"},"format":{"type":"string","enum":["mp4","webm"]}}},"effect":"write"}]},
+{"id":"coin","name":"Coin","version":"0.1.0","exec":"coin","description":"A wallet for your own coins.","scopes":["actions"],"actions":[
+ {"name":"coin.balance","description":"The wallet's balance","input":{"type":"object"},"effect":"read"},
+ {"name":"coin.send","description":"Send coins to an address","input":{"type":"object","required":["to","amount"],"properties":{"to":{"type":"string"},"amount":{"type":"integer"}}},"effect":"write"},
+ {"name":"coin.seed","description":"Show the wallet's recovery words","input":{"type":"object"},"effect":"read","approval":"always","output_secret":true}]},
+{"id":"solcrypt","name":"SolCrypt","version":"1.0.0","exec":"solcrypt","description":"Your passwords.","scopes":["actions"],"actions":[
+ {"name":"solcrypt.list","description":"List items without their secrets","input":{"type":"object","properties":{"query":{"type":"string"}}},"effect":"read"},
+ {"name":"solcrypt.get","description":"One item with its password","input":{"type":"object","required":["id"],"properties":{"id":{"type":"string"}}},"effect":"read","output_secret":true},
+ {"name":"solcrypt.add","description":"Add an item","input":{"type":"object","required":["name","pass"],"properties":{"name":{"type":"string"},"pass":{"type":"string","secret":true}}},"effect":"write"}]},
+{"id":"zeta","name":"Zeta Garden","version":"9.1.0","exec":"zeta","description":"Keeps track of plants and when to water them.","scopes":["actions"],"actions":[
+ {"name":"zeta.plants","description":"List plants","input":{"type":"object"},"effect":"read"},
+ {"name":"zeta.add","description":"Add a plant","input":{"type":"object","required":["name"],"properties":{"name":{"type":"string"},"water_on":{"type":"string"},"light":{"type":"string","enum":["sun","shade"]},"pots":{"type":"integer"}}},"effect":"write"},
+ {"name":"zeta.remove","description":"Remove plants","input":{"type":"object","required":["ids"],"properties":{"ids":{"type":"array","items":{"type":"string"}}}},"effect":"destructive"}]}
+]

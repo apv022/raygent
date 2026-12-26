@@ -10,6 +10,8 @@ import (
 	"github.com/apv022/raygent/internal/core"
 	"github.com/apv022/raygent/internal/learn"
 	"github.com/apv022/raygent/internal/llm"
+	"github.com/apv022/raygent/internal/remote"
+	"github.com/apv022/raygent/internal/sollink"
 	"github.com/apv022/raygent/internal/tools"
 	"github.com/apv022/sol/sdk/go/sol"
 )
@@ -63,6 +65,7 @@ func (a *App) registerActions(act *sol.Actions) {
 	act.Handle("raygent.coder_prepare", a.actCoderPrepare)
 	act.Handle("raygent.grants", a.actGrants)
 	act.Handle("raygent.grant", a.actGrant)
+	act.Handle("raygent.sol", a.actSol)
 	act.Handle("raygent.chatgpt", a.actChatGPT)
 	act.Handle("raygent.chatgpt_login", a.actChatGPTLogin)
 	act.Handle("raygent.chatgpt_wait", a.actChatGPTWait)
@@ -479,7 +482,21 @@ func (a *App) actStatus(ctx context.Context, _ sol.Call) (any, error) {
 		"model":            st.Model,
 		"sandbox":          sandboxInfo{Available: sb.Available, Reason: sb.Reason, Landlock: sb.Landlock, NetNS: sb.NetNS, RootFS: sb.RootFS},
 		"note":             st.Note,
+		"runner":           st.Runner,
 	}, nil
+}
+
+// actSol is what the selected runner can see of the owner's Sol, for Settings.
+func (a *App) actSol(ctx context.Context, _ sol.Call) (any, error) {
+	v, ok := a.cfg.Core.(remote.SolViewer)
+	if !ok {
+		return nil, sol.Errorf("not_implemented", "this Raygent cannot describe Sol")
+	}
+	env, err := v.SolView(ctx)
+	if err != nil {
+		return nil, sol.Errorf("unavailable", err.Error())
+	}
+	return map[string]any{"sol": env, "report": env.Report(), "changes": env.Changes(), "agent_key_command": env.KeyCommand(), "agent_key_help": sollink.KeyHelp}, nil
 }
 
 func (a *App) settings() (SettingsPanel, error) {
