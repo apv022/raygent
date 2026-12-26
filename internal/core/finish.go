@@ -146,7 +146,7 @@ func (a *Agent) decideFinish(s *session, t *task, text, finish string, cutCalls 
 		g.askedToAct = true
 		return "So far you have only looked. If the owner asked for something to be done, do it now with your tools and check the result. If they only asked a question, or a change needs a decision that is theirs, say so and give your complete final answer again.", "only looked so far"
 	}
-	if g.askedToVerify < 2 && acted {
+	if g.askedToVerify < 2 && (acted || w.actions > 0) {
 		claims := falseClaim(text)
 		switch {
 		case claims && w.lastCheck == 0:

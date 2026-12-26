@@ -55,7 +55,7 @@ func (a *Agent) pauseNote(s *session, t *task, err error) (string, bool) {
 	}
 	if limit && !errors.Is(err, errDailyLimit) {
 		if m, merr := a.models(config.RoleMain); merr == nil {
-			text, serr := a.sideCall(a.ctx, s, t, m, config.RoleMain, wrapUpPrompt, "Owner's request:\n"+cutText(request, 8000)+"\n\nRecorded state:\n"+record+"\n\nNewest part of the work:\n"+flatten(recent, 60_000), 4000, 2*time.Minute)
+			text, serr := a.sideCall(a.ctx, s, t, m, config.RoleMain, wrapUpPrompt, "Owner's request:\n"+cutText(request, 8000)+"\n\nRecorded state:\n"+record+"\n\nNewest part of the work:\n"+flatten(recent, 60_000), 8000, 2*time.Minute)
 			if text = strings.TrimSpace(text); serr == nil && text != "" {
 				return why + " Say continue to go on.\n\n" + text, true
 			}

@@ -295,7 +295,7 @@ func (a *Agent) summarize(ctx context.Context, s *session, t *task, dropped []ll
 		return ""
 	}
 	limit := min(a.contextWindow(m)*4/2, 480_000) // half the window, in bytes
-	text, err := a.sideCall(ctx, s, t, m, config.RoleCompaction, summaryPrompt, "Transcript of the older part of the conversation:\n\n"+flatten(dropped, limit), 2500, summaryTimeout)
+	text, err := a.sideCall(ctx, s, t, m, config.RoleCompaction, summaryPrompt, "Transcript of the older part of the conversation:\n\n"+flatten(dropped, limit), 8000, summaryTimeout)
 	if err != nil || strings.TrimSpace(text) == "" {
 		if ctx.Err() == nil {
 			a.log.Warn("no summary from the compaction model; keeping the recorded facts", "err", err)
