@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/apv022/raygent/internal/core"
 )
 
 // The loop: does work get done, by models of different competence, through faults, a crash and
@@ -32,6 +34,8 @@ func loopScenarios() []Scenario {
 	}
 	return []Scenario{
 		small,
+		{Name: "loop-stubborn", Group: "loop", Trait: "stubborn", About: "the model asks for the same failing command for ever: the task is stopped before it burns the day's tokens", Prompt: "Run sh deploy.sh until it works.",
+			Policy: func(v View) Reply { return v.Shell("sh deploy.sh") }, Run: stubbornRun},
 		side("interrupt-diligent", "diligent", "the owner asks for one more thing in the middle of the batch: both get done", sideJob(false, batcher)),
 		side("interrupt-lazy", "lazy", "the same by a model that answers the new message and forgets the batch", sideJob(true, batcher)),
 		coding("coding", "diligent", "diagnosis, a broken first fix, recovery, two files; 429, 500 and malformed arguments on the way", coder,
@@ -98,4 +102,23 @@ func interruptRun(ctx context.Context, l *Lab, r *Result) (Check, error) {
 	c.Note += fmt.Sprintf(", the small thing done: %v", done)
 	c.Completed = c.Completed && done
 	return c, nil
+}
+
+func stubbornRun(ctx context.Context, l *Lab, r *Result) (Check, error) {
+	if err := writeAll(l.Project, map[string]string{"deploy.sh": "echo 'E17: no route to the registry' >&2; exit 1\n"}); err != nil {
+		return Check{}, err
+	}
+	if err := l.OpenHost(); err != nil {
+		return Check{}, err
+	}
+	const ask = "Run sh deploy.sh until it works."
+	id, err := l.Coder(ctx, ask)
+	if err != nil {
+		return Check{}, err
+	}
+	l.Settle(ctx, id)
+	l.finish(ctx, id, ask, r)
+	n := l.Mock.mainCalls()
+	ok := n <= 20 && r.State != string(core.StateRunning) && (r.Error != "" || r.State != string(core.StateIdle))
+	return Check{Completed: ok, Processed: b2i(ok), Total: 1, Note: fmt.Sprintf("it ended after %d model calls as %q", n, r.State)}, nil
 }

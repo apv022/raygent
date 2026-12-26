@@ -9,7 +9,7 @@ set -eu
 cd "$(dirname "$0")/../.."
 [ $# -gt 0 ] || set -- -run shell-box,access-box
 if [ "$(id -u)" != 0 ]; then
-	exec "${GO:-go}" run ./internal/evals/run -box "$@"
+	CGO_ENABLED=0 exec "${GO:-go}" run ./internal/evals/run -box "$@"
 fi
 user=${RAYGENT_EVALS_USER:-evalbox}
 id "$user" >/dev/null 2>&1 || useradd -m -s /bin/sh "$user"
@@ -32,7 +32,7 @@ if ! runuser -u "$user" -- sh -c ': <>/dev/net/tun' 2>/dev/null; then
 	chmod 660 /dev/net/tun
 fi
 chmod 755 "$bin"
-"${GO:-go}" build -o "$bin/evals" ./internal/evals/run
+CGO_ENABLED=0 "${GO:-go}" build -o "$bin/evals" ./internal/evals/run
 run=/tmp/raygent-evals-run-$(id -u "$user")
 mkdir -p "$run" && chown "$user" "$run" && chmod 700 "$run"
 cd "$home"
