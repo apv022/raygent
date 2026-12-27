@@ -15,7 +15,7 @@ Plain JavaScript modules in `ui/`, no build step. The Android app shows the same
 | Events into chat items | `lib.js` (`Timeline`) |
 | Conversation, tool cards, approvals, offers | `timeline.js`, `tools.js`, `diff.js`, `ansi.js` |
 | Plan strip, Continue, messages waiting for the end | `plan.js` |
-| The line under the message: runner, project, model, access | `context.js`, `models.js`, `access.js` |
+| The line under the message: device, location, access, project, model | `context.js`, `models.js`, `access.js` |
 | Commands that go on running, full logs | `processes.js` |
 | Schedules and reminders | `schedules.js`, `when.js` |
 | Memory and skills | `memory.js` |

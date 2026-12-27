@@ -1,11 +1,12 @@
 # Shell, processes and files
 
-Every Chat with the run grant, every Coder task and the terminal client have the same tools: `shell`, `process`, `read`, `search`, `edit`, `write` and `patch`. Only the place differs.
+Every Chat, every Coder task and the terminal client have the same tools: `shell`, `process`, `read`, `search`, `edit`, `write` and `patch`. Only the place differs, and the owner chooses it ([EXECUTION.md](EXECUTION.md)).
 
 | Session | Place | Starts in | Network |
 |---|---|---|---|
-| Chat | the Workbox (`internal/runner`), SolDrive at `/work` | `/scratch`, private to the runner | none |
-| Coder task | the task's own project container, project at `/work` | `/work` | as chosen for the task |
+| Any, on Host | the device, as its normal user with their login environment | home, or the project | the device's |
+| Chat in Podman | the Workbox (`internal/runner`), SolDrive at `/work` | `/scratch`, private to the runner | none |
+| Coder task in Podman | the task's own project container, project at `/work` | `/work` | as chosen for the task |
 | Terminal Coder | the v1 Workbox on Workspace | `/work` | `[runner] network` |
 | Host mode (`--dev-unsandboxed`) | this machine, as this user or the shell user | the work folder | the machine's |
 
@@ -50,14 +51,14 @@ A background command that ends while nobody watches it delivers one `Notice` (`p
 |---|---|---|
 | `shell` | `shell` | read when every command is a known reader, external when something leaves, else change |
 | `process` input that types or confirms | `shell`, the text counts as the command | change or external |
-| other `process` actions | none, only Ask Every Time asks before a stop | read or change |
+| other `process` actions | none, none asks | read or change |
 | `read`, `search` | `read` with the path | read |
 | `edit`, `write`, `patch` | `edit` or `write`, once per file of a patch | change |
 
 - Rules are written for the runner's own paths, so `/work/x` is judged as the folder mounted there, links followed.
 - Where a change would ask, a command that counts as a read loses the right to write: by Landlock, or in Chat's read-only view where the kernel has none. In a Coder container without Landlock only the classification stands.
-- Revoked access denies all seven tools. Narrowing or revoking ends the running commands first, then stops the container.
-- In a box, vaults, Sol state, rules, sessions and private names (`.env`, `.ssh`, ...) are not mounted or masked. A new private file in SolDrive is noticed within 15 seconds and blocks the box until the owner looks. On this machine the file tools refuse Raygent's secrets, rules and session state, its settings folder and Sol's folder, and a search leaves out what a read rule denies. **Host mode is no isolation**: the shell itself can open what its user can. Use a shell user (`scripts/raygent-box.sh`) or the containers for that.
+- Read Only refuses every change without asking. With files and shell off all seven tools are denied. Narrowing or revoking ends the running commands first, then stops the container.
+- In a box, vaults, Sol state, rules, sessions and private names (`.env`, `.ssh`, ...) are not mounted or masked. A new private file in SolDrive is noticed within 15 seconds and blocks the box until the owner looks. On this machine the file tools refuse Raygent's secrets, rules and session state, its settings folder and Sol's folder, and a search leaves out what a read rule denies. **Host is no isolation**: the shell itself can open what its user can. Use a shell user (`scripts/raygent-box.sh`) or the containers for that.
 - A Coder project must hold no private configuration, socket or device when it is first mounted. Later only credentials that no project makes for itself (`.ssh`, `.aws`, `id_ed25519`, ...) block it, checked when Raygent connects to the container. A task's own `.env` and dev server sockets do not. `.env.example` and the like never do.
 
 ## For clients

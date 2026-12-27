@@ -2,14 +2,14 @@
 
 ## After the overhaul (December 26, 2026)
 
-See [docs/OVERHAUL.md](docs/OVERHAUL.md). Done: loop, shell, access levels, schedules, providers, Sol tools, offers, memory, skills, MCP, UI, voice calls, acceptance suite.
+See [docs/OVERHAUL.md](docs/OVERHAUL.md). Done: Host and Podman by choice (docs/EXECUTION.md), loop, shell, access levels, schedules, providers, Sol tools, offers, memory, skills, MCP, UI, voice calls, acceptance suite.
 
 - [ ] Use it for a day with a real model and write down where it stops too early, asks too much or wastes calls. Turn each into a scenario in `internal/evals`.
 - [ ] Check on the Pixel: upgrade, one chat on phone and desktop, a reminder arriving, a call with talking over it, gesture navigation with the keyboard open.
 - [ ] Check on the home server: an old chat opens, a background command survives a restart of Raygent, idle CPU on a small machine.
 - [ ] Try the Anthropic and Google adapters with real keys.
 - [ ] Let the owner clear single "always" answers. Now only revoking access clears them.
-- [ ] Let the owner turn on internet for the Chat box (`docs/CHAT-ACCESS.md`). Now only Coder has it.
+- [ ] On the home server and laptop: a chat on Host manages a real service and Sol share, `sudo` under Sol's own service, a background command across a Sol update (docs/EXECUTION.md).
 - [ ] Interrupting the phone's own call screen while it speaks.
 
 ## Owner schedules and hooks

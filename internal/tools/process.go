@@ -226,7 +226,7 @@ func (t *processTool) Prepare(s *Session, args string) (*Prepared, error) {
 			return Result{Output: proc.LogLines(p.Out(), from, a.Lines)}
 		})
 	case "stop":
-		pr.Effect = EffectChange // its own process: no rule, but Ask Every Time asks
+		pr.Effect = EffectChange // its own process: no rule
 		run(func(ctx context.Context, p *proc.Process) Result {
 			if i := p.Info(); i.Done() && i.Children == 0 {
 				return finished(p, p.Report(), p.Seen(0), "It had already ended.\n")

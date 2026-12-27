@@ -37,7 +37,7 @@ func Classify(name, args string, p *Prepared) Effect {
 		switch strings.ToUpper(p.Rule.Method) {
 		case "", "GET", "HEAD":
 			// A lookup. PublicLookup says it is an ordinary public address; anything else is
-			// still only a GET, which Ask Before Changes reviews and Full Access does not.
+			// still only a GET, which Always Ask reviews and Full Access does not.
 			if p.PublicLookup || p.Effect == EffectRead || name == "fetch" {
 				return EffectRead
 			}

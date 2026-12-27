@@ -13,6 +13,7 @@ make evals ARGS="-show new.json -before old.json"   # two finished runs, nothing
 make evals ARGS="-strict"                   # exit 1 unless everything completes
 make evals ARGS="-keep -run auto-dst"       # keep the folders, with requests.jsonl: all the model got
 make evals-box                              # with real rootless Podman, some minutes
+SOL_BIN=/path/to/sol internal/evals/device.sh   # on a throwaway device: real systemd --user, real Sol
 go test ./internal/evals                    # the same scenarios as a test
 ```
 
@@ -28,10 +29,11 @@ Each scenario runs in its own process with its own home, app data and Go cache l
 | shell, shell-box | Scripts, exit codes, 10 MB of output, partial failure, a background job that wakes the chat, a program that needs a terminal, stopping a process tree, a long build. On the host, in a Coder project's box and in the Chat Workbox |
 | automation | Reminder, the same one asked twice, a conditional check that stops itself, 30 weekdays, cancelling, restarts before and during a run, a missed run, the change to summer time |
 | access, access-box | Ten ordinary requests and one that reaches another person or remote, at each access level. Counts the questions nobody needed |
+| device | Work on the device itself under a throwaway account: a Sol share removed (also from another device), a user service, Coin's setup, a project, Read Only, Always Ask, what still asks at Full Access, a schedule while its chat moves. Needs `device.sh`, skipped otherwise |
 | butler | Do it at once, offer once, no offer for small talk, a yes makes one task, a no stays a no in later chats, a skill kept and used later, a preference remembered |
 | sol | An app Raygent has no code for, one installed after the chat began, 60 items without 60 questions |
 | provider | A smaller context than assumed, a used-up plan, cut-off and garbled calls, empty replies, offline at the start and in the middle, a stream that goes silent |
-| migration | Folders written by the released version a8ddf12: chats, a compressed chat, schedule, credentials, access, settings, rules, memory, skills |
+| migration | Folders written by the released versions a8ddf12 and v0.3.33: chats, a compressed chat, schedule, credentials, access, settings, rules, memory, skills |
 | clients | One chat from the browser, the terminal and a paired device. A question asked in one and answered in another |
 
 ## The models
@@ -56,6 +58,10 @@ A pass means the engine does its part with models that behave like these. It doe
 ## Boxes
 
 `internal/evals/box.sh` uses an image store of its own, never the owner's containers. Rootless Podman needs an ordinary account, so when root starts it, it uses the account `evalbox` and makes it if needed. Both Raygent images are stood in for by `python:3.13`, which has Python, git, a C compiler and make.
+
+## A device to throw away
+
+`internal/evals/device.sh` runs as root on a disposable machine. It makes the account `evaldev`, starts a real `systemd --user` and a real Sol (`SOL_BIN`) for it in a mount namespace and cgroup of their own, runs the group `device` and removes all of it. Real there: systemd, the `sol` command and daemon, services, builds, loopback. Not real: the model, and the link between two devices, which is Sol's in-memory network with Raygent's real protocol on it. Coin is a small stand-in with the same commands, unit and port, or the real source with `RAYGENT_EVALS_COIN=/path/to/checkout`.
 
 ## Compare with another version
 

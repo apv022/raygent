@@ -30,7 +30,7 @@ func TestRecallAfterRestart(t *testing.T) {
 		sc := &script{steps: []func(llm.Request) llm.Response{step, say("ok")}}
 		b := newGrantAgent(t, sc, env)
 		defer b.Close()
-		b.access = (&memAccess{}).ctl() // Ask Before Changes
+		b.access = (&memAccess{}).ctl()
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
 		info, err := b.Start(ctx, NewSession{Mode: ModeChat, Prompt: "find it", Grants: []string{"skills"}})

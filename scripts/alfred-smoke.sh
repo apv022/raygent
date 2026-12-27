@@ -122,9 +122,9 @@ print(next(iter(ids),""))')
 act raygent.save_settings '{"auto":false}' >/dev/null
 # This synthetic smoke expects prompt-free local edits. Explicitly opt in on this disposable runner.
 url="http://127.0.0.1:$WEB_PORT"
-rev=$(curl -fsS -H "Cookie: raygent_ui=$T" "$url/api/chat-access" | python3 -c 'import json,sys;print(json.load(sys.stdin)["revision"])')
+rev=$(curl -fsS -H "Cookie: raygent_ui=$T" "$url/api/access" | python3 -c 'import json,sys;print(json.load(sys.stdin)["revision"])')
 curl -fsS -H "Cookie: raygent_ui=$T" -H "Origin: $url" -H 'Sec-Fetch-Site: same-origin' -H 'Content-Type: application/json' \
-  -H 'X-Raygent-Settings: access' -d "{\"mode\":\"full\",\"revision\":\"$rev\"}" "$url/api/chat-access" | grep -q '"mode":"full"' || exit 1
+  -H 'X-Raygent-Settings: access' -d "{\"location\":\"podman\",\"access\":\"full\",\"revision\":\"$rev\"}" "$url/api/access" | grep -q '"mode":"full"' || exit 1
 act raygent.grants '{}' | grep -q '"name":"tasks","label":"Tasks","available":true' && ok "raygent.grants lists Tasks as available" || bad "raygent.grants: $(act raygent.grants '{}')"
 
 # 1. Older clients send an empty list. Available runner tools still work.

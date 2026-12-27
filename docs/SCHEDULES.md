@@ -14,7 +14,7 @@ Reminders and automations live in a conversation. You say what you want, Raygent
 | Kind | What happens | Cost |
 | --- | --- | --- |
 | reminder | Your words appear in the chat at the time | None, no model is called |
-| work | Raygent does the task in the chat, with that chat's tools and access level | One ordinary turn |
+| work | Raygent does the task in the chat, in the place and at the access level the chat had when it was made | One ordinary turn |
 
 ## What can start one
 
@@ -28,7 +28,7 @@ Reminders and automations live in a conversation. You say what you want, Raygent
 | `when_ask` | `the parcel has arrived` | The model checks and stays quiet until it is true. Then once |
 | `on` | `process:ID`, `task:CHAT`, `file:PATH`, `sol:answer`, `sol:person`, `event:NAME` | Something happened. `process` and `task` happen once. `sol:answer`: you answered one of Raygent's requests in the Sol inbox. `sol:person`: a contact changed |
 
-Commands are checked every 5 minutes unless `check_every` says otherwise. They run in the chat's own box, need no model and have 50 seconds. A finished background command starts its schedule at once, with the exit code and the end of its output.
+Commands are checked every 5 minutes unless `check_every` says otherwise. They run where the schedule runs, need no model and have 50 seconds. A finished background command starts its schedule at once, with the exit code and the end of its output.
 
 Options: `quiet` (a run with nothing to report leaves no message), `until`, `runs` (total), `per_day` (default 288 starts), `tokens_per_day` (default 4,000,000 model tokens), `zone`.
 
@@ -36,9 +36,9 @@ A run can leave a note for the next one, such as the values it saw. That is how 
 
 ## Permission
 
-Setting a reminder, pausing, cancelling and deleting do not ask, except in Ask Every Time. Work that will use tools asks once in Ask Before Changes, with a summary of when and what. Full Access does not ask. Asking for a schedule grants nothing else: each run uses the chat's access level of that moment. Narrow it and the runs are narrower too.
+Setting a reminder, pausing, cancelling and deleting do not ask. Work that will use tools asks once in Always Ask, with a summary of when, where and what. Full Access does not ask, Read Only refuses. A schedule keeps the location and access its chat had when it was made; edits, pauses and restarts change neither. Narrow the chat and the runs are narrower too, widen it and they are not. **Use the chat's** on the Schedules page, or `raygent schedules place ID`, takes over what the chat has now. One from before v0.3.34 stays in its container at the chat's level.
 
-Nobody waits for an answer during a run. A step that needs you is skipped, the rest is done, and the question stays in the chat ([Chat access](CHAT-ACCESS.md)). A scheduled run cannot make or change schedules. On a paired device only an administrator can approve one.
+Nobody waits for an answer during a run. A step that needs you is skipped, the rest is done, and the question stays in the chat ([Access](EXECUTION.md#access)). A scheduled run cannot make or change schedules. On a paired device only an administrator can approve one.
 
 ## Time zones
 

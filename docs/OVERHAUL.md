@@ -7,7 +7,8 @@ APV asked for a Raygent good enough to use every day in place of ChatGPT, Claude
 | Part | Code | Read |
 | --- | --- | --- |
 | Loop: goal, plan, batches, finish check, resume, compaction | `internal/core/{loop,finish,work,plan,batch,resume,compact,trim}.go` | below |
-| Every decision about a call | `internal/core/{decide,policy,approvals}.go`, `internal/tools/{access,scope,shellscan,outbound}.go` | [CHAT-ACCESS.md](CHAT-ACCESS.md) |
+| Where work runs: Host or Podman | `internal/core/{location,access}.go`, `internal/tools/{place,host}.go`, `internal/sandbox/hostenv.go` | [EXECUTION.md](EXECUTION.md) |
+| Every decision about a call | `internal/core/{decide,policy,approvals}.go`, `internal/tools/{access,scope,shellscan,outbound}.go` | [EXECUTION.md](EXECUTION.md#access) |
 | Shell, processes, files | `internal/proc`, `internal/fileops`, `internal/runner`, `internal/sandbox` | [SHELL.md](SHELL.md) |
 | Schedules and reminders | `internal/jobs`, `internal/core/{schedule,schedule_tool}.go` | [SCHEDULES.md](SCHEDULES.md) |
 | Providers | `internal/llm`, `internal/chatgpt` | [PROVIDERS.md](PROVIDERS.md) |
@@ -24,6 +25,10 @@ APV asked for a Raygent good enough to use every day in place of ChatGPT, Claude
 * The owner's request, plan and batch counts survive compaction word for word. A restart resumes the task by itself.
 * Limits pause a task with a Continue button. They no longer throw the work away. Defaults: 400 model calls, 8 million tokens and 4 hours a task, 40 million tokens a day (`[limits]` in config.toml). A provider bill can grow with them: set lower ones for a paid key.
 * What changes from call to call (clock, plan, running commands) stands at the end of the request, so provider caches keep working.
+
+## v0.3.34: Host by default
+
+APV, 27 December: Raygent must be "a genuinely useful personal agent, not an agent trapped in a container". It had answered "remove the Nextcloud share" with fifteen steps of research and instructions, because Chat's shell ran only in an offline container without the `sol` command. Now location and access are two choices of the owner, Host is the default, and one shell works in both. A reply that hands the steps back is sent back once to take them (`handsOver` in `finish.go`). The Coin transcript that asked for no reason never reached this repo: its test is a reconstruction from Coin's own setup guide.
 
 ## Measured
 
@@ -53,7 +58,7 @@ Work left undone but reported as finished: 33 jobs before, none after. It says t
 
 ## Known limits
 
-* The Chat box has no internet. Coder tasks have it.
-* The check for commands that send something out cannot see through variables or scripts written earlier.
+* Chat's container has no internet, by APV's choice. Host and Coder tasks have it.
+* The check for commands that send something out cannot see into programs or scripts written earlier.
 * The phone's own call screen cannot be interrupted while it speaks. The call in the app can.
 * `docs/SOL-NATIVE.md` lists what Sol itself would have to add.

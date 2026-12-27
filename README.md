@@ -40,9 +40,10 @@ on PATH, and rerun the installer. Open **Raygent** in the Sol sidebar.
    local, its address must be reachable from that runner, not just from the client phone.
 3. Open Chat and send a small non-sensitive prompt. No project is needed. Check the model and
    runner shown in the conversation before sending real files or tasks.
-4. Every chat has a shell. Chat starts at **Ask Before Changes**, and a SolDrive also asks before
-   it is read until you choose a level with the access button. See
-   [Chat access and Coder projects](docs/CHAT-ACCESS.md).
+4. Every chat has a shell. The line under the message shows the device, the location (**Host**, the
+   device itself as your user, or **Podman**, a container apart from it) and the access (**Read
+   Only**, **Always Ask**, **Full Access**). New work starts on Host and asks before each change
+   until you choose otherwise. See [Where work runs, and how freely](docs/EXECUTION.md).
 
 ### OpenAI API keys and reasoning
 
@@ -64,13 +65,13 @@ ChatGPT plan sign-in and native coding sessions are separate.
 
 | Surface | Choose it for | Boundary |
 |---|---|---|
-| **Chat** | Documents, planning, ordinary questions, small scripts | Shared offline Workbox on a supported runner; the access level decides what asks. |
-| **Coder** | Editing or testing an existing project | Dedicated rootless Podman container and one selected project; outbound internet depends on that runner's policy. |
+| **Chat** | Everyday work on a device: files, services, Sol apps, documents, questions | Host, or a shared offline container; the access level decides what asks. |
+| **Coder** | Editing or testing a project | Host in the project's folder, or a rootless Podman container with only that project; outbound internet there depends on that runner's policy. |
 | **Coding sessions** | A task using native Codex or Claude Code | Optional native CLI runners enabled and configured by the owner; separate account and usage. |
 
 Regular Chat does not require a folder or Git repository. Coder needs a project selected on the
-execution host. Rootless Podman and configured images are required for container-based tools.
-A host that lacks the required isolation cannot be treated as a sandbox.
+execution host. Podman as a location needs rootless Podman and the images there. Host is no
+sandbox: it is your own account.
 
 Raygent hosts the assistant on your own runner, but the configured model provider can receive
 chat messages, tool results and file content included in a request. Review the provider's
@@ -175,7 +176,7 @@ The previous executable stays beside it as `raygent.previous`. Restart running C
 | **Skills** | A procedure seen twice becomes a draft skill; approve it and it's in the next session's index. **Make a skill** matches a completed Workbox text conversion and tests a draft on synthetic data for review. Skills unused for 30 days are archived unless pinned. |
 | **Terminal UI** | `raygent` opens a full-screen UI: the conversation, a bordered input, and a status line with model, context and cost. Esc stops, Ctrl+P switches sessions, `/skill`, `/memory`, `/help`. |
 | **Settings** | Model, optional background model, and tool permissions in the web UI. Project selection is for scoped work, not a first-run step. |
-| **Rules and access** | The runner's rules, scoped tool grants and selected Chat access level apply together; the stricter decision wins. Change or revoke access in the composer. See [permissions and boundaries](docs/CHAT-ACCESS.md). |
+| **Rules and access** | The runner's rules, scoped tool grants and access level apply together; the stricter decision wins. Change access under the message. See [where work runs, and how freely](docs/EXECUTION.md). |
 | **Small context** | A stable prompt prefix for provider caching, outputs capped with the full text saved, and old turns compacted into a summary. |
 
 <p align="center">
@@ -310,7 +311,7 @@ The scripted demo and automated browser tests do not verify your real model acco
 configuration, paired phone microphone or speaker. For paired execution, confirm the selected
 runner, reopen the same session on the phone and web UI, and test a disposable read followed by
 an explicitly approved change. For speech, see [benchmarks and limits](docs/VOICE-BENCH.md).
-For the container and access checks see [Chat access](docs/CHAT-ACCESS.md#verification).
+For the container checks see [the Podman containers](docs/CHAT-ACCESS.md#verification).
 
 ## License
 

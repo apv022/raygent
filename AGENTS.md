@@ -19,12 +19,12 @@ make apk           # Raygent's separately installed, Sol-connected Android APK
 ## Rules
 
 1. **Dependencies: stdlib + TOML + the Sol SDK, nothing else.** Justify any new one to APV first.
-2. **The Podman box is the sandbox** (`scripts/raygent-box.sh`). The core runs as container root
-   and holds the API key, rules, sessions and memory. The shell runs as uid 1000 with no
-   capabilities and can change only the mounted project. Keep it leak-free: the key and the rules
-   must never be reachable from the shell. The `sandbox` branch on GitHub (an egress proxy and
-   seccomp filter, unfinished and unreviewed) is parked: don't block features on it, and don't
-   merge it without APV's go-ahead.
+2. **Location and access are two separate choices of the owner** ([docs/EXECUTION.md](docs/EXECUTION.md)).
+   Host, the selected device as its normal user, is the default; Podman is for code that is not
+   trusted. Both have the same shell. Never run work as root, never move it from one place to the
+   other by yourself, never let an update widen what a chat or schedule may do. Don't add a tool,
+   prompt or permission layer for one app or command: the shell and the existing command line
+   tools do it. A question about ordinary local work under Full Access is a bug.
 3. **Priorities:** Build for Sol. Standalone use without Sol is not a requirement. Skills and memory are the main feature. Auto mode is the default; permission UX
    matters less. The UI must look better than Raychat's.
 4. **The brain syncs, the rest stays local.** AGENT.md, memory/, skills/, rules/ and config.toml
@@ -33,11 +33,12 @@ make apk           # Raygent's separately installed, Sol-connected Android APK
 5. **Keys in Raypass,** encrypted and on every device. Never logged.
 6. Releases: Raygent publishes its own tested APK and desktop builds; coordinate releases with Sol when needed. Raygent must not be bundled, vendored or pinned into Sol releases. Preserve historical downloads and prove discovery, pairing and data continuity for the transition. CI must be green first.
 
-## Status (2026-12-26)
+## Status (2026-12-27)
 
 The overhaul of the loop, shell, access, schedules, providers, Sol, UI and voice is on master.
 [docs/OVERHAUL.md](docs/OVERHAUL.md) is the handoff: where each part lives, what was measured and
-what nobody has tested yet. TASKS.md has the open work. Run `make evals` before and after any
+what nobody has tested yet. Since v0.3.34 work runs on Host or in Podman, by choice
+([docs/EXECUTION.md](docs/EXECUTION.md)); `internal/evals/device.sh` tests it on a real systemd and Sol. TASKS.md has the open work. Run `make evals` before and after any
 change to the loop, tools or prompts, and compare.
 
 ## Working here (Claude Code, Codex, several agents at once)
@@ -67,4 +68,4 @@ Default branch only (APV, 2026-12-12): no feature branches, worktrees or PRs. Pu
 
 ## Runner isolation
 
-Ordinary Chat shares one persistent rootless Workbox per execution device, with explicit networking kept separate. Every new UI Coder task requires an explicit project directory on the selected runner. Bind only that canonical project read/write at /work in a dedicated rootless Podman container. Reuse it across turns and reconnects of that task alone. Use pinned official Debian slim with basic development tools. No shared dependency cache, host fallback, stale host-shell opt-in, parent mount, implicit credential or socket mount. Project selection never changes the owner's shared memory or identity.
+A Coder task needs a project folder on the selected runner. On Host it works in that folder. In Podman bind only that canonical project read/write at /work in a rootless container of the task's own, reused across its turns alone; ordinary chats share one offline Workbox. Use pinned official Debian slim with basic development tools. No shared dependency cache, no fallback to Host, no parent mount, no implicit credential or socket mount in a container. Tasks handed over by a chat, and work started by other apps through Sol, always run in a container. Project selection never changes the owner's shared memory or identity.

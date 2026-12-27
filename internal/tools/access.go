@@ -25,7 +25,7 @@ const (
 	// asks, as for EffectExternal.
 	EffectAdmin
 	// EffectNotes changes one line of Raygent's own notes (memory, a suggestion). The owner
-	// gets a receipt and can undo it, so only Ask Every Time stops for it.
+	// gets a receipt and can undo it, so no level asks (accessEach in internal/core still does).
 	EffectNotes
 )
 
@@ -264,7 +264,7 @@ type shellWord struct {
 // it accepts simple commands from readOnlyCommands joined by pipes, ;, && , || and newlines,
 // with no redirection except to /dev/null, no substitution, no subshell, no here-document, no
 // background job and no assignment. Anything it cannot prove read-only is a change, so it asks
-// under Ask Before Changes. A read also runs in the read-only view of /work, so a mistake here
+// under Always Ask. A read also runs in the read-only view of /work, so a mistake here
 // cannot write there.
 func ClassifyShell(script string) Effect {
 	segments, ok := splitShell(script)
