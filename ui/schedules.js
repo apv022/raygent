@@ -65,7 +65,7 @@ function rowHTML(x) {
       <input type="checkbox" role="switch" class="ui-switch" data-sch="toggle" data-id="${x.id}" aria-label="${x.title}: ${x.enabled ? 'on' : x.done ? 'finished' : 'paused'}" ${x.enabled ? raw('checked') : ''} ${busy || x.done ? raw('disabled') : ''}>
       <button type="button" class="sch-main" data-sch="open" data-id="${x.id}" aria-expanded="${String(open_)}">
         <span class="sch-t">${x.title}</span>
-        <span class="sch-s">${x.reminder ? html`<sol-icon name="bell"></sol-icon> ` : ''}${sayWhen(x)}${x.zone && x.zone !== zoneHere && x.when ? ` (${x.zone.split('/').pop().replace(/_/g, ' ')})` : ''} · ${next}${x.reminder ? '' : ' · ' + (placeWords(x) || 'Podman')}</span></button>
+        <span class="sch-s">${x.reminder ? html`<sol-icon name="bell"></sol-icon> ` : ''}${sayWhen(x)}${x.zone && x.zone !== zoneHere && x.when ? ` (${x.zone.split('/').pop().replace(/_/g, ' ')})` : ''} · ${next}${x.reminder ? '' : ' · ' + placeWords({ location: x.location || 'podman', access: levelOf(x) })}</span></button>
       ${x.last && SAY[x.last.status] ? html`<span class="badge2 ${TONE[x.last.status] || ''}" title="${x.last.text}">${SAY[x.last.status]}${x.last.at ? html` <span class="wide">${relative(x.last.at)}</span>` : ''}</span>` : ''}
       <button type="button" class="icon-btn" data-sch="run" data-id="${x.id}" aria-label="Run ${x.title} now" title="Run now" ${busy || x.running ? raw('disabled') : ''}><sol-icon name="play"></sol-icon></button>
     </div>

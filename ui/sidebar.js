@@ -7,6 +7,7 @@ import { libraryTick, loadLibrary } from '/library.js';
 import { $menu, showMenu } from '/menus.js';
 import { loadSettings } from '/settings.js';
 import { page, showPage } from '/pages.js';
+import { draw as drawSchedules } from '/schedules.js';
 import { syncProcs } from '/processes.js';
 import { html } from '/sol.js';
 import { renderTimeline } from '/timeline.js';
@@ -175,6 +176,7 @@ export function listStream() {
     renderSessions();
     renderHead();
     if (!state.cur && page() === 'chat') renderTimeline(false);
+    if (page() === 'schedules') drawSchedules(); // a row says what its chat may do
   });
   // The device that runs tasks can't be listed: permission or reachability, never "no chats".
   es.addEventListener('sessions_error', (m) => {

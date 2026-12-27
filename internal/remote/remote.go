@@ -303,7 +303,7 @@ func serveConn(ctx context.Context, c core.Core, conn net.Conn, caller sol.Calle
 		return
 	}
 	var res any
-	if local && (req.M == "hello" || req.M == "start" || req.M == "project-start") {
+	if local && (req.M == "hello" || req.M == "start" || req.M == "project-start" || req.M == "placed-start") {
 		res, err = serveLocal(ctx, c, req)
 	} else {
 		res, err = serve(ctx, c, req)

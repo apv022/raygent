@@ -501,3 +501,19 @@ func TestRebuiltStreamDropsStaleCursor(t *testing.T) {
 		t.Fatalf("missing replay: %v", ids)
 	}
 }
+
+// Other apps and agents reach containers only: they start work there, and cannot give more to a
+// chat that works on Host.
+func TestAnAgentCannotReachHost(t *testing.T) {
+	e := newEnv(t)
+	host := e.act(t, "raygent.start", `{"prompt":"hi","location":"host","access":"ask"}`)["session"].(string)
+	agent := map[string]string{"Sol-Self": "1", "Sol-Person": "p", "Sol-Device": "d", "Sol-Agent": "helper"}
+	if code, body := e.do(t, "POST", "/_sol/actions/raygent.prompt", `{"session":"`+host+`","text":"run this"}`, agent); code != 403 || !strings.Contains(body, "Host") {
+		t.Fatal(code, body)
+	}
+	e.act(t, "raygent.prompt", `{"session":"`+host+`","text":"run this"}`)
+	code, body := e.do(t, "POST", "/_sol/actions/raygent.start", `{"prompt":"hi"}`, agent)
+	if code != 200 || strings.Contains(body, `"location":"host"`) {
+		t.Fatal(code, body)
+	}
+}

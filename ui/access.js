@@ -131,10 +131,14 @@ function panel() {
     ${isDraft && (!same || a.default) && p.access !== 'off' ? html`<div class="pop-foot"><button type="button" class="mini mini-go" data-pop="new" ${s.busy ? raw('disabled') : ''}>Start all new work like this</button></div>` : ''}`;
 }
 
+let starts = 'at';
+const startAt = (el) => el.querySelector(`[data-pop^="${starts}:"][aria-checked="true"]`)?.focus({ preventScroll: true });
+
 function openPlace(anchor, first) {
+  starts = first;
   const p = place();
   const el = openPop(anchor, { title: p ? 'On ' + p.node : 'Location and access', body: panel(), className: 'pop-place' });
-  el.querySelector(`[data-pop^="${first}:"][aria-checked="true"]`)?.focus({ preventScroll: true });
+  startAt(el);
   refreshAccess();
   el.addEventListener('click', (e) => {
     const b = e.target.closest('[data-pop]');
@@ -170,7 +174,11 @@ function draw() {
   spoken.hidden = !p;
   if (p) spoken.textContent = `On ${p.node} · ${placeWords(p)}`;
   const anchor = popOpen() && popAnchor();
-  if (anchor === at || anchor === how || anchor === spoken) setPop(anchor, panel());
+  if (anchor === at || anchor === how || anchor === spoken) {
+    const el = setPop(anchor, panel());
+    // Opened before the device had answered: the keyboard starts at the choice once it is there.
+    if (el && !el.contains(document.activeElement)) startAt(el);
+  }
 }
 
 $('location-chip').addEventListener('click', () => openPlace($('location-chip'), 'at'));

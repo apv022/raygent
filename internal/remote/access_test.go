@@ -71,6 +71,13 @@ func TestRemoteAccess(t *testing.T) {
 	if err != nil || in.Location != core.OnHost || in.Access != core.AccessFull || host.start.Location != core.OnHost {
 		t.Fatal(in, err)
 	}
+	// A client that names no place says so, and gets the runner's own choice only when it knows it.
+	if _, err := c.Start(ctx, core.NewSession{Prompt: "hi", Mode: core.ModeChat, Origin: core.OriginClient}); err != nil || host.start.Unplaced || host.start.Location != host.at {
+		t.Fatalf("%+v %v", host.start, err)
+	}
+	if err := c.call(ctx, request{M: "start", New: &core.NewSession{Prompt: "hi", Mode: core.ModeChat, Origin: core.OriginClient}}, &in); err != nil || !host.start.Unplaced {
+		t.Fatalf("an older client passed for a new one: %+v %v", host.start, err)
+	}
 	// An app of v0.3.33 can show nothing wrong and change nothing.
 	if err := c.call(ctx, request{M: "chat-access-set-v2"}, nil); err == nil || !strings.Contains(err.Error(), "update Raygent") || host.mode != core.AccessFull {
 		t.Fatal(err)
@@ -81,6 +88,10 @@ func TestRemoteAccess(t *testing.T) {
 	other.OnDial("raygent", func(conn net.Conn, caller sol.Caller, _ string) { ServeConn(context.Background(), old, conn, caller) })
 	oc := NewClient(Dialer(other.AddDevice("p", false).Client("raygent"), other.ID, other.Devices[0].ID), "old")
 	if _, err := oc.Access(ctx, ""); err == nil || !strings.Contains(err.Error(), "update Raygent") {
+		t.Fatal(err)
+	}
+	// It has containers alone, so work meant for one goes on there.
+	if _, err := oc.Start(ctx, core.NewSession{Prompt: "hi", Mode: core.ModeChat, Origin: core.OriginClient, Location: core.InPodman}); err != nil {
 		t.Fatal(err)
 	}
 	u := Unavailable{Name: "homelab", Cause: errors.New("offline")}

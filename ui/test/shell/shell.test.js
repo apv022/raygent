@@ -1550,6 +1550,7 @@ for (const [w, h] of [[360, 740], [1440, 900]]) {
     assert.ok(!a.$('#lib-note').hidden && /in your library/.test(a.$('#lib-note').textContent));
     assert.equal(a.d.querySelectorAll('#timeline .msg-user').length, 1, 'each message once');
     assert.ok(!a.$('[data-retry]'), 'no direct retry against a Library-only session');
+    await until(() => barSays(a) === 'laptop · Host · Always Ask', 'where it goes on');
     type(a, 'and in April?');
     click(a, '#send');
     const { call } = await import('/sol.js');
@@ -2131,10 +2132,8 @@ test('390: one tap makes a choice the start of all new work, and a stale view ch
   click(a, '[data-pop="new"]');
   await until(() => /changed meanwhile/.test(a.d.body.textContent) || a.d.querySelector('sol-toast, .toast'), 'the refusal');
   assert.equal(posts, 1, 'sent once');
-  await until(() => !a.$('#pop').open, 'closed');
   fail = false;
-  click(a, '#access-chip');
-  await until(() => a.$('[data-pop="do:read"]') && a.$('[data-pop="new"]'), 'choices again');
+  await until(() => a.$('#pop').open && a.$('[data-pop="new"]:not(:disabled)'), 'the panel stays, looked at again');
   click(a, '[data-pop="new"]');
   await until(() => !a.$('#pop').open && posts === 2, 'saved');
   click(a, '#new');
@@ -2145,6 +2144,30 @@ test('390: one tap makes a choice the start of all new work, and a stale view ch
   click(a, '[data-pop="do:ask"]');
   click(a, '[data-pop="new"]');
   await until(() => !a.$('#pop').open && posts === 3, 'put back');
+});
+
+test('390: nothing starts while the device has not said where it would run', async () => {
+  const a = await app(390, 844);
+  await until(() => barSays(a) === 'laptop · Host · Always Ask', 'the bar');
+  const original = a.w.fetch.bind(a.w), started = [];
+  let down = true;
+  a.w.fetch = async (url, opts) => {
+    if (down && String(url).startsWith('/api/access')) return new Response('the agent on Studio is not reachable now', { status: 503 });
+    if (/raygent.start/.test(String(opts?.body) + url)) started.push(opts.body);
+    return original(url, opts);
+  };
+  click(a, '#location-chip');
+  await until(() => a.$('#pop [role=alert]'), 'the error');
+  a.$('#pop').close();
+  type(a, 'do not lose this');
+  a.$('#compose').requestSubmit();
+  await until(() => /Nothing was started/.test(a.d.body.textContent), 'the reason');
+  assert.equal(started.length, 0);
+  assert.equal(a.$('#text').value, 'do not lose this');
+  down = false;
+  a.$('#compose').requestSubmit();
+  await until(() => started.length === 1 && a.w.location.hash.length > 1, 'the start');
+  assert.ok(/"location":"host"/.test(started[0]) && /"access":"ask"/.test(started[0]), started[0]);
 });
 
 test('360: an unreachable device is shown as such, never replaced by this one', async () => {
@@ -2200,10 +2223,10 @@ test('390: a schedule shows where it runs and moves with its chat only when aske
   };
   click(a, '#schedules-btn');
   await until(() => a.$('.sch-main'), 'the schedule');
-  await until(() => /Podman · Full Access/.test(a.$('.sch-s').textContent), 'its place in the list');
+  await until(() => /Podman · Always Ask/.test(a.$('.sch-s').textContent), 'its place in the list, and no more than its chat may');
   click(a, '.sch-main');
   await until(() => a.$('.sch-more'), 'its details');
-  assert.ok(/Works inPodman · Full Access on laptop/.test(a.$('.sch-more .pop-facts').textContent), a.$('.sch-more').textContent);
+  assert.ok(/Works inPodman · Always Ask on laptop, as its chat now/.test(a.$('.sch-more .pop-facts').textContent), a.$('.sch-more').textContent);
   await until(() => /Use the chat’s: Host · Always Ask/.test(a.$('.sch-more').textContent), 'the offer to follow the chat');
   click(a, '[data-sch="place"]');
   await until(() => /Host · Always Ask/.test(a.$('.sch-s').textContent) && !a.$('[data-sch="place"]'), 'the move');

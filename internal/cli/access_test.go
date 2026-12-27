@@ -2,6 +2,8 @@ package cli
 
 import (
 	"fmt"
+	"github.com/apv022/raygent/internal/fakecore"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -64,6 +66,13 @@ func TestDriveConsentIsBoundToDirectory(t *testing.T) {
 		if st, err := LoadAccess(p); err == nil || st.Chats != core.AccessOff || st.New != (core.WorkChoice{}) {
 			t.Fatal("bad record", bad, st, err)
 		}
+		// Choosing again repairs it, and gives the older Chats nothing.
+		if err := SaveAccess(p, host); err != nil {
+			t.Fatal(bad, err)
+		}
+		if st, err := LoadAccess(p); err != nil || st.Chats == core.AccessFull || st.New != host {
+			t.Fatal("not repaired", bad, st, err)
+		}
 	}
 	cfg := &config.Config{Runner: config.Runner{Network: true, Preview: true}}
 	box, _ := chatWorkbox(p, cfg)
@@ -101,5 +110,20 @@ func TestWorkboxMasksPolicyAndSkillStates(t *testing.T) {
 	}
 	if !strings.Contains(args, ":/work/Raygent/Workspace:rw") || underDir(drive, box.Layout.Scratch) {
 		t.Fatal(args)
+	}
+}
+
+// A choice that was started and not finished stops the command: it never runs with another one.
+func TestPlaceFlags(t *testing.T) {
+	for _, args := range []string{"hi --access", "hi --on", "hi --access off", "hi --access=everything", "hi --on moon"} {
+		o := &CoreOptions{Paths: testPaths(t)}
+		o.ParseFlags(strings.Fields(args))
+		if _, err := placeFor(t.Context(), fakecore.New("desk", fakecore.Options{}), Env{Stderr: io.Discard}, core.WorkChoice{Location: o.Location, Access: o.Access}); err == nil {
+			t.Errorf("%q was accepted", args)
+		}
+	}
+	o := &CoreOptions{Paths: testPaths(t)}
+	if rest := o.ParseFlags(strings.Fields("hi --on podman --access read there")); strings.Join(rest, " ") != "hi there" || o.Location != core.InPodman || o.Access != core.AccessRead {
+		t.Fatal(rest, o.Location, o.Access)
 	}
 }
