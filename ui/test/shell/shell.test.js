@@ -2170,6 +2170,27 @@ test('390: nothing starts while the device has not said where it would run', asy
   assert.ok(/"location":"host"/.test(started[0]) && /"access":"ask"/.test(started[0]), started[0]);
 });
 
+test('390: a refresh that is overtaken does not stop a start', async () => {
+  const a = await app(390, 844);
+  await until(() => barSays(a) === 'laptop · Host · Always Ask', 'the bar');
+  const original = a.w.fetch.bind(a.w), started = [];
+  let n = 0;
+  a.w.fetch = async (url, opts) => {
+    if (/raygent.start/.test(String(opts?.body) + url)) started.push(opts.body);
+    if (!String(url).startsWith('/api/access')) return original(url, opts);
+    if (n++ === 0) throw new TypeError('network');
+    if (n === 2) a.d.dispatchEvent(new a.w.Event('visibilitychange')); // a newer question while this one waits
+    await sleep(n === 2 ? 50 : 300);
+    return original(url, opts);
+  };
+  a.d.dispatchEvent(new a.w.Event('visibilitychange'));
+  await until(() => a.$('#location-chip').textContent === 'Access unavailable', 'the first failure');
+  type(a, 'go on');
+  a.$('#compose').requestSubmit();
+  await until(() => started.length === 1, 'the start');
+  assert.ok(/"location":"host"/.test(started[0]), started[0]);
+});
+
 test('360: an unreachable device is shown as such, never replaced by this one', async () => {
   const a = await app(360, 740);
   await until(() => a.$('#access-chip').textContent, 'the bar');

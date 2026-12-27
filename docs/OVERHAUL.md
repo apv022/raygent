@@ -37,7 +37,7 @@ Three independent reviews found 43 points. The ones that mattered are fixed, eac
 | Real `systemd --user`, real Sol daemon, real commands, scripted model (`device.sh`) | 11 of 11 |
 | Rootless Podman, with hostile code (`box.sh`) | 19 of 19 |
 | All other jobs, with folders written by v0.3.33 (`make evals`) | 57 of 57 |
-| Page tests in Chromium and in Firefox | 160 of 160 |
+| Page tests in Chromium and in Firefox | 161 of 161 |
 
 ## Measured
 

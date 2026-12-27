@@ -42,7 +42,14 @@ const NO_CHOICE = /update raygent|set up a model|nothing can run/i;
 
 /** placeKnown waits, briefly, until the device has said where new work starts. It throws when that stays unknown, so nothing starts anywhere the bar did not show. */
 export async function placeKnown() {
-  if (!place()) await Promise.race([refreshAccess(), new Promise((r) => setTimeout(r, 4000))]);
+  if (!place()) {
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const end = Date.now() + 4000;
+    refreshAccess();
+    s.error = '';
+    // Another refresh can overtake this one, so what counts is the answer, not whose it is.
+    while (!place() && !s.error && Date.now() < end) await wait(40);
+  }
   if (place() || NO_CHOICE.test(s.error)) return;
   throw Object.assign(new Error('Nothing was started: the device has not said where this would run.' + (s.error ? ' ' + s.error : '') + ' Try again in a moment.'), { unsent: true });
 }
