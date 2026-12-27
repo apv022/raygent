@@ -420,3 +420,45 @@ func TestTypedProjectFolder(t *testing.T) {
 		t.Fatal("created in a replacement parent")
 	}
 }
+
+// A folder for work on the device itself may hold anything the user can open. One that is
+// missing is made only on request, one level deep.
+func TestHostFolder(t *testing.T) {
+	home := t.TempDir()
+	home, _ = filepath.EvalSymlinks(home)
+	t.Setenv("HOME", home)
+	p := &Projects{State: t.TempDir()}
+	do := func(q FolderRequest) (FolderResult, error) {
+		q.Location = "host"
+		return p.Folder(t.Context(), q)
+	}
+	os.MkdirAll(filepath.Join(home, "app"), 0o755)
+	os.WriteFile(filepath.Join(home, "app", ".env"), []byte("X=1"), 0o600)
+	os.Symlink(filepath.Join(home, "app"), filepath.Join(home, "link"))
+	for _, path := range []string{"~/app", "~/link", home + "/app/"} {
+		if out, err := do(FolderRequest{Path: path}); err != nil || out.Path != home+"/app" || out.Missing || out.Network != "" {
+			t.Fatal(path, out, err)
+		}
+	}
+	if _, err := p.Folder(t.Context(), FolderRequest{Path: "~/app"}); err == nil {
+		t.Fatal("a folder with .env was accepted for a container")
+	}
+	for _, path := range []string{"app", "~/app/.env", "~/none/deeper"} {
+		if out, err := do(FolderRequest{Path: path}); err == nil {
+			t.Fatal(path, out)
+		}
+	}
+	out, err := do(FolderRequest{Path: "~/new"})
+	if _, e := os.Stat(home + "/new"); err != nil || !out.Missing || e == nil {
+		t.Fatal(out, err)
+	}
+	if _, err := do(FolderRequest{Path: out.Path, Create: true, Identity: "other"}); err == nil {
+		t.Fatal("made without the parent that was shown")
+	}
+	if made, err := do(FolderRequest{Path: out.Path, Create: true, Identity: out.Identity}); err != nil || made.Path != home+"/new" {
+		t.Fatal(made, err)
+	}
+	if _, err := do(FolderRequest{Path: out.Path, Create: true, Identity: out.Identity}); err == nil {
+		t.Fatal("made twice")
+	}
+}

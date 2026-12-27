@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
 	"strings"
@@ -257,5 +258,47 @@ func TestPodmanExplainsWhatNeedsHost(t *testing.T) {
 		if got := lastTool(e.sc.reqs[1]); asks != 0 || e.run.count() != 0 || !strings.Contains(got, "needs Host") || !strings.Contains(got, "location control") {
 			t.Errorf("%s: %d asks, %d runs, %q", cmd, asks, e.run.count(), got)
 		}
+	}
+}
+
+// A Coder task on Host works in the owner's own folder, and its changes can be seen.
+func TestCoderOnHost(t *testing.T) {
+	e := newHostAgent(t, &memAccess{at: OnHost, m: AccessFull, chosen: true},
+		call(runCall("a", "pwd; cat .env; echo two >> a.txt; echo new > b.txt")), say("done"))
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	for _, args := range [][]string{{"init", "-q"}, {"add", "a.txt"}, {"-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "one"}} {
+		os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\n"), 0o600)
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatal(string(out))
+		}
+	}
+	os.WriteFile(filepath.Join(dir, ".env"), []byte("MODE=dev\n"), 0o600)
+	ctx := t.Context()
+	info, err := e.a.Start(ctx, NewSession{Prompt: "go", Mode: ModeCoder, Project: dir, Origin: OriginClient, Location: OnHost, Access: AccessFull})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.a.Wait(ctx, info.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := lastTool(e.sc.reqs[1]); !strings.Contains(got, dir+"\n") || !strings.Contains(got, "MODE=dev") {
+		t.Fatal(got)
+	}
+	ws, err := e.a.Workspace(ctx, info.ID)
+	if err != nil || ws.Dir != dir {
+		t.Fatalf("%+v %v", ws, err)
+	}
+	var made []string
+	for _, f := range ws.Files {
+		if f.Origin == "task" {
+			made = append(made, f.Path)
+		}
+	}
+	if strings.Join(made, " ") != "a.txt b.txt" {
+		t.Fatalf("changes %+v", ws.Files)
+	}
+	d, err := e.a.WorkspaceDiff(ctx, info.ID, "a.txt")
+	if err != nil || !strings.Contains(d.Text, "+two") {
+		t.Fatal(d, err)
 	}
 }

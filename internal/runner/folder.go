@@ -17,6 +17,9 @@ type FolderRequest struct {
 	Name     string `json:"name"`
 	Path     string `json:"path,omitempty"`
 	Create   bool   `json:"create,omitempty"`
+	// Location is "host" for work on the device itself, which may be in any folder the user can
+	// open. Otherwise the folder will be mounted in a container and must hold no credentials.
+	Location string `json:"location,omitempty"`
 }
 type FolderParent struct {
 	Path     string `json:"path"`
@@ -33,6 +36,10 @@ type FolderResult struct {
 func (p *Projects) Folder(ctx context.Context, q FolderRequest) (FolderResult, error) {
 	var out FolderResult
 	out.Network = p.NewProjectNetwork()
+	if q.Location == "host" && q.Path != "" {
+		out.Network = ""
+		return hostFolder(q, out)
+	}
 	if q.Path != "" {
 		if q.Parent != "" || q.Name != "" || q.Create != (q.Identity != "") {
 			return FolderResult{}, errors.New("invalid project path request")
@@ -195,6 +202,57 @@ func (p *Projects) typedFolder(ctx context.Context, q FolderRequest, out FolderR
 	}
 	if _, err := p.selectDir(dir); err != nil {
 		return FolderResult{}, err
+	}
+	return out, nil
+}
+
+// hostFolder checks a folder for work on the device itself. A missing one is created only when
+// the owner asks, one level deep, in the parent they were shown.
+func hostFolder(q FolderRequest, out FolderResult) (FolderResult, error) {
+	dir := q.Path
+	if home, _ := os.UserHomeDir(); home != "" && (dir == "~" || strings.HasPrefix(dir, "~/")) {
+		dir = home + dir[1:]
+	}
+	if !filepath.IsAbs(dir) {
+		return FolderResult{}, errors.New("give the folder's full path, or one that starts with ~/")
+	}
+	dir = filepath.Clean(dir)
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		if q.Create {
+			return FolderResult{}, errors.New("path already exists; nothing was created")
+		}
+		f, err := os.Open(real)
+		if err != nil {
+			return FolderResult{}, errors.New("cannot open that folder on this runner")
+		}
+		defer f.Close()
+		if st, err := f.Stat(); err != nil || !st.IsDir() {
+			return FolderResult{}, errors.New("path exists but is not a directory")
+		}
+		out.Path = real
+		out.Identity, err = projectIdentity(real)
+		return out, err
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return FolderResult{}, errors.New("cannot inspect that path on this runner")
+	}
+	parent, err := filepath.EvalSymlinks(filepath.Dir(dir))
+	if err != nil {
+		return FolderResult{}, errors.New("parent directory does not exist. Choose a directory with an existing parent")
+	}
+	id, err := projectIdentity(parent)
+	if err != nil {
+		return FolderResult{}, errors.New("cannot access the parent directory on this runner")
+	}
+	out.Path = filepath.Join(parent, filepath.Base(dir))
+	if !q.Create {
+		out.Missing, out.Identity = true, id
+		return out, nil
+	}
+	if q.Identity != id {
+		return FolderResult{}, errors.New("parent directory changed; check the path again")
+	}
+	if err := os.Mkdir(out.Path, 0o755); err != nil {
+		return FolderResult{}, errors.New("folder already exists or could not be created. Selection unchanged")
 	}
 	return out, nil
 }

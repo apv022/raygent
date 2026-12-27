@@ -27,14 +27,23 @@ func (a *Agent) baselinePath(id SessionID) string {
 	return filepath.Join(a.state, "sessions", string(id), "workspace.json")
 }
 
+// folderOf is the folder of this device that a Coder session changes, "" when its work is in a
+// container of its own: git never runs here on code the owner chose to keep apart.
+func (a *Agent) folderOf(i SessionInfo) string {
+	if i.Mode != ModeChat && i.Location == OnHost && i.Project != "" {
+		return i.Project
+	}
+	if a.toolCfg.WorkboxOnly {
+		return ""
+	}
+	return a.workDir()
+}
+
 // recordBaseline notes the working folder as a new Coder session finds it, so its changes can
 // later be told apart from ones that were already there. It never fails the session: without
 // a baseline the session still works, and its changes just aren't compared.
-func (a *Agent) recordBaseline(id SessionID) {
-	if a.toolCfg.WorkboxOnly {
-		return
-	}
-	dir := a.workDir()
+func (a *Agent) recordBaseline(i SessionInfo) {
+	id, dir := i.ID, a.folderOf(i)
 	if dir == "" {
 		return
 	}
@@ -58,25 +67,30 @@ func (a *Agent) Workspace(ctx context.Context, id SessionID) (workspace.Status, 
 }
 
 func (a *Agent) workspace(ctx context.Context, id SessionID) (workspace.Status, bool, error) {
-	if a.toolCfg.WorkboxOnly {
+	dir := a.folderOf(SessionInfo{Mode: ModeCoder})
+	if id != "" {
+		s, err := a.get(id)
+		if err != nil {
+			return workspace.Status{}, false, err
+		}
+		info := s.snapshot()
+		if info.Mode == ModeChat {
+			return workspace.Status{}, false, ErrNoWorkspace
+		}
+		dir = a.folderOf(info)
+	}
+	if dir == "" {
 		return workspace.Status{Dir: "/work"}, false, nil
 	}
 	if id == "" {
-		st, err := workspace.Read(ctx, a.workDir())
+		st, err := workspace.Read(ctx, dir)
 		return st, false, err
-	}
-	s, err := a.get(id)
-	if err != nil {
-		return workspace.Status{}, false, err
-	}
-	if s.snapshot().Mode == ModeChat {
-		return workspace.Status{}, false, ErrNoWorkspace
 	}
 	b, err := workspace.Load(a.baselinePath(id))
 	if err != nil {
 		// A session from before baselines, or one whose snapshot failed: show the folder as
 		// it is, saying the comparison is missing.
-		st, rerr := workspace.Read(ctx, a.workDir())
+		st, rerr := workspace.Read(ctx, dir)
 		if rerr == nil && !errors.Is(err, os.ErrNotExist) {
 			st.Since = &workspace.Since{Unreadable: true}
 		}
@@ -93,12 +107,12 @@ func (a *Agent) workspace(ctx context.Context, id SessionID) (workspace.Status, 
 // WorkspaceDiff returns the diff of one changed file of a session's working folder. Only a file
 // the status lists can be read, and the text is redacted like tool output.
 func (a *Agent) WorkspaceDiff(ctx context.Context, id SessionID, path string) (workspace.FileDiff, error) {
-	if a.toolCfg.WorkboxOnly {
-		return workspace.FileDiff{}, ErrNoWorkspace
-	}
 	st, _, err := a.workspace(ctx, id)
 	if err != nil {
 		return workspace.FileDiff{}, err
+	}
+	if st.Dir == "/work" && len(st.Files) == 0 {
+		return workspace.FileDiff{}, ErrNoWorkspace
 	}
 	d, err := workspace.Diff(ctx, st, path)
 	if err != nil {
