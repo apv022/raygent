@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -124,12 +125,46 @@ func terminalTarget(ctx context.Context, p config.Paths, l *sollink.Link, choice
 	return nil, info, fmt.Errorf("runner %s is not paired. Nothing ran locally", st.HostName)
 }
 
-func runOn(ctx context.Context, c core.Core, env Env, prompt string) error {
-	return runOnProject(ctx, c, env, prompt, "")
+func runOn(ctx context.Context, c core.Core, env Env, prompt string, want core.WorkChoice) error {
+	return runOnProject(ctx, c, env, prompt, "", want)
 }
 
-func runOnProject(ctx context.Context, c core.Core, env Env, prompt, project string) error {
-	fmt.Fprintf(env.Stderr, "[runner %s]\n", c.Node())
+// placeFor is where a new session of c will work and how freely: what the command said, else the
+// device's choice for new work. It is printed before anything starts.
+func placeFor(ctx context.Context, c core.Core, env Env, want core.WorkChoice) (core.WorkChoice, error) {
+	if want.Location != "" {
+		l, err := core.ParseLocation(string(want.Location))
+		if err != nil {
+			return want, usageError{"--on: " + err.Error()}
+		}
+		want.Location = l
+	}
+	if want.Access != "" {
+		if _, err := core.ParseAccess(string(want.Access)); err != nil {
+			return want, usageError{"--access: " + err.Error()}
+		}
+	}
+	at := c.Node()
+	if ac, ok := c.(core.AccessController); ok {
+		st, err := ac.Access(ctx, "")
+		switch {
+		case err != nil && want == core.WorkChoice{}: // an older runner has no choice to show
+		case err != nil:
+			return want, err
+		default:
+			want.Location, want.Access = cmp.Or(want.Location, st.Location), cmp.Or(want.Access, st.Mode)
+			at += " · " + core.LocationLabels[want.Location] + " · " + core.AccessLabels[want.Access]
+		}
+	}
+	fmt.Fprintf(env.Stderr, "[%s]\n", at)
+	return want, nil
+}
+
+func runOnProject(ctx context.Context, c core.Core, env Env, prompt, project string, want core.WorkChoice) error {
+	want, err := placeFor(ctx, c, env, want)
+	if err != nil {
+		return err
+	}
 	t := newTerm(env)
 	var id core.SessionID
 	for {
@@ -148,7 +183,7 @@ func runOnProject(ctx context.Context, c core.Core, env Env, prompt, project str
 			if project != "" {
 				mode = core.ModeCoder
 			}
-			i, err := c.Start(ctx, core.NewSession{Mode: mode, Project: project, Prompt: prompt, Origin: core.OriginClient})
+			i, err := c.Start(ctx, core.NewSession{Mode: mode, Project: project, Prompt: prompt, Origin: core.OriginClient, Location: want.Location, Access: want.Access})
 			if err != nil {
 				return err
 			}

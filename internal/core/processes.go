@@ -61,6 +61,9 @@ func (a *Agent) reattach() {
 		if err != nil {
 			return nil
 		}
+		if i.Box == "host" && a.toolCfg.Host != nil {
+			return a.toolCfg.Host.Again(i.Session, i.Box)
+		}
 		var at any = a.toolCfg.Sandbox
 		if s.snapshot().Mode == ModeChat {
 			at = a.toolCfg.Runner
@@ -193,22 +196,6 @@ func (a *Agent) stopProcesses(ctx context.Context, id SessionID, why string) err
 		a.processChanged(i) // who asked for the stop sees the list without them
 	}
 	return err
-}
-
-// stopChatProcesses ends what every Chat session left running; the containers stop after it.
-func (a *Agent) stopChatProcesses(ctx context.Context, why string) {
-	if a.procs == nil {
-		return
-	}
-	var wg sync.WaitGroup
-	seen := map[string]bool{}
-	for _, i := range a.procs.List("", true) {
-		if s, err := a.get(SessionID(i.Session)); err == nil && !seen[i.Session] && s.snapshot().Mode == ModeChat {
-			seen[i.Session] = true
-			wg.Go(func() { _ = a.stopProcesses(ctx, SessionID(i.Session), why) })
-		}
-	}
-	wg.Wait()
 }
 
 var _ ProcessKeeper = (*Agent)(nil)

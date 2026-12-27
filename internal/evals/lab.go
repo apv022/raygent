@@ -66,8 +66,7 @@ type Lab struct {
 type app interface {
 	core.Core
 	Close() error
-	ChatAccess(context.Context) (core.AccessState, error)
-	SetChatAccess(context.Context, string) (core.AccessState, error)
+	core.AccessController
 	Jobs(context.Context, jobs.Request) (jobs.View, error)
 	Act(name, action string, revision ...string) error
 }
@@ -221,7 +220,7 @@ func (l *Lab) Chat(ctx context.Context, prompt string) (core.SessionID, error) {
 func (l *Lab) Coder(ctx context.Context, prompt string) (core.SessionID, error) {
 	ns := core.NewSession{Prompt: prompt, Origin: core.OriginClient, Mode: core.ModeCoder}
 	if l.app != nil {
-		ns.Project, ns.ProjectDevice, ns.ProjectAccess = l.Project, l.dev.ID, core.AccessFull
+		ns.Project, ns.ProjectDevice, ns.Location, ns.Access = l.Project, l.dev.ID, core.InPodman, core.AccessFull
 	}
 	return l.start(ctx, ns)
 }

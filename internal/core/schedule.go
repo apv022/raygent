@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -30,7 +31,9 @@ import (
 
 type scheduled struct {
 	zone, id  string
-	text      string // the instructions of this run
+	location  Location   // where this run works, "" for a schedule from before locations
+	access    AccessMode // the level the schedule was made with, "" for the chat's
+	text      string     // the instructions of this run
 	maxTokens int
 	result    chan jobs.Result
 
@@ -56,8 +59,7 @@ func (a *Agent) scheduleTarget(s *session, prompt string) (jobs.Target, error) {
 		return jobs.Target{}, errors.New("leave passwords and keys out of a schedule")
 	}
 	if i.Mode != ModeChat {
-		p, ok := a.toolCfg.Sandbox.(*runner.Projects)
-		if !ok || i.Mode != ModeCoder || i.Project == "" || p.Check(string(i.ID), i.Project) != nil {
+		if i.Mode != ModeCoder || i.Project == "" || a.checkProject(i, s.ownLocationLocked()) != nil {
 			return jobs.Target{}, jobs.ErrUnavailable
 		}
 	}
@@ -68,7 +70,7 @@ func (a *Agent) scheduleTarget(s *session, prompt string) (jobs.Target, error) {
 	if i.ModelOverride != "" {
 		model.Name = i.ModelOverride
 	}
-	return jobs.Target{Session: string(i.ID), Node: a.node, Project: i.Project, Mode: string(i.Mode), Network: i.ProjectNetwork, Model: model.Name, Scope: model.EffortScope, Access: string(s.modeLocked())}, nil
+	return jobs.Target{Session: string(i.ID), Node: a.node, Project: i.Project, Mode: string(i.Mode), Network: i.ProjectNetwork, Model: model.Name, Scope: model.EffortScope, Access: string(s.ownModeLocked()), Location: string(s.ownLocationLocked())}, nil
 }
 
 func (a *Agent) ScheduleTarget(id, prompt string) (jobs.Target, error) {
@@ -106,6 +108,41 @@ func (a *Agent) scheduleSession(t jobs.Target) (*session, error) {
 	return s, nil
 }
 
+// jobPlace is where a schedule's runs work and the most they may do. A schedule from before
+// locations stays in the container it was made for, at its chat's level.
+func jobPlace(t jobs.Target) (Location, AccessMode) {
+	if t.Location == "" {
+		return "", ""
+	}
+	return Location(t.Location), AccessMode(t.Access)
+}
+
+// checkJobPlace refuses a run whose place is gone, instead of running it somewhere else.
+func (a *Agent) checkJobPlace(s *session, at Location) error {
+	if at == "" || at == a.boxLocation(s.info.Mode) {
+		at = a.boxLocation(s.info.Mode)
+	} else if err := a.checkLocation(at, s.info.Mode, s.info.Project); err != nil {
+		return err
+	}
+	return a.checkProject(s.info, at)
+}
+
+// hostStamp is ScheduleFileStamp for a file of the device itself.
+func (a *Agent) hostStamp(dir, name string) (string, error) {
+	p, err := a.tools.HostPath(dir, name)
+	if err != nil {
+		return "", errors.New("that path cannot be watched: " + err.Error())
+	}
+	st, err := os.Stat(p)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", errors.New("that path cannot be watched")
+	}
+	return fmt.Sprintf("%d-%d-%v", st.ModTime().UnixNano(), st.Size(), st.IsDir()), nil
+}
+
 // StartSchedule starts one agent run in the job's chat. A run ID starts once, also across
 // restarts, because it is on disk in the session log before the model is called.
 func (a *Agent) StartSchedule(t jobs.Target, st jobs.Start) (jobs.Run, error) {
@@ -124,7 +161,11 @@ func (a *Agent) StartSchedule(t jobs.Target, st jobs.Start) (jobs.Run, error) {
 	if s.task != nil {
 		return jobs.Run{}, jobs.ErrBusy
 	}
-	j := &scheduled{zone: st.Zone, id: st.RunID, check: st.Check, quiet: st.Quiet, repeats: st.Repeats, maxTokens: st.MaxTokens, result: make(chan jobs.Result, 1)}
+	at, level := jobPlace(t)
+	if err := a.checkJobPlace(s, at); err != nil {
+		return jobs.Run{}, fmt.Errorf("%w: %v", jobs.ErrUnavailable, err)
+	}
+	j := &scheduled{location: at, access: level, zone: st.Zone, id: st.RunID, check: st.Check, quiet: st.Quiet, repeats: st.Repeats, maxTokens: st.MaxTokens, result: make(chan jobs.Result, 1)}
 	j.text = scheduleBrief(st)
 	title := "Scheduled run"
 	if st.Title != "" {
@@ -301,10 +342,14 @@ func (a *Agent) ProbeSchedule(t jobs.Target, command string) (<-chan jobs.Probe,
 	nonce := strings.ToLower(rand.Text()[:12])
 	quoted := "'" + strings.ReplaceAll(command, "'", `'\''`) + "'"
 	script := fmt.Sprintf("echo raygent-check-%s start\ntimeout -k 5 %d sh -c %s\nprintf '\\nraygent-check-%s %%s\\n' \"$?\"", nonce, int(checkTimeout.Seconds()), quoted, nonce)
-	if _, e = s.prepareCheck(command, AccessMode(t.Access)); e != nil { // the owner's own words are what is judged
+	at, _ := jobPlace(t)
+	if e := a.checkJobPlace(s, at); e != nil {
 		return nil, e
 	}
-	prep, e := s.shellCall(script)
+	if _, e = s.prepareCheck(command, t); e != nil { // the owner's own words are what is judged
+		return nil, e
+	}
+	prep, e := s.shellCall(script, at)
 	if e != nil {
 		return nil, e
 	}
@@ -343,13 +388,17 @@ func readProbe(output, nonce string) jobs.Probe {
 }
 
 // shellCall prepares a command for the chat's own shell, away from its working folder.
-func (s *session) shellCall(command string) (*tools.Prepared, error) {
+func (s *session) shellCall(command string, at Location) (*tools.Prepared, error) {
 	name, args := s.shellArgs(command)
 	tool := s.tool(name)
 	if tool == nil {
 		return nil, errors.New("this chat has no shell to check with")
 	}
-	return tool.Prepare(s.a.tools.NewSession(string(s.info.ID), s.tainted), args)
+	ts := s.a.tools.NewSession(string(s.info.ID), s.tainted)
+	ts.OnHost = func() bool { return at == OnHost && s.a.boxLocation(s.info.Mode) != OnHost }
+	ts.Folder = s.tsess.Folder
+	ts.ReadsOnly = s.tsess.ReadsOnly
+	return tool.Prepare(ts, args)
 }
 
 func (s *session) shellArgs(command string) (name, args string) {
@@ -360,18 +409,29 @@ func (s *session) shellArgs(command string) (name, args string) {
 // checkCommand says now what would stop a condition command later.
 func (s *session) checkCommand(command string) error {
 	s.mu.Lock()
-	mode := s.modeLocked()
+	t := jobs.Target{Access: string(s.ownModeLocked()), Location: string(s.ownLocationLocked())}
 	s.mu.Unlock()
-	_, err := s.prepareCheck(command, mode)
+	_, err := s.prepareCheck(command, t)
 	return err
 }
 
 // prepareCheck decides a condition command. A change that the owner approved when setting the
 // schedule up stays approved while access is at least as wide as it was then.
-func (s *session) prepareCheck(command string, then AccessMode) (*tools.Prepared, error) {
-	prep, err := s.shellCall(command)
+func (s *session) prepareCheck(command string, t jobs.Target) (*tools.Prepared, error) {
+	at, level := jobPlace(t)
+	then := level
+	if t.Location == "" {
+		then = AccessMode(t.Access) // from before locations: rank knows its names
+		if then == AccessAsk {
+			then = accessEach
+		}
+	}
+	prep, err := s.shellCall(command, at)
 	if err != nil {
 		return nil, err
+	}
+	if prep.Refuse != "" {
+		return nil, errors.New("the condition command cannot run there: " + prep.Refuse)
 	}
 	name, args := s.shellArgs(command)
 	rs := s.rulesSession()
@@ -379,14 +439,17 @@ func (s *session) prepareCheck(command string, then AccessMode) (*tools.Prepared
 	d := s.a.decider.Decide(prep.Rule, rs)
 	effect := tools.Classify(name, args, prep)
 	s.mu.Lock()
-	mode := s.modeLocked()
+	mode := s.ownModeLocked()
 	s.mu.Unlock()
-	v := decidePolicy(policyInput{Rule: d, Mode: mode, Folder: true, Effect: effect, Approved: effect != tools.EffectExternal && d.Action == rules.Allow && mode.rank() >= then.rank()})
+	if level != "" && level.rank() < mode.rank() {
+		mode = level
+	}
+	v := decidePolicy(policyInput{Rule: d, Mode: mode, Folder: true, Effect: effect, Approved: effect != tools.EffectExternal && effect != tools.EffectAdmin && d.Action == rules.Allow && mode.rank() >= then.rank()})
 	switch {
 	case v.Action == rules.Allow:
 		return prep, nil
-	case effect == tools.EffectExternal:
-		return nil, errors.New("a condition command cannot publish or act on another machine")
+	case effect == tools.EffectExternal, effect == tools.EffectAdmin:
+		return nil, errors.New("a condition command cannot publish, act on another machine or ask for administrator rights")
 	case d.Action == rules.Deny:
 		return nil, errors.New("the condition command is denied: " + d.Reason)
 	}
@@ -447,10 +510,13 @@ func (a *Agent) ScheduleFileStamp(t jobs.Target, name string) (string, error) {
 		return "", e
 	}
 	s.mu.Lock()
-	mode := s.modeLocked()
+	mode := s.ownModeLocked()
 	s.mu.Unlock()
 	if mode == AccessOff {
 		return "", errors.New("file access is off")
+	}
+	if at, _ := jobPlace(t); at == OnHost {
+		return a.hostStamp(cmp.Or(t.Project, a.toolCfg.HostStart()), name)
 	}
 	rel := strings.TrimPrefix(path.Clean("/"+strings.TrimPrefix(name, "/work/")), "/")
 	root := t.Project

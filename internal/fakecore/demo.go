@@ -275,7 +275,7 @@ func demoBuild(g *stage) {
 }
 
 func demoEdit(g *stage) {
-	g.s.info.Mode, g.s.info.Project, g.s.info.ProjectAccess, g.s.info.ProjectNetwork = core.ModeCoder, "~/code/demo-app", core.AccessFull, "pasta"
+	g.s.info.Mode, g.s.info.Project, g.s.info.Location, g.s.info.Access = core.ModeCoder, "~/code/demo-app", core.OnHost, core.AccessFull
 	g.steps("Fix the cache that returns expired items", "Find the cause", "Fix it with a test", "Run the tests")
 	g.step(0, "active", "")
 	g.text("I'll read the cache and its callers first.")
@@ -447,7 +447,7 @@ func (c *Core) showcase() {
 		g := &stage{c: c, s: s, ctx: ctx, at: at}
 		c.mu.Unlock()
 		if mode == core.ModeCoder {
-			s.info.Project, s.info.ProjectAccess, s.info.ProjectNetwork = "~/code/demo-app", core.AccessFull, "pasta"
+			s.info.Project, s.info.Location, s.info.Access = "~/code/demo-app", core.OnHost, core.AccessFull
 		}
 		g.say(core.Event{Type: core.EvUser, Text: title})
 		g.say(core.Event{Type: core.EvState, State: core.StateRunning})

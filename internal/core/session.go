@@ -12,7 +12,6 @@ import (
 
 	"github.com/apv022/raygent/internal/llm"
 	"github.com/apv022/raygent/internal/rules"
-	"github.com/apv022/raygent/internal/runner"
 	"github.com/apv022/raygent/internal/tools"
 )
 
@@ -36,11 +35,11 @@ type session struct {
 	reminders     []string          // shown during a task, not yet in the history; protected by mu
 	approvedLater map[string]Answer // answers to approvals an unattended run left, protected by mu
 
-	mu         sync.Mutex
-	info       SessionInfo
-	term       int
-	projectRev string
-	log        *sessionLog
+	mu        sync.Mutex
+	info      SessionInfo
+	term      int
+	accessRev string // changes with every choice of location or level
+	log       *sessionLog
 
 	// The fixed prompt prefix.
 	system string
@@ -151,6 +150,7 @@ func (s *session) snapshot() SessionInfo {
 	defer s.mu.Unlock()
 	info := s.info
 	info.PendingGrants = s.pending
+	info.Location, info.Access = s.ownLocationLocked(), s.ownModeLocked().shown()
 	info.Offer = s.offerInfoLocked()
 	info.WaitingApprovals = s.a.approvals.waitingFor(info.ID)
 	if info.ChatParent != "" && info.State == StateConfirming {
@@ -271,6 +271,12 @@ type projectSandbox interface {
 	Remove(context.Context, string, string) error
 }
 
+// projectsOnly reports the UI's runner, whose Coder tasks always name a project.
+func (a *Agent) projectsOnly() bool {
+	_, ok := a.toolCfg.Sandbox.(projectSandbox)
+	return ok
+}
+
 // newSession creates a session, its log and its fixed prompt prefix.
 func (a *Agent) newSession(ctx context.Context, ns NewSession) (*session, error) {
 	if ns.Origin == "" {
@@ -280,11 +286,12 @@ func (a *Agent) newSession(ctx context.Context, ns NewSession) (*session, error)
 	if err != nil {
 		return nil, err
 	}
-	if ns.ProjectAccess != "" {
-		_, ok := a.toolCfg.Sandbox.(*runner.Projects)
-		if _, valid := AccessLabels[ns.ProjectAccess]; !valid || !ok || ns.Project == "" || ns.Dispatch != nil || mode != ModeCoder {
-			return nil, errors.New("choose an access level on a dedicated Coder project")
-		}
+	if ns.ProjectAccess != "" && (oldAccess(string(ns.ProjectAccess)) == AccessOff || ns.Project == "" || ns.Dispatch != nil || mode != ModeCoder) {
+		return nil, errors.New("choose an access level on a dedicated Coder project")
+	}
+	choice, err := a.newChoice(ns, mode)
+	if err != nil {
+		return nil, err
 	}
 	grants, err := tools.ParseGrants(ns.Grants)
 	if err != nil {
@@ -295,7 +302,7 @@ func (a *Agent) newSession(ctx context.Context, ns NewSession) (*session, error)
 		a:    a,
 		term: 1,
 		info: SessionInfo{
-			StreamEpoch: randomHex(16), ProjectAccess: ns.ProjectAccess,
+			StreamEpoch: randomHex(16), Location: choice.Location, Access: choice.Access,
 			ID:     newID(a.node),
 			Title:  a.red.String(title(ns.Prompt)),
 			Owner:  a.node,
@@ -312,7 +319,18 @@ func (a *Agent) newSession(ctx context.Context, ns NewSession) (*session, error)
 		},
 	}
 	if mode != ModeChat {
-		if projects, ok := a.toolCfg.Sandbox.(projectSandbox); ok {
+		if choice.Location == OnHost && a.toolCfg.Host != nil {
+			if len(grants) != 0 && a.projectsOnly() {
+				return nil, errors.New("Chat grants cannot be attached to a Coder task")
+			}
+			if ns.Project != "" {
+				if s.info.Project, err = hostProject(ns.Project); err != nil {
+					return nil, err
+				}
+			} else if a.projectsOnly() {
+				return nil, errors.New("choose a project folder on the device for this Coder task")
+			}
+		} else if projects, ok := a.toolCfg.Sandbox.(projectSandbox); ok {
 			if ns.Project == "" || ns.Origin != OriginClient || ns.Parent != "" {
 				return nil, errors.New("choose a project on the runner for this Coder task")
 			}
@@ -399,6 +417,12 @@ func (s *session) initToolSession(a *Agent) {
 		defer s.mu.Unlock()
 		return s.modeLocked() != AccessFull
 	}
+	s.tsess.OnHost = func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.locationLocked() == OnHost && a.boxLocation(s.info.Mode) != OnHost
+	}
+	s.tsess.Folder = s.info.Project
 	s.tsess.CanRead = func(path string) bool {
 		return a.decider.Decide(rules.Call{Tool: "read", Path: path}, s.rulesSession()).Action != rules.Deny
 	}

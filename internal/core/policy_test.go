@@ -16,8 +16,8 @@ import (
 	"github.com/apv022/raygent/internal/tools"
 )
 
-// Kinds of call, by what they do. want is the answer in Ask Every Time, Ask Before Changes,
-// Full Access and with access off: a(llow), ?(ask), x(deny).
+// Kinds of call, by what they do. want is the answer in the old Ask Every Time, Always Ask,
+// Full Access, with access off and in Read Only: a(llow), ?(ask), x(deny).
 func TestPolicyTable(t *testing.T) {
 	yes := rules.Decision{Action: rules.Allow}
 	short := map[rules.Action]string{rules.Allow: "a", rules.Confirm: "?", rules.Deny: "x"}
@@ -26,28 +26,29 @@ func TestPolicyTable(t *testing.T) {
 		in   policyInput
 		want string
 	}{
-		{"shell read", policyInput{Rule: yes, Folder: true, Effect: tools.EffectRead}, "?aax"},
-		{"first look into a SolDrive", policyInput{Rule: yes, Folder: true, FirstLook: true, Effect: tools.EffectRead}, "??ax"},
-		{"shell change", policyInput{Rule: yes, Folder: true, Effect: tools.EffectChange}, "??ax"},
-		{"push", policyInput{Rule: yes, Folder: true, Effect: tools.EffectExternal}, "???x"},
-		{"own app read", policyInput{Rule: yes, Effect: tools.EffectRead}, "?aaa"},
-		{"own app write", policyInput{Rule: yes, Effect: tools.EffectChange}, "??a?"},
-		{"message to someone", policyInput{Rule: yes, Effect: tools.EffectExternal}, "????"},
-		{"reviewed change", policyInput{Rule: yes, Effect: tools.EffectChange, Review: "sure?"}, "??a?"},
-		{"reviewed read", policyInput{Rule: yes, Effect: tools.EffectRead, Review: "sure?"}, "??a?"},
-		{"bookkeeping", policyInput{Rule: yes, NoRule: true, Effect: tools.EffectRead}, "aaaa"},
-		{"skill", policyInput{Rule: yes, NoRule: true, Effect: tools.EffectChange}, "?aaa"},
-		{"reminder", policyInput{Rule: yes, NoRule: true, Effect: tools.EffectNotes}, "?aaa"},
-		{"scheduled work", policyInput{Rule: yes, NoRule: true, Effect: tools.EffectChange, Review: "set up?"}, "??a?"},
-		{"rule denies", policyInput{Rule: rules.Decision{Action: rules.Deny}, Effect: tools.EffectRead}, "xxxx"},
-		{"rule denies, approved", policyInput{Rule: rules.Decision{Action: rules.Deny}, Approved: true}, "xxxx"},
-		{"rule asks", policyInput{Rule: rules.Decision{Action: rules.Confirm}, Effect: tools.EffectRead}, "????"},
-		{"rule asks, approved", policyInput{Rule: rules.Decision{Action: rules.Confirm}, Effect: tools.EffectRead, Approved: true}, "aaaa"},
-		{"push, approved", policyInput{Rule: yes, Folder: true, Effect: tools.EffectExternal, Approved: true}, "aaax"},
-		{"secret leaves", policyInput{Rule: yes, Effect: tools.EffectRead, Secret: true, Approved: true}, "????"},
+		{"shell read", policyInput{Rule: yes, Folder: true, Effect: tools.EffectRead}, "?aaxa"},
+		{"first look into a SolDrive", policyInput{Rule: yes, Folder: true, FirstLook: true, Effect: tools.EffectRead}, "??ax?"},
+		{"shell change", policyInput{Rule: yes, Folder: true, Effect: tools.EffectChange}, "??axx"},
+		{"sudo", policyInput{Rule: yes, Folder: true, Effect: tools.EffectAdmin}, "???xx"},
+		{"push", policyInput{Rule: yes, Folder: true, Effect: tools.EffectExternal}, "???xx"},
+		{"own app read", policyInput{Rule: yes, Effect: tools.EffectRead}, "?aaaa"},
+		{"own app write", policyInput{Rule: yes, Effect: tools.EffectChange}, "??a?x"},
+		{"message to someone", policyInput{Rule: yes, Effect: tools.EffectExternal}, "????x"},
+		{"reviewed change", policyInput{Rule: yes, Effect: tools.EffectChange, Review: "sure?"}, "??a?x"},
+		{"reviewed read", policyInput{Rule: yes, Effect: tools.EffectRead, Review: "sure?"}, "??a??"},
+		{"bookkeeping", policyInput{Rule: yes, NoRule: true, Effect: tools.EffectRead}, "aaaaa"},
+		{"skill", policyInput{Rule: yes, NoRule: true, Effect: tools.EffectChange}, "?aaax"},
+		{"reminder", policyInput{Rule: yes, NoRule: true, Effect: tools.EffectNotes}, "?aaaa"},
+		{"scheduled work", policyInput{Rule: yes, NoRule: true, Effect: tools.EffectChange, Review: "set up?"}, "??a?x"},
+		{"rule denies", policyInput{Rule: rules.Decision{Action: rules.Deny}, Effect: tools.EffectRead}, "xxxxx"},
+		{"rule denies, approved", policyInput{Rule: rules.Decision{Action: rules.Deny}, Approved: true}, "xxxxx"},
+		{"rule asks", policyInput{Rule: rules.Decision{Action: rules.Confirm}, Effect: tools.EffectRead}, "?????"},
+		{"rule asks, approved", policyInput{Rule: rules.Decision{Action: rules.Confirm}, Effect: tools.EffectRead, Approved: true}, "aaaaa"},
+		{"push, approved", policyInput{Rule: yes, Folder: true, Effect: tools.EffectExternal, Approved: true}, "aaaxx"},
+		{"secret leaves", policyInput{Rule: yes, Effect: tools.EffectRead, Secret: true, Approved: true}, "?????"},
 	} {
 		got := ""
-		for _, m := range []AccessMode{AccessAsk, AccessChanges, AccessFull, AccessOff} {
+		for _, m := range []AccessMode{accessEach, AccessAsk, AccessFull, AccessOff, AccessRead} {
 			c.in.Mode = m
 			got += short[decidePolicy(c.in).Action]
 		}
@@ -84,7 +85,7 @@ func TestAccessIsTheSameOnEverySurface(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		call func(surface) llm.ToolCall
-		want string // ask, changes, full
+		want string // the old Ask Every Time, Always Ask, Full Access
 	}{
 		{"read a file", sh("cat notes.md"), "?aa"},
 		{"edit a file", sh("sed -i s/a/b/ notes.md"), "??a"},
@@ -113,7 +114,7 @@ func TestAccessIsTheSameOnEverySurface(t *testing.T) {
 				continue // the Workbox refuses a script with a key in it at every level
 			}
 			got := ""
-			for _, m := range []AccessMode{AccessAsk, AccessChanges, AccessFull} {
+			for _, m := range []AccessMode{accessEach, AccessAsk, AccessFull} {
 				got += onSurface(t, s.mode, s.project, s.zone, s.job, m, c.call(s))
 			}
 			if got != c.want {
@@ -145,9 +146,7 @@ func onSurface(t *testing.T, mode Mode, project bool, zone string, job bool, lev
 		// The fixture box is not a real Projects box, so the task's level is set here.
 		for _, s := range a.sessions {
 			s.mu.Lock()
-			if project {
-				s.info.ProjectAccess = level
-			}
+			s.info.Access = level
 			s.mu.Unlock()
 		}
 		return call(c)(r)
@@ -156,7 +155,7 @@ func onSurface(t *testing.T, mode Mode, project bool, zone string, job bool, lev
 	if job {
 		steps = append([]func(llm.Request) llm.Response{say("ready")}, steps...)
 	}
-	st := &memAccess{m: level, chosen: true}
+	st := &memAccess{}
 	sc := &script{steps: steps}
 	box := &recRunner{}
 	var err error
@@ -227,7 +226,7 @@ func TestOwnerAnswersASkippedStep(t *testing.T) {
 	for _, ans := range []Answer{AnswerOnce, AnswerDeny} {
 		e := newAccessAgent(t, say("ready"), call(push), say("Everything else is done. The invitation waits for you."), call(push), call(push), say("Invited"))
 		ctx := t.Context()
-		if _, err := e.a.SetChatAccess(ctx, "full"); err != nil {
+		if _, err := setAll(ctx, e.a, "full"); err != nil {
 			t.Fatal(err)
 		}
 		info, _ := e.drive(t, "hello", "")
@@ -358,7 +357,7 @@ func TestABatchStopsWithRevokedProjectAccess(t *testing.T) {
 	info, _, _ := run(t, a, "hi")
 	s, _ := a.get(info.ID)
 	s.mu.Lock()
-	s.info.Project, s.info.ProjectAccess = "/fixture", AccessOff
+	s.info.Project, s.info.Access = "/fixture", AccessOff
 	s.mu.Unlock()
 	if err := a.boxAllowed(s); err == nil {
 		t.Fatal("files are still open to the batch")

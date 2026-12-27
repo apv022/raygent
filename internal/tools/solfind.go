@@ -39,7 +39,7 @@ func (c Config) solApps() SolApps {
 var appNotes = map[string]string{
 	"tasks":    "Use title with due (YYYY-MM-DD, the owner's date) and time, not quick. Look with tasks.list or tasks.search first when the task may exist already. A due task is the owner's reminder.",
 	"calendar": "start like 2026-12-30T14:00 is wall time in zone, so pass the owner's zone. For \"next\" or \"upcoming\", use calendar.agenda from now to far enough ahead and leave out what is over; answers are in UTC with tz beside them.",
-	"files":    "SolDrive files are also at /work in the shell when this chat has one: use the shell to read, edit or sort many files, and these actions for sharing, versions, trash, offloading and online-only files.",
+	"files":    "SolDrive files are also on the shell's disk when this chat has one (the runner state says where): use the shell to read, edit or sort many files, and these actions for sharing, versions, trash, offloading and online-only files.",
 	"notes":    "Notes are Markdown files in SolDrive/Notes, so the shell can edit many at once.",
 	"sol":      "Sol itself. Only its reads are here; the owner changes Sol's settings in the Sol app.",
 }

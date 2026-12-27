@@ -11,12 +11,12 @@ import (
 	"github.com/apv022/raygent/internal/runner"
 )
 
-// chatAccess shows (GET) or sets (POST) the selected runner's Chat access level
-// (docs/CHAT-ACCESS.md). Setting it needs the owner's own UI on this device: no Sol agent, a
-// same-origin JSON request with the settings header, from this device's person. The level is
-// applied and stored by the runner itself; a runner that can't be reached is an error, never a
-// reason to describe or change this device instead.
-func (a *App) chatAccess(w http.ResponseWriter, r *http.Request) {
+// access shows (GET) or sets (POST) where a session works and how freely, or, without a session,
+// what new work on the selected device starts with (docs/EXECUTION.md). Setting it needs the
+// owner's own UI on this device: no Sol agent, a same-origin JSON request with the settings
+// header, from this device's person. The runner itself applies and stores it; one that can't be
+// reached is an error, never a reason to describe or change this device instead.
+func (a *App) access(w http.ResponseWriter, r *http.Request) {
 	ac, ok := a.cfg.Core.(core.AccessController)
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Method == http.MethodPost && !a.ownerAccess(r) {
@@ -24,42 +24,33 @@ func (a *App) chatAccess(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !ok {
-		http.Error(w, "The selected runner cannot show Chat access. Update Raygent there.", http.StatusConflict)
+		http.Error(w, "The selected device cannot show access. Update Raygent there.", http.StatusConflict)
 		return
 	}
-	if id := r.URL.Query().Get("project"); id != "" {
-		if len(id) > 128 || r.Header.Get("Sol-Agent") != "" {
-			http.Error(w, "Invalid task.", 403)
-			return
-		}
-		r = r.WithContext(core.WithProjectAccess(r.Context(), core.SessionID(id)))
+	id := r.URL.Query().Get("session")
+	if id != "" && (len(id) > 128 || r.Header.Get("Sol-Agent") != "") {
+		http.Error(w, "Invalid conversation.", http.StatusForbidden)
+		return
 	}
 	var (
 		st  core.AccessState
 		err error
 	)
 	if r.Method == http.MethodPost {
-		var in struct {
-			Mode     string `json:"mode"`
-			Revision string `json:"revision"`
-		}
+		var in core.AccessChange
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 512))
 		dec.DisallowUnknownFields()
-		if dec.Decode(&in) != nil || dec.Decode(new(any)) != io.EOF {
-			http.Error(w, "Choose an access level.", http.StatusBadRequest)
-			return
-		}
-		if _, err := core.ParseAccess(in.Mode); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		if dec.Decode(&in) != nil || dec.Decode(new(any)) != io.EOF || in.Access == "" && in.Location == "" {
+			http.Error(w, "Choose a location or an access level.", http.StatusBadRequest)
 			return
 		}
 		if in.Revision == "" {
-			http.Error(w, "Open Chat access again to verify the runner.", http.StatusConflict)
+			http.Error(w, "Open the access control again to check the device.", http.StatusConflict)
 			return
 		}
-		st, err = ac.SetChatAccess(core.WithAccessRevision(r.Context(), in.Revision), in.Mode)
+		st, err = ac.SetAccess(r.Context(), core.SessionID(id), in)
 	} else {
-		st, err = ac.ChatAccess(r.Context())
+		st, err = ac.Access(r.Context(), core.SessionID(id))
 	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)

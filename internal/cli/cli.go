@@ -60,14 +60,19 @@ commands:
   import-plan DIR      inspect OpenCode Markdown locally without importing anything
   --runner auto|local|DEVICE  place immediately after ask, run or tui
   ask <prompt>         send one prompt to the main model and stream the answer
-  tui [--dir DIR] [prompt]
+  tui [--on ...] [--access ...] [--dir DIR] [prompt]
                        the terminal UI (what plain raygent opens)
   kokoro install [--yes]  show optional Linux x64 pack requirements or approve download here
   chatgpt login|status|logout
                        opt-in: sign in with ChatGPT so your plan pays (no fallback)
-  run [--dev-unsandboxed] [--auto] [prompt]
+  run [--on host|podman] [--access read|ask|full] [--dir DIR] [prompt]
                        run the agent in this terminal: tools, rules, confirmations.
-                       With no prompt, read prompts interactively.
+                       With no prompt, read prompts interactively. It prints the
+                       device, location and access level before it starts.
+    --on               host: this device as your normal user. podman: a container.
+                       Default: your choice for new work (Host until you choose)
+    --access           read: changes are refused. ask: changes wait for your yes.
+                       full: ordinary work runs without asking
   web [--dev-unsandboxed] [--auto] [--listen ADDR] [--public ADDR]
                        run the agent with its web UI (no Sol needed); prints a
                        sign-in link. Default 127.0.0.1:8795
@@ -328,7 +333,7 @@ func cmdAsk(ctx context.Context, g globals, args []string, env Env) error {
 	}
 	if target != nil {
 		env.Stdin = nil
-		return runOn(ctx, target, env, prompt)
+		return runOn(ctx, target, env, prompt, core.WorkChoice{})
 	}
 	l, err := load(g, env)
 	if err != nil {

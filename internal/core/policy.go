@@ -58,6 +58,10 @@ func decidePolicy(in policyInput) policyResult {
 	if in.Mode == AccessOff && in.Folder {
 		return deny("the owner revoked file and shell access here: nothing was run. Say that access is revoked and that the owner can choose a level with the access button")
 	}
+	// 2b. Read Only is a refusal, not a question: an older answer does not open it either.
+	if in.Mode == AccessRead && in.Effect != tools.EffectRead && !(in.NoRule && in.Effect == tools.EffectNotes && in.Review == "") {
+		return deny("this conversation is Read Only and this would change something, so nothing was run. Do not look for a way around it. Say what you would do; the owner can choose Always Ask or Full Access with the access control")
+	}
 	// 3. A secret on its way out is never covered by an earlier answer.
 	if in.Secret {
 		r := ask("This call leaves the runner and contains something that looks like a password or key. Check the destination.")
@@ -85,20 +89,23 @@ func decidePolicy(in policyInput) policyResult {
 	if in.Effect == tools.EffectExternal {
 		return ask(reason("this publishes, sends something to someone else or acts on another machine"))
 	}
-	if in.NoRule && in.Review == "" && (in.Effect == tools.EffectRead || in.Mode != AccessAsk) {
+	if in.Effect == tools.EffectAdmin {
+		return ask(reason("this asks for administrator rights on the device"))
+	}
+	if in.NoRule && in.Review == "" && (in.Effect == tools.EffectRead || in.Mode != accessEach) {
 		return allow(in.Rule.Reason)
 	}
 	switch in.Mode {
 	case AccessFull:
 		return allow(label + ": ordinary work runs without asking")
-	case AccessAsk:
+	case accessEach:
 		if in.Effect == tools.EffectRead {
 			return ask(reason("this reads"))
 		}
 		return ask(reason("this may change files or state"))
 	}
 	if in.FirstLook {
-		return ask(reason("this is your SolDrive. Choose a level with the access button and reads stop asking"))
+		return ask(reason("this is your SolDrive. Choose a level with the access control and reads stop asking"))
 	}
 	if in.Effect == tools.EffectRead && in.Review == "" {
 		return allow(label + ": this only reads")

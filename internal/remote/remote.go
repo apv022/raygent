@@ -73,8 +73,7 @@ type request struct {
 	ConfirmI   string                `json:"confirm,omitempty"`
 	Art        *artReq               `json:"art,omitempty"`
 	Grants     []string              `json:"grants,omitempty"`
-	Revision   string                `json:"revision,omitempty"`
-	Access     string                `json:"access,omitempty"`
+	Change     *core.AccessChange    `json:"change,omitempty"`
 	Process    *core.ProcessQuery    `json:"process,omitempty"`
 	Max        int                   `json:"max,omitempty"`
 }
@@ -167,8 +166,8 @@ func serveConn(ctx context.Context, c core.Core, conn net.Conn, caller sol.Calle
 		_ = conn.SetReadDeadline(time.Time{})
 		switch req.M {
 		case "hello", "node", "events", "sessions", "session", "prompt", "prompt-receipt", "wait",
-			"cancel", "confirm", "chat-model", "chat-effort", "chat-compress", "grant_status", "grant", "sol-view", "offer":
-		case "start", "project-start":
+			"cancel", "confirm", "access", "access-set", "chat-model", "chat-effort", "chat-compress", "grant_status", "grant", "sol-view", "offer":
+		case "start", "project-start", "placed-start":
 			if err := validateLocalStart(req); err != nil {
 				writeLine(conn, answer{E: err.Error()})
 				return
@@ -319,6 +318,7 @@ func serveConn(ctx context.Context, c core.Core, conn net.Conn, caller sol.Calle
 func validateLocalStart(q request) error {
 	n := q.New
 	if n == nil || n.Origin != core.OriginClient || n.ProjectDevice != "" ||
+		(q.M == "placed-start" && (n.Location == "" || n.Access == "" || (n.Mode == core.ModeChat) != (n.Project == ""))) ||
 		(q.M == "start" && (n.Mode != core.ModeChat || n.Project != "")) ||
 		(q.M == "project-start" && (n.Mode != core.ModeCoder || n.Project == "")) {
 		return errors.New("choose ordinary Chat or a local Coder project")
@@ -383,36 +383,47 @@ func serve(ctx context.Context, c core.Core, q request) (any, error) {
 			return nil, errors.New("the agent on that device can't change a conversation's tools yet (update Raygent there)")
 		}
 		return g.SetGrants(ctx, q.ID, q.Grants)
-	case "chat-access", "chat-access-set-v2", "project-access", "project-access-set":
-		if q.M == "project-access" || q.M == "project-access-set" {
-			if q.ID == "" {
-				return nil, errNoAccess
-			}
-			ctx = core.WithProjectAccess(ctx, q.ID)
-		}
+	case "access", "access-set", "chat-access", "project-access":
 		if _, ok := c.(Helloer); ok && State(helloOf(ctx, c), nil) != StateReady {
-			return nil, errors.New("select a local, ready runner for Chat access")
+			return nil, errors.New("select a local, ready runner first")
 		}
 		// Only the owner's own devices reach here (ServeConn checks Sol-Self and refuses
-		// agents); the level is stored on this runner and nothing a model reads can call this.
+		// agents); the choice is stored on this runner and nothing a model reads can call this.
 		ac, ok := c.(core.AccessController)
 		if !ok {
 			return nil, errNoAccess
 		}
-		if q.M == "chat-access" || q.M == "project-access" {
-			return ac.ChatAccess(ctx)
+		if q.M == "project-access" && q.ID == "" {
+			return nil, errNoAccess
 		}
-		if q.Revision == "" {
+		if q.M == "chat-access" {
+			q.ID = ""
+		}
+		if q.M != "access-set" {
+			return ac.Access(ctx, q.ID)
+		}
+		if q.Change == nil || q.Change.Revision == "" {
 			return nil, errors.New("check the runner before changing access")
 		}
-		return ac.SetChatAccess(core.WithAccessRevision(ctx, q.Revision), q.Access)
+		return ac.SetAccess(ctx, q.ID, *q.Change)
+	case "chat-access-set-v2", "project-access-set":
+		// A client from before locations cannot show what it would be changing now.
+		return nil, errors.New("update Raygent on the device you are using to change access here. Nothing was changed")
 	case "hello":
 		return helloOf(ctx, c), nil
 	case "sessions":
 		return c.Sessions(ctx)
 	case "session":
 		return c.Session(ctx, q.ID)
-	case "start", "project-start", "project-start-access":
+	case "start", "project-start", "project-start-access", "placed-start":
+		if q.M == "placed-start" { // says where and how freely it runs, which an older runner refuses
+			if q.New == nil || q.New.Dispatch != nil || q.New.Location == "" || q.New.Access == "" {
+				return nil, errors.New("choose where the work runs and its access level")
+			}
+			if q.New.Project == "" {
+				q.M = "start"
+			}
+		}
 		if q.M == "project-start-access" && (q.New == nil || q.New.ProjectAccess == "") {
 			return nil, errors.New("missing project access")
 		}
@@ -681,13 +692,22 @@ func (c *Client) Start(ctx context.Context, s core.NewSession) (info core.Sessio
 			method = "chat-coder-start"
 		}
 	}
+	if s.Location != "" && s.Access != "" && s.Dispatch == nil {
+		method = "placed-start"
+	}
 	if err = c.call(ctx, request{M: method, New: &s}, &info); err != nil {
-		return info, err
+		return info, oldAccessHost(err)
 	}
 	if s.Mode == core.ModeChat && info.Mode != core.ModeChat {
 		_ = c.Cancel(ctx, info.ID)
 		_ = c.Delete(ctx, info.ID)
 		return core.SessionInfo{}, fmt.Errorf("the agent on %s does not support Chat sessions yet; update Raygent there", c.node)
+	}
+	if s.Location != "" && info.Location != s.Location || s.Access != "" && info.Access != s.Access {
+		// An older runner ignores the choice. Working somewhere else is never the answer to that.
+		_ = c.Cancel(ctx, info.ID)
+		_ = c.Delete(ctx, info.ID)
+		return core.SessionInfo{}, fmt.Errorf("the agent on %s cannot choose where work runs yet; update Raygent there. Nothing was kept", c.node)
 	}
 	return info, nil
 }
@@ -854,11 +874,11 @@ func (e *unavailableErr) Unwrap() error { return e.HostError }
 
 func (u Unavailable) Node() string { return u.Name }
 
-// ChatAccess says the chosen runner can't be reached; it never describes this device instead.
-func (u Unavailable) ChatAccess(context.Context) (core.AccessState, error) {
+// Access says the chosen runner can't be reached; it never describes this device instead.
+func (u Unavailable) Access(context.Context, core.SessionID) (core.AccessState, error) {
 	return core.AccessState{}, u.err()
 }
-func (u Unavailable) SetChatAccess(context.Context, string) (core.AccessState, error) {
+func (u Unavailable) SetAccess(context.Context, core.SessionID, core.AccessChange) (core.AccessState, error) {
 	return core.AccessState{}, u.err()
 }
 
@@ -909,41 +929,27 @@ func (c *Client) Coding(ctx context.Context, q coding.Request) (coding.View, err
 
 // GrantStatus reports only the selected host's tools. A disconnected host
 // cannot advertise a grant based on what happens to be installed on the phone.
-// ChatAccess reads the runner's Chat access level and Workbox mount.
-func (c *Client) ChatAccess(ctx context.Context) (out core.AccessState, err error) {
-	q := request{M: "chat-access"}
-	if id := core.AccessProject(ctx); id != "" {
-		q.M, q.ID = "project-access", id
-	}
-	err = c.call(ctx, q, &out)
-	if err != nil && strings.HasPrefix(err.Error(), "unknown request") {
-		err = errNoAccess
-	}
-	return out, err
+func (c *Client) Access(ctx context.Context, id core.SessionID) (out core.AccessState, err error) {
+	return out, oldAccessHost(c.call(ctx, request{M: "access", ID: id}, &out))
 }
 
-// SetChatAccess sets the runner's Chat access level.
-func (c *Client) SetChatAccess(ctx context.Context, mode string) (out core.AccessState, err error) {
-	rev := core.AccessRevision(ctx)
-	if rev == "" {
-		before, e := c.ChatAccess(ctx)
+// SetAccess changes a location or level on the runner that keeps it.
+func (c *Client) SetAccess(ctx context.Context, id core.SessionID, set core.AccessChange) (out core.AccessState, err error) {
+	if set.Revision == "" {
+		before, e := c.Access(ctx, id)
 		if e != nil {
 			return out, e
 		}
-		rev = before.Revision
+		set.Revision = before.Revision
 	}
-	if rev == "" {
-		return out, errNoAccess
-	}
-	q := request{M: "chat-access-set-v2", Access: mode, Revision: rev}
-	if id := core.AccessProject(ctx); id != "" {
-		q.M, q.ID = "project-access-set", id
-	}
-	err = c.call(ctx, q, &out)
+	return out, oldAccessHost(c.call(ctx, request{M: "access-set", ID: id, Change: &set}, &out))
+}
+
+func oldAccessHost(err error) error {
 	if err != nil && strings.HasPrefix(err.Error(), "unknown request") {
-		err = errNoAccess
+		return errNoAccess
 	}
-	return out, err
+	return err
 }
 
 func (c *Client) GrantStatus(ctx context.Context) []tools.GrantInfo {

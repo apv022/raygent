@@ -327,7 +327,7 @@ func TestCorrectionUpdatesMemoryAndTravelsWithTheNextChat(t *testing.T) {
 		say("At 10."), say("unrelated"),
 	}}
 	a := newGrantAgent(t, sc, env)
-	a.access = (&memAccess{m: AccessChanges, chosen: true}).ctl()
+	a.access = (&memAccess{m: AccessAsk, chosen: true}).ctl()
 	ns := NewSession{Prompt: "remember the studio opens at 9", Mode: ModeChat, Grants: []string{"skills"}}
 	info := startWait(t, a, ns)
 	if out := lastTool(sc.reqs[1]); !strings.Contains(out, `"did":"remembered"`) || !strings.Contains(out, `"basis":"stated"`) {

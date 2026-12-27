@@ -144,8 +144,7 @@ func (a *Agent) projectReady(s *session) bool {
 	if s.info.Mode == ModeChat || s.info.Project == "" {
 		return true
 	}
-	p, ok := a.toolCfg.Sandbox.(projectSandbox)
-	return ok && p.Check(string(s.info.ID), s.info.Project) == nil
+	return a.checkProject(s.info, s.ownLocationLocked()) == nil
 }
 
 // lockState takes the exclusive lock on this node's state for the life of the process.

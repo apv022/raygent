@@ -181,7 +181,7 @@ func (t *solDoTool) plan(s *Session, link SolApps, a doArgs, asks int) (*solPlan
 			msg += "Split it into groups of at most " + strconv.Itoa(maxAsks) + ", or use an action that takes many at once"
 		}
 		if sollink.AppOf(spec.Name) == "files" || sollink.AppOf(spec.Name) == "notes" {
-			msg += ". Files and notes are also at /work in the shell, which does many at once"
+			msg += ". Files and notes are also in SolDrive on the shell's disk, which does many at once"
 		}
 		return nil, errors.New(msg)
 	}

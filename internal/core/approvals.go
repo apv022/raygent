@@ -20,7 +20,7 @@ import (
 // accessGrant is an "always" answer: one part of a tools.Scope, in one place, valid at the
 // level it was given at and any wider one.
 type accessGrant struct {
-	Place string     `json:"place"` // "chat", "project:<path>" or "terminal"
+	Place string     `json:"place"` // "chat", "project:<path>" or "terminal", with "host " before it on Host
 	Part  string     `json:"part"`
 	Mode  AccessMode `json:"mode"`
 	Saved time.Time  `json:"saved"`
@@ -171,13 +171,17 @@ func (st *approvalStore) waitingFor(id SessionID) []ConfirmInfo {
 
 // placeLocked is where an "always" answer of this session applies.
 func (s *session) placeLocked() string {
+	at := ""
+	if s.locationLocked() == OnHost && s.a.boxLocation(s.info.Mode) != OnHost {
+		at = "host " // an answer for a container says nothing about the device itself
+	}
 	switch {
 	case s.info.Mode == ModeChat:
-		return "chat"
+		return at + "chat"
 	case s.info.Project != "":
-		return "project:" + s.info.Project
+		return at + "project:" + s.info.Project
 	}
-	return "terminal"
+	return at + "terminal"
 }
 
 // approvedLocked reports whether the owner already answered for scope, and uses up an answer

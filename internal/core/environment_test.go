@@ -70,7 +70,7 @@ func TestChatUsesTheOwnersSol(t *testing.T) {
 	w := fakesol.New()
 	stop := w.Approve(true) // the owner, in the Sol Inbox
 	defer stop()
-	a, sc := newSolAgent(t, w.API("raygent"), &memAccess{},
+	a, sc := newSolAgent(t, w.API("raygent"), &memAccess{drive: true, old: AccessAsk},
 		call(tc("a", "sol_find", map[string]string{"query": "plants that need water"})),
 		call(tc("b", "sol_do", map[string]string{"action": "zeta.plants"})),
 		call(tc("c", "sol_do", map[string]any{"action": "zeta.add", "items": []any{map[string]string{"name": "fern"}, map[string]string{"name": "moss"}}})),
@@ -83,10 +83,16 @@ func TestChatUsesTheOwnersSol(t *testing.T) {
 		t.Fatalf("%d plants", n)
 	}
 	prefix := sc.reqs[0].Messages[0].Content
-	for _, want := range []string{"Runner: homelab", "/work is the owner's SolDrive", "Access level now: Ask Before Changes",
+	for _, want := range []string{"Device: homelab",
 		"laptop (reachable, hosts raycut-studio)", "pixel (offline)", "- zeta: actions such as", "- gitbox", "notes-api on homelab", "sol_find", "sol_do"} {
 		if !strings.Contains(prefix, want) {
 			t.Errorf("prompt lacks %q", want)
+		}
+	}
+	msgs := sc.reqs[0].Messages
+	for _, want := range []string{"PODMAN", "/work is the owner's SolDrive", "Access: Always Ask"} {
+		if !strings.Contains(msgs[len(msgs)-1].Content, want) {
+			t.Errorf("runner state lacks %q", want)
 		}
 	}
 	for _, d := range append(w.Me.Devices, w.Friend.Devices...) {

@@ -76,11 +76,15 @@ type SessionInfo struct {
 	ModelOverride string     `json:"model_override,omitempty"`
 	StreamEpoch   string     `json:"stream_epoch,omitempty"`
 	Project       string     `json:"project,omitempty"`
-	ProjectAccess AccessMode `json:"project_access,omitempty"`
-	ID            SessionID  `json:"id"`
-	Title         string     `json:"title"`
-	Owner         string     `json:"owner"` // node name
-	Origin        Origin     `json:"origin"`
+	ProjectAccess AccessMode `json:"project_access,omitempty"` // the level of a task from before Access
+	// Location and Access are where this session's commands run and how freely. A session from
+	// before v0.3.34 has none in its log; clients see what applies to it.
+	Location Location   `json:"location,omitempty"`
+	Access   AccessMode `json:"access,omitempty"`
+	ID       SessionID  `json:"id"`
+	Title    string     `json:"title"`
+	Owner    string     `json:"owner"` // node name
+	Origin   Origin     `json:"origin"`
 	// Mode is chat or coder. Sessions from before modes load as coder and keep the tools
 	// their log recorded, never more.
 	Mode Mode `json:"mode,omitempty"`
@@ -144,6 +148,7 @@ const (
 	EvRetry        EventType = "retry"         // Text: a model call is being retried
 	EvNotice       EventType = "notice"        // Notice: a process, schedule or hook reported into this chat
 	EvOffer        EventType = "offer"         // Offer: a one-tap suggestion (task, reminder, schedule, skill)
+	EvAccess       EventType = "access"        // Text: the owner changed where this session works or how freely
 )
 
 // Event is one thing that happened in a session. Seq increases by one per
@@ -384,7 +389,11 @@ type NewSession struct {
 	Dispatch      *Dispatch  `json:"dispatch,omitempty"`
 	RequestID     string     `json:"request_id,omitempty"`
 	Project       string     `json:"project,omitempty"`
-	ProjectAccess AccessMode `json:"project_access,omitempty"`
+	ProjectAccess AccessMode `json:"project_access,omitempty"` // from clients older than Access
+	// Location and Access are the owner's choice for this session; empty takes the device's
+	// choice for new work.
+	Location      Location   `json:"location,omitempty"`
+	Access        AccessMode `json:"access,omitempty"`
 	ProjectDevice string     `json:"project_device,omitempty"`
 	Prompt        string     `json:"prompt"`
 	Origin        Origin     `json:"origin"`

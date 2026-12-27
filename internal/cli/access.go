@@ -15,7 +15,6 @@ import (
 
 	"github.com/apv022/raygent/internal/config"
 	"github.com/apv022/raygent/internal/core"
-	"github.com/apv022/raygent/internal/preview"
 	"github.com/apv022/raygent/internal/runner"
 )
 
@@ -124,8 +123,8 @@ func chatWorkbox(p config.Paths, cfg *config.Config) (*runner.Podman, string) {
 	return box, kind
 }
 
-// accessFile is where the runner keeps its Chat access level: node-local settings, never in
-// SolDrive and never mounted in a Workbox.
+// accessFile is where the device keeps what new work starts with, and the level its older Chats
+// share: node-local settings, never in SolDrive and never mounted in a Workbox.
 func accessFile(p config.Paths) string {
 	drive := config.SolDrive()
 	if drive != "" {
@@ -135,9 +134,14 @@ func accessFile(p config.Paths) string {
 }
 
 type accessRecord struct {
-	Mode     string `toml:"mode"`
+	// Mode is the one level all Chats had until v0.3.33: ask, changes, full or off. It is kept as
+	// it was, for the Chats that still follow it and for an older Raygent.
+	Mode     string `toml:"mode,omitempty"`
 	Scope    string `toml:"scope"`
 	Revision string `toml:"revision"`
+	// Location and Access are what new chats and tasks start with.
+	Location string `toml:"location,omitempty"`
+	Access   string `toml:"access,omitempty"`
 }
 
 // Bind consent to the actual directory, including replacement at the same path.
@@ -168,46 +172,62 @@ func accessScope(p config.Paths) (string, error) {
 	return "soldrive:" + drive + ":" + id, nil
 }
 
-func loadAccess(p config.Paths) (core.AccessMode, bool, string, error) {
-	scope, err := accessScope(p)
-	if err != nil {
-		return core.AccessOff, false, "", err
-	}
+func readAccess(p config.Paths) (r accessRecord, rev string, err error) {
 	f := accessFile(p)
 	if realPath(f) != f || underDir(config.SolDrive(), f) {
-		return core.AccessOff, false, "", errors.New("unsafe Chat access path")
+		return r, "", errors.New("unsafe Chat access path")
 	}
 	b, err := os.ReadFile(f)
-	rev := fmt.Sprintf("%x", sha256.Sum256(append([]byte(scope+"\x00"), b...)))
+	rev = fmt.Sprintf("%x", sha256.Sum256(b))
 	if errors.Is(err, os.ErrNotExist) {
-		return core.DefaultAccess, false, rev, nil // every Chat has its shell from the start
+		return r, rev, nil
 	}
+	if err == nil {
+		_, err = toml.Decode(string(b), &r)
+	}
+	if err == nil && r.Revision == "" {
+		err = errors.New("the stored access choice is damaged")
+	}
+	return r, rev, err
+}
+
+// LoadAccess reads what the owner chose on this device. The older Chats' level holds only for
+// the drive it was given for. An unreadable choice opens nothing.
+func LoadAccess(p config.Paths) (core.StoredAccess, error) {
+	out := core.StoredAccess{Chats: core.AccessOff, ChatsChosen: true}
+	r, rev, err := readAccess(p)
+	out.Revision = rev
 	if err != nil {
-		return core.AccessOff, false, rev, err
+		return out, err
 	}
-	var r accessRecord
-	if _, err := toml.Decode(string(b), &r); err != nil {
-		return core.AccessOff, false, rev, err
-	}
-	if r.Scope != scope || r.Revision == "" {
-		return core.AccessOff, false, rev, nil
-	}
-	m, err := core.ParseAccess(r.Mode)
-	return m, true, rev, err
-}
-
-func LoadAccess(p config.Paths) (core.AccessMode, bool, error) {
-	m, chosen, _, err := loadAccess(p)
-	return m, chosen, err
-}
-
-func SaveAccess(p config.Paths, m core.AccessMode) error {
-	if _, err := core.ParseAccess(string(m)); err != nil {
-		return err
+	if r.Access != "" || r.Location != "" {
+		l, e1 := core.ParseLocation(r.Location)
+		m, e2 := core.ParseAccess(r.Access)
+		if e1 != nil || e2 != nil {
+			return out, errors.New("the stored access choice is damaged")
+		}
+		out.New = core.WorkChoice{Location: l, Access: m}
 	}
 	scope, err := accessScope(p)
-	if err != nil && m != core.AccessOff {
+	switch {
+	case err != nil: // the drive changed or is gone: older Chats stay shut, new work is separate
+	case r.Mode == "":
+		out.Chats, out.ChatsChosen = core.AccessAsk, false
+	case r.Scope == scope:
+		out.Chats = core.OldAccess(r.Mode)
+	}
+	return out, nil
+}
+
+// SaveAccess stores what new work starts with and leaves the older Chats' level alone.
+func SaveAccess(p config.Paths, c core.WorkChoice) error {
+	r, _, err := readAccess(p)
+	if err != nil {
 		return err
+	}
+	r.Location, r.Access, r.Revision = string(c.Location), string(c.Access), rand.Text()
+	if r.Scope == "" {
+		r.Scope, _ = accessScope(p)
 	}
 	f := accessFile(p)
 	dir := filepath.Dir(f)
@@ -218,7 +238,7 @@ func SaveAccess(p config.Paths, m core.AccessMode) error {
 		return errors.New("unsafe Chat access directory")
 	}
 	var b bytes.Buffer
-	if err := toml.NewEncoder(&b).Encode(accessRecord{Mode: string(m), Scope: scope, Revision: rand.Text()}); err != nil {
+	if err := toml.NewEncoder(&b).Encode(r); err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(dir, ".access-*")
@@ -236,50 +256,30 @@ func SaveAccess(p config.Paths, m core.AccessMode) error {
 	return os.Rename(tmp.Name(), f)
 }
 
-// chatAccess connects the core's access levels to this runner's store and Workbox.
-func chatAccess(p config.Paths, box *runner.Podman, kind string, previews *preview.Manager) *core.ChatAccess {
+// chatAccess connects the core to this device's store and Chat Workbox.
+func chatAccess(p config.Paths, box *runner.Podman, kind string) *core.ChatAccess {
 	initial, initErr := accessScope(p)
-	verify := func() error {
-		cur, err := accessScope(p)
-		if initErr != nil || err != nil || initial != cur {
-			return errors.New("runner drive unavailable or changed. Restart the runner and check the mount")
-		}
-		return nil
-	}
-	return &core.ChatAccess{
+	ac := &core.ChatAccess{
 		Drive: kind == "soldrive",
-		Load: func() (core.AccessMode, bool, string, error) {
-			if err := verify(); err != nil {
-				return core.AccessOff, false, "", err
+		Load: func() (core.StoredAccess, error) {
+			st, err := LoadAccess(p)
+			if cur, e := accessScope(p); initErr != nil || e != nil || initial != cur {
+				st.Chats, st.ChatsChosen = core.AccessOff, true // another drive than the one agreed to
 			}
-			return loadAccess(p)
+			return st, err
 		},
-		Save: func(m core.AccessMode) error {
-			if err := verify(); err != nil && m != core.AccessOff {
-				return err
-			}
-			return SaveAccess(p, m)
-		},
+		Save: func(c core.WorkChoice) error { return SaveAccess(p, c) },
 		Describe: func(ctx context.Context, s *core.AccessState) {
 			s.Root, s.RootKind, s.Network = box.Root(), kind, box.Network
 			s.ReadOnly, s.Hidden = box.Protected()
 			s.Container = strings.TrimSpace(box.ContainerName())
-			if s.Reason != "" {
-				return
-			}
 			if err := box.Status(ctx); err != nil {
-				s.Reason = err.Error()
-				return
+				s.Available, s.Reason = false, err.Error()
 			}
-			s.Available = true
-		},
-		Tighten: func(ctx context.Context) error {
-			if previews != nil {
-				for _, st := range previews.List() {
-					_ = previews.Stop(st.ID)
-				}
-			}
-			return box.Stop(ctx)
 		},
 	}
+	if ac.Drive {
+		ac.DriveDir = box.Root()
+	}
+	return ac
 }

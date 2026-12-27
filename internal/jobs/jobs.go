@@ -39,7 +39,8 @@ type Event struct {
 }
 type Target struct {
 	Owner, Device, Node, Session, Project, Network, Mode, Model, Scope string
-	Access                                                             string `json:",omitempty"` // the level when the owner last set the job up
+	Access                                                             string `json:",omitempty"` // the level the schedule was made with
+	Location                                                           string `json:",omitempty"` // host or podman; missing from before there was a choice
 }
 type Job struct {
 	Target

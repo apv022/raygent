@@ -284,6 +284,17 @@ func (s *Set) WriteRaw(ctx context.Context, sess *Session, chat bool, path strin
 	return err
 }
 
+// HostStart is where a session on Host starts without a project.
+func (c *Config) HostStart() string { return c.hostPlace().start }
+
+// HostPath is a path of the device as the file tools would use it, dir being where it starts.
+func (s *Set) HostPath(dir, name string) (string, error) {
+	p := s.cfg.hostPlace()
+	p.start = dir
+	r, _, err := p.path(nil, name, false)
+	return r, err
+}
+
 // checkHost refuses the files no tool may touch on this machine: keys, the rules, the state of
 // sessions and commands, and Sol's own. p must be resolved.
 func (c *Config) checkHost(p string, write bool) error {

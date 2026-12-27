@@ -205,7 +205,6 @@ type Agent struct {
 	accessID     string
 	accessChange sync.Mutex
 	accessMu     sync.Mutex
-	accessGen    int64 // bumped by every SetChatAccess
 
 	stateLock *os.File // held while this process may resume interrupted tasks
 	approvals *approvalStore
@@ -443,9 +442,8 @@ func (a *Agent) Start(ctx context.Context, ns NewSession) (SessionInfo, error) {
 	}
 	a.mu.Unlock()
 	a.startTaskLocked(s, []followUp{{text: ns.Prompt, zone: Zone(ctx)}})
-	info := s.info
 	s.mu.Unlock()
-	return info, nil
+	return s.snapshot(), nil
 }
 
 // Prompt sends a follow-up prompt, queued if a task is running.
@@ -464,12 +462,8 @@ func (a *Agent) Prompt(ctx context.Context, id SessionID, text string) error {
 	}
 
 	if s.info.Mode != ModeChat {
-		if p, ok := a.toolCfg.Sandbox.(projectSandbox); ok {
-			if err := p.Check(string(id), s.info.Project); err != nil {
-				return err
-			}
-		} else if s.info.Project != "" {
-			return errors.New("reopen the project on its original Coder runner")
+		if err := a.checkProject(s.info, s.ownLocationLocked()); err != nil {
+			return err
 		}
 	}
 	if a.ctx.Err() != nil {

@@ -8,29 +8,29 @@ import (
 	"github.com/apv022/raygent/internal/core"
 )
 
-// ChatAccess reads the selected runner's Chat access level: this device's agent when it runs
-// its own, else the chosen runner over Sol. An unreachable runner is reported, never replaced.
-func (h *hotCore) ChatAccess(ctx context.Context) (core.AccessState, error) {
+// Access reads where a session of the selected runner works and how freely, or with an empty id
+// what new work there starts with. An unreachable runner is reported, never replaced.
+func (h *hotCore) Access(ctx context.Context, id core.SessionID) (core.AccessState, error) {
 	h.settingsMu.Lock()
 	defer h.settingsMu.Unlock()
 	ac, err := h.accessTarget()
 	if err != nil {
 		return core.AccessState{}, err
 	}
-	st, err := ac.ChatAccess(ctx)
+	st, err := ac.Access(ctx, id)
 	h.nameRunner(&st)
 	return st, err
 }
 
-// SetChatAccess sets the selected runner's Chat access level, on that runner.
-func (h *hotCore) SetChatAccess(ctx context.Context, mode string) (core.AccessState, error) {
+// SetAccess changes it, on that runner.
+func (h *hotCore) SetAccess(ctx context.Context, id core.SessionID, c core.AccessChange) (core.AccessState, error) {
 	h.settingsMu.Lock()
 	defer h.settingsMu.Unlock()
 	ac, err := h.accessTarget()
 	if err != nil {
 		return core.AccessState{}, err
 	}
-	st, err := ac.SetChatAccess(ctx, mode)
+	st, err := ac.SetAccess(ctx, id, c)
 	h.nameRunner(&st)
 	return st, err
 }
@@ -43,9 +43,9 @@ func (h *hotCore) accessTarget() (core.AccessController, error) {
 		return ac, nil
 	}
 	if why != nil {
-		return nil, fmt.Errorf("no runner can run Chat now: %v", why)
+		return nil, fmt.Errorf("nothing can run here now: %v", why)
 	}
-	return nil, errors.New("set up a model on the selected runner first; Chat access belongs to the runner")
+	return nil, errors.New("set up a model on the selected device first; access belongs to the device that does the work")
 }
 
 func (h *hotCore) nameRunner(st *core.AccessState) {

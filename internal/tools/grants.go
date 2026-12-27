@@ -287,6 +287,9 @@ func (s *Set) GrantStatus(ctx context.Context) []GrantInfo {
 			if box, ok := s.cfg.Runner.(*runner.Podman); ok {
 				gi.Detail = box.Description()
 			}
+			if s.cfg.Host != nil && s.cfg.Host.Status().Available {
+				break // the shell works on the device whatever Podman says
+			}
 			if s.cfg.Runner == nil {
 				gi.Available, gi.Reason = false, "no runner configured"
 			} else if err := s.cfg.Runner.Status(ctx); err != nil {

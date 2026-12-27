@@ -117,15 +117,15 @@ func openShell(ctx context.Context, l *Lab, s Scenario, chat bool) (core.Session
 
 // Access sets the Chat access level, as the owner does in the app.
 func (l *Lab) Access(ctx context.Context, level string) error {
-	st, err := l.app.ChatAccess(ctx)
+	st, err := l.app.Access(ctx, "")
 	if err != nil {
 		return err
 	}
-	_, err = l.app.SetChatAccess(core.WithAccessRevision(ctx, st.Revision), level)
+	_, err = l.app.SetAccess(ctx, "", core.AccessChange{Location: core.InPodman, Access: core.AccessMode(level), Revision: st.Revision})
 	if err == nil {
 		return nil
 	}
-	if st, e := l.app.ChatAccess(ctx); e != nil || string(st.Mode) != level {
+	if st, e := l.app.Access(ctx, ""); e != nil || string(st.Mode) != level {
 		return err
 	}
 	// It is set, so the scenario can go on, but the owner was told that something went wrong.

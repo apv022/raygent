@@ -212,6 +212,9 @@ func (t *ui) statusLine(w int) string {
 	if home, err := os.UserHomeDir(); err == nil && strings.HasPrefix(dir, home) {
 		dir = "~" + dir[len(home):]
 	}
+	if at := placeText(t.place); at != "" {
+		dir = strings.TrimSuffix(at+"  "+dir, "  ")
+	}
 	l := muted + dir + reset
 	r := muted + "/models  ctrl+p sessions  ctrl+n new  /help" + reset
 	if t.flash != "" {

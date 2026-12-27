@@ -97,7 +97,8 @@ type settings struct {
 	agentMD   string
 	agentName string
 	agentIcon string
-	access    core.AccessMode // the synthetic runner's Chat access level; empty: default
+	access    map[core.SessionID]core.WorkChoice // the synthetic device's access choices; "" is new work
+	accessRev int
 }
 
 var devices = []map[string]any{{"id": "dev-desktop", "name": "Desk (synthetic, offline)", "online": false}}
@@ -257,51 +258,67 @@ func (c devCore) Prompt(ctx context.Context, id core.SessionID, text string) err
 	return c.Core.Prompt(ctx, id, text)
 }
 
-// ChatAccess is the synthetic runner's Chat access panel (fixture: no Workbox runs here).
-func (c devCore) ChatAccess(ctx context.Context) (core.AccessState, error) {
+// Access is the synthetic device's access control (fixture: no command runs here).
+func (c devCore) Access(ctx context.Context, id core.SessionID) (core.AccessState, error) {
 	if err := c.unavailable(); err != nil {
 		return core.AccessState{}, err
 	}
-	if id := core.AccessProject(ctx); id != "" {
-		return c.projectAccess(ctx, id)
-	}
 	c.set.mu.Lock()
-	m := c.set.access
-	c.set.mu.Unlock()
-	st := core.AccessState{Revision: "fixture-" + string(m), Node: "laptop", Mode: m, Root: "/home/runner/SolDrive", RootKind: "soldrive",
-		ReadOnly: []string{"Raygent", "Shared", ".solignore"}, Hidden: []string{".sol", "Raypass"},
-		Container: "raygent-workbox-v2", Available: true}
-	if m == "" {
-		st.Mode, st.Default = core.DefaultAccess, true
+	defer c.set.mu.Unlock()
+	choice, chosen := c.set.access[id]
+	project := ""
+	if id != "" {
+		s, err := c.Session(ctx, id)
+		if err != nil {
+			return core.AccessState{}, err
+		}
+		project = s.Project
+		if !chosen {
+			choice = core.WorkChoice{Location: s.Location, Access: s.Access}
+		}
 	}
-	st.Label = core.AccessLabels[st.Mode]
+	if choice.Location == "" {
+		choice.Location = core.OnHost
+	}
+	if choice.Access == "" {
+		choice.Access = core.AccessAsk
+	}
+	st := core.AccessState{Session: id, Revision: fmt.Sprintf("fixture-%s-%d", id, c.set.accessRev), Node: "laptop", Location: choice.Location, LocationLabel: core.LocationLabels[choice.Location],
+		Mode: choice.Access, Label: core.AccessLabels[choice.Access], Default: id == "" && !chosen, Available: true, Network: true, Root: "/home/runner", RootKind: "home",
+		Locations: []core.LocationInfo{
+			{Location: core.OnHost, Label: "Host", Available: true, Detail: "This device itself, as runner: your files, tools, services and Sol."},
+			{Location: core.InPodman, Label: "Podman", Available: true, Detail: "A container apart from the device, offline, with SolDrive at /work."}}}
+	if project != "" {
+		st.Project, st.Root, st.RootKind = id, project, "project"
+		st.Locations[1].Detail = "A container of this task alone, with the project at /work and internet access."
+	} else if choice.Location == core.InPodman {
+		st.Root, st.RootKind, st.Network, st.Container = "/home/runner/SolDrive", "soldrive", false, "raygent-workbox-v2"
+		st.ReadOnly, st.Hidden = []string{"Raygent", "Shared", ".solignore"}, []string{".sol", "Raypass"}
+	}
 	return st, nil
 }
 
-// projectAccess is the panel of one Coder task, at the level the demo task runs at.
-func (c devCore) projectAccess(ctx context.Context, id core.SessionID) (core.AccessState, error) {
-	s, err := c.Session(ctx, id)
+func (c devCore) SetAccess(ctx context.Context, id core.SessionID, set core.AccessChange) (core.AccessState, error) {
+	now, err := c.Access(ctx, id)
 	if err != nil {
 		return core.AccessState{}, err
 	}
-	m := s.ProjectAccess
-	if m == "" {
-		m = core.AccessFull
+	if set.Revision != now.Revision {
+		return core.AccessState{}, errors.New("the runner or its access changed meanwhile. Look again, then choose")
 	}
-	return core.AccessState{Project: id, Root: s.Project, RootKind: "project", Node: "laptop", Network: true, Mode: m, Label: core.AccessLabels[m],
-		Available: true, Revision: "fixture-" + string(id)}, nil
-}
-
-func (c devCore) SetChatAccess(ctx context.Context, mode string) (core.AccessState, error) {
-	if err := c.unavailable(); err != nil {
-		return core.AccessState{}, err
+	next := core.WorkChoice{Location: now.Location, Access: now.Mode}
+	if set.Location != "" {
+		next.Location = set.Location
 	}
-	m, err := core.ParseAccess(mode)
-	if err != nil {
-		return core.AccessState{}, err
+	if set.Access != "" {
+		next.Access = set.Access
 	}
 	c.set.mu.Lock()
-	c.set.access = m
+	if c.set.access == nil {
+		c.set.access = map[core.SessionID]core.WorkChoice{}
+	}
+	c.set.access[id] = next
+	c.set.accessRev++
 	c.set.mu.Unlock()
-	return c.ChatAccess(ctx)
+	return c.Access(ctx, id)
 }

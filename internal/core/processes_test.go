@@ -263,7 +263,7 @@ func TestNarrowingStopsChatProcesses(t *testing.T) {
 	if ps := liveOf(t, e.a, info.ID); len(ps) != 1 {
 		t.Fatal(ps)
 	}
-	if _, err := e.a.SetChatAccess(t.Context(), string(AccessChanges)); err != nil {
+	if _, err := setAll(t.Context(), e.a, string(AccessAsk)); err != nil {
 		t.Fatal(err)
 	}
 	if ps := liveOf(t, e.a, info.ID); len(ps) != 0 {

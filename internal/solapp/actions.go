@@ -243,7 +243,9 @@ func (a *App) actAsk(ctx context.Context, c sol.Call) (any, error) {
 	if c.DryRun {
 		return map[string]any{"dry_run": true, "would": "start a session and wait for its answer"}, nil
 	}
-	info, err := a.cfg.Core.Start(ctx, core.NewSession{Prompt: p, Origin: core.OriginClient, Mode: mode})
+	ns := core.NewSession{Prompt: p, Origin: core.OriginClient, Mode: mode}
+	contain(c, &ns)
+	info, err := a.cfg.Core.Start(ctx, ns)
 	if err != nil {
 		return nil, apiError(err)
 	}
@@ -257,6 +259,14 @@ func (a *App) actAsk(ctx context.Context, c sol.Call) (any, error) {
 	return map[string]any{"session": info.ID, "answer": answer}, nil
 }
 
+// contain keeps work that another program asked for off the device itself: only the owner's own
+// interfaces start work on Host.
+func contain(c sol.Call, ns *core.NewSession) {
+	if !c.Caller.Self || c.Caller.IsAgent() {
+		ns.Location = core.InPodman
+	}
+}
+
 func (a *App) actStart(ctx context.Context, c sol.Call) (any, error) {
 	var in struct {
 		Zone          string          `json:"zone"`
@@ -266,7 +276,9 @@ func (a *App) actStart(ctx context.Context, c sol.Call) (any, error) {
 		Project       string          `json:"project"`
 		ProjectDevice string          `json:"project_device"`
 		ProjectAccess core.AccessMode `json:"project_access"`
-		Grants        *[]string       `json:"grants"` // omitted or null: the app's defaults; [] means none on purpose
+		Location      core.Location   `json:"location"` // host or podman; empty: the owner's choice for new work
+		Access        core.AccessMode `json:"access"`   // read, ask or full; likewise
+		Grants        *[]string       `json:"grants"`   // omitted or null: the app's defaults; [] means none on purpose
 	}
 	if err := c.Decode(&in); err != nil {
 		return nil, sol.Errorf("bad_request", "bad arguments")
@@ -296,8 +308,13 @@ func (a *App) actStart(ctx context.Context, c sol.Call) (any, error) {
 	if in.Project != "" && (!c.Caller.Self || c.Caller.IsAgent() || mode != core.ModeCoder) {
 		return nil, sol.ErrForbidden
 	}
-	info, err := a.cfg.Core.Start(ctx, core.NewSession{RequestID: in.RequestID, Prompt: p, Project: in.Project, ProjectDevice: in.ProjectDevice, ProjectAccess: in.ProjectAccess, Origin: core.OriginClient, Mode: mode, Grants: grants,
-		NoDefaultGrants: in.Grants != nil && len(grants) == 0})
+	if (in.Location != "" || in.Access != "") && (!c.Caller.Self || c.Caller.IsAgent()) {
+		return nil, sol.ErrForbidden
+	}
+	ns := core.NewSession{RequestID: in.RequestID, Prompt: p, Project: in.Project, ProjectDevice: in.ProjectDevice, ProjectAccess: in.ProjectAccess, Origin: core.OriginClient, Mode: mode, Grants: grants,
+		Location: in.Location, Access: in.Access, NoDefaultGrants: in.Grants != nil && len(grants) == 0}
+	contain(c, &ns)
+	info, err := a.cfg.Core.Start(ctx, ns)
 	if err != nil {
 		return nil, apiError(err)
 	}

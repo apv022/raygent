@@ -307,11 +307,12 @@ func (r *replay) entry(e entry) {
 		}
 		ev.Type, ev.Artifact = EvArtifact, e.Artifact
 	case "project_access":
-		s.info.ProjectAccess, s.projectRev = AccessMode(e.Text), e.RequestID
-		if _, ok := AccessLabels[s.info.ProjectAccess]; !ok {
-			s.info.ProjectAccess = AccessOff
-		}
+		s.info.ProjectAccess, s.accessRev = AccessMode(e.Text), e.RequestID // v0.3.33 and older
 		return
+	case entAccess:
+		s.replayAccess(e)
+		r.flushOutstanding()
+		ev.Type, ev.Text = EvAccess, placeLabel(WorkChoice{s.info.Location, s.info.Access})
 	case entReminder:
 		r.reminder(e)
 		return

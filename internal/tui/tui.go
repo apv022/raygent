@@ -37,7 +37,10 @@ type Options struct {
 	Prompt string
 	// WorkDir is shown in the status line.
 	WorkDir string
-	Project string // optional app-owned isolated Coder project
+	Project string // the folder a Coder task on a shared Raygent works on
+	// Want is what this command was told about where work runs and how freely; empty fields take
+	// the device's choice for new work.
+	Want core.WorkChoice
 }
 
 // Run takes over the terminal until the person quits.
@@ -59,8 +62,9 @@ func Run(ctx context.Context, c core.Core, o Options) error {
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	t := &ui{c: c, o: o, out: out, keys: make(chan key, 64), evs: make(chan streamUpdate, 256), msgs: make(chan string, 8), defaultModel: o.Model, do: make(chan func(), 8), models: make(chan controlReply, 1), ctx: ctx}
+	t := &ui{c: c, o: o, out: out, keys: make(chan key, 64), evs: make(chan streamUpdate, 256), msgs: make(chan string, 8), defaultModel: o.Model, do: make(chan func(), 8), models: make(chan controlReply, 1), ctx: ctx, want: o.Want}
 	t.resize()
+	t.readPlace()
 	go t.readKeys(in)
 	winch := make(chan os.Signal, 1)
 	signal.Notify(winch, syscall.SIGWINCH)
@@ -179,6 +183,7 @@ type ui struct {
 	w, h int
 
 	cur          core.SessionID
+	want, place  core.WorkChoice // for the next session, and what holds now
 	follow       context.CancelFunc
 	followGen    uint64
 	streamStatus string
@@ -245,6 +250,7 @@ func (t *ui) reset(id core.SessionID) {
 	t.cur = id
 	t.clearTranscript()
 	t.streamStatus = ""
+	t.readPlace()
 	if id == "" {
 		return
 	}
@@ -373,6 +379,9 @@ func (t *ui) apply(e core.Event) {
 		if e.Type == core.EvWaiting {
 			push(&block{kind: bNotice, tone: "warn", text: "The task ended before it read this. Send it again if you still want it: " + e.Text})
 		}
+	case core.EvAccess:
+		push(&block{kind: bNotice, text: "Now on " + e.Text})
+		t.readPlace()
 	case core.EvCompacted:
 		push(&block{kind: bNotice, text: "Earlier messages were summarised to save context."})
 	case core.EvState:
@@ -437,7 +446,15 @@ func (t *ui) send(text string) {
 		if t.o.Remote && t.o.Project == "" {
 			mode = core.ModeChat
 		}
-		info, err := t.c.Start(t.ctx, core.NewSession{Mode: mode, Project: t.o.Project, Prompt: text, Origin: core.OriginClient})
+		// What the status line shows is what starts, also when the device's choice changed since.
+		ns := core.NewSession{Mode: mode, Project: t.o.Project, Prompt: text, Origin: core.OriginClient, Location: t.place.Location, Access: t.place.Access}
+		if t.want.Location != "" {
+			ns.Location = t.want.Location
+		}
+		if t.want.Access != "" {
+			ns.Access = t.want.Access
+		}
+		info, err := t.c.Start(t.ctx, ns)
 		if err != nil {
 			t.input = []rune(text)
 			t.cursor = len(t.input)
@@ -460,7 +477,7 @@ func (t *ui) send(text string) {
 	}
 }
 
-const help = "/new  /resume  /status  /plan  /ps  /continue  /sessions  /models  /model <name>  /compress  /skill  /memory  /help  /exit   ·   enter send · alt+enter newline · esc stop · ctrl+n new · ctrl+p sessions · pgup/pgdn scroll · ctrl+c interrupt · twice to quit"
+const help = "/new  /resume  /status  /on host|podman  /access read|ask|full  /plan  /ps  /continue  /sessions  /models  /model <name>  /compress  /skill  /memory  /help  /exit   ·   enter send · alt+enter newline · esc stop · ctrl+n new · ctrl+p sessions · pgup/pgdn scroll · ctrl+c interrupt · twice to quit"
 
 func (t *ui) command(cmd string) bool {
 	switch strings.Fields(cmd)[0] {
@@ -471,9 +488,11 @@ func (t *ui) command(cmd string) bool {
 	case "/exit", "/quit":
 		t.quit = true
 	case "/status":
-		t.blocks = append(t.blocks, &block{kind: bNotice, text: fmt.Sprintf("Runner %s · model %s · session %s · %s", t.o.Node, t.o.Model, t.cur, t.state)})
+		t.blocks = append(t.blocks, &block{kind: bNotice, text: fmt.Sprintf("Runner %s · %s · model %s · session %s · %s", t.o.Node, placeText(t.place), t.o.Model, t.cur, t.state)})
 	case "/", "/help":
 		t.blocks = append(t.blocks, &block{kind: bNotice, text: help})
+	case "/on", "/access":
+		t.setPlace(cmd)
 	case "/plan":
 		t.blocks = append(t.blocks, &block{kind: bNotice, text: planText(t.plan)})
 	case "/ps":

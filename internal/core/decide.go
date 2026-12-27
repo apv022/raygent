@@ -45,6 +45,10 @@ func (a *Agent) runCall(ctx context.Context, s *session, t *task, c llm.ToolCall
 		return "not run: " + err.Error()
 	}
 
+	if prep.Refuse != "" {
+		return a.reject(s, info, "not run: "+prep.Refuse)
+	}
+
 	// Rules first. Raygent's own bookkeeping needs none, and grants nothing.
 	d := rules.Decision{Action: rules.Allow, Reason: prep.NoRule}
 	if prep.NoRule == "" {
@@ -59,7 +63,7 @@ func (a *Agent) runCall(ctx context.Context, s *session, t *task, c llm.ToolCall
 		}
 	}
 	s.mu.Lock()
-	projectBox := s.info.Project != ""
+	own := s.info.Project != "" || s.info.Mode == ModeChat // file calls of such a session act in its folder
 	s.mu.Unlock()
 	s.mu.Lock()
 	stuck := t.stuckLocked(ToolCallInfo{Tool: c.Name, Arguments: c.Arguments})
@@ -73,7 +77,7 @@ func (a *Agent) runCall(ctx context.Context, s *session, t *task, c llm.ToolCall
 
 	effect := tools.Classify(c.Name, c.Arguments, prep)
 	in := policyInput{Rule: d, NoRule: prep.NoRule != "", Effect: effect, Review: prep.ConfirmOnce,
-		Folder: prep.Folder || prep.Rule.Tool == "shell" || projectBox && prep.NoRule == "" && fileRule(prep.Rule.Tool) && c.Name != "memory",
+		Folder: prep.Folder || prep.Rule.Tool == "shell" || own && prep.NoRule == "" && fileRule(prep.Rule.Tool) && c.Name != "memory",
 		Secret: a.leaksSecret(c, prep, effect)}
 	scope := tools.ApprovalScope(c.Name, c.Arguments, prep, effect)
 	if d.Action == rules.Confirm {
@@ -83,13 +87,12 @@ func (a *Agent) runCall(ctx context.Context, s *session, t *task, c llm.ToolCall
 			scope.Parts[i] = "rule " + strings.Join(d.Rules, ", ") + ": " + p
 		}
 	}
-	chat := s.info.Mode == ModeChat
 	var gate accessGate
 	for {
 		gate = s.gate(t)
 		in.Mode = gate.mode
-		in.FirstLook = chat && in.Folder && a.unchosenDrive()
 		s.mu.Lock()
+		in.FirstLook = in.Folder && s.unchosenDriveLocked()
 		in.Approved = !in.Secret && d.Action != rules.Deny && s.approvedLocked(t, gate.mode, scope)
 		s.mu.Unlock()
 		v := decidePolicy(in)
@@ -144,20 +147,6 @@ type accessGate struct {
 	narrow int64 // how often access had been narrowed by then
 }
 
-// modeLocked is the session's access level now. One answer for every surface: Chat follows the
-// runner's Chat level, a Coder task its own, and everything else (the terminal) runs at Full
-// Access under the rules. A Coder task without a choice runs at Full Access too.
-func (s *session) modeLocked() AccessMode {
-	switch {
-	case s.info.Mode == ModeChat && s.a.access != nil:
-		m, _ := s.a.accessMode()
-		return m
-	case s.info.Project != "" && s.info.ProjectAccess != "":
-		return s.info.ProjectAccess
-	}
-	return AccessFull
-}
-
 func (s *session) gate(t *task) accessGate {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -180,7 +169,7 @@ func fileRule(tool string) bool { return tool == "read" || tool == "write" || to
 // leaksSecret reports a call that leaves the runner and carries something the redactor knows
 // or recognises as a secret.
 func (a *Agent) leaksSecret(c llm.ToolCall, prep *tools.Prepared, effect tools.Effect) bool {
-	leaves := effect == tools.EffectExternal || prep.Rule.Tool == "fetch" || prep.Rule.Tool == "shell" && tools.UsesNetwork(tools.ScriptOf(c.Name, c.Arguments))
+	leaves := effect == tools.EffectExternal || prep.Rule.Tool == "fetch" || prep.Rule.Tool == "shell" && tools.UsesNetwork(tools.ScriptOf(c.Name, c.Arguments), prep.Env)
 	return leaves && a.red.String(c.Arguments) != c.Arguments
 }
 

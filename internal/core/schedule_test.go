@@ -82,7 +82,7 @@ func TestScheduledTurn(t *testing.T) {
 func TestScheduledChatUsesCurrentWorkbox(t *testing.T) {
 	e := newAccessAgent(t, call(runCall("manual", "touch fixture")), say("ready"), call(runCall("scheduled", "touch fixture"), runCall("read", "pwd")), say("ok"), call(runCall("revoked", "touch fixture")), say("off"))
 	ctx := t.Context()
-	if _, err := e.a.SetChatAccess(ctx, "full"); err != nil {
+	if _, err := setAll(ctx, e.a, "full"); err != nil {
 		t.Fatal(err)
 	}
 	s, _ := e.drive(t, "test", "")
@@ -91,7 +91,7 @@ func TestScheduledChatUsesCurrentWorkbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, level := range []string{"full", "off"} {
-		if _, err := e.a.SetChatAccess(ctx, level); err != nil {
+		if _, err := setAll(ctx, e.a, level); err != nil {
 			t.Fatal(err)
 		}
 		job, err := e.a.StartSchedule(target, jobs.Start{RunID: rand.Text(), Prompt: "test"})

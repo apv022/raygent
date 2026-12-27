@@ -8,6 +8,7 @@
 package fakecore
 
 import (
+	"cmp"
 	"context"
 	_ "embed"
 	"errors"
@@ -150,7 +151,7 @@ func (c *Core) Start(_ context.Context, ns core.NewSession) (core.SessionInfo, e
 	s := c.newSession(title(ns.Prompt), c.node, ns.Origin)
 	s.info.Tainted = ns.Tainted
 	s.info.Mode = mode
-	s.info.Project, s.info.ProjectAccess = ns.Project, ns.ProjectAccess
+	s.info.Project, s.info.Location, s.info.Access = ns.Project, cmp.Or(ns.Location, core.OnHost), cmp.Or(ns.Access, core.AccessAsk)
 	if ns.Project != "" {
 		s.info.ProjectNetwork = "pasta"
 	}

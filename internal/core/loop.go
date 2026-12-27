@@ -320,6 +320,7 @@ func (a *Agent) tailLocked(s *session, t *task) string {
 		b.WriteString("Current clock for this turn: UTC " + now.UTC().Format(time.RFC3339) + " (ask local zone if it matters).")
 	}
 	b.WriteByte('\n')
+	b.WriteString(a.placeText(s))
 	if s.info.Mode == ModeChat {
 		if r := strings.TrimSpace(a.coderReceipt(s.info.ID)); r != "" {
 			b.WriteString(r + "\n")

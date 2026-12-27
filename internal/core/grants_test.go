@@ -480,7 +480,7 @@ func TestResumeChatWithAutomaticTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := sc.reqs[1]
-	if !strings.Contains(r.Messages[0].Content, "You have a shell on the selected runner") || !strings.Contains(strings.Join(toolNames(r), ","), "tasks") {
+	if !strings.Contains(r.Messages[0].Content, "You have a shell and files on the selected device") || !strings.Contains(strings.Join(toolNames(r), ","), "tasks") {
 		t.Fatal("old tool-free instructions persisted")
 	}
 }

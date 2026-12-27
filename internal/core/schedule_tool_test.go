@@ -66,7 +66,7 @@ func newScheduleEnv(t *testing.T, level string, steps ...func(llm.Request) llm.R
 	t.Cleanup(m.Close)
 	e := &scheduleEnv{accessEnv: &accessEnv{sc: &script{steps: steps}, st: &memAccess{}, sol: &fakeSol{}}, m: m, host: &ownHost{}, dir: t.TempDir()}
 	e.start(t, t.TempDir())
-	if _, err := e.a.SetChatAccess(t.Context(), level); err != nil {
+	if _, err := setAll(t.Context(), e.a, level); err != nil {
 		t.Fatal(err)
 	}
 	return e
@@ -113,9 +113,9 @@ func TestSchedulePermissions(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		args map[string]any
-		want string // questions in Ask Every Time, Ask Before Changes, Full Access
-	}{{"reminder", remind, "100"}, {"work", work, "110"}, {"condition command", probe, "110"}, {"list", map[string]any{"action": "list"}, "000"}} {
-		for i, level := range []string{"ask", "changes", "full"} {
+		want string // questions at Always Ask, at Full Access and in Read Only
+	}{{"reminder", remind, "000"}, {"work", work, "100"}, {"condition command", probe, "100"}, {"list", map[string]any{"action": "list"}, "000"}} {
+		for i, level := range []string{"ask", "full", "read"} {
 			e := newScheduleEnv(t, level, call(plan(c.args)), say("Done"))
 			info, err := e.a.Start(WithZone(t.Context(), "America/Los_Angeles"), NewSession{Mode: ModeChat, Grants: []string{"run"}, Prompt: "please"})
 			if err != nil {
@@ -138,7 +138,8 @@ func TestSchedulePermissions(t *testing.T) {
 			if c.name == "work" && asks == 1 && (!strings.Contains(summary, "every weekday at 08:00 (America/Los_Angeles)") || !strings.Contains(summary, "Check the backups")) {
 				t.Error("summary:", summary)
 			}
-			if got := e.list(t); c.name != "list" && len(got) != 1 {
+			refused := level == "read" && c.name != "reminder" // running tools later is a change
+			if got := e.list(t); c.name != "list" && (len(got) == 1) == refused {
 				t.Errorf("%s at %s: %d schedules", c.name, level, len(got))
 			}
 		}
@@ -276,7 +277,7 @@ func TestScheduledWorkRunsTheNewLoop(t *testing.T) {
 }
 
 func TestConditionCommandInTheChatsShell(t *testing.T) {
-	e := newScheduleEnv(t, "changes", say("ready"))
+	e := newScheduleEnv(t, "ask", say("ready"))
 	info, _ := e.drive(t, "hello", "")
 	target, err := e.host.Inspect(string(info.ID), "")
 	if err != nil {
@@ -304,7 +305,7 @@ func TestConditionCommandInTheChatsShell(t *testing.T) {
 		t.Fatal("published")
 	}
 	for _, level := range []string{"ask", "off"} {
-		if _, err := e.a.SetChatAccess(t.Context(), level); err != nil {
+		if _, err := setAll(t.Context(), e.a, level); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := e.a.ProbeSchedule(target, "touch x"); err == nil {
@@ -461,7 +462,7 @@ func TestScheduleBudgetStopsARun(t *testing.T) {
 }
 
 func TestOfferedReminder(t *testing.T) {
-	e := newScheduleEnv(t, "changes",
+	e := newScheduleEnv(t, "ask",
 		call(tc("o", "offer", map[string]any{"kind": "reminder", "topic": "photos for Sam", "text": "Remind you on 4 January about Sam's photos?", "tool": "schedule",
 			"args": map[string]any{"action": "create", "kind": "reminder", "text": "Send Sam the photos", "in": "3 days"}})),
 		say("Remind you on 4 January about Sam's photos?"), say("Set."))

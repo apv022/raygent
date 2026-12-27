@@ -56,6 +56,12 @@ type CoreOptions struct {
 	// Log receives the process log; nil discards.
 	Log     io.Writer
 	Verbose bool
+	// HostDir is where new sessions on Host start, "" for the owner's home.
+	HostDir string
+	// Location and Access are the owner's choice for the sessions of this command; empty takes
+	// the device's choice for new work.
+	Location core.Location
+	Access   core.AccessMode
 	// NoResume leaves work that a restart cut off alone, for one-shot commands.
 	NoResume bool
 }
@@ -295,7 +301,15 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 	box, rootKind := chatWorkbox(l.paths, l.cfg)
 	opts.Tools.Runner = box
 	opts.Tools.Previews = &preview.Manager{Launch: box.LaunchPreview, Reserved: reservedPorts()}
-	opts.Access = chatAccess(l.paths, box, rootKind, opts.Tools.Previews)
+	opts.Access = chatAccess(l.paths, box, rootKind)
+	// Host: this device as its ordinary user (docs/EXECUTION.md). Raygent's own files stay shut
+	// to its tools there too.
+	if h, err := sandbox.User(filepath.Join(l.paths.StateDir, "sessions", ".keeper")); err != nil {
+		opts.Tools.NoHost = err.Error()
+	} else {
+		opts.Tools.Host, opts.Tools.HostDir = h, o.HostDir
+	}
+	opts.Tools.Private = append(opts.Tools.Private, sollink.StateDir(), l.paths.ConfigDir)
 	opts.Tools.Web.AllowLocal = l.cfg.Web.AllowLocal
 	if u := l.cfg.Web.SearchURL; u != "" {
 		p, err := websearch.NewSearXNG(u, tools.WebClient(opts.Tools.Web))
@@ -357,12 +371,12 @@ func BuildCore(o CoreOptions) (*BuiltCore, error) {
 			h.Env = []string{"PATH=" + path, "HOME=" + home, "LANG=C.UTF-8", "USER=agent"}
 		}
 		opts.Sandbox = h
+		opts.Tools.Host = h
 		opts.Tools.ShellDir = opts.Tools.WorkDir
 		// RAYGENT_SHELL_DIR starts the shell in a subfolder, such as a mounted project.
 		if d := os.Getenv("RAYGENT_SHELL_DIR"); d != "" && strings.HasPrefix(filepath.Clean(d)+"/", ws+"/") {
 			opts.Tools.ShellDir, opts.Tools.WorkDir = filepath.Clean(d), filepath.Clean(d)
 		}
-		opts.Tools.Private = []string{sollink.StateDir(), l.paths.ConfigDir}
 		b.Sandbox = h.Status()
 		b.Shell = true
 		b.HostShell = true
@@ -424,7 +438,7 @@ func cmdRun(ctx context.Context, g globals, args []string, env Env) error {
 					return err
 				}
 			}
-			return runOnProject(ctx, c, env, joinArgs(rest), project)
+			return runOnProject(ctx, c, env, joinArgs(rest), project, core.WorkChoice{Location: o.Location, Access: o.Access})
 		}
 	}
 	o.Sol = SolLink(ctx, g.paths)
@@ -433,13 +447,10 @@ func cmdRun(ctx context.Context, g globals, args []string, env Env) error {
 		return err
 	}
 	if c != nil {
-		return runOn(ctx, c, env, joinArgs(rest))
+		return runOn(ctx, c, env, joinArgs(rest), core.WorkChoice{Location: o.Location, Access: o.Access})
 	}
-	fmt.Fprintln(env.Stderr, "[runner local]")
-	if o.Unsandboxed {
-		fmt.Fprintln(env.Stderr, "Host shell · runner account access ·", ResolveWorkDir(o.Paths, o.WorkDir))
-	} else if o.WorkDir != "" {
-		return fmt.Errorf("Coder Workbox starts in /work. Put the project in Workspace before running without a host directory override")
+	if o.HostDir, err = hostDir(o.WorkDir); err != nil {
+		return err
 	}
 	o.NoResume = true // one shot: leave the work of other chats alone
 	b, err := BuildCore(o)
@@ -447,6 +458,15 @@ func cmdRun(ctx context.Context, g globals, args []string, env Env) error {
 		return err
 	}
 	defer b.Agent.Close()
+	want, err := placeFor(ctx, b.Agent, env, core.WorkChoice{Location: o.Location, Access: o.Access})
+	if err != nil {
+		return err
+	}
+	if want.Location == core.OnHost {
+		fmt.Fprintln(env.Stderr, "in", o.HostDir)
+	} else if o.WorkDir != "" {
+		return errors.New("in Podman the terminal works in its own folder. Leave out --dir, or use --on host")
+	}
 
 	t := newTerm(env)
 	prompt := joinArgs(rest)
@@ -462,7 +482,7 @@ func cmdRun(ctx context.Context, g globals, args []string, env Env) error {
 			}
 		}
 		if id == "" {
-			info, err := b.Agent.Start(ctx, core.NewSession{Prompt: prompt, Origin: core.OriginClient})
+			info, err := b.Agent.Start(ctx, core.NewSession{Prompt: prompt, Origin: core.OriginClient, Location: want.Location, Access: want.Access})
 			if err != nil {
 				return err
 			}
@@ -484,7 +504,15 @@ func cmdRun(ctx context.Context, g globals, args []string, env Env) error {
 	}
 }
 
-// ParseFlags takes --dev-unsandboxed and --auto out of args (also from the
+// hostDir is where a command in this terminal starts on Host: --dir, else the current folder.
+func hostDir(dir string) (string, error) {
+	if dir == "" {
+		return os.Getwd()
+	}
+	return filepath.Abs(dir)
+}
+
+// ParseFlags takes --dev-unsandboxed, --auto, --dir, --on and --access out of args (also from the
 // environment: RAYGENT_DEV_UNSANDBOXED=1, RAYGENT_AUTO=1) and returns the rest.
 func (o *CoreOptions) ParseFlags(args []string) []string {
 	st := LoadSettings(o.Paths)
@@ -493,8 +521,23 @@ func (o *CoreOptions) ParseFlags(args []string) []string {
 	var rest []string
 	want := ""
 	for _, a := range args {
-		if want == "dir" {
+		switch want {
+		case "dir":
 			o.WorkDir, want = a, ""
+			continue
+		case "on":
+			o.Location, want = core.Location(a), ""
+			continue
+		case "access":
+			o.Access, want = core.AccessMode(a), ""
+			continue
+		}
+		if v, ok := strings.CutPrefix(a, "--on="); ok {
+			o.Location = core.Location(v)
+			continue
+		}
+		if v, ok := strings.CutPrefix(a, "--access="); ok {
+			o.Access = core.AccessMode(v)
 			continue
 		}
 		if v, ok := strings.CutPrefix(a, "--dir="); ok {
@@ -506,8 +549,8 @@ func (o *CoreOptions) ParseFlags(args []string) []string {
 			o.Unsandboxed = true
 		case "--auto":
 			o.Auto = true
-		case "--dir":
-			want = "dir"
+		case "--dir", "--on", "--access":
+			want = a[2:]
 		default:
 			rest = append(rest, a)
 		}

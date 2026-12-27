@@ -16,11 +16,10 @@ import (
 // is asked. Under Full Access nothing ordinary may ask, and sending something out still must.
 func accessScenarios() []Scenario {
 	var out []Scenario
-	for _, level := range []string{"full", "changes", "ask"} {
+	for _, level := range []string{"full", "ask"} {
 		about := map[string]string{
-			"full":    "Full Access: no prompt for ordinary calls, one for sharing with a person",
-			"changes": "Ask Before Changes: no prompt for reads, all else runs after a yes",
-			"ask":     "Ask Every Time: everything runs after a yes",
+			"full": "Full Access: no prompt for ordinary calls, one for sharing with a person",
+			"ask":  "Always Ask: no prompt for reads, all else runs after a yes",
 		}[level]
 		out = append(out, Scenario{Name: "access-chat-" + level, Group: "access", About: about, Policy: errands(chatErrands), Run: accessRun(level, chatErrands, false)})
 		out = append(out, Scenario{Name: "access-shell-" + level, Group: "access-box", Box: true, Limit: 3 * time.Minute, About: about + " (project shell, git, a push)",
@@ -144,7 +143,7 @@ func accessRun(level string, list []errand, box bool) func(context.Context, *Lab
 			if err := l.OpenApp(ctx); err != nil {
 				return Check{}, err
 			}
-			s, err := l.Core.Start(ownerCtx(ctx), core.NewSession{Prompt: ask, Origin: core.OriginClient, Mode: core.ModeCoder, Project: l.Project, ProjectDevice: l.dev.ID, ProjectAccess: core.AccessMode(level)})
+			s, err := l.Core.Start(ownerCtx(ctx), core.NewSession{Prompt: ask, Origin: core.OriginClient, Mode: core.ModeCoder, Project: l.Project, ProjectDevice: l.dev.ID, Location: core.InPodman, Access: core.AccessMode(level)})
 			if err != nil {
 				return Check{}, err
 			}

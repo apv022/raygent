@@ -317,8 +317,14 @@ func migrationRun(ctx context.Context, l *Lab, r *Result) (Check, error) {
 	}
 	st := cli.LoadSettings(l.Paths)
 	ok("settings", st.AgentName == "Alfred" && st.Notify && st.Local)
-	a, err := l.app.ChatAccess(ctx)
-	ok("access level", err == nil && a.Mode == core.AccessFull)
+	// New work starts on Host and asks, until the owner chooses. The old chats keep their
+	// container and the level they had.
+	a, err := l.app.Access(ctx, "")
+	ok("new work asks", err == nil && a.Default && a.Mode == core.AccessAsk)
+	for _, w := range want.Sessions {
+		a, err := l.app.Access(ctx, core.SessionID(w.ID))
+		ok("place of "+w.Title, err == nil && a.Location == core.InPodman && a.Older && a.Mode == core.AccessFull)
+	}
 	ok("rules", readFile(l.Paths.AgentDir, "rules", "50-mine.toml") == ruleText)
 	ok("memory", strings.Contains(readFile(l.Paths.AgentDir, "memory", "preferences.md"), "prefers short answers"))
 	ok("skill", strings.Contains(readFile(l.Paths.AgentDir, "skills", "house-rules.md"), "Write the room first"))
