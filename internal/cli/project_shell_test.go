@@ -134,7 +134,8 @@ func TestProjectShellProtocols(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			options := core.Options{Node: "runner", AgentDir: p.AgentDir, StateDir: p.StateDir, Models: func(string) (core.Model, error) { return core.Model{Client: c, Name: m.Model}, nil }, Decider: fixtureShellRules{}, Sandbox: box, Tools: cfg}
+			options := core.Options{Node: "runner", AgentDir: p.AgentDir, StateDir: p.StateDir, Models: func(string) (core.Model, error) { return core.Model{Client: c, Name: m.Model}, nil }, Decider: fixtureShellRules{}, Sandbox: box,
+				Access: &core.ChatAccess{Load: func() (core.StoredAccess, error) { return core.StoredAccess{Chats: core.AccessAsk}, nil }}, Tools: cfg}
 			agent, err := core.New(options)
 			if err != nil {
 				t.Fatal(err)

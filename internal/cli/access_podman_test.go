@@ -353,11 +353,8 @@ echo INSTALLED`
 		t.Fatalf("install: %d %s", asks, answer)
 	}
 	id := podmanOut(t, "inspect", "--format", "{{.Id}}", "raygent-workbox-v2")
-	// Narrowing stops the box (ending running jobs); the next change starts the same one.
+	// Narrowing one chat ends its own commands (5 below). The box stays: other chats share it.
 	set(core.AccessAsk)
-	if state := podmanOut(t, "inspect", "--format", "{{.State.Status}}", "raygent-workbox-v2"); state != "exited" && state != "stopped" {
-		t.Fatalf("box %s after narrowing", state)
-	}
 	plan("Check the package", one(sh("dpkg-query -W fixture-raygent && cat /root/persist && echo PERSISTED")))
 	if answer, asks := turn("Check the package", core.AnswerOnce, nil); asks != 1 || !strings.Contains(answer, "PERSISTED") || !strings.Contains(answer, "kept") {
 		t.Fatalf("persistence: %d %s", asks, answer)
@@ -385,7 +382,7 @@ echo INSTALLED`
 	if _, err := os.Stat(late); !os.IsNotExist(err) {
 		t.Fatal("revoked job wrote")
 	}
-	if answer, _ := turn("How many folders are in my SolDrive?", "", nil); !strings.Contains(answer, "off") {
+	if answer, _ := turn("How many folders are in my SolDrive?", "", nil); !strings.Contains(answer, "revoked") {
 		t.Fatalf("after revoke: %s", answer)
 	}
 	level = core.AccessAsk
