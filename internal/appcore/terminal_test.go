@@ -54,7 +54,7 @@ func TestSharedTerminalAndAppHistory(t *testing.T) {
 		go remote.ServeLocalConn(ctx, c, b)
 		return a, nil
 	}, "terminal-test")
-	if _, err := term.Start(ctx, core.NewSession{Mode: core.ModeCoder, Origin: core.OriginClient, Project: "/", Prompt: "refuse root"}); err == nil ||
+	if _, err := term.Start(ctx, core.NewSession{Mode: core.ModeCoder, Origin: core.OriginClient, Project: "/", Prompt: "refuse root", Location: core.InPodman}); err == nil ||
 		!strings.Contains(err.Error(), "choose one existing project") {
 		t.Fatal("terminal project validation did not preserve the app's mount policy", err)
 	}

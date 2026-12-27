@@ -17,9 +17,9 @@ The tools are the same in both locations: one `shell`, `process` for what goes o
 **Podman** is for code you don't know yet, downloads and dependency experiments. A Coder task gets a container of its own with only the project in it and internet access. Ordinary chats share an offline one with SolDrive at `/work`. [CHAT-ACCESS.md](CHAT-ACCESS.md) has what is mounted and hidden.
 
 * Nothing moves by itself. A session stays where you put it. When its place is not available, the command fails with the reason and does not run in the other one.
-* You move a chat or task with the location button while nothing runs in it. Files don't move with it.
+* You move a chat or task with the location button while nothing runs in it. Files don't move with it. A program left running stays where it is: the chat can read and stop it, but not type into it.
 * A command in Podman that needs the device's systemd or its Sol is not asked about: the answer says that this needs Host and where to switch.
-* A Coder task that a chat hands over, and work that another app or agent starts through Sol, always runs in a container. The approval says so.
+* A Coder task that a chat hands over, and work that another app or agent starts through Sol, always runs in a container. The approval says so. They cannot give work to a chat on Host.
 
 ## Access
 
@@ -36,7 +36,7 @@ One function decides every call at every level, in both places and on every surf
 | Administrator rights: `sudo`, `systemctl` for the whole system, and the like | Refused | Asks | Asks |
 
 * Read Only refuses, it never asks. On Linux such commands also run without the right to write (Landlock).
-* A question names the kind of call and where it runs. Answer **once**, **for this chat**, **always** or **no**. "Always" counts for that kind of call in that place.
+* A question names the kind of call and where it runs. Answer **once**, **for this chat**, **always** or **no**. "Always" counts for that kind of call in that place, and never for something else in the same command: a push with `sudo` beside it asks for both.
 * Your own rules come first: one that denies is final, one that asks also asks at Full Access.
 * **Turn files and shell off here** is under Details. It also forgets every "always" of that place.
 * Your yes to `sudo` does not give a password: a command that needs one fails and says so. A Raygent that Sol's own service started usually cannot use `sudo` at all.
@@ -45,7 +45,7 @@ What is not outward: anything to 127.0.0.1 or a local socket, also with a token,
 
 ## Schedules
 
-A schedule keeps the location and access its chat had when it was made. Moving the chat does not move it. It never has more access than the chat has now. **Schedules** shows both and has **Use the chat's**, and `raygent schedules place ID` does the same. Nobody waits at night: a step that needs a yes is skipped, stays in the chat, and the rest is done.
+A schedule keeps the location and access its chat had when it was made. Moving the chat does not move it. It never has more access than the chat has now. **Schedules** shows what a run may really do and has **Use the chat's**, and `raygent schedules place ID` does the same. Nobody waits at night: a step that needs a yes is skipped, stays in the chat, and the rest is done. That yes holds for the place the step was meant for. A chat that moved to Podman cannot rewrite a schedule that runs in Host.
 
 ## What Host is not
 
@@ -54,6 +54,7 @@ Host is your own account. That is its use, and its risk:
 * A program you let run can read what you can read, Raygent's own keys included. The file tools and plain commands refuse Raygent's and Sol's private folders, but a program can get around that check.
 * The check of what leaves the device reads the command. It cannot see into a program, a script written earlier or an address put together in pieces.
 * What Raygent reads (a web page, a mail, a repository's README) can try to steer it. Under Full Access nothing asks before an ordinary command, so a successful trick acts as you. Use Podman, or Always Ask, for things you don't trust.
+* `git status` and `git diff` in a repository from someone else can start a program that its own settings name. Look at those in Podman.
 * A Read Only command on a system without Landlock (old kernels, macOS) is held back only by the reading of the command.
 * Background commands end when Sol's whole service is stopped.
 
@@ -71,8 +72,8 @@ Nothing gains access by updating.
 | A schedule | stays in Podman, at its chat's level |
 | An "always" answer | counts in Podman only |
 
-Update every device. An older app can open and use new chats but cannot change location or access. An older runner has no Host: the control says that it needs an update.
+Update every device. An older app can open and use chats but cannot change location or access, and what it starts runs in Podman. An older runner has no Host: the control says that it needs an update.
 
 ## In the code
 
-`internal/core/location.go` (where), `access.go` and `policy.go` (how freely), `internal/tools/place.go` (one shell, two places), `host.go` (what stays private, what needs the device), `outbound.go` (what leaves), `internal/sandbox/hostenv.go` (your environment). Tests: `internal/core/location_test.go`, `policy_test.go`, and `internal/evals/device.sh`, which works on a real systemd and a real Sol ([EVALS.md](EVALS.md)).
+`internal/core/location.go` (where), `access.go` and `policy.go` (how freely), `internal/tools/place.go` (one shell, two places), `host.go` (what stays private, what needs the device), `outbound.go` (what leaves), `internal/sandbox/hostenv.go` (your environment). Tests: `internal/core/location_test.go`, `review_test.go`, `internal/tools/boundary_test.go`, `policy_test.go`, and `internal/evals/device.sh`, which works on a real systemd and a real Sol ([EVALS.md](EVALS.md)).

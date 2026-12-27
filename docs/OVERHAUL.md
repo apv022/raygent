@@ -30,6 +30,15 @@ APV asked for a Raygent good enough to use every day in place of ChatGPT, Claude
 
 APV, 27 December: Raygent must be "a genuinely useful personal agent, not an agent trapped in a container". It had answered "remove the Nextcloud share" with fifteen steps of research and instructions, because Chat's shell ran only in an offline container without the `sol` command. Now location and access are two choices of the owner, Host is the default, and one shell works in both. A reply that hands the steps back is sent back once to take them (`handsOver` in `finish.go`). The Coin transcript that asked for no reason never reached this repo: its test is a reconstruction from Coin's own setup guide.
 
+Three independent reviews found 43 points. The ones that mattered are fixed, each with a test: an "always" that covered more than it named, a program on Host that a chat in Podman could still type into, a schedule for Host rewritten from Podman, a yes used in the other place, private files reached through a redirection. Left as they are, and said in EXECUTION.md: what a program can read as your user, and git settings of a stranger's repository.
+
+| Checked for v0.3.34 | Result |
+| --- | --- |
+| Real `systemd --user`, real Sol daemon, real commands, scripted model (`device.sh`) | 11 of 11 |
+| Rootless Podman, with hostile code (`box.sh`) | 19 of 19 |
+| All other jobs, with folders written by v0.3.33 (`make evals`) | 57 of 57 |
+| Page tests in Chromium and in Firefox | 160 of 160 |
+
 ## Measured
 
 The same scripted, flawed models on the same 79 jobs, v0.3.32 against this version. The model is a script, Sol is a test network, commands and Podman are real.
