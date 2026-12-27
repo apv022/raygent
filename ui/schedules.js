@@ -1,6 +1,7 @@
 // Schedules of the selected runner, across its chats: what runs when, how the last run went, and
 // a small form to make one. The runner keeps them and runs them; this page only asks
 // (api-schedules.js).
+import { placeWords } from '/access.js';
 import { scheduleClient } from '/api-schedules.js';
 import { open } from '/chat.js';
 import { patch } from '/dom.js';
@@ -41,6 +42,11 @@ export async function openSchedules(edit = null) {
 }
 document.addEventListener('leavepage', (e) => { if (e.detail === 'schedules') s.edit = null; });
 
+const chatOf = (x) => state.sessions.find((c) => c.id === x.session);
+// A schedule keeps the place and level its chat had when it was made. Without one it is from
+// before there was a choice, and works in its container.
+const whereOf = (x) => (x.location ? `${placeWords(x)}${x.node ? ' on ' + x.node : ''}` : `Podman${x.node ? ' on ' + x.node : ''}, as before`);
+const movable = (x) => { const c = chatOf(x); return !!c?.location && !x.done && (c.location !== x.location || c.access !== x.access); };
 const chatName = (x) => state.sessions.find((c) => c.id === x.session)?.title || x.chat || 'A chat that is no longer here';
 const TONE = { ok: 'ok', failed: 'err', missed: 'warn' };
 const SAY = { ok: 'Worked', failed: 'Failed', missed: 'Missed', cancelled: 'Stopped' };
@@ -56,7 +62,7 @@ function rowHTML(x) {
       <input type="checkbox" role="switch" class="ui-switch" data-sch="toggle" data-id="${x.id}" aria-label="${x.title}: ${x.enabled ? 'on' : x.done ? 'finished' : 'paused'}" ${x.enabled ? raw('checked') : ''} ${busy || x.done ? raw('disabled') : ''}>
       <button type="button" class="sch-main" data-sch="open" data-id="${x.id}" aria-expanded="${String(open_)}">
         <span class="sch-t">${x.title}</span>
-        <span class="sch-s">${x.reminder ? html`<sol-icon name="bell"></sol-icon> ` : ''}${sayWhen(x)}${x.zone && x.zone !== zoneHere && x.when ? ` (${x.zone.split('/').pop().replace(/_/g, ' ')})` : ''} · ${next}</span></button>
+        <span class="sch-s">${x.reminder ? html`<sol-icon name="bell"></sol-icon> ` : ''}${sayWhen(x)}${x.zone && x.zone !== zoneHere && x.when ? ` (${x.zone.split('/').pop().replace(/_/g, ' ')})` : ''} · ${next}${x.reminder ? '' : ' · ' + (placeWords(x) || 'Podman')}</span></button>
       ${x.last && SAY[x.last.status] ? html`<span class="badge2 ${TONE[x.last.status] || ''}" title="${x.last.text}">${SAY[x.last.status]}${x.last.at ? html` <span class="wide">${relative(x.last.at)}</span>` : ''}</span>` : ''}
       <button type="button" class="icon-btn" data-sch="run" data-id="${x.id}" aria-label="Run ${x.title} now" title="Run now" ${busy || x.running ? raw('disabled') : ''}><sol-icon name="play"></sol-icon></button>
     </div>
@@ -65,6 +71,7 @@ function rowHTML(x) {
       <p class="sch-prompt">${x.prompt}</p>
       ${x.trigger.command ? html`<pre class="term">${x.trigger.command}</pre>` : ''}
       <dl class="pop-facts"><dt>Chat</dt><dd><button type="button" class="linkish" data-sch="chat" data-id="${x.id}">${chatName(x)}</button></dd>
+        ${x.reminder ? '' : html`<dt>Works in</dt><dd>${whereOf(x)} ${movable(x) ? html`<button type="button" class="linkish" data-sch="place" data-id="${x.id}">Use the chat’s: ${placeWords(chatOf(x))}</button>` : ''}</dd>`}
         ${x.next && x.enabled ? html`<dt>Next</dt><dd>${day(x.next)}</dd>` : ''}
         ${x.until ? html`<dt>Until</dt><dd>${day(x.until)}</dd>` : ''}
         ${x.maxRuns ? html`<dt>Runs</dt><dd>${x.runs} of ${x.maxRuns}</dd>` : ''}
@@ -77,6 +84,11 @@ function rowHTML(x) {
 }
 
 const chats = () => state.sessions.filter((x) => !x.archived && !x.chat_parent);
+
+const placeNote = (e, id) => {
+  const c = state.sessions.find((x) => x.id === id), p = e.id ? e : c;
+  return (p?.location ? `Work runs in ${placeWords(p)}${e.id ? '' : ', as that chat does now'}, also while you are away.` : 'Work runs where that chat works, also while you are away.') + ' A reminder uses no model.';
+};
 
 function formHTML(e) {
   const f = { ...fromWhen(e.when), ...e.fields }, sel = (v, want) => (v === want ? raw('selected') : '');
@@ -103,7 +115,7 @@ function formHTML(e) {
       <label class="cf-field">Stop after this many runs<input type="number" name="maxRuns" min="1" max="100000" placeholder="No limit" value="${e.maxRuns || ''}"></label>
       <label class="cf-field">Runs a day, at most<input type="number" name="perDay" min="1" max="288" placeholder="288" value="${e.perDay && e.perDay !== 288 ? e.perDay : ''}"></label>
       <label class="check"><input type="checkbox" name="quiet" ${e.quiet ? raw('checked') : ''}>Only report when there is something to say</label></details>
-    <p class="why">Work runs in that chat with its own tools and access, also while you are away. A reminder uses no model.</p>
+    <p class="why" data-sch-place>${placeNote(e, cur)}</p>
     <p class="notice t-err" role="alert" ${s.notice ? '' : raw('hidden')}>${s.notice}</p>
     <div class="row-actions"><button type="submit" class="mini mini-go" ${s.busy ? raw('disabled') : ''}>${e.id ? 'Save' : 'Turn on'}</button><button type="button" class="mini" data-sch="close">Cancel</button></div>
   </form>`;
@@ -156,7 +168,7 @@ body.addEventListener('toggle', (e) => {
 }, true);
 body.addEventListener('change', (e) => {
   const f = e.target.closest('[data-sch-form]');
-  if (f) { if (e.target.name === 'repeat') showFields(f); return; }
+  if (f) { if (e.target.name === 'repeat') showFields(f); if (e.target.name === 'session') f.querySelector('[data-sch-place]').textContent = placeNote({}, e.target.value); return; }
   const t = e.target.closest('[data-sch="toggle"]');
   if (!t) return;
   const x = s.items.find((i) => i.id === t.dataset.id);
@@ -171,6 +183,7 @@ body.addEventListener('click', (e) => {
     case 'run': run(x.id, () => c.runNow(x.id)); break;
     case 'stop': run(x.id, () => c.cancelRun(x.id)); break;
     case 'chat': if (state.sessions.some((i) => i.id === x.session)) { showPage('chat'); open(x.session); } break;
+    case 'place': run(x.id, () => c.place(x.id)); break;
     case 'edit': s.edit = { ...x, event: x.trigger.event || '' }; s.notice = ''; draw(); body.querySelector('[name=prompt]')?.focus(); $('schedules-body').parentElement.scrollTop = 0; break;
     case 'remove': if (confirm(`Delete “${x.title}”? Its history goes too.`)) run(x.id, () => c.remove(x.id)); break;
     case 'close': s.edit = null; draw(); break;

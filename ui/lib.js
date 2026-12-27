@@ -258,6 +258,9 @@ export class Timeline {
         else this._offers.set(e.offer.id, this._push({ kind: 'offer', offer: e.offer, time: e.time }));
         break;
       }
+      case 'access': // where this chat works, or how freely, as the owner chose
+        this._push({ kind: 'notice', text: 'Now ' + e.text });
+        break;
       case 'compacted':
         this._push({ kind: 'notice', tone: '', text: 'Earlier messages were compacted.' });
         break;

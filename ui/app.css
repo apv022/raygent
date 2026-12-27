@@ -254,7 +254,7 @@ sol-toast .toast { background: var(--ink); color: var(--card); border-radius: 10
 .who-quiet { color: var(--ink-2); }
 .offline { flex: none; color: var(--stop); font-size: var(--t-small); }
 .tag { flex: none; padding: 0 6px; border-radius: 4px; background: var(--panel-hover); color: var(--ink-2); font-size: .6875rem; font-weight: 600; line-height: 18px; }
-@container (max-width: 30rem) { .context .ctx > sol-icon, .context .ctx-sub { display: none; } }
+@container (max-width: 30rem) { .context .ctx > sol-icon, .context .ctx-sub { display: none; } .context { gap: 0; } .context .ctx { padding: 0 5px; } .context .ctx-none { flex: none; min-width: 0; } .context .ctx-none > sol-icon { display: block; } .context .ctx-none > .ctx-t { display: none; } }
 .context { display: flex; align-items: center; gap: 2px; min-width: 0; min-height: 26px; padding: 0 2px 0 4px; }
 .ctx { position: relative; display: inline-flex; align-items: center; gap: 5px; flex: 0 1 auto; min-width: 2.6rem; max-width: 17rem; min-height: 26px; padding: 0 7px; border-radius: 6px; color: var(--ink-2); font-size: var(--t-small); font-weight: 500; white-space: nowrap; }
 .ctx:hover, .ctx[aria-expanded="true"] { background: var(--panel-hover); color: var(--ink); }
@@ -262,9 +262,10 @@ sol-toast .toast { background: var(--ink); color: var(--card); border-radius: 10
 .ctx-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ctx-sub { flex: 0 10 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-3); font-size: var(--t-tiny); }
 .ctx-n { flex: none; color: var(--add); font-size: var(--t-tiny); font-weight: 600; font-variant-numeric: tabular-nums; }
-#access-chip { flex-shrink: .3; }
+#runner-chip { flex-shrink: .5; }
+#location-chip, #access-chip { flex-shrink: 0; min-width: 0; }
 .ctx-work { flex: none; margin-right: 4px; color: var(--ink); font-weight: 600; }
-#access-chip.access-warn { color: var(--stop); }
+.ctx.access-warn { color: var(--stop); }
 .coder-bar { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 12px; border-bottom: 1px solid var(--rule); background: var(--sunk); color: var(--ink-2); font-size: var(--t-small); }
 .cb-item { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .coder-bar .mini { min-height: 26px; }
@@ -882,34 +883,27 @@ sol-dialog .dlg-body { padding: 8px 18px 18px; font-size: var(--t-body); }
 #drive-results pre { max-height: 38vh; white-space: pre-wrap; overflow: auto; overflow-wrap: anywhere; user-select: text; }
 #drive-status { overflow-wrap: anywhere; }
 
-/* chat access (access.js) */
-#access-dialog > dialog { width: min(22rem, calc(100vw - 16px)); max-height: calc(100dvh - var(--safe-top) - 24px); overscroll-behavior: contain; }
-#access-dialog > dialog.access-anchored { position: fixed; inset: auto; margin: 0; border-radius: 12px; }
-#access-dialog > dialog.access-anchored::backdrop { background: transparent; }
-#access-dialog .dlg-head { padding: 8px 6px 0 14px; }
-#access-dialog .dlg-head h2 { font-size: .875rem; }
-#access-dialog .dlg-body { padding: 0 6px 10px; }
-.access-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; font-size: var(--t-small); line-height: 1.45; overflow-wrap: anywhere; }
-.access-body:focus { outline: none; }
-.access-body > :not(.access-levels, .access-summary) { margin: 0 8px; }
-.access-body button { white-space: normal; overflow-wrap: anywhere; }
-.access-body .row-actions { justify-content: flex-end; }
-.access-body .why { margin-top: 0; }
-.access-summary { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 0 0 -4px 8px; }
-.access-context { margin: 0; color: var(--ink-2); }
-#access-details { background: none; color: var(--ink-2); }
-.access-levels { display: grid; gap: 1px; }
-.access-body .access-level { display: grid; grid-template-columns: minmax(0, 1fr) 16px; gap: 10px; align-items: center; min-height: 36px; padding: 4px 8px; border-radius: 7px; font-size: .875rem; font-weight: 550; text-align: start; }
-.access-levels .access-level:hover { background: var(--panel-hover); }
-.access-levels .access-level[aria-pressed="true"] { background: var(--panel-selected); }
-.access-mark { width: 14px; height: 14px; box-sizing: border-box; border: 1.5px solid var(--ink-3); border-radius: 50%; }
-.access-level[aria-pressed="true"] .access-mark { border: 4.5px solid var(--beam); }
-.access-scope { color: var(--ink-2); }
-#access-root { display: block; color: var(--ink); white-space: pre-wrap; }
-.access-always ul { margin: 4px 0; padding-left: 18px; }
-.access-facts { display: grid; gap: 2px; }
-.access-facts dt { color: var(--ink-2); font-weight: 600; }
-.access-facts dd { margin: 0 0 6px; }
+/* location and access (access.js) */
+.pop-place { width: min(23rem, calc(100vw - 16px)); max-height: min(38rem, calc(100dvh - 16px)); }
+.pop-place .pop-label { margin-top: 8px; }
+.place-more > summary { min-height: 32px; padding: 0; font-size: var(--t-small); }
+.place-row { align-items: flex-start; }
+.place-row .pop-sub { white-space: normal; line-height: 1.4; }
+.place-row > sol-icon, .place-row > .spin { margin-top: 2px; color: var(--beam); }
+.place-row[aria-checked="true"] { background: var(--panel-selected); }
+.place-row:disabled { opacity: .55; cursor: default; }
+.place-pad { margin: 4px 8px 6px; }
+.pop-place .notice { margin: 4px 8px; }
+.place-more { margin: 8px 8px 2px; }
+.place-more .pop-facts, .place-more .place-pad { margin-inline: 0; }
+.call-place { display: block; max-width: 100%; margin: 2px 0; padding: 0; overflow: hidden; color: var(--ink-3); font-size: var(--t-small); text-align: start; text-overflow: ellipsis; white-space: nowrap; }
+.call-place[hidden] { display: none; }
+.call-place:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.raygent[data-call-view="focus"] .call-place { margin-inline: auto; }
+.cf-where { margin: 0; padding: 0; border: 0; }
+.cf-where legend { margin-bottom: 4px; padding: 0; }
+.cf-where .check { align-items: flex-start; padding: 3px 0; }
+.cf-where small { display: block; color: var(--ink-2); font-size: var(--t-tiny); font-weight: 400; }
 
 /* ---------- phones: one pane, history in a drawer, panels as sheets ---------- */
 @media (max-width: 760px) {
@@ -951,16 +945,15 @@ sol-dialog .dlg-body { padding: 8px 18px 18px; font-size: var(--t-body); }
   .offer.is-accepted .offer-t { flex: 1 1 0; }
   .call { width: calc(100% - 20px); }
 
-  .pop, .menu, .model-menu, #access-dialog > dialog, #access-dialog > dialog.access-anchored {
+  .pop, .menu, .model-menu {
     position: fixed; inset: auto 0 0 0 !important; width: 100%; max-width: none; max-height: min(78dvh, 40rem); margin: 0; padding: 6px 10px calc(12px + var(--safe-bottom)); box-sizing: border-box; border-width: 1px 0 0; border-radius: 18px 18px 0 0; overflow-y: auto; animation: sheet .2s ease;
   }
-  #access-dialog > dialog, #access-dialog > dialog.access-anchored { padding: 0 4px calc(10px + var(--safe-bottom)); outline: 0; }
-  .pop::backdrop, #access-dialog > dialog::backdrop { background: rgb(0 0 0 / .45); }
+  .pop::backdrop { background: rgb(0 0 0 / .45); }
   .menu:not([hidden]) { box-shadow: 0 0 0 100vmax rgb(0 0 0 / .45); }
   .pop-grab { display: block; width: 32px; height: 4px; margin: 4px auto 6px; border-radius: 2px; background: var(--rule-2); touch-action: none; }
   .pop-head { touch-action: none; }
   .pop-head h2 { padding: 2px 8px 8px; color: var(--ink); font-size: var(--t-title); }
-  .pop-row, .menu button[role="menuitem"], .model-opt, .access-body .access-level { min-height: 48px; }
+  .pop-row, .menu button[role="menuitem"], .model-opt { min-height: 48px; }
   .pop-foot .mini { flex: 1; min-height: 40px; }
   .model-list { max-height: none; }
   .model-menu > input { min-height: 44px; }
@@ -988,7 +981,7 @@ sol-dialog .dlg-body { padding: 8px 18px 18px; font-size: var(--t-body); }
 @keyframes sheet { from { transform: translateY(24px); opacity: .4; } }
 @media (max-width: 760px) and (prefers-reduced-motion: reduce) {
   #side, .raygent[data-drawer="open"] #side { transition: none; }
-  .pop, .menu, #access-dialog > dialog { animation: none; }
+  .pop, .menu { animation: none; }
 }
 @media (max-width: 400px) { .call-top .mini { padding: 0 7px; font-size: var(--t-tiny); } }
 @media (max-width: 380px) { .context { padding: 0 2px 2px; } .ctx { gap: 4px; padding: 0 5px; font-size: var(--t-tiny); } }

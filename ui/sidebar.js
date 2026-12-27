@@ -106,6 +106,7 @@ export function startNew(mode = 'chat') {
   showPage('chat');
   state.mode = mode;
   state.coderProject = null;
+  state.draftPlace = null;
   if (state.cur) open(null);
   else { closeCanvas(); renderAll(true); renderSessions(); }
   if (mode === 'coder') { if (!state.settings) loadSettings(false); loadWorkspace(null); }

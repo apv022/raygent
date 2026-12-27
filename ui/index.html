@@ -81,6 +81,7 @@
         <div class="call-stage" aria-hidden="true">
           <div id="call-avatar" class="call-avatar"><span class="call-ring"></span><span class="call-ring call-ring-2"></span><img id="call-face" class="call-face" src="/icon.svg" alt=""></div>
         </div>
+        <button id="call-place" class="call-place" type="button" aria-haspopup="dialog" hidden></button>
         <p id="call-heard" class="call-line"></p>
         <p id="call-note" class="why call-note"></p>
       </section>
@@ -132,6 +133,8 @@
           </div>
           <div id="context" class="context" role="toolbar" aria-label="Where and how this chat works">
             <button id="runner-chip" class="ctx" type="button" aria-haspopup="dialog" aria-label="Run tasks on" hidden></button>
+            <button id="location-chip" class="ctx" type="button" aria-haspopup="dialog" hidden></button>
+            <button id="access-chip" class="ctx" type="button" aria-haspopup="dialog" hidden></button>
             <button id="project-chip" class="ctx" type="button" aria-haspopup="dialog" hidden></button>
             <button id="model-chip" class="ctx" type="button" aria-haspopup="dialog" aria-label="Model"></button>
           </div>
@@ -206,6 +209,9 @@
     <p id="cf-carry" class="why"></p>
     <pre id="cf-preview" class="item-body cf-preview" hidden></pre>
     <label class="cf-field">Device<select id="cf-device" class="select"></select></label>
+    <fieldset class="cf-field cf-where"><legend>Works in</legend>
+      <label class="check"><input type="radio" name="cf-location" value="host" checked><span>Host<small id="cf-host-why">The device itself, with your tools and services</small></span></label>
+      <label class="check"><input type="radio" name="cf-location" value="podman"><span>Podman<small>A container of its own, for code you don’t know yet</small></span></label></fieldset>
     <label class="cf-field" id="cf-folder-row">Project on runner<input id="cf-folder" autocomplete="off" required placeholder="~/code/myproject" spellcheck="false" autocapitalize="none" autofocus></label>
     <div class="cf-recent"><div id="cf-recent" class="cf-chips"></div><button class="mini" type="button" id="cf-new" aria-expanded="false" aria-controls="cf-create">New folder</button></div>
     <div id="cf-create" hidden>

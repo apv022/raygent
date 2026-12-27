@@ -1,4 +1,5 @@
 // The conversation: prompts, replies, tool cards, approvals, notices and offers.
+import { LOCATION } from '/access.js';
 import { ansi, tailOf } from '/ansi.js';
 import { answerOffer } from '/api-live.js';
 import { artifactCard } from '/canvas.js';
@@ -342,6 +343,7 @@ function confirmHTML(it) {
     ${c.reason ? html`<p class="why">${c.reason[0].toUpperCase() + c.reason.slice(1)}</p>` : ''}
     <div class="answers">${(c.once_only ? ['once', 'deny'] : ['once', 'task', 'always', 'deny']).map((a) => html`
       <button type="button" class="ans ans-${a}" data-confirm="${c.id}" data-answer="${a}" ${busy ? raw('disabled') : ''}>${ANSWER_COPY[a]}</button>`)}</div>
+    ${c.location ? html`<p class="gate-covers">Runs in ${LOCATION[c.location]} on ${c.node}</p>` : ''}
     ${covers ? html`<p class="gate-covers">This chat and Always cover <code>${c.match}</code></p>` : ''}
   </section>`;
 }

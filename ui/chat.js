@@ -1,4 +1,5 @@
 // One open chat: following its events, the draft, the header.
+import { syncPlace } from '/access.js';
 import { closeCanvas, loadArts } from '/canvas.js';
 import { coderProposal, linkedCoder, openCoderDialog, reviewCoder } from '/coder.js';
 import { autosize } from '/composer.js';
@@ -201,8 +202,6 @@ export function renderHead() {
   $app.dataset.state = state.cur ? c.state : 'new';
   const mode = curMode();
   if ($app.dataset.mode !== mode) $app.dataset.mode = mode;
-  const task = mode === 'coder' && !state.libChat ? state.cur || '' : '';
-  if ($app.dataset.accessTask !== task) $app.dataset.accessTask = task;
   patch($who, state.libChat ? html`<button type="button" class="who-btn" data-menu-cur aria-haspopup="menu" aria-label="${c.title}: more"><span class="who-title">${c.title}</span><sol-icon name="more"></sol-icon></button><span class="tag">Library</span>`
     : state.cur
     ? html`<button type="button" class="who-btn" data-menu-cur aria-haspopup="menu" aria-label="${c.title}: more"><span class="who-title">${c.title}</span><sol-icon name="more"></sol-icon></button>
@@ -211,6 +210,7 @@ export function renderHead() {
   $text.placeholder = !state.cur ? (mode === 'chat' ? 'Ask anything' : 'Describe the work') : running ? 'Add something' : 'Reply';
   renderCoderBar(mode);
   renderContext(c, mode);
+  syncPlace();
   renderPlan();
   renderQueue();
 }

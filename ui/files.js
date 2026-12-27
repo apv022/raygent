@@ -34,7 +34,7 @@ export async function loadGrants() {
 export function chatToolsPanel() {
   const list = state.grantInfo || [];
   return html`<section class="sec"><h2>Chat tools</h2>
-    <p class="why">Chat access on the selected runner governs tool approvals. Sol permissions still apply.</p>
+    <p class="why">The access level of this chat decides what asks. Sol permissions still apply.</p>
     ${list.length ? list.map(g => html`<p class="why" data-capability="${g.name}"><strong>${g.label}</strong> · ${g.available ? g.detail || 'Available' : g.reason || 'Unavailable on this runner'}</p>`)
       : html`<p class="why">Check the runner connection and model setup to see available tools.</p>`}
   </section>`;

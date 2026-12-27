@@ -1,5 +1,5 @@
 // Coder: background tasks started from a chat, and the New coding task dialog.
-import { projectDraft } from '/access.js';
+import { place, refreshAccess, startPlace } from '/access.js';
 import { keepDraft, renderHead } from '/chat.js';
 import { admitSend, autosize } from '/composer.js';
 import { recentProjects } from '/context.js';
@@ -112,6 +112,10 @@ $('dispatch-form').onsubmit = async e => {
 // opens with that first message in the composer; it runs only when you send it. A chosen
 // device that can't be reached is an error here, never a quiet switch to this device.
 
+// at names the location only for Host: an older runner knows containers alone.
+const at = (location) => (location === 'host' ? { location } : {});
+const cfWhere = () => $('coder-form').elements['cf-location'].value;
+
 const coderDlg = { from: null, draft: '' };
 export async function openCoderDialog({ from = null }) {
   dictating.discard();
@@ -136,6 +140,7 @@ export async function openCoderDialog({ from = null }) {
     ${(st.devices || []).map((d) => html`<option value="${d.id}" ${d.id === st.host ? raw('selected') : ''}>${runnerLabel(d)}</option>`)}`);
   $('cf-device').value = st.host || '';
   $('cf-folder').value = '';
+  $('coder-form').elements['cf-location'].value = place()?.location || 'host';
   coderFields();
   if (from) {
     try {
@@ -174,7 +179,7 @@ $('cf-create-path').addEventListener('click', async () => {
   $('cf-create-path').disabled = true;
   $('cf-open').disabled = true;
   try {
-    const out = await folderRequest({device: todo.device, path: todo.checked.path, create: true, identity: todo.checked.identity});
+    const out = await folderRequest({device: todo.device, path: todo.checked.path, create: true, identity: todo.checked.identity, ...at(cfWhere())});
     if (seq !== folderSeq) return;
     if (out.missing || out.path !== todo.checked.path) throw new Error('The runner did not confirm the folder was created.');
     $('cf-folder').value = out.path;
@@ -269,7 +274,7 @@ $('cf-mkdir').addEventListener('click', async () => {
 function coderFields() {
   closeNewFolder();
   const label = $('cf-device').selectedOptions[0]?.textContent || 'selected runner';
-  $('cf-note').textContent = label + ' · Work stays in this folder, with internet on. Nothing runs until you send.';
+  $('cf-note').textContent = label + (cfWhere() === 'host' ? ' · Host. It starts in this folder, as your own user there.' : ' · Podman. It sees only this folder, with internet on.') + ' Nothing runs until you send.';
   const list = $('cf-device').value === (state.settings?.host || '') ? recentProjects() : [];
   render($('cf-recent'), html`${list.slice(0, 4).map((s) => html`<button type="button" class="mini" data-cf-recent="${s.project}" title="${s.project}">${s.project.replace(/\/+$/, '').split('/').pop()}</button>`)}`);
 }
@@ -281,13 +286,14 @@ $('cf-recent').addEventListener('click', (e) => {
   $('cf-folder').dispatchEvent(new Event('input'));
   $('cf-open').focus();
 });
+for (const r of $('coder-form').elements['cf-location']) r.addEventListener('change', coderFields);
 $('cf-device').addEventListener('change', () => { $('cf-folder').value = ''; coderFields(); });
 export function newTask(prompt) {
   const mode = state.libChat ? 'chat' : state.mode;
-  if (mode !== 'coder') return { prompt, mode };
+  if (mode !== 'coder') return { prompt, mode, ...startPlace() };
   const p = state.coderProject;
   if (!p?.path || p.device !== (state.settings?.host || '')) throw new Error('Choose a project on the current runner in New coding task.');
-  return { prompt, mode, project: p.path, project_device: p.device, project_access:p.access };
+  return { prompt, mode, project: p.path, project_device: p.device, ...startPlace() };
 }
 
 $('cf-cancel').addEventListener('click', () => $('coder-dialog').close());
@@ -296,7 +302,7 @@ $('coder-form').addEventListener('submit', async (e) => {
   if (!$('cf-create').hidden) return;
   const st = state.settings || {}, device = $('cf-device').value;
   const args = { device };
-  const project = { path: $('cf-folder').value.trim(), device };
+  const project = { path: $('cf-folder').value.trim(), device, location: cfWhere() };
   if (!project.path || (st.client_only && !device)) {
     $('cf-error').hidden = false;
     $('cf-error').textContent = 'Select a runner and enter a project directory.';
@@ -311,9 +317,10 @@ $('coder-form').addEventListener('submit', async (e) => {
   try {
     let checked, legacy = false;
     try {
-      checked = await folderRequest({device, path: project.path});
+      checked = await folderRequest({device, path: project.path, ...at(project.location)});
       // Earlier runners ignored the new request field and returned project parents.
       legacy = !checked.path && !checked.missing && ['none', 'pasta'].includes(checked.network);
+      if (project.location === 'host' && (legacy || checked.network)) throw new Error('Update Raygent on that device to work on its Host, or choose Podman.');
     } catch (err) {
       // Fall back only when the runner explicitly lacks this endpoint, never on
       // authorization, invalid path, or transport errors.
@@ -355,7 +362,8 @@ $('coder-form').addEventListener('submit', async (e) => {
 export function enterCoder(draft, out, project, legacy = false) {
   startNew('coder');
   state.coderProject = project;
-  projectDraft(project, out?.device_name || state.settings?.host_name || state.status?.node || 'this runner');
+  if (project.location) state.draftPlace = { ...state.draftPlace, location: project.location };
+  refreshAccess();
   $text.value = draft || '';
   autosize();
   keepDraft();
@@ -368,8 +376,9 @@ export function enterCoder(draft, out, project, legacy = false) {
 export async function useProject(path, draft = '') {
   const device = state.settings?.host || '';
   try {
-    const checked = await folderRequest({ device, path });
+    const location = place()?.location;
+    const checked = await folderRequest({ device, path, ...at(location) });
     if (checked.missing) throw new Error(`${path} is no longer there.`);
-    enterCoder(draft, null, { path: checked.path || path, device });
+    enterCoder(draft, null, { path: checked.path || path, device, location });
   } catch (err) { fail(err); }
 }

@@ -37,6 +37,7 @@ export const state = {
   planOpen: false, // the plan strip shows its checklist
   draftModel: '', // the model a new chat will start with; empty is the runner's own
   draftEffort: '',
+  draftPlace: null, // { location, access } a new chat or task will start with; null is the runner's own
   grantInfo: null, // raygent.grants: each grant and whether it works on this node
   assistantPrompt: false, // the draft came from the phone's assistant gesture
   deliveredSchedule: null, // { id, notice }: a schedule result not yet seen

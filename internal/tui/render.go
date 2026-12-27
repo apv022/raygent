@@ -341,6 +341,9 @@ func (t *ui) convLines(w int) []string {
 			for _, l := range wrap(b.conf.Call.Tool+" "+argSummary(b.conf.Call.Arguments, 300), w-4) {
 				add(panel(gateBg, gold, ink+l, w))
 			}
+			if b.conf.Location != "" {
+				add(panel(gateBg, gold, muted+"runs in "+core.LocationLabels[b.conf.Location]+" on "+b.conf.Node, w))
+			}
 			if b.conf.Reason != "" {
 				add(panel(gateBg, gold, muted+b.conf.Reason, w))
 			}

@@ -1,278 +1,178 @@
-// Chat access: which runner Chat uses, what its Workbox mounts at /work, and the owner's access
-// level (docs/CHAT-ACCESS.md). The level is stored and enforced on the runner; this module only
-// shows it and asks the runner to change it. A runner that can't be reached is shown as such,
-// never replaced by this device.
-
+// Where a chat or task works and how freely (docs/EXECUTION.md): the Host or Podman of the
+// selected device, and Read Only, Always Ask or Full Access. Two buttons of the context bar and
+// one of a call open the same panel. The device that does the work keeps and enforces both; this
+// module shows them and asks it to change them. A device that can't be reached is shown as such,
+// never replaced by this one.
+import { curMode } from '/chat.js';
 import { toast } from '/kit/kit.js';
+import { closePop, openPop, popAnchor, popOpen, setPop } from '/pop.js';
+import { html, raw, render } from '/sol.js';
+import { $, $app, info, state } from '/state.js';
 
+export const LOCATION = { host: 'Host', podman: 'Podman' };
+export const ACCESS = { read: 'Read Only', ask: 'Always Ask', full: 'Full Access', off: 'Files and shell off' };
 const LEVELS = [
-  { mode: 'ask', label: 'Ask Every Time', short: 'Ask every time', why: 'Approve every tool call, including reads.' },
-  { mode: 'changes', label: 'Ask Before Changes', short: 'Ask before changes', why: 'Known reads run automatically. Changes, installs and unrecognized commands need approval.' },
-  { mode: 'full', label: 'Full Access', short: 'Full access', why: 'Chat can read, change and delete files and install packages in the Workbox without asking.' },
+  ['read', 'Looks at files and runs commands that only read. Every change is refused.'],
+  ['ask', 'Reads on its own. Asks before each change.'],
+  ['full', 'Does the work without asking: commands, files, tools, services, Sol apps. Still asks before it publishes, sends private things out or needs administrator rights.'],
 ];
-const SHORT = { off: 'Files off', ...Object.fromEntries(LEVELS.map(l => [l.mode, l.short])) };
 
-const el = (tag, props = {}, ...kids) => {
-  const e = document.createElement(tag);
-  for (const [k, v] of Object.entries(props)) {
-    if (k === 'class') e.className = v;
-    else if (k === 'text') e.textContent = v;
-    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
-    else if (v !== undefined && v !== null && v !== false) e.setAttribute(k, v === true ? '' : v);
-  }
-  e.append(...kids.filter(k => k !== null && k !== undefined));
-  return e;
-};
+const s = { now: null, error: '', busy: '', key: null }; // now: core.AccessState of the open chat, or of new work
+let seq = 0;
 
-const state = { access: null, error: '', busy: false };
-let chip, dialog, body, sequence = 0, task = '';
+const keyNow = () => (state.libChat ? 'none' : state.cur || '');
+const draft = () => !s.now?.session;
 
-let draft;
-export function projectDraft(project, node) {
-  draft = { project, node };
-  if (chip) {
-    ++sequence;
-    state.busy = false;
-    chip.hidden = false;
-    refreshAccess();
-  }
+/** place is where the open chat works, or where a new one will: { node, location, access }, or null while the device has not said. */
+export function place() {
+  if (!s.now || s.key !== keyNow()) return null;
+  const d = draft() ? state.draftPlace || {} : {};
+  return { node: s.now.node, location: d.location || s.now.location, access: d.access || s.now.mode };
 }
 
-async function request(init) {
-  if (!task && draft && document.getElementById('app').dataset.mode === 'coder') {
-    const {project, node} = draft;
-    if (init.body) project.access = JSON.parse(init.body).mode;
-    return {project:'new', draft:true, node, root:project.path, mode:project.access || 'full', label:SHORT[project.access || 'full'], revision:'new', available:true};
-  }
-  const res = await fetch('/api/chat-access' + (task ? '?project=' + encodeURIComponent(task) : ''), { cache: 'no-store', redirect: 'error', ...init });
+/** startPlace is what a new chat or task is started with: exactly what the bar shows. */
+export function startPlace() {
+  const p = draft() ? place() : null;
+  return p ? { location: p.location, access: p.access } : {};
+}
+
+export const placeWords = (p) => [p?.location && LOCATION[p.location], p?.access && ACCESS[p.access]].filter(Boolean).join(' · ');
+
+async function ask(id, change) {
+  const res = await fetch('/api/access' + (id ? '?session=' + encodeURIComponent(id) : ''), { cache: 'no-store', redirect: 'error',
+    ...(change ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Raygent-Settings': 'access' }, body: JSON.stringify(change) } : {}) });
   const text = await res.text();
   if (!res.ok) throw new Error(text.trim() || res.statusText);
-  const result = JSON.parse(text);
-  if ((result.project || '') !== task) throw new Error('Check the task and update the selected runner.');
-  return result;
+  const v = JSON.parse(text);
+  if ((v.session || '') !== id) throw new Error('Look at the chat again, then choose.');
+  return v;
 }
 
 export async function refreshAccess() {
-  if (state.busy || chip?.hidden) return;
-  const seq = ++sequence;
-  if (dialog?.open) render([note('Checking the runner…', 'status')]);
+  const key = keyNow(), mine = ++seq;
+  if (key === 'none') { s.now = null; s.error = ''; s.key = key; draw(); return; }
+  if (s.key !== key) { s.now = null; s.error = ''; s.key = key; draw(); }
   try {
-    const access = await request({});
-    if (seq !== sequence) return;
-    state.access = access;
-    state.error = '';
+    const v = await ask(key);
+    if (mine !== seq || key !== keyNow()) return;
+    Object.assign(s, { now: v, error: '' });
   } catch (e) {
-    if (seq !== sequence) return;
-    state.access = null;
-    state.error = e.message;
+    if (mine !== seq || key !== keyNow()) return;
+    Object.assign(s, { now: null, error: e.message });
   }
-  paint();
+  draw();
 }
 
-async function setLevel(shown, mode) {
-  if (state.busy || state.access !== shown || !dialog.open) return;
-  const seq = ++sequence;
-  const revision = shown.revision;
-  state.busy = true;
-  render([note('Saving on ' + state.access.node + '…', 'status')]);
+async function choose(change, done) {
+  const key = keyNow(), was = s.now;
+  if (!was || s.busy || s.key !== key) return;
+  s.busy = change.location || change.access || 'new';
+  ++seq;
+  draw();
   try {
-    const access = await request({ method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Raygent-Settings': 'access' }, body: JSON.stringify({ mode, revision }) });
-    if (seq !== sequence) return refreshAccess();
-    state.access = access;
-    state.error = '';
+    const v = await ask(key, { ...change, revision: was.revision });
+    if (key === keyNow()) Object.assign(s, { now: v, error: '' });
+    if (done) toast(done);
   } catch (e) {
-    if (seq !== sequence) return;
-    state.access = null;
-    state.error = e.message;
+    toast(e.message, { kind: 'error' });
+    if (key === keyNow()) { s.busy = ''; await refreshAccess(); }
   }
-  state.busy = false;
-  if (state.access) dialog.close();
-  else if (!dialog.open) toast(state.error, { kind: 'error' });
-  paint();
+  s.busy = '';
+  draw();
 }
 
-function paint() {
-  if (!chip) return;
-  const a = state.access;
-  chip.classList.toggle('access-warn', a ? !a.available : !!state.error);
-  chip.lastChild.textContent = a ? (a.available ? SHORT[a.mode] || a.label : 'Files unavailable') : state.error ? 'Access unavailable' : 'Access';
-  const name = task || a?.draft ? 'Coder' : 'Chat';
-  chip.title = a ? `${name} access on ${a.node}: ${a.label}. /work is ${a.root || 'not set'}.` : name + ' access: ' + (state.error || 'the selected runner can’t be reached');
-  chip.setAttribute('aria-label', chip.title);
-  if (!dialog.open) return;
-  if (!a) {
-    render([note(state.error || 'The selected runner can’t be reached.', 'alert'),
-      note('Check Run tasks on in Settings. Nothing runs on this device instead.'),
-      action('access-retry', 'Check again', refreshAccess)]);
-    return;
+// ---------- the panel ----------
+
+const option = (kind, id, on, title, sub, off) => html`<button type="button" class="pop-row place-row" role="radio" aria-checked="${String(on)}" data-pop="${kind}:${id}" ${off || s.busy ? raw('disabled') : ''}>
+  <span class="pop-text"><span class="pop-t">${title}</span><span class="pop-sub">${sub}</span></span>${s.busy === id ? html`<span class="spin" aria-hidden="true"></span>` : on ? html`<sol-icon name="check"></sol-icon>` : ''}</button>`;
+
+function panel() {
+  const a = s.now, p = place();
+  if (!a || !p) {
+    return s.error ? html`<p class="notice t-err" role="alert">${s.error}</p><p class="why place-pad">Nothing runs on this device instead.</p>
+      <div class="pop-foot"><button type="button" class="mini" data-pop="again">Check again</button></div>` : html`<p class="why place-pad" role="status">Asking the device…</p>`;
   }
-  choices(a);
+  const coder = curMode() === 'coder', isDraft = draft();
+  const same = isDraft && p.location === a.location && p.access === a.mode;
+  const detail = (l) => (!l.available ? l.reason : l.location === 'podman' && coder ? 'A container of this task alone, with the project at /work and internet access.' : l.detail);
+  return html`
+    ${!a.available && p.location === a.location ? html`<p class="notice t-err" role="alert">${LOCATION[a.location]} is not ready. ${a.reason || ''}</p>` : ''}
+    <p class="pop-label" id="place-where">Works in</p>
+    <div class="pop-list" role="radiogroup" aria-labelledby="place-where">${a.locations.map((l) => option('at', l.location, p.location === l.location, l.label, detail(l), !l.available || (a.busy && !isDraft && p.location !== l.location)))}</div>
+    ${a.busy && !isDraft ? html`<p class="why place-pad">Work is running, so its place can’t change now.</p>` : ''}
+    <p class="pop-label" id="place-how">Access</p>
+    <div class="pop-list" role="radiogroup" aria-labelledby="place-how">${LEVELS.map(([m, why]) => option('do', m, p.access === m, ACCESS[m], why))}
+      ${p.access === 'off' ? html`<p class="notice" role="status">Files and shell are off here. Choose a level to turn them on.</p>` : ''}</div>
+    <details class="ui-fold place-more"><summary>Details</summary><dl class="pop-facts">
+      <dt>Device</dt><dd>${a.node}</dd>
+      ${p.location === a.location && a.root ? html`<dt>Folder</dt><dd><code>${a.root}</code></dd>` : ''}
+      ${p.location === a.location ? html`<dt>Internet</dt><dd>${a.network ? 'On' : 'Off'}</dd>` : ''}
+      ${p.location === a.location && a.container ? html`<dt>Container</dt><dd><code>${a.container}</code></dd>` : ''}
+      ${p.location === a.location && a.read_only?.length ? html`<dt>Read-only</dt><dd>${a.read_only.join(', ')}</dd>` : ''}
+      ${p.location === a.location && a.hidden?.length ? html`<dt>Hidden</dt><dd>${a.hidden.join(', ')}</dd>` : ''}
+      ${a.always?.length ? html`<dt>Always allowed</dt><dd>${a.always.map((t) => html`<code>${t}</code> `)}</dd>` : ''}</dl>
+      ${a.older ? html`<p class="why place-pad">From before you could choose a place. It stays in its container until you move it.</p>` : ''}
+      ${!isDraft && p.access !== 'off' ? html`<p class="place-pad"><button type="button" class="linkish" data-pop="do:off">Turn files and shell off here</button></p>` : ''}</details>
+    ${isDraft && (!same || a.default) && p.access !== 'off' ? html`<div class="pop-foot"><button type="button" class="mini mini-go" data-pop="new" ${s.busy ? raw('disabled') : ''}>Start all new work like this</button></div>` : ''}`;
 }
 
-function note(text, role) {
-  return el('p', { class: role === 'alert' ? 'notice t-err' : 'why', role, text });
-}
-
-function action(id, text, onclick, style = '') {
-  return el('button', { type: 'button', class: 'mini ' + style, id, text, onclick });
-}
-
-// Keep the native modal (focus containment, Escape, Android Back and swipe dismissal).
-// On wider screens align it above the trigger, falling back to the centred dialog.
-function position() {
-  if (!dialog.open) return;
-  const d = dialog.querySelector('dialog');
-  const r = chip.getBoundingClientRect();
-  const above = r.top - d.offsetHeight - 8;
-  const anchored = innerWidth > 760 && above >= 12 && r.top <= innerHeight;
-  d.classList.toggle('access-anchored', anchored);
-  if (anchored) {
-    d.style.left = Math.max(12, Math.min(r.left, innerWidth - d.offsetWidth - 12)) + 'px';
-    d.style.top = above + 'px';
-  } else {
-    d.style.removeProperty('left');
-    d.style.removeProperty('top');
-  }
-}
-
-function render(children, focus) {
-  body.replaceChildren(...children.filter(Boolean));
-  position();
-  dialog.querySelector('dialog').scrollTop = 0;
-  if (focus) focus.focus();
-  else body.focus({ preventScroll: true });
-}
-
-function context(a) {
-  return el('p', { class: 'access-context' }, el('span', { id: 'access-node', text: a.node }),
-    a.project ? ' · This Coder task' : a.root_kind === 'soldrive' ? ' · SolDrive' : ' · Local folder');
-}
-
-function choices(a, restore) {
-  const group = el('div', { class: 'access-levels', role: 'group', 'aria-label': a.project ? 'Project access level' : 'Chat access level' });
-  const unavailable = !a.available || !a.revision || !a.root;
-  let focus;
-  for (const level of LEVELS) {
-    const selected = a.mode === level.mode;
-    const button = el('button', {
-      type: 'button', class: 'access-level', 'aria-pressed': String(selected),
-      'data-access': level.mode, disabled: unavailable,
-      onclick: () => selected && !a.default ? dialog.close() : review(a, level),
-    }, el('span', { text: level.label }), el('span', { class: 'access-mark', 'aria-hidden': 'true' }));
-    group.append(button);
-    if (level.mode === (restore || a.mode)) focus = button;
-  }
-  const detailsButton = action('access-details', 'Details', () => details(a));
-  const status = a.mode === 'off' ? (a.project ? 'Shell off' : 'Files off') + ' · Choose a level to continue.' : a.default && a.root_kind === 'soldrive' ? 'Reading your SolDrive asks until you choose a level.' : 'Sharing still needs approval.';
-  render([el('div', { class: 'access-summary' }, context(a), detailsButton),
-    unavailable ? note('Workbox unavailable. ' + (a.reason || 'Check the runner.'), 'alert') : null,
-    a.project ? scope(a) : null, group, note(unavailable ? a.label : status)], restore === 'details' || unavailable ? detailsButton : focus || group.firstChild);
-}
-
-const provider = 'Applies to all chats on this runner. File contents used by Chat can reach your model provider.';
-const sharing = 'Public web searches and page reads run unless set to Ask Every Time or restricted by rules. Publishing and sharing still need approval.';
-const pending = 'Switching cancels pending approvals.';
-const always = (a) => a.always?.length ? el('div', { class: 'access-always' }, el('strong', { text: 'Always allowed' }), el('ul', {}, ...a.always.map(t => el('li', {}, el('code', { text: t })))), note('Revoking access clears these.')) : null;
-const jobs = pending + ' Reducing or revoking access asks the runner to stop running Workbox jobs. Completed changes remain.';
-
-function scope(a) {
-  return el('p', { class: 'access-scope' }, a.mode === 'off' ? 'Proposed folder for /work' : 'Folder mounted at /work', el('code', { id: 'access-root', text: a.root || '—' }));
-}
-
-function review(a, level) {
-  const full = level.mode === 'full';
-  const confirm = action(full ? 'access-full-yes' : 'access-apply',
-    full ? 'Turn on Full Access' : a.mode === 'off' ? 'Grant access' : 'Apply change',
-    () => setLevel(a, level.mode), full ? 'mini-danger' : 'mini-go');
-  render([context(a), el('strong', { text: level.label }), scope(a),
-    note(a.project && full ? 'Run project commands and edit files without routine approval.' : a.project && level.mode === 'ask' ? 'Approve every project shell call, including reads.' : level.why),
-    a.project ? note('Only this task, including scheduled turns. Shell output can reach the model provider. Rules and sharing approvals still apply.') : note(provider),
-    a.project ? null : note(sharing),
-    !a.project && full ? note('Protected files and rules stay restricted. Use Coder for unfamiliar code.') : null,
-    note(a.draft ? 'Applies from the first prompt on this project.' : a.project ? 'Switching cancels the current turn. Reducing access stops the project container. Completed changes remain.' : a.mode === 'off' ? pending : jobs),
-    el('div', { class: 'row-actions' },
-      action('access-cancel', 'Cancel', () => choices(a, level.mode)), confirm)]);
-}
-
-function details(a) {
-  const protectedPaths = a.read_only || [];
-  const facts = el('dl', { class: 'access-facts' },
-    el('dt', { text: 'Read-only' }), el('dd', { text: (protectedPaths.join(', ') || 'None') +
-      (protectedPaths.includes('Raygent') ? ' (Raygent/Workspace stays writable)' : '') }),
-    el('dt', { text: 'Hidden' }), el('dd', { text: (a.hidden || []).join(', ') || 'None' }),
-    el('dt', { text: 'Container' }), el('dd', { text: (a.container || '—') + (a.network ? ' · networking on' : ' · offline') }));
-  const actions = el('div', { class: 'row-actions' }, action('access-back', 'Back', () => choices(a, 'details')));
-  // The runner can persist 'off' before confirming that existing jobs stopped.
-  const retry = a.mode === 'off' && !a.default && a.revision;
-  if (!a.draft && a.revision && (a.mode !== 'off' || retry)) {
-    actions.append(action('access-revoke', retry ? 'Retry revocation' : a.project ? 'Revoke shell access' : 'Revoke file access',
-      () => setLevel(a, 'off'), 'mini-danger'));
-  }
-  if (a.project) {
-    render([context(a), scope(a), note(a.label), note(a.draft ? 'Applies when you send the first prompt.' : a.network ? 'Internet enabled' : 'Offline'),
-      note('This task uses its own project container. Ask Before Changes checks known reads. It does not make the mount read-only. Rules can still deny or ask. Revoking shell access stops this task’s container.'), always(a), actions]);
-    return;
-  }
-  render([context(a), el('strong', { text: a.label + (a.default && a.mode !== 'off' ? ' (default)' : '') }), scope(a), facts, note(provider), note(sharing),
-    note('Files persist on the runner. Packages and home survive restarts but reset when the container is replaced. Reads use a separate offline view.'),
-    note('Approval covers everything a command starts. Use Coder for unfamiliar code and installers.'),
-    note(jobs), retry ? note('If a job stop was unconfirmed, retry revocation to stop it again.') : null, always(a), actions]);
-}
-
-function open() {
-  dialog.show();
-  chip.setAttribute('aria-expanded', 'true');
-  if (!state.busy) refreshAccess();
-}
-
-function init() {
-  const runner = document.getElementById('runner-chip');
-  chip = el('button', { id: 'access-chip', class: 'ctx', type: 'button', 'aria-haspopup': 'dialog' }, el('sol-icon', { name: 'lock' }), el('span', { class: 'ctx-t', text: 'Access' }));
-  document.getElementById('context').append(chip);
-  dialog = el('sol-dialog', { id: 'access-dialog', heading: 'Chat access' });
-  body = el('div', { id: 'access-body', class: 'access-body', tabindex: '-1' });
-  dialog.append(body);
-  document.body.append(dialog);
-  chip.addEventListener('click', open);
-  chip.setAttribute('aria-controls', dialog.id);
-  chip.setAttribute('aria-expanded', 'false');
-  dialog.addEventListener('close', () => {
-    if (dialog.open) return;
-    chip.setAttribute('aria-expanded', 'false');
-    if (!chip.hidden) chip.focus({ preventScroll: true });
+function openPlace(anchor, first) {
+  const p = place();
+  const el = openPop(anchor, { title: p ? 'On ' + p.node : 'Location and access', body: panel(), className: 'pop-place' });
+  el.querySelector(`[data-pop^="${first}:"][aria-checked="true"]`)?.focus({ preventScroll: true });
+  refreshAccess();
+  el.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-pop]');
+    if (!b || b.disabled) return;
+    const [kind, v] = b.dataset.pop.split(':'), key = kind === 'at' ? 'location' : 'access';
+    if (kind === 'again') refreshAccess();
+    else if (kind === 'new') { const at = place(); choose({ location: at.location, access: at.access }, 'New chats and tasks start with ' + placeWords(at) + '.').then(() => { closePop(); draw(); }); }
+    else if (place()?.[key] === v) closePop();
+    else if (draft()) { state.draftPlace = { ...state.draftPlace, [key]: v }; draw(); }
+    else choose({ [key]: v });
   });
-  new ResizeObserver(position).observe(dialog.querySelector('dialog'));
-  window.addEventListener('resize', position);
-  const app = document.getElementById('app');
-  const showFor = () => {
-    const coder = app.dataset.mode === 'coder';
-    const next = coder ? app.dataset.accessTask || '' : '';
-    if (!coder || next) draft = null;
-    chip.hidden = coder && !next && !draft;
-    task = next;
-    ++sequence;
-    state.busy = false;
-    state.access = null;
-    if (dialog.open) dialog.close();
-    dialog.setAttribute('heading', coder ? 'Coder access' : 'Chat access');
-    paint();
-    refreshAccess();
-  };
-  new MutationObserver(showFor).observe(app, { attributes: true, attributeFilter: ['data-mode','data-access-task'] });
-  // A different runner means a different Workbox and level.
-  let lastRunner = runner.textContent;
-  new MutationObserver(() => {
-    if (runner.textContent === lastRunner) return;
-    lastRunner = runner.textContent;
-    state.busy = false;
-    state.access = null;
-    paint();
-    refreshAccess();
-  }).observe(runner, { childList: true, characterData: true, subtree: true });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshAccess(); });
-  showFor();
+}
+
+// ---------- the buttons ----------
+
+function put(el, body, title, warn) {
+  if (el._was !== body.value) { el._was = body.value; render(el, body); }
+  if (el.title !== title) { el.title = title; el.setAttribute('aria-label', title); }
+  el.classList.toggle('access-warn', !!warn);
+}
+
+function draw() {
+  const p = place(), at = $('location-chip'), how = $('access-chip'), spoken = $('call-place');
+  const hide = !!state.libChat || (!p && !s.error);
+  at.hidden = hide;
+  how.hidden = hide || !p;
+  const sick = s.error || (s.now && !s.now.available && p?.location === s.now.location);
+  if (!hide) {
+    put(at, html`<sol-icon name="device"></sol-icon><span class="ctx-t">${p ? LOCATION[p.location] : 'Access unavailable'}</span>`,
+      p ? `Works in ${LOCATION[p.location]} on ${p.node}` : 'Location and access: ' + s.error, sick);
+    if (p) put(how, html`<sol-icon name="lock"></sol-icon><span class="ctx-t">${ACCESS[p.access]}</span>`, `Access: ${ACCESS[p.access]}`, p.access === 'off');
+  }
+  $app.dataset.location = p?.location || '';
+  spoken.hidden = !p;
+  if (p) spoken.textContent = `On ${p.node} · ${placeWords(p)}`;
+  const anchor = popOpen() && popAnchor();
+  if (anchor === at || anchor === how || anchor === spoken) setPop(anchor, panel());
+}
+
+$('location-chip').addEventListener('click', () => openPlace($('location-chip'), 'at'));
+$('access-chip').addEventListener('click', () => openPlace($('access-chip'), 'do'));
+$('call-place').addEventListener('click', () => openPlace($('call-place'), 'at'));
+
+/** syncPlace follows the open chat; renderHead calls it. */
+let was = null, host;
+export function syncPlace() {
+  if (state.settings && host !== state.settings.host) {
+    if (host !== undefined) state.draftPlace = null; // another device: its own choice for new work
+    host = state.settings.host;
+  }
+  const now = [keyNow(), state.settings?.host || '', info()?.location || '', info()?.access || '', info()?.state === 'running'].join('\n');
+  if (now === was) return;
+  was = now;
   refreshAccess();
 }
-
-if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
-else init();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshAccess(); });

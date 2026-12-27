@@ -37,7 +37,7 @@ export function normal(j) {
     when: t.type === 'at' ? t.at || '' : t.type === 'cron' ? t.cron || '' : t.type === 'every' ? t.every || '' : '',
     enabled: ['active', 'running', 'waiting'].includes(j.state), running: j.state === 'running' || j.state === 'waiting', done: j.state === 'done', reason: j.reason || '',
     next: j.next || '', until: j.until || '', last: j.last ? runOf(j.last) : null, runs: j.starts || 0, maxRuns: j.max_runs || 0, today: j.today || 0, perDay: j.per_day || 0,
-    quiet: !!j.quiet, node: j.node || '', project: j.project || '',
+    quiet: !!j.quiet, node: j.node || '', project: j.project || '', location: j.location || '', access: j.access || '', mode: j.mode || 'chat',
   };
 }
 
@@ -64,6 +64,6 @@ export function scheduleClient(device = '') {
     history: async (id) => ((await ask('history', { id, limit: 20 })).runs || []).map(runOf),
     create: async (f) => { const v = await ask('create', { session: f.session, spec: specOf(f) }); return { items: await list(), id: v.id, note: v.note || '' }; },
     edit: (id, f) => act('update')(id, { spec: specOf(f) }),
-    resume: act('resume'), pause: act('pause'), cancelRun: act('cancel'), runNow: act('run'), remove: act('delete'),
+    resume: act('resume'), pause: act('pause'), cancelRun: act('cancel'), runNow: act('run'), remove: act('delete'), place: act('place'),
   };
 }

@@ -103,10 +103,14 @@ func (a *Agent) runCall(ctx context.Context, s *session, t *task, c llm.ToolCall
 		if v.Action == rules.Allow {
 			return a.runAllowed(ctx, s, t, info, c.Arguments, di, d, prep, gate)
 		}
-		if t.unattended() {
-			return a.skipForOwner(s, t, info, prep.Rule, d, v, scope)
+		ci := a.confirmInfo(info, d, v, scope)
+		if in.Folder {
+			ci.Location = gate.at
 		}
-		ans, err := a.confirm(ctx, s, t, info, prep.Rule, d, v, scope, gate)
+		if t.unattended() {
+			return a.skipForOwner(s, t, info, ci, d, v, scope)
+		}
+		ans, err := a.confirm(ctx, s, t, info, ci, prep.Rule, d, v, scope, gate)
 		if err != nil {
 			return "not run: " + err.Error()
 		}
@@ -145,12 +149,13 @@ const (
 type accessGate struct {
 	mode   AccessMode
 	narrow int64 // how often access had been narrowed by then
+	at     Location
 }
 
 func (s *session) gate(t *task) accessGate {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return accessGate{s.modeLocked(), s.narrowed}
+	return accessGate{s.modeLocked(), s.narrowed, s.locationLocked()}
 }
 
 // stillOpen reports whether a call decided under g may still run: a wider level is fine, a
@@ -192,8 +197,7 @@ func (a *Agent) runAllowed(ctx context.Context, s *session, t *task, info ToolCa
 
 // skipForOwner declines a call that needs an answer nobody is there to give. The run goes on,
 // and the approval waits in the conversation.
-func (a *Agent) skipForOwner(s *session, t *task, info ToolCallInfo, rc rules.Call, d rules.Decision, v policyResult, scope tools.Scope) string {
-	ci := a.confirmInfo(info, d, v, scope)
+func (a *Agent) skipForOwner(s *session, t *task, info ToolCallInfo, ci *ConfirmInfo, d rules.Decision, v policyResult, scope tools.Scope) string {
 	ci.Later = true
 	id := s.info.ID
 	kept, fresh := a.approvals.wait(waitingApproval{Session: id, Confirm: *ci, Scope: scope, Created: a.now()})
@@ -280,8 +284,7 @@ func (a *Agent) confirmInfo(info ToolCallInfo, d rules.Decision, v policyResult,
 
 // confirm pauses the call until the owner answers or the task ends. It never times out into
 // yes, and the time it takes does not count against the task.
-func (a *Agent) confirm(ctx context.Context, s *session, t *task, info ToolCallInfo, rc rules.Call, d rules.Decision, v policyResult, scope tools.Scope, gate accessGate) (Answer, error) {
-	ci := a.confirmInfo(info, d, v, scope)
+func (a *Agent) confirm(ctx context.Context, s *session, t *task, info ToolCallInfo, ci *ConfirmInfo, rc rules.Call, d rules.Decision, v policyResult, scope tools.Scope, gate accessGate) (Answer, error) {
 	ch := make(chan Answer, 1)
 	s.mu.Lock()
 	// The owner may have answered a twin of this call, or changed the level, since it was decided.

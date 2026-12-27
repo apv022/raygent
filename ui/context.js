@@ -47,6 +47,8 @@ export function renderContext(c, mode) {
     : html`<sol-icon name="folder"></sol-icon><span class="ctx-t">${mode === 'coder' ? 'Choose a project' : 'No project'}</span>`,
   folder ? `Project ${folder}${ws?.branch ? ' on ' + ws.branch : ''}${n ? `, ${n} changed` : ''}${state.cur ? '' : '. Nothing runs until you send'}` : 'Choose a project to work on code', !(folder || !state.cur || mode === 'coder'));
 
+  $('project-chip').classList.toggle('ctx-none', !folder && mode !== 'coder');
+
   const running = !!state.cur && (c.state === 'running' || c.state === 'confirming');
   const next = state.online && !running && (i?.model_override || (!state.cur && state.draftModel));
   const used = state.cur ? turnModel(state.tl.items) : null;
@@ -118,8 +120,8 @@ function projectBody() {
     return html`<dl class="pop-facts"><dt>Folder</dt><dd><code>${folder || 'not recorded'}</code></dd>
       ${ws?.branch || ws?.head ? html`<dt>Branch</dt><dd><code>${ws.branch || 'detached ' + ws.head.slice(0, 7)}</code></dd>` : ''}
       <dt>Changes</dt><dd>${!ws ? 'Checking…' : ws.error ? ws.error : !ws.repo ? 'Not a git repository' : n ? `${n} ${n === 1 ? 'file' : 'files'}${ws.since && !ws.since.unreadable ? ' in this task' : ''}` : 'None'}</dd>
-      <dt>Runs in</dt><dd>Its own container, the folder at <code>/work</code></dd>
-      <dt>Network</dt><dd>${i?.project_network === 'pasta' ? 'Internet on' : i?.project_network === 'none' ? 'Offline' : 'Not reported'}</dd></dl>
+      <dt>Works in</dt><dd>${i?.location === 'host' ? 'Host, this device itself' : html`Podman, its own container, with the folder at <code>/work</code>`}</dd>
+      <dt>Network</dt><dd>${i?.location === 'host' || i?.project_network === 'pasta' ? 'Internet on' : i?.project_network === 'none' ? 'Offline' : 'Not reported'}</dd></dl>
       <div class="pop-foot">${ws?.repo ? html`<button type="button" class="mini mini-go" data-pop="changes">Review changes</button>` : ''}
         ${folder ? html`<button type="button" class="mini" data-pop="again">New task here</button>` : html`<button type="button" class="mini" data-pop="browse">New coding task</button>`}</div>`;
   }

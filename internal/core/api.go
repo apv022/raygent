@@ -357,7 +357,9 @@ type ConfirmInfo struct {
 	Rules  []string     `json:"rules"`
 	Reason string       `json:"reason"`
 	Node   string       `json:"node"`
-	Match  string       `json:"match"` // what "for this task" and "always" cover, in words
+	// Location is where a shell or file call will run; empty for other calls.
+	Location Location `json:"location,omitempty"`
+	Match    string   `json:"match"` // what "for this task" and "always" cover, in words
 }
 
 // Answer to a confirmation.
