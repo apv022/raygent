@@ -57,7 +57,7 @@ var (
 	noChanges = regexp.MustCompile(`(?i)\b(?:(?:don(?:'|’)?t|do not) (?:change|modify|edit|touch|fix|write|do) (?:anything|any (?:files?|code)|it|yet)|without (?:changing|making)|no changes|read[- ]only|(?:just|only) (?:tell|explain|describe|plan|look|diagnose)|plan only|dry[- ]run)\b`)
 
 	// Steps written out for the owner to take.
-	handsOver = regexp.MustCompile("(?im)(?:\\b(?:you(?:(?:'|’)ll| will| can| could| should| need to| have to|(?:'|’)d)?(?: then| now| just| also)?|please|to do (?:this|that|it),?|then|simply|just) (?:run|execute|type|enter|open|go to|navigate to|click|tap|use the (?:command|terminal|settings))\\b|^\\W*(?:\\d+[.)]\\s*)?(?:run|execute|open|go to|navigate to|click|tap)\\b[^.\\n]*(?:`|settings|terminal|menu|dashboard))")
+	handsOver = regexp.MustCompile("(?im)(?:\\b(?:you(?:(?:'|’)ll| will| can| could| should| need to| have to|(?:'|’)d)?(?: then| now| just| also)?|please|to do (?:this|that|it),?|then|simply|just) (?:run|execute|type|enter|open|go to|navigate to|click|tap|use the (?:command|terminal|settings))\\b|^\\W*(?:\\d+[.)]\\s*)?(?:run|execute|open|go to|navigate to|click|tap)\\b[^.\\n]*(?:`|settings|terminal|menu|dashboard)|\\b(?:run|execute):?\\s+`)")
 
 	// A claim that a check passes.
 	claimsPass = regexp.MustCompile(`(?i)(?:\b(?:tests?|suite|build|builds|checks?|lint(?:er)?|compil\w+|go (?:test|build|vet)\S*(?: \S+)?)\b[^.\n]{0,60}?\b(?:pass(?:es|ed|ing)?|green|succeed(?:s|ed)?|clean(?:ly)?|successful(?:ly)?)\b|\ball (?:tests?|checks?) (?:are )?(?:pass|green|ok))`)

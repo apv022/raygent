@@ -33,6 +33,7 @@ type Scenario struct {
 	Name, Group, About string
 	Trait              string // the model's competence: diligent, lazy, forgetful, sloppy
 	Box                bool   // needs rootless Podman
+	Device             bool   // needs a device to throw away, with systemd --user and Sol
 	Slow               bool   // takes minutes
 	Limit              time.Duration
 
@@ -87,7 +88,7 @@ type Result struct {
 
 // Scenarios is the suite.
 func Scenarios() []Scenario {
-	return slices.Concat(loopScenarios(), shellScenarios(), automationScenarios(), accessScenarios(),
+	return slices.Concat(loopScenarios(), shellScenarios(), deviceScenarios(), automationScenarios(), accessScenarios(),
 		butlerScenarios(), solScenarios(), providerScenarios(), migrationScenarios(), clientScenarios())
 }
 
@@ -330,7 +331,7 @@ func spawn(ctx context.Context, s Scenario, o Options) Result {
 	if err := os.MkdirAll(filepath.Join(dir, "home", ".cache"), 0o700); err != nil {
 		return fail(err)
 	}
-	if s.Box { // its commands don't see this home
+	if s.Box || s.Device { // its commands don't see this home
 	} else if c := goCache(); c != "" {
 		os.Symlink(c, filepath.Join(dir, "home", ".cache", "go-build"))
 	}
@@ -340,6 +341,11 @@ func spawn(ctx context.Context, s Scenario, o Options) Result {
 		"RAYGENT_SOLDRIVE": "off", // never the owner's real brain
 		"RAYGENT_SOL":      sol, "RAYGENT_SOL_AGENT_KEY": key,
 		"RAYGENT_PODMAN": "raygent-eval-no-podman",
+	}
+	if s.Device { // its real home, services and Sol; Raygent's own folders stay the scenario's
+		env["HOME"], env["PATH"] = home, os.Getenv("PATH")
+		delete(env, "XDG_CONFIG_HOME")
+		env[coinSource] = os.Getenv(coinSource)
 	}
 	if o.Keep {
 		env[keepEnv] = "1"
@@ -482,6 +488,8 @@ func RunAll(ctx context.Context, o Options) Report {
 			skip = "needs rootless Podman (RAYGENT_EVALS_PODMAN=1)"
 		case s.Box && noBox != "":
 			skip = noBox
+		case s.Device:
+			skip = deviceProblem()
 		}
 		if skip != "" {
 			rep.Results[i] = s.result()
@@ -490,7 +498,7 @@ func RunAll(ctx context.Context, o Options) Report {
 		}
 		wg.Go(func() {
 			ch := slots
-			if s.Box {
+			if s.Box || s.Device {
 				ch = box
 			}
 			ch <- struct{}{}
