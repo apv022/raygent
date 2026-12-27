@@ -1,6 +1,8 @@
 package tools
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,6 +21,9 @@ func elevated(cmds []shellCommand) []string {
 		s := strings.Join(c.literal, " ")
 		if i := slices.IndexFunc(c.literal, func(w string) bool { return !isAssignment(w) }); i > 0 {
 			s = strings.Join(c.literal[i:], " ")
+		}
+		if strings.TrimSpace(c.code) != "" {
+			s += fmt.Sprintf(" with the text %x", sha256.Sum256([]byte(c.code)))[:23] // what it is given matters as much
 		}
 		if s = "as administrator: " + s; !slices.Contains(out, s) {
 			out = append(out, s)
@@ -52,13 +57,40 @@ func root(c shellCommand) bool {
 		return false
 	}
 	name, args := base(c.args[0]), c.args[1:]
+	if len(args) == 1 && (args[0] == "--help" || args[0] == "--version") {
+		return false
+	}
 	flags, rest := operands(args, "-n", "--lines", "-o", "--output", "-H", "--host", "-M", "--machine", "-t", "--type", "-p", "--property", "-s", "--signal")
 	switch name {
 	case "systemctl":
 		// The device's own services belong to root; --user are the owner's.
+		if m := slices.IndexFunc(args, func(a string) bool { return strings.HasPrefix(a, "-M") || strings.HasPrefix(a, "--machine") }); m >= 0 && strings.Contains(strings.Join(args[m:], " "), "root@") {
+			return true
+		}
 		return !hasFlag(flags, "--user", "--help", "--version") && !slices.Contains(systemctlReads, first(rest)) && len(rest) > 0
 	case "reboot", "shutdown", "poweroff", "halt":
 		return true
+	case "systemd-run":
+		return !hasFlag(flags, "--user")
+	case "service":
+		return len(rest) > 1 && rest[1] != "status"
+	case "machinectl":
+		return len(rest) > 0 && !slices.Contains([]string{"list", "status", "show", "list-images", "image-status", "show-image"}, rest[0])
+	case "hostnamectl", "timedatectl", "localectl":
+		return strings.HasPrefix(first(rest), "set-") || name == "hostnamectl" && slices.Contains([]string{"hostname", "icon-name", "chassis", "deployment", "location"}, first(rest)) && len(rest) > 1
+	case "docker":
+		// Its daemon is root: these hand the whole device to the container.
+		for i, a := range args {
+			v := ""
+			if (a == "-v" || a == "--volume" || a == "--mount") && i+1 < len(args) {
+				v = args[i+1]
+			} else if _, x, ok := strings.Cut(a, "="); ok && (strings.HasPrefix(a, "--volume=") || strings.HasPrefix(a, "--mount=")) {
+				v = x
+			}
+			if a == "--privileged" || strings.HasPrefix(v, "/:") || strings.HasPrefix(v, "/etc:") || strings.Contains(v, "source=/,") || strings.Contains(v, "src=/,") {
+				return true
+			}
+		}
 	case "setcap", "visudo", "useradd", "usermod", "userdel", "groupadd", "passwd", "chpasswd", "chown", "mount", "umount", "insmod", "modprobe", "sysctl":
 		if name == "chown" || name == "mount" || name == "sysctl" { // these work for a normal user in harmless ways
 			return false
@@ -113,7 +145,7 @@ func solOwner(args []string) string {
 
 // refusal is why a script cannot run in this place whatever the owner answers, "" when it can
 // be tried.
-func (p *place) refusal(cmds []shellCommand) string {
+func (p *place) refusal(s *Session, cmds []shellCommand) string {
 	for _, c := range cmds {
 		if len(c.literal) == 0 || base(c.literal[0]) == "command" || base(c.literal[0]) == "which" {
 			continue
@@ -131,7 +163,8 @@ func (p *place) refusal(cmds []shellCommand) string {
 				return why
 			}
 		case "raygent":
-			if !strings.Contains(c.args[0], "/") {
+			// One built in the folder it works in is a program under test.
+			if n := c.args[0]; !strings.Contains(n, "/") || filepath.IsAbs(n) && !within(p.dir(s), n) {
 				_, rest := operands(args)
 				switch first(rest) {
 				case "run", "tui", "web", "ask", "jobs", "schedules", "chatgpt":
@@ -141,7 +174,7 @@ func (p *place) refusal(cmds []shellCommand) string {
 		}
 	}
 	if p.host() {
-		if f := p.privateIn(cmds); f != "" {
+		if f := p.privateIn(p.dir(s), cmds); f != "" {
 			return f + " is private to Raygent: its keys, rules, access choices and the logs of other chats. The owner changes those in Settings."
 		}
 	}
@@ -159,28 +192,60 @@ func deviceOnly(name string) string {
 	return ""
 }
 
-// privateIn finds a word of the script that names a file no tool may touch here.
-func (p *place) privateIn(cmds []shellCommand) string {
+// privateIn finds a file in the script's words that no tool may touch here. A command that only
+// reads is held to what the read tool may open, any other to what the write tool may change. dir
+// is where the script starts.
+func (p *place) privateIn(dir string, cmds []shellCommand) string {
 	home, _ := os.UserHomeDir()
+	private := func(w string, write bool) bool {
+		w = strings.TrimPrefix(w, "@")
+		if w == "" || strings.HasPrefix(w, "-") || len(w) > 4096 {
+			return false
+		}
+		for _, h := range []string{"~", "$HOME", "${HOME}"} {
+			if rest, ok := strings.CutPrefix(w, h); ok && (rest == "" || rest[0] == '/') {
+				w = home + rest
+			}
+		}
+		r, err := ResolvePath(dir, w)
+		return err == nil && p.cfg.checkHost(r, write) != nil
+	}
 	for _, c := range cmds {
-		for _, w := range c.args {
+		for _, f := range c.from {
+			if private(f, false) {
+				return f
+			}
+		}
+		for _, f := range c.to {
+			if private(f, true) {
+				return f
+			}
+		}
+		name, args := base(c.args[0]), c.args[1:]
+		check := readOnlyCommands[name]
+		write := check == nil || !check(args)
+		if name == "cd" {
+			if len(args) > 0 && !strings.Contains(args[0], "$") {
+				d := args[0]
+				if rest, ok := strings.CutPrefix(d, "~"); ok {
+					d = home + rest
+				}
+				if !filepath.IsAbs(d) {
+					d = filepath.Join(dir, d)
+				}
+				dir = d
+			}
+			continue
+		}
+		if interpreters[name] {
+			write = false // it reads the script it is given
+		}
+		copies := name == "cp" || name == "rsync" || name == "install"
+		for i, w := range args {
 			if _, v, ok := strings.Cut(w, "="); ok && !strings.HasPrefix(w, "/") {
 				w = v
 			}
-			w = strings.TrimPrefix(w, "@")
-			for _, h := range []string{"~/", "$HOME/", "${HOME}/", "$home/"} {
-				if rest, ok := strings.CutPrefix(w, h); ok {
-					w = filepath.Join(home, rest)
-				}
-			}
-			if !filepath.IsAbs(w) || len(w) > 4096 {
-				continue
-			}
-			r, err := ResolvePath("/", w)
-			if err != nil {
-				continue
-			}
-			if p.cfg.checkHost(r, false) != nil {
+			if private(w, write && (!copies || i == len(args)-1)) {
 				return w
 			}
 		}

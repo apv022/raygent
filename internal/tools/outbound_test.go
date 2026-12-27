@@ -126,7 +126,7 @@ func TestOutboundBehindQuotesAndDocuments(t *testing.T) {
 		}
 	}
 	// Nor is it covered by an answer given for the rest of the script.
-	if got, _ := commandScopes("make test\ncat <<EOF\n$(rm -rf /work/x)\nEOF"); len(got) != 2 {
+	if got, _ := commandScopes("make test\ncat <<EOF\n$(rm -rf /work/x)\nEOF", scanShell("make test\ncat <<EOF\n$(rm -rf /work/x)\nEOF")); len(got) != 2 {
 		t.Errorf("scopes %q leave out the rm", got)
 	}
 }

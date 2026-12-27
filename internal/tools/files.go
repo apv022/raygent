@@ -63,7 +63,7 @@ func (p *place) prepared(s *Session, tool string, q fileops.Request, rule string
 	if tool == "read" {
 		effect = EffectRead
 	}
-	return &Prepared{Effect: effect, Folder: !p.host(), Rule: rules.Call{Tool: tool, Path: rule},
+	return &Prepared{Effect: effect, Folder: p.local || !p.host(), Rule: rules.Call{Tool: tool, Path: rule},
 		Run: func(ctx context.Context) Result { return p.file(ctx, s, q) }}
 }
 

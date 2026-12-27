@@ -115,7 +115,7 @@ func (c *command) prepared(s *Session, args string) *Prepared {
 	case len(elevated(cmds)) > 0:
 		effect = EffectAdmin
 	}
-	return &Prepared{Env: env, Refuse: c.p.refusal(cmds), Effect: effect, Folder: true, Rule: rules.Call{Tool: "shell"}, Run: func(ctx context.Context) Result { return c.run(ctx, s) }}
+	return &Prepared{Env: env, Refuse: c.p.refusal(s, cmds), Effect: effect, Folder: true, Rule: rules.Call{Tool: "shell"}, Run: func(ctx context.Context) Result { return c.run(ctx, s) }}
 }
 
 func (c *command) run(ctx context.Context, s *Session) Result {

@@ -175,7 +175,7 @@ var publishVerbs = map[string][]string{
 	"npm": {"publish", "unpublish", "deprecate"}, "pnpm": {"publish", "unpublish"}, "yarn": {"publish", "npm publish"}, "bun": {"publish"},
 	"cargo": {"publish", "yank"}, "twine": {"upload"}, "gem": {"push", "yank"}, "uv": {"publish"}, "poetry": {"publish"}, "hatch": {"publish"},
 	"flit": {"publish"}, "nuget": {"push"}, "dotnet": {"nuget push"}, "mvn": {"deploy"}, "gradle": {"publish"}, "gradlew": {"publish"},
-	"goreleaser": {"release"}, "helm": {"push", "install", "upgrade", "uninstall"}, "vsce": {"publish"}, "ovsx": {"publish"},
+	"goreleaser": {"release"}, "mkdocs": {"gh-deploy"}, "gh-pages": {""}, "localtunnel": {""}, "lt": {""}, "ngrok": {"http", "tcp", "tls", "start"}, "helm": {"push", "install", "upgrade", "uninstall"}, "vsce": {"publish"}, "ovsx": {"publish"},
 	"terraform": {"apply", "destroy", "import"}, "tofu": {"apply", "destroy", "import"}, "pulumi": {"up", "destroy"},
 	"vercel": {"deploy", "remove", "rollback", "promote"}, "netlify": {"deploy"}, "wrangler": {"deploy", "publish", "delete"}, "firebase": {"deploy"},
 	"fly": {"deploy", "launch", "destroy"}, "flyctl": {"deploy", "launch", "destroy"}, "heroku": {"create", "destroy"}, "railway": {"up"}, "surge": {""},
@@ -185,7 +185,17 @@ var publishVerbs = map[string][]string{
 var sendsMail = map[string]bool{"mail": true, "mailx": true, "sendmail": true, "mutt": true, "msmtp": true, "swaks": true}
 
 // inlineSend finds an upload in inline Python, Node or similar program text.
-var inlineSend = regexp.MustCompile(`(?i)\b(requests|httpx|session|client|axios)\.(post|put|patch|delete)\s*\(|\bsmtplib\b|\bparamiko\b|\bmethod\s*[:=]\s*["'](POST|PUT|PATCH|DELETE)["']`)
+// A session or client is as often a database's, so there the call must name an address.
+var inlineSend = regexp.MustCompile(`(?i)\b(requests|httpx|axios)\.(post|put|patch|delete)\s*\(|\b(session|client)\.(post|put|patch|delete)\s*\(\s*(f?["'` + "`" + `]|\w*ur[li])|\b(urlopen|Request)\s*\([^)]*,\s*(data\s*=|b["'])|\bsmtplib\b|\bparamiko\b|\bmethod\s*[:=]\s*["'](POST|PUT|PATCH|DELETE)["']`)
+
+// inlineCall is a send with its address written out.
+var inlineCall = regexp.MustCompile(`(?i)\b(?:requests|httpx|axios|session|client)\.(?:post|put|patch|delete)\s*\(\s*f?["'` + "`" + `](https?://[^"'` + "`" + `]*)`)
+
+// publishes reports a command line of a tool that can publish, as npx and the like run it.
+func publishes(a []string) bool {
+	_, ok := publishVerbs[base(a[0])]
+	return ok
+}
 
 // localClient is a call with a path in place of an address, as test clients of web frameworks
 // take it.
@@ -201,6 +211,12 @@ var inlineURL = regexp.MustCompile(`(?i)https?://([a-z0-9.\-\[\]:]+)`)
 
 func outward(c shellCommand) string {
 	name, args := base(c.args[0]), c.args[1:]
+	for _, f := range slices.Concat(c.to, c.from) {
+		// bash opens a connection for these names.
+		if p := strings.Split(f, "/"); len(p) > 3 && p[1] == "dev" && (p[2] == "tcp" || p[2] == "udp") && !loopback(p[3]) {
+			return "connection to " + p[3]
+		}
+	}
 	switch name {
 	case "git":
 		return gitOutward(args)
@@ -258,8 +274,8 @@ func outward(c shellCommand) string {
 	case "nc", "ncat", "netcat":
 		flags, rest := operands(args, "-w", "-s", "-p", "-X", "-x", "-i", "-e")
 		for _, f := range flags {
-			if !strings.HasPrefix(f, "--") && strings.ContainsAny(f, "lz") || f == "--listen" {
-				return ""
+			if !strings.HasPrefix(f, "--") && strings.ContainsAny(f, "lzU") || f == "--listen" || f == "--unixsock" {
+				return "" // waits, only looks, or stays on this device
 			}
 		}
 		if h := first(rest); h != "" && !loopback(h) {
@@ -284,6 +300,9 @@ func outward(c shellCommand) string {
 		if verb == "push" && len(rest) > 1 && loopback(urlHost(rest[len(rest)-1])) {
 			return "" // a registry on this device
 		}
+		if n := len(rest); verb == "push" && n > 2 && slices.ContainsFunc([]string{"oci:", "oci-archive:", "docker-archive:", "docker-daemon:", "dir:", "containers-storage:"}, func(p string) bool { return strings.HasPrefix(rest[n-1], p) }) {
+			return "" // a file here
+		}
 		switch {
 		case verb == "push" || verb == "compose" && slices.Contains(rest[1:], "push") || verb == "manifest" && slices.Contains(rest[1:], "push") || (verb == "image" || verb == "buildx") && len(rest) > 1 && rest[1] == "push":
 			return name + " push" + last(rest, "push")
@@ -300,7 +319,30 @@ func outward(c shellCommand) string {
 		case "", "get", "describe", "logs", "version", "config", "explain", "top", "api-resources", "api-versions", "cluster-info", "diff", "kustomize", "completion", "help", "auth":
 			return ""
 		}
+		for i, a := range args {
+			v, ok := strings.CutPrefix(a, "--context=")
+			if a == "--context" && i+1 < len(args) {
+				v, ok = args[i+1], true
+			}
+			if ok && (strings.HasPrefix(v, "kind-") || strings.HasPrefix(v, "k3d-") || v == "minikube" || v == "docker-desktop") {
+				return "" // a cluster on this device
+			}
+		}
 		return name + " " + rest[0]
+	case "cloudflared":
+		if _, rest := operands(args, "--config", "--url"); first(rest) == "tunnel" && (len(rest) == 1 && len(args) > 1 || len(rest) > 1 && slices.Contains([]string{"run", "create", "route", "delete"}, rest[1])) {
+			return "cloudflared tunnel"
+		}
+	case "tailscale":
+		if len(args) > 1 && args[0] == "funnel" && args[1] != "status" && args[1] != "reset" {
+			return "tailscale funnel"
+		}
+	case "ansible", "ansible-playbook":
+		if !hasFlag(args, "--version", "--help", "--syntax-check", "--list-hosts") && !slices.ContainsFunc(args, func(a string) bool {
+			return strings.HasPrefix(a, "localhost") || a == "local" || strings.HasSuffix(a, "=local")
+		}) {
+			return name
+		}
 	case "aws", "gcloud", "az", "gsutil", "s3cmd", "rclone", "mc", "b2":
 		return cloudOutward(name, args)
 	case "sol":
@@ -313,6 +355,12 @@ func outward(c shellCommand) string {
 		return "send mail"
 	}
 	if verbs, ok := publishVerbs[name]; ok {
+		if name == "cargo" && strings.HasPrefix(first(args), "+") {
+			args = args[1:] // the toolchain
+		}
+		if name == "yarn" && first(args) == "workspace" && len(args) > 2 {
+			args = args[2:]
+		}
 		flags, rest := operands(args, "--registry", "--tag", "--otp", "--access", "--token", "-C", "--prefix", "--manifest-path", "-p", "-f", "--config", "-c", "--filter", "-w", "--workspace")
 		if hasFlag(flags, "--dry-run", "-n", "--snapshot", "--help", "-h", "--version") && name != "npm" || hasFlag(flags, "--dry-run", "--help", "-h") {
 			return ""
@@ -328,17 +376,28 @@ func outward(c shellCommand) string {
 				return name
 			case v == strings.Join(rest[:min(len(strings.Fields(v)), len(rest))], " "):
 				return name + " " + v
-			case (name == "mvn" || strings.HasPrefix(name, "gradle")) && slices.Contains(rest, v):
+			case (name == "mvn" || strings.HasPrefix(name, "gradle")) && slices.ContainsFunc(rest, func(t string) bool { return t == v || strings.HasSuffix(t, ":"+v) }):
 				return name + " " + v
 			}
 		}
 		if name == "vercel" && (len(rest) == 0 || hasFlag(flags, "--prod")) && !hasFlag(flags, "-v") {
 			return "vercel deploy"
 		}
-		return ""
+		if name == "goreleaser" && len(rest) == 0 && len(flags) > 0 {
+			return "goreleaser release"
+		}
+		if name != "uv" && name != "poetry" && name != "bun" { // these run code too
+			return ""
+		}
 	}
 	if c.code != "" && runsCode(name) && inlineSend.MatchString(c.code) {
 		urls := inlineURL.FindAllStringSubmatch(c.code, -1)
+		if own := inlineCall.FindAllStringSubmatch(c.code, -1); len(own) == len(inlineSend.FindAllString(c.code, -1)) {
+			urls = nil // each call says itself where it goes; other addresses are only data
+			for _, u := range own {
+				urls = append(urls, u[1:])
+			}
+		}
 		for _, u := range urls {
 			if h := urlHost(u[0]); h != "" && !loopback(h) {
 				return "upload to " + h
@@ -375,6 +434,10 @@ func gitOutward(args []string) string {
 		sub, args = args[0], args[1:]
 	}
 	switch sub {
+	case "subtree":
+		if first(args) == "push" {
+			return "git subtree push"
+		}
 	case "send-email", "send-pack":
 		return "git " + sub
 	case "svn", "p4":
@@ -460,7 +523,7 @@ func curlRequest(args []string) (hosts []string, sends bool) {
 			switch name {
 			case "--data", "--data-raw", "--data-binary", "--data-ascii", "--data-urlencode", "--json", "--form", "--form-string", "--upload-file", "--request", "--config", "--url",
 				"--header", "--output", "--user", "--user-agent", "--cookie", "--cookie-jar", "--referer", "--max-time", "--connect-timeout", "--retry", "--retry-delay", "--retry-max-time",
-				"--proxy", "--range", "--write-out", "--cacert", "--cert", "--key", "--resolve", "--interface", "--limit-rate", "--max-redirs", "--output-dir", "--url-query", "--unix-socket", "--abstract-unix-socket", "--preproxy", "--socks5", "--socks5-hostname", "--dump-header", "--ciphers", "--continue-at", "--max-filesize", "--proto", "--tls-max", "--noproxy", "--connect-to", "--stderr", "--time-cond", "--oauth2-bearer":
+				"--proxy", "--range", "--write-out", "--cacert", "--cert", "--key", "--resolve", "--interface", "--limit-rate", "--max-redirs", "--output-dir", "--url-query", "--cert-type", "--key-type", "--pass", "--netrc-file", "--keepalive-time", "--request-target", "--etag-save", "--etag-compare", "--trace", "--trace-ascii", "--expect100-timeout", "--speed-limit", "--speed-time", "--local-port", "--dns-servers", "--capath", "--create-file-mode", "--unix-socket", "--abstract-unix-socket", "--preproxy", "--socks5", "--socks5-hostname", "--dump-header", "--ciphers", "--continue-at", "--max-filesize", "--proto", "--tls-max", "--noproxy", "--connect-to", "--stderr", "--time-cond", "--oauth2-bearer":
 				takes = true
 			}
 			if takes && !has && i+1 < len(args) {
@@ -554,14 +617,22 @@ func ghOutward(name string, args []string) string {
 	case "auth":
 		return ""
 	case "api":
+		method := ""
 		for i, a := range args {
 			if a == "-X" || a == "--method" {
-				if i+1 < len(args) && strings.ToUpper(args[i+1]) != "GET" {
-					return name + " api " + strings.ToUpper(args[i+1]) + " " + verb
+				if i+1 < len(args) {
+					method = args[i+1]
 				}
+			} else if v, ok := strings.CutPrefix(a, "--method="); ok {
+				method = v
+			} else if v, ok := strings.CutPrefix(a, "-X"); ok {
+				method = strings.TrimPrefix(v, "=")
 			}
 		}
-		if hasFlag(flags, "-f", "-F", "--field", "--raw-field", "--input") && !slices.Contains(args, "GET") {
+		if method = strings.ToUpper(method); method != "" && method != "GET" {
+			return name + " api " + method + " " + verb
+		}
+		if hasFlag(flags, "-f", "-F", "--field", "--raw-field", "--input") && method != "GET" {
 			return name + " api " + verb
 		}
 		return ""
@@ -577,6 +648,11 @@ func cloudOutward(name string, args []string) string {
 	flags, rest := operands(args, "--profile", "--region", "--output", "--query", "--project", "--format", "--config", "--endpoint-url", "--subscription", "-g", "--resource-group", "--zone")
 	if hasFlag(flags, "--help", "--version", "--dryrun", "--dry-run", "-n") {
 		return ""
+	}
+	for i, a := range args {
+		if v, ok := strings.CutPrefix(a, "--endpoint-url="); ok && loopback(urlHost(v)) || a == "--endpoint-url" && i+1 < len(args) && loopback(urlHost(args[i+1])) {
+			return "" // a stand-in on this device
+		}
 	}
 	joined := strings.Join(rest, " ")
 	switch name {
@@ -671,7 +747,8 @@ var solCLI = map[string]Effect{
 	"theme list": EffectRead, "theme set": EffectChange, "transports list": EffectRead, "people list": EffectRead, "events": EffectRead,
 	// These reach another person or device, or cut this one off from Sol.
 	"pair": EffectExternal, "people set": EffectExternal, "ssh": EffectExternal, "nc": EffectExternal, "stop": EffectExternal, "restart": EffectExternal,
-	"anchor setup": EffectExternal, "network-install": EffectExternal, "network-setup": EffectExternal,
+	"people": EffectRead, "transports": EffectRead, "transports enable": EffectChange, "transports disable": EffectChange, "theme settings": EffectChange,
+	"anchor setup": EffectExternal, "anchor authorize": EffectExternal, "anchor revoke": EffectExternal, "anchor offer": EffectExternal, "anchor unoffer": EffectExternal, "network-install": EffectExternal, "network-setup": EffectExternal,
 }
 
 // SolEffect says what a Sol command or action does, from its name: reads, changes the owner's
@@ -689,10 +766,13 @@ func SolEffect(args []string) Effect {
 		_, verb, _ := strings.Cut(rest[1], ".")
 		return solVerb(verb)
 	}
+	if len(args) == 2 && args[0] == "theme" && args[1] == "settings" {
+		return EffectRead // it shows them
+	}
 	if e, ok := solCLI[strings.Join(rest[:min(2, len(rest))], " ")]; ok {
 		return e
 	}
-	if e, ok := solCLI[rest[0]]; ok {
+	if e, ok := solCLI[rest[0]]; ok && (len(rest) == 1 || e != EffectRead) {
 		return e
 	}
 	if e := solVerb(rest[0]); e != EffectChange || len(rest) == 1 {

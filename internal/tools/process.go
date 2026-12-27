@@ -15,6 +15,9 @@ import (
 	"github.com/apv022/raygent/internal/rules"
 )
 
+// hostKey is the box of commands on the device itself.
+var hostKey = (&proc.HostBox{}).Key()
+
 // processTool looks after commands that outlive their shell call.
 type processTool struct{ p *place }
 
@@ -159,9 +162,11 @@ func (t *processTool) Prepare(s *Session, args string) (*Prepared, error) {
 		if !calm {
 			// What is typed into a shell or a prompt is a command like any other.
 			pr.NoRule, pr.Rule, pr.Effect = "", rules.Call{Tool: "shell"}, EffectChange
-			if Outbound(a.Input) {
+			cmds := scanShell(a.Input)
+			pr.Refuse = t.p.at(s).refusal(s, cmds)
+			if len(outwardOf(cmds)) > 0 {
 				pr.Effect = EffectExternal
-			} else if len(elevated(scanShell(a.Input))) > 0 {
+			} else if len(elevated(cmds)) > 0 {
 				pr.Effect = EffectAdmin
 			}
 		} else {
@@ -170,7 +175,24 @@ func (t *processTool) Prepare(s *Session, args string) (*Prepared, error) {
 		if most == 0 {
 			most = 10 * time.Second
 		}
+		// A program outlives a move of its chat. It can be read and stopped then, but typing into
+		// it would act in a place that the chat no longer shows.
+		elsewhere := func(p *proc.Process) string {
+			host := p.Info().Box == hostKey
+			if t.p.onHost.boxes == nil || host == t.p.at(s).host() {
+				return ""
+			}
+			return a.ID + " runs where this chat worked before it was moved. Stop it and start it again here, or ask the owner to move the chat back."
+		}
+		if t.p.cfg.Procs != nil {
+			if p, err := t.p.cfg.Procs.Get(s.ID, a.ID); err == nil && pr.Refuse == "" {
+				pr.Refuse = elsewhere(p)
+			}
+		}
 		run(func(ctx context.Context, p *proc.Process) Result {
+			if why := elsewhere(p); why != "" {
+				return errorf("%s", why)
+			}
 			before := p.Out().Size()
 			from := p.Seen(before)
 			data := []byte(a.Input)

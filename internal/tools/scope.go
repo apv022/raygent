@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -74,6 +75,21 @@ func outwardCalls(name, args string, env map[string]string) []string {
 type Scope struct {
 	Parts []string // stable keys, compared exactly
 	Label string   // the same in words, shown before the owner says yes
+	// Rest are the ordinary commands beside one that is sent out or run as administrator. A level
+	// that asks for ordinary commands too must have an answer for them as well (All).
+	Rest []string
+}
+
+// All is the scope with its ordinary commands, for levels that ask about those.
+func (s Scope) All() Scope {
+	if len(s.Rest) == 0 {
+		return s
+	}
+	names := make([]string, len(s.Rest))
+	for i, r := range s.Rest {
+		names[i] = strings.TrimPrefix(r, "run ")
+	}
+	return Scope{Parts: slices.Concat(s.Parts, s.Rest), Label: s.Label + ", and commands: " + strings.Join(names, ", ")}
 }
 
 // ApprovalScope says what "for this task" and "always" cover for this call: commands of the
@@ -102,31 +118,40 @@ func ApprovalScope(name, args string, p *Prepared, effect Effect) Scope {
 		if lang := field("language"); name == "run" && lang != "sh" && effect != EffectExternal {
 			return exact("this exact script")
 		}
-		var parts []string
-		var ok bool
-		if effect == EffectExternal {
-			parts, ok = outwardCalls(name, args, p.Env), true
-		} else if effect == EffectAdmin {
-			parts, ok = elevated(scanShell(script, p.Env)), true
-		} else {
-			parts, ok = commandScopes(script)
+		cmds := scanShell(script, p.Env)
+		plain := slices.DeleteFunc(slices.Clone(cmds), func(c shellCommand) bool { return outward(c) != "" || root(c) })
+		run := func(parts []string) []string {
+			keys := make([]string, len(parts))
+			for i, s := range parts {
+				keys[i] = "run " + s
+			}
+			return keys
 		}
+		if effect == EffectExternal || effect == EffectAdmin {
+			// Everything the call sends out or does as administrator, so that a yes to the one
+			// never carries the other.
+			out, admin := outwardCalls(name, args, p.Env), elevated(cmds)
+			if len(out)+len(admin) == 0 {
+				return exact("this exact command")
+			}
+			s := Scope{Parts: run(admin), Label: strings.Join(slices.Concat(out, admin), ", ")}
+			for _, o := range out {
+				s.Parts = append(s.Parts, "send "+o)
+			}
+			if name == "run" && field("language") != "sh" {
+				s.Rest = exact("this exact script").Parts
+			} else if rest, ok := commandScopes(script, plain); len(plain) > 0 && ok {
+				s.Rest = run(rest)
+			} else if len(plain) > 0 && ClassifyShell(script) != EffectRead && !quiet(plain) {
+				s.Rest = exact("this exact command").Parts
+			}
+			return s
+		}
+		parts, ok := commandScopes(script, plain)
 		if !ok || len(parts) == 0 {
 			return exact("this exact command")
 		}
-		label := "commands: " + strings.Join(parts, ", ")
-		if effect == EffectExternal || effect == EffectAdmin {
-			label = strings.Join(parts, ", ")
-		}
-		kind := "run "
-		if effect == EffectExternal {
-			kind = "send "
-		}
-		keys := make([]string, len(parts))
-		for i, s := range parts {
-			keys[i] = kind + s
-		}
-		return Scope{Parts: keys, Label: label}
+		return Scope{Parts: run(parts), Label: "commands: " + strings.Join(parts, ", ")}
 	case "write", "edit":
 		if name == "memory" {
 			return one("memory changes")
@@ -240,9 +265,20 @@ var exactCommands = map[string]bool{"rm": true, "rmdir": true, "dd": true, "mkfs
 
 var interpreters = map[string]bool{"python": true, "python3": true, "node": true, "ruby": true, "perl": true, "php": true, "lua": true, "Rscript": true, "sh": true, "bash": true, "zsh": true, "dash": true}
 
-// commandScopes lists the kinds of command in a script that change something. ok is false when
-// a part has no name to approve by.
-func commandScopes(script string) ([]string, bool) {
+// quiet reports commands that change nothing by themselves.
+func quiet(cmds []shellCommand) bool {
+	return !slices.ContainsFunc(cmds, func(c shellCommand) bool {
+		check := readOnlyCommands[base(c.args[0])]
+		return !steps[base(c.args[0])] && (check == nil || !check(c.args[1:])) || len(c.to) > 0
+	})
+}
+
+// steps are words of a script that do nothing outside it.
+var steps = map[string]bool{"cd": true, "export": true, "set": true, "fi": true, "done": true, "esac": true, "}": true, "for": true, "case": true, "wait": true, "exit": true, "sleep": true}
+
+// commandScopes lists the kinds of command among cmds of a script that change something. ok is
+// false when a part has no name to approve by.
+func commandScopes(script string, cmds []shellCommand) ([]string, bool) {
 	seen := map[string]bool{}
 	var out []string
 	add := func(s string) {
@@ -251,12 +287,15 @@ func commandScopes(script string) ([]string, bool) {
 			out = append(out, s)
 		}
 	}
-	for _, c := range scanShell(script) {
+	for _, c := range cmds {
 		name, args := base(c.args[0]), c.args[1:]
 		if strings.ContainsAny(c.args[0], "$*?`") || name == "" {
 			return nil, false
 		}
-		if name == "cd" || name == "export" || name == "set" || name == "fi" || name == "done" || name == "esac" || name == "}" || name == "for" || name == "case" || name == "wait" || name == "exit" || name == "sleep" {
+		if name == ":" && len(c.to) > 0 {
+			return nil, false // it only empties a file
+		}
+		if steps[name] {
 			continue
 		}
 		if check, ok := readOnlyCommands[name]; ok && check(args) && !strings.Contains(script, ">") {

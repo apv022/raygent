@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -68,18 +69,39 @@ func anyArgs([]string) bool { return true }
 func noArgs(args []string) bool { return len(args) == 0 }
 
 func systemctlReadOnly(args []string) bool {
-	_, rest := operands(args, "-n", "--lines", "-o", "--output", "-t", "--type", "-p", "--property")
-	for _, a := range args {
-		if shortOption(a, "HM") || longOption(a, "--host", "--ho") || longOption(a, "--machine", "--m") {
-			return false
-		}
-	}
-	return len(rest) == 0 || slices.Contains(systemctlReads, rest[0])
+	rest, ok := known(args, "alqrT", "notp", "--user --system --all --full --no-pager --no-legend --plain --quiet --failed --value --recursive --reverse --after --before --with-dependencies --show-types --help --version", "--lines --output --type --property --state --legend --timestamp")
+	return ok && (len(rest) == 0 || slices.Contains(systemctlReads, rest[0]))
 }
 
 func loginctlReadOnly(args []string) bool {
-	_, rest := operands(args, "-p", "--property", "-n", "-o")
-	return len(rest) == 0 || strings.HasPrefix(rest[0], "list-") || strings.HasPrefix(rest[0], "show-") || strings.HasSuffix(rest[0], "-status")
+	rest, ok := known(args, "al", "pno", "--all --full --no-pager --no-legend --value --help --version", "--property --lines --output")
+	return ok && (len(rest) == 0 || strings.HasPrefix(rest[0], "list-") || strings.HasPrefix(rest[0], "show-") || strings.HasSuffix(rest[0], "-status"))
+}
+
+// known splits off options, all of which must be among the ones given: the value of an unknown
+// option could pass for the verb. short and long take no value, shortValue and longValue do.
+func known(args []string, short, shortValue, long, longValue string) (rest []string, ok bool) {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		name, _, has := strings.Cut(a, "=")
+		switch {
+		case !strings.HasPrefix(a, "-"):
+			rest = append(rest, a)
+		case strings.HasPrefix(a, "--") && slices.Contains(strings.Fields(long), name):
+		case strings.HasPrefix(a, "--") && slices.Contains(strings.Fields(longValue), name):
+			if !has {
+				i++
+			}
+		case len(a) > 1 && a[1] != '-' && strings.IndexByte(shortValue, a[1]) >= 0:
+			if len(a) == 2 {
+				i++
+			}
+		case len(a) > 1 && a[1] != '-' && strings.Trim(a[1:], short) == "":
+		default:
+			return nil, false
+		}
+	}
+	return rest, true
 }
 
 // journalctl also rotates, trims and sets up its files.
@@ -118,6 +140,9 @@ func curlReadOnly(args []string) bool {
 		default:
 			if strings.HasPrefix(a, "-") && strings.Trim(a[1:], "sfSiIvkL46") != "" {
 				return false
+			}
+			if scheme, _, ok := strings.Cut(a, "://"); ok && scheme != "http" && scheme != "https" {
+				return false // gopher and the like can speak any protocol
 			}
 		}
 	}
@@ -299,6 +324,23 @@ func ClassifyShell(script string) Effect {
 	return EffectRead
 }
 
+var variable = regexp.MustCompile(`^\$\{[A-Za-z_][A-Za-z0-9_]*(:-[A-Za-z0-9_./ -]*)?\}`)
+
+// plainVariable reports whether the $ that r starts with is a variable or a character. The other
+// forms, as in ${x@P} and $[x], can run a command.
+func plainVariable(r []rune) bool {
+	if len(r) < 2 {
+		return true
+	}
+	switch r[1] {
+	case '{':
+		return variable.MatchString(string(r[:min(len(r), 300)]))
+	case '(', '[', '\'', '"':
+		return false
+	}
+	return true
+}
+
 // splitShell tokenizes script into simple commands. ok is false for any construct the
 // classifier does not accept.
 func splitShell(script string) ([][]shellWord, bool) {
@@ -355,7 +397,7 @@ func splitShell(script string) ([][]shellWord, bool) {
 			j := i + 1
 			for ; j < len(r) && r[j] != '"'; j++ {
 				switch {
-				case r[j] == '`' || r[j] == '$' && j+1 < len(r) && r[j+1] == '(':
+				case r[j] == '`' || r[j] == '$' && j+1 < len(r) && r[j+1] != '"' && r[j+1] != '\'' && !plainVariable(r[j:]):
 					return nil, false
 				case r[j] == '\\' && j+1 < len(r):
 					j++
@@ -369,7 +411,7 @@ func splitShell(script string) ([][]shellWord, bool) {
 			i = j
 		case c == '`', c == '(', c == ')', c == '{' && !in, c == '}' && !in:
 			return nil, false
-		case c == '$' && (next == '(' || next == '\''): // $'...' has escapes of its own
+		case c == '$' && !plainVariable(r[i:]): // $'...' has escapes of its own
 			return nil, false
 		case c == '#' && !in:
 			for i < len(r) && r[i] != '\n' {

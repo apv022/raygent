@@ -80,6 +80,9 @@ func (a *Agent) runCall(ctx context.Context, s *session, t *task, c llm.ToolCall
 		Folder: prep.Folder || prep.Rule.Tool == "shell" || own && prep.NoRule == "" && fileRule(prep.Rule.Tool) && c.Name != "memory",
 		Secret: a.leaksSecret(c, prep, effect)}
 	scope := tools.ApprovalScope(c.Name, c.Arguments, prep, effect)
+	if s.gate(t).mode != AccessFull {
+		scope = scope.All()
+	}
 	if d.Action == rules.Confirm {
 		// The owner's own rule asks. An answer to the access level's question about the same
 		// kind of call, such as every file edit, does not answer that.
