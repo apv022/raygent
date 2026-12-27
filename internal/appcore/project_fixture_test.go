@@ -157,6 +157,13 @@ func TestScheduledProjectFixture(t *testing.T) {
 		}
 		return v.Jobs[0]
 	}
+	st, e := h.Access(ctx, s.ID)
+	if e != nil || st.Root != project {
+		t.Fatal(st, e)
+	}
+	if _, e = h.SetAccess(ctx, s.ID, core.AccessChange{Access: core.AccessFull, Revision: st.Revision}); e != nil {
+		t.Fatal(e)
+	}
 	job := change(jobs.Request{Op: "create", Session: string(s.ID), Prompt: "Run the fixture with the event digest, report verified outputs and failures. Leave drafts for review.", Zone: "UTC", Kind: delivery.Event.Kind, Limit: 1})
 	invoke := func(body []byte, want string, args ...string) {
 		t.Helper()
@@ -165,13 +172,6 @@ func TestScheduledProjectFixture(t *testing.T) {
 		if code != 0 || !strings.Contains(out.String(), want) {
 			t.Fatalf("%s %d %s", args[0], code, out.String())
 		}
-	}
-	st, e := h.Access(ctx, s.ID)
-	if e != nil || st.Root != project {
-		t.Fatal(st, e)
-	}
-	if _, e = h.SetAccess(ctx, s.ID, core.AccessChange{Access: core.AccessFull, Revision: st.Revision}); e != nil {
-		t.Fatal(e)
 	}
 	change(jobs.Request{Op: "enable", SessionTools: true, ID: job.ID, Revision: job.Revision})
 	invoke(raw, "accepted", "emit", job.ID)

@@ -466,6 +466,7 @@ func (m *Manager) Change(q Request, owner, device string, h Runner, now time.Tim
 		if e != nil || !r.Target.same(t) {
 			return v, ErrUnavailable
 		}
+		r.keepPlace(&t)
 		r.Target = t
 		n, e := r.next(now)
 		if e != nil {

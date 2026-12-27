@@ -277,13 +277,18 @@ func scheduleSummary(in scheduleArgs, job jobs.Automation, target jobs.Target) s
 	if in.Kind == "reminder" {
 		b += "It only shows a message: "
 	} else {
-		b += "It runs in this chat with the chat's own tools and access level, and uses your model. It does: "
+		b += fmt.Sprintf("It runs in this chat with its tools, %s, and uses your model. It does: ", schedulePlace(target.Location, target.Access))
 	}
 	b += fmt.Sprintf("%q", oneLine(text, 600))
 	if in.Runs > 0 {
 		b += fmt.Sprintf(". It stops after %d runs", in.Runs)
 	}
 	return b + ". You can pause or delete it at any time."
+}
+
+// schedulePlace says where a schedule's runs work and how freely.
+func schedulePlace(at, level string) string {
+	return fmt.Sprintf("in %s with %s", LocationLabels[Location(at)], AccessLabels[AccessMode(level)])
 }
 
 // scheduleReport is the tool's answer: short, with times the way the owner reads them.
@@ -307,6 +312,9 @@ func (a *Agent) scheduleReport(action, here string, out jobs.Automations) string
 		}
 		if j.Next != nil && j.State != "paused" && j.State != "done" {
 			b.WriteString(", next " + show(j.Next))
+		}
+		if j.Kind == "work" && j.Location != "" {
+			b.WriteString(", runs " + schedulePlace(j.Location, j.Access))
 		}
 		if j.Until != nil {
 			b.WriteString(", until " + show(j.Until))

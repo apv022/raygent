@@ -86,7 +86,7 @@ func TestPairedCoderLegacySettingsFailClosed(t *testing.T) {
 	phone := me.AddDevice("phone", false)
 	me.OnDial("raygent", func(c net.Conn, caller sol.Caller, _ string) { remote.ServeConn(ctx, b.Agent, c, caller) })
 	client := remote.NewClient(remote.Dialer(phone.Client("raygent"), me.ID, me.Devices[0].ID), "desktop")
-	s, err := client.Start(ctx, core.NewSession{Prompt: "fixture", Mode: core.ModeCoder, Origin: core.OriginClient})
+	s, err := client.Start(ctx, core.NewSession{Prompt: "fixture", Mode: core.ModeCoder, Origin: core.OriginClient, Location: core.InPodman, Access: core.AccessFull})
 	if err != nil {
 		t.Fatal(err)
 	}

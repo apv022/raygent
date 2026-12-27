@@ -606,3 +606,43 @@ func TestSameReminderAskedTwice(t *testing.T) {
 		t.Fatal("a later one was swallowed")
 	}
 }
+
+// A schedule keeps the location and level it was made with through edits, pauses and restarts,
+// whatever its chat does meanwhile. Only the owner's "place" moves it.
+func TestAScheduleKeepsWhereItRuns(t *testing.T) {
+	b := newBench(t, "2026-12-26T23:00:00Z")
+	b.f.at, b.f.level = "host", "full"
+	j := b.do("create", "", &Spec{Kind: "work", Text: "back up", Every: "day at 8:00"})
+	is := func(j Automation, at, level string) {
+		t.Helper()
+		if j.Location != at || j.Access != level {
+			t.Fatalf("%s %s, want %s %s", j.Location, j.Access, at, level)
+		}
+	}
+	is(j, "host", "full")
+	b.f.at, b.f.level = "podman", "read"
+	b.do("pause", j.ID, nil)
+	b.restart()
+	is(b.do("resume", j.ID, nil), "host", "full")
+	is(b.do("update", j.ID, &Spec{Text: "back up again"}), "host", "full")
+	is(b.do("run", j.ID, nil), "host", "full")
+	b.pass(6 * time.Second)
+	if n := len(b.f.ran); n != 1 || b.f.ran[0].Location != "host" || b.f.ran[0].Access != "full" {
+		t.Fatal("ran at", b.f.ran)
+	}
+	b.finish(Result{Status: Completed})
+	is(b.do("place", j.ID, nil), "podman", "read")
+	b.do("run", j.ID, nil)
+	b.pass(6 * time.Second)
+	if n := len(b.f.ran); n != 2 || b.f.ran[1].Location != "podman" || b.f.ran[1].Access != "read" {
+		t.Fatal("ran at", b.f.ran)
+	}
+	b.finish(Result{Status: Completed})
+	// One from before locations says nothing until it is moved.
+	for _, r := range b.m.records {
+		r.Location, r.Target.Access = "", "full"
+	}
+	is(b.do("update", j.ID, &Spec{Text: "older"}), "", "")
+	b.f.at, b.f.level = "host", "each"
+	is(b.do("place", j.ID, nil), "host", "ask")
+}

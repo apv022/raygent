@@ -20,10 +20,12 @@ type fake struct {
 	end        EndState
 	stamp      string
 	cancelled  int
+	at, level  string   // where the chat works now
+	ran        []Target // what each start was told
 }
 
 func (f *fake) Inspect(id, p string) (Target, error) {
-	return Target{Owner: "a", Device: "b", Session: id}, nil
+	return Target{Owner: "a", Device: "b", Session: id, Location: f.at, Access: f.level}, nil
 }
 func (f *fake) problem() error {
 	switch {
@@ -34,7 +36,8 @@ func (f *fake) problem() error {
 	}
 	return f.err
 }
-func (f *fake) StartRun(_ Target, st Start) (Run, error) {
+func (f *fake) StartRun(t Target, st Start) (Run, error) {
+	f.ran = append(f.ran, t)
 	if e := f.problem(); e != nil {
 		return Run{}, e
 	}

@@ -10,6 +10,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/apv022/raygent/internal/core"
 	"github.com/apv022/raygent/internal/jobs"
 	"github.com/apv022/raygent/internal/localcli"
 )
@@ -58,10 +59,10 @@ func cmdSchedules(ctx context.Context, args []string, env Env) error {
 	act := jobs.Action{Op: "list"}
 	switch {
 	case len(args) == 0 || len(args) == 1 && args[0] == "list":
-	case len(args) == 2 && slices.Contains([]string{"history", "pause", "resume", "run", "cancel", "delete"}, args[0]):
+	case len(args) == 2 && slices.Contains([]string{"history", "pause", "resume", "run", "cancel", "place", "delete"}, args[0]):
 		act.Op, act.ID = args[0], args[1]
 	default:
-		return errors.New("use schedules, or schedules history|pause|resume|run|cancel|delete ID")
+		return errors.New("use schedules, or schedules history|pause|resume|run|cancel|place|delete ID")
 	}
 	c, _, err := localcli.Connect(ctx)
 	if err != nil {
@@ -95,7 +96,11 @@ func cmdSchedules(ctx context.Context, args []string, env Env) error {
 		if j.Reason != "" {
 			state += " (" + j.Reason + ")"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", j.ID, state, j.Kind, j.Title, j.Trigger.Label, stamp(j.Next))
+		place := ""
+		if j.Kind == "work" && j.Location != "" {
+			place = core.LocationLabels[core.Location(j.Location)] + " · " + core.AccessLabels[core.AccessMode(j.Access)]
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", j.ID, state, j.Kind, j.Title, j.Trigger.Label, place, stamp(j.Next))
 	}
 	for _, r := range out.Runs {
 		at := r.Started

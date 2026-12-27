@@ -56,16 +56,20 @@ type Action struct {
 
 // Automation is one schedule as shown.
 type Automation struct {
-	ID           string  `json:"id"`
-	Title        string  `json:"title"`
-	Session      string  `json:"session"`
-	SessionTitle string  `json:"session_title,omitempty"`
-	Node         string  `json:"node"`
-	Mode         string  `json:"mode"` // chat or coder
-	Project      string  `json:"project,omitempty"`
-	Kind         string  `json:"kind"` // reminder or work
-	Text         string  `json:"text"`
-	Trigger      Trigger `json:"trigger"`
+	ID           string `json:"id"`
+	Title        string `json:"title"`
+	Session      string `json:"session"`
+	SessionTitle string `json:"session_title,omitempty"`
+	Node         string `json:"node"`
+	Mode         string `json:"mode"` // chat or coder
+	Project      string `json:"project,omitempty"`
+	// Where its runs work and how freely: what the chat had when the schedule was made. Empty
+	// for a schedule from before locations, which stays in its container at the chat's level.
+	Location string  `json:"location,omitempty"` // host or podman
+	Access   string  `json:"access,omitempty"`   // read, ask, full or off
+	Kind     string  `json:"kind"`               // reminder or work
+	Text     string  `json:"text"`
+	Trigger  Trigger `json:"trigger"`
 	// State is active, running, waiting (due, the chat is busy), paused or done.
 	State  string `json:"state"`
 	Reason string `json:"reason,omitempty"` // why it is paused or done
@@ -239,7 +243,7 @@ func cronText(expr string) string {
 }
 
 func (r *record) automation(now time.Time) Automation {
-	a := Automation{ID: r.ID, Title: r.name(), Session: r.Session, Node: r.Node, Mode: r.Mode, Project: r.Project, Kind: "work", Text: r.Prompt, Trigger: r.trigger(),
+	a := Automation{ID: r.ID, Title: r.name(), Session: r.Session, Node: r.Node, Mode: r.Mode, Project: r.Project, Location: r.Location, Kind: "work", Text: r.Prompt, Trigger: r.trigger(),
 		State: "active", Next: ptr(r.Next), Until: ptr(r.Until), Starts: r.Starts, MaxRuns: r.Cap, Today: r.usedOn(now), PerDay: r.Limit, Budget: r.budget(), Quiet: r.Quiet, Failures: r.Failures, Created: ptr(r.Created)}
 	if r.Day == r.day(now) {
 		a.Tokens = r.Tokens
@@ -250,6 +254,12 @@ func (r *record) automation(now time.Time) Automation {
 			if x.Status != runSkipped && !strings.HasSuffix(x.Slot, againMark) {
 				a.Starts++
 			}
+		}
+	}
+	if r.Location != "" {
+		a.Access = r.Access
+		if a.Access == "each" { // Always Ask of a chat from before v0.3.34 (core.AccessLabels)
+			a.Access = "ask"
 		}
 	}
 	if r.Reminder {
@@ -610,6 +620,21 @@ func (m *Manager) Do(a Action, owner, device string, h Runner, now time.Time) (A
 		}
 		r.Pending = &ticket{At: now, Expires: now.Add(24 * time.Hour), Slot: "now:" + rand.Text(), Due: now, Why: "started by hand"}
 		out.Note = "It starts within a few seconds. The regular times stay as they are."
+	case "place": // the owner moves it to where the chat works now, at the chat's level
+		t, err := h.Inspect(r.Session, "")
+		if err != nil {
+			return out, err
+		}
+		if t.Owner != owner || t.Device != device || !r.Target.same(t) {
+			return out, errors.New("the chat or its project changed. Create a new schedule there")
+		}
+		if r.Location, r.Target.Access = t.Location, t.Access; strings.HasPrefix(r.On, "file:") {
+			if err := m.bind(r, r.Session, owner, device, h); err != nil {
+				return out, err
+			}
+		}
+		r.log(now, "moved to the chat's location and access")
+		out.Note = "It now runs where the chat works, at the chat's access level."
 	case "cancel":
 		run, ok := m.active[r.ID]
 		if !ok && r.Pending == nil {
@@ -631,7 +656,7 @@ func (m *Manager) Do(a Action, owner, device string, h Runner, now time.Time) (A
 		out.ID, out.Note = r.ID, "Deleted."
 		return out, m.save()
 	default:
-		return out, errors.New("op is list, create, update, pause, resume, run, cancel, delete or history")
+		return out, errors.New("op is list, create, update, pause, resume, run, cancel, place, delete or history")
 	}
 	r.Revision = rand.Text()
 	if err := m.save(); err != nil {
@@ -642,6 +667,14 @@ func (m *Manager) Do(a Action, owner, device string, h Runner, now time.Time) (A
 	}
 	out.ID, out.Automations = r.ID, append(out.Automations, r.automation(now))
 	return out, nil
+}
+
+// keepPlace keeps the place and level a schedule was made with when its chat is looked at
+// again. Only the owner's "place" changes them.
+func (r *record) keepPlace(t *Target) {
+	if r.Session != "" {
+		t.Location, t.Access = r.Location, r.Target.Access
+	}
 }
 
 // bind ties a job to its chat as it is now, and records what a watched file looks like.
@@ -656,7 +689,8 @@ func (m *Manager) bind(r *record, session, owner, device string, h Runner) error
 	if r.Session != "" && !r.Target.same(t) {
 		return errors.New("the chat or its project changed. Create a new schedule there")
 	}
-	r.Target = t // with the chat's current model and access level
+	r.keepPlace(&t)
+	r.Target = t
 	if p, isFile := strings.CutPrefix(r.On, "file:"); isFile {
 		stamp, err := h.FileStamp(t, p)
 		if err != nil {

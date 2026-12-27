@@ -55,7 +55,8 @@ const usage = `usage: raygent [global flags] [command] [args]
 commands:
   init                 create the agent directory and a secrets file
   schedules [OP ID]           reminders and automations of all chats; OP is history,
-                             pause, resume, run, cancel or delete (--json for all fields)
+                             pause, resume, run, cancel, place (use the chat's
+                             location and access) or delete (--json for all fields)
   jobs list|dry ID|emit ID   local Sol runner schedules (JSON event on stdin)
   import-plan DIR      inspect OpenCode Markdown locally without importing anything
   --runner auto|local|DEVICE  place immediately after ask, run or tui
