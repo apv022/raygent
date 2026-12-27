@@ -93,7 +93,11 @@ os.close(slave)
 try:
     output = b""
     deadline = time.monotonic() + 20
+    asked = False
     while b"mock model" not in output:
+        if not asked and b"Allow this?" in output:  # on Host, Always Ask asks before the fixture's edit
+            os.write(master, b"d")
+            asked = True
         if time.monotonic() > deadline or p.poll() is not None:
             raise AssertionError(output[-3000:].decode(errors="replace"))
         if not select.select([master], [], [], 0.1)[0]:
