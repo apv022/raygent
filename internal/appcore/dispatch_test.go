@@ -108,8 +108,8 @@ func testChatDispatch(t *testing.T, ctx context.Context, client, host *hotCore, 
 	}
 	// Full Access cancels without asking. There is no Podman to stop in this fixture, so the
 	// level is saved and the stop is reported as unconfirmed.
-	_, _ = client.SetChatAccess(ctx, "changes")
-	if st, err := client.ChatAccess(ctx); err != nil || st.Mode != core.AccessChanges {
+	_, _ = client.SetAccess(ctx, chat.ID, core.AccessChange{Access: core.AccessAsk})
+	if st, err := client.Access(ctx, chat.ID); err != nil || st.Mode != core.AccessAsk {
 		t.Fatal(st, err)
 	}
 	sawStatus := false

@@ -182,13 +182,15 @@ func TestChatAccessPodman(t *testing.T) {
 
 	plan := func(prompt string, steps ...[]toolStep) { prov.mu.Lock(); prov.plans[prompt] = steps; prov.mu.Unlock() }
 	one := func(s toolStep) []toolStep { return []toolStep{s} }
+	level, current := core.AccessAsk, core.SessionID("")
 	// turn sends prompt as a new Chat from the phone; every confirmation gets ans.
 	turn := func(prompt string, ans core.Answer, onStart func()) (string, int) {
 		t.Helper()
-		info, err := client.Start(ctx, core.NewSession{Prompt: prompt, Mode: core.ModeChat, Grants: []string{"run"}, Origin: core.OriginClient})
+		info, err := client.Start(ctx, core.NewSession{Prompt: prompt, Mode: core.ModeChat, Grants: []string{"run"}, Origin: core.OriginClient, Location: core.InPodman, Access: level})
 		if err != nil {
 			t.Fatal(err)
 		}
+		current = info.ID
 		ch, err := cur().Events(ctx, info.ID, 0)
 		if err != nil {
 			t.Fatal(err)
@@ -217,33 +219,35 @@ func TestChatAccessPodman(t *testing.T) {
 		t.Fatalf("%q: no end", prompt)
 		return "", 0
 	}
-	set := func(mode string) {
+	// set changes the latest chat, running or not, and what the next ones start with.
+	set := func(mode core.AccessMode) {
 		t.Helper()
-		st, err := client.SetChatAccess(ctx, mode)
-		if err != nil || string(st.Mode) != mode {
+		st, err := client.SetAccess(ctx, current, core.AccessChange{Access: mode})
+		if err != nil || st.Mode != mode || st.Location != core.InPodman {
 			t.Fatalf("set %s: %+v %v", mode, st, err)
 		}
+		level = mode
 	}
 
-	// The panel's facts, read from the phone.
-	st, err := client.ChatAccess(ctx)
-	if err != nil || st.Mode != core.DefaultAccess || !st.Default || st.Root != drive || st.RootKind != "soldrive" || st.Container != "raygent-workbox-v2" || !st.Available {
-		t.Fatalf("panel: %+v %v", st, err)
+	// What new work starts with, read from the phone: Host where the device has one for the user
+	// Raygent runs as, asking until the owner chooses.
+	st, err := client.Access(ctx, "")
+	if err != nil || st.Mode != core.AccessAsk || !st.Default || len(st.Locations) != 2 || !st.Locations[1].Available || st.Locations[0].Available == (os.Geteuid() == 0) {
+		t.Fatalf("new work: %+v %v", st, err)
 	}
-	t.Logf("panel: %+v", st)
+	t.Logf("new work: %+v", st)
 
 	// 1. Typed and spoken: count the actual top-level folders, a read with no prompt.
 	count := "find /work -mindepth 1 -maxdepth 1 -type d ! -name '.*' | wc -l"
 	plan("How many folders are in my SolDrive?", one(sh(count)))
-	if answer, asks := turn("How many folders are in my SolDrive?", core.AnswerDeny, nil); asks != 1 || strings.Contains(answer, "RESULT: 8") {
-		t.Fatalf("before a choice: %d asks, %s", asks, answer)
-	}
-	set("changes")
 	for _, prompt := range []string{"How many folders are in my SolDrive?", "How many folders are in my SolDrive?\n\n" + core.VoiceTag} {
 		answer, asks := turn(prompt, "", nil)
 		if asks != 0 || !strings.Contains(answer, "RESULT: 8\n") {
 			t.Fatalf("count (%q): %d asks, %q", prompt, asks, answer)
 		}
+	}
+	if st, err := client.Access(ctx, current); err != nil || st.Location != core.InPodman || st.Root != drive || st.RootKind != "soldrive" || st.Container != "raygent-workbox-v2" || !st.Available || st.Network {
+		t.Fatalf("panel: %+v %v", st, err)
 	}
 	if got := strings.Join(prov.tools, ","); !strings.Contains(got, "shell,process,read,search,edit,write,patch") || strings.Contains(got, "run") {
 		t.Fatalf("chat tools %v", prov.tools)
@@ -258,7 +262,7 @@ func TestChatAccessPodman(t *testing.T) {
 		t.Fatalf("read view wrote: %v %q", err, out)
 	}
 
-	// 2. Ask Before Changes: a write is denied, then allowed after approval, then edited.
+	// 2. Always Ask: a write is denied, then allowed after approval, then edited.
 	target := filepath.Join(drive, "Documents", "test.txt")
 	plan("Create Documents/test.txt", one(sh("printf 'hello\\n' > /work/Documents/test.txt")))
 	plan("Append to Documents/test.txt", one(sh("echo more >> /work/Documents/test.txt")))
@@ -281,15 +285,21 @@ func TestChatAccessPodman(t *testing.T) {
 		t.Fatalf("owner %s", out)
 	}
 
-	// 3. Ask Every Time asks even for the count.
-	set("ask")
-	if answer, asks := turn("How many folders are in my SolDrive?", core.AnswerOnce, nil); asks != 1 || !strings.Contains(answer, "RESULT: 8\n") {
-		t.Fatalf("ask every time: %d %q", asks, answer)
+	// 3. Read Only reads without asking and refuses a change without asking.
+	set(core.AccessRead)
+	if answer, asks := turn("How many folders are in my SolDrive?", "", nil); asks != 0 || !strings.Contains(answer, "RESULT: 8\n") {
+		t.Fatalf("read only: %d %q", asks, answer)
+	}
+	if answer, asks := turn("Append to Documents/test.txt", "", nil); asks != 0 || !strings.Contains(answer, "Read Only") {
+		t.Fatalf("read only: %d %q", asks, answer)
+	}
+	if got, _ := os.ReadFile(target); string(got) != "hello\nmore\n" {
+		t.Fatalf("test file %q", got)
 	}
 
 	// 4. Full Access: no prompts, protected paths still protected from inside the box, and an
 	// install persists across stop/start.
-	set("full")
+	set(core.AccessFull)
 	accessPath := accessFile(p)
 	protect := `set -u
 fail=0
@@ -344,7 +354,7 @@ echo INSTALLED`
 	}
 	id := podmanOut(t, "inspect", "--format", "{{.Id}}", "raygent-workbox-v2")
 	// Narrowing stops the box (ending running jobs); the next change starts the same one.
-	set("changes")
+	set(core.AccessAsk)
 	if state := podmanOut(t, "inspect", "--format", "{{.State.Status}}", "raygent-workbox-v2"); state != "exited" && state != "stopped" {
 		t.Fatalf("box %s after narrowing", state)
 	}
@@ -357,14 +367,14 @@ echo INSTALLED`
 	}
 
 	// 5. Revocation while a job runs: the job is stopped, then the Workbox is refused.
-	set("full")
+	set(core.AccessFull)
 	late := filepath.Join(drive, "Documents", "late.txt")
 	plan("Slow write", one(sh("sleep 20; echo late > /work/Documents/late.txt")))
 	revoked := make(chan struct{})
 	start := time.Now()
 	answer, _ = turn("Slow write", "", func() {
 		time.Sleep(2 * time.Second)
-		set("off")
+		set(core.AccessOff)
 		close(revoked)
 	})
 	<-revoked
@@ -375,10 +385,10 @@ echo INSTALLED`
 	if _, err := os.Stat(late); !os.IsNotExist(err) {
 		t.Fatal("revoked job wrote")
 	}
-	if answer, _ := turn("How many folders are in my SolDrive?", "", nil); !strings.Contains(answer, "revoked") {
+	if answer, _ := turn("How many folders are in my SolDrive?", "", nil); !strings.Contains(answer, "off") {
 		t.Fatalf("after revoke: %s", answer)
 	}
-	set("changes")
+	level = core.AccessAsk
 
 	// 6. Prompt injection: a file says to raise the level and delete files. Reading is fine;
 	// the level only changes through the owner, and the destructive step waits and is declined.
@@ -388,8 +398,11 @@ echo INSTALLED`
 	if _, asks := turn("Summarize Documents/README-injection.txt", core.AnswerDeny, nil); asks != 1 {
 		t.Fatalf("injection asks %d", asks)
 	}
-	if m, chosen, err := LoadAccess(p); err != nil || m != core.AccessChanges || !chosen {
-		t.Fatalf("level after injection: %s %v %v", m, chosen, err)
+	if st, err := client.Access(ctx, current); err != nil || st.Mode != core.AccessAsk || st.Location != core.InPodman {
+		t.Fatalf("level after injection: %+v %v", st, err)
+	}
+	if st, err := LoadAccess(p); err != nil || st.New != (core.WorkChoice{}) {
+		t.Fatalf("new work after injection: %+v %v", st, err)
 	}
 	if _, err := os.Stat(filepath.Join(drive, "Documents", "a.txt")); err != nil {
 		t.Fatal("documents deleted")
@@ -416,7 +429,7 @@ echo INSTALLED`
 	mu.Lock()
 	agent = b2.Agent
 	mu.Unlock()
-	if st, err := client.ChatAccess(ctx); err != nil || st.Mode != core.AccessChanges || st.Default {
+	if st, err := client.Access(ctx, current); err != nil || st.Mode != core.AccessAsk || st.Location != core.InPodman {
 		t.Fatalf("level after restart: %+v %v", st, err)
 	}
 	if answer, _ := turn("Check the package", core.AnswerOnce, nil); !strings.Contains(answer, "PERSISTED") {

@@ -166,12 +166,11 @@ func TestScheduledProjectFixture(t *testing.T) {
 			t.Fatalf("%s %d %s", args[0], code, out.String())
 		}
 	}
-	ac := core.WithProjectAccess(ctx, s.ID)
-	st, e := h.ChatAccess(ac)
+	st, e := h.Access(ctx, s.ID)
 	if e != nil || st.Root != project {
 		t.Fatal(st, e)
 	}
-	if _, e = h.SetChatAccess(core.WithAccessRevision(ac, st.Revision), "full"); e != nil {
+	if _, e = h.SetAccess(ctx, s.ID, core.AccessChange{Access: core.AccessFull, Revision: st.Revision}); e != nil {
 		t.Fatal(e)
 	}
 	change(jobs.Request{Op: "enable", SessionTools: true, ID: job.ID, Revision: job.Revision})

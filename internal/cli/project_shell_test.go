@@ -194,8 +194,7 @@ func TestProjectShellProtocols(t *testing.T) {
 						t.Fatal(ctx.Err())
 					}
 					if api == "responses" {
-						ac := core.WithProjectAccess(ctx, s.ID)
-						checkProjectLevels(t, ac, agent, peer, s, ev.Seq, &calls, &args)
+						checkProjectLevels(t, ctx, agent, peer, s, ev.Seq, &calls, &args)
 						if err := agent.Close(); err != nil {
 							t.Fatal(err)
 						}
@@ -204,7 +203,7 @@ func TestProjectShellProtocols(t *testing.T) {
 							t.Fatal(err)
 						}
 						defer fresh.Close()
-						if st, err := fresh.ChatAccess(ac); err != nil || st.Mode != core.AccessOff {
+						if st, err := fresh.Access(ctx, s.ID); err != nil || st.Mode != core.AccessOff {
 							t.Fatal("lost revocation", st, err)
 						}
 					}
@@ -219,18 +218,18 @@ func TestProjectShellProtocols(t *testing.T) {
 
 func checkProjectLevels(t *testing.T, ctx context.Context, a *core.Agent, peer *remote.Client, s core.SessionInfo, after int64, calls *atomic.Int32, args *atomic.Value) {
 	t.Helper()
-	initial, e := peer.ChatAccess(ctx)
+	initial, e := peer.Access(ctx, s.ID)
 	if e != nil || initial.Project != s.ID || initial.Mode != core.AccessFull || initial.Root != s.Project || initial.Network {
 		t.Fatal(initial, e)
 	}
 	st := initial
 	set := func(level string) {
 		t.Helper()
-		st, e = peer.SetChatAccess(core.WithAccessRevision(ctx, st.Revision), level)
+		st, e = peer.SetAccess(ctx, s.ID, core.AccessChange{Access: core.AccessMode(level), Revision: st.Revision})
 		if e != nil || string(st.Mode) != level {
 			t.Fatal(level, e)
 		}
-		if _, e = peer.SetChatAccess(core.WithAccessRevision(ctx, initial.Revision), "full"); e == nil {
+		if _, e = peer.SetAccess(ctx, s.ID, core.AccessChange{Access: core.AccessFull, Revision: initial.Revision}); e == nil {
 			t.Fatal("stale revision")
 		}
 	}
@@ -238,9 +237,10 @@ func checkProjectLevels(t *testing.T, ctx context.Context, a *core.Agent, peer *
 		level, cmd string
 		ask, deny  bool
 	}{
-		{"ask", "pwd", true, false},
-		{"changes", "pwd; cat README.md", false, false},
-		{"changes", "touch changed", true, false},
+		{"read", "pwd; cat README.md", false, false},
+		{"read", "touch forbidden", false, true},
+		{"ask", "pwd; cat README.md", false, false},
+		{"ask", "touch changed", true, false},
 		{"full", "echo written >> result", false, false},
 		{"full", "git push origin main", true, false},
 		{"off", "touch forbidden", false, true},

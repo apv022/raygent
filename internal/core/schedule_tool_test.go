@@ -304,7 +304,7 @@ func TestConditionCommandInTheChatsShell(t *testing.T) {
 	if _, err := e.a.ProbeSchedule(target, "git push"); err == nil {
 		t.Fatal("published")
 	}
-	for _, level := range []string{"ask", "off"} {
+	for _, level := range []string{"read", "off"} {
 		if _, err := setAll(t.Context(), e.a, level); err != nil {
 			t.Fatal(err)
 		}

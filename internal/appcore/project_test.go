@@ -228,15 +228,15 @@ func projectStart(t *testing.T, legacy bool) {
 		t.Fatal(created, err)
 	}
 	settings(folders, q, "", 409)
-	before, err := client.ChatAccess(ctx)
+	before, err := client.Access(ctx, "")
 	if err != nil || before.Revision == "" {
 		t.Fatal(before, err)
 	}
-	change := map[string]string{"mode": "full", "revision": before.Revision}
-	settings("/api/chat-access", change, "", 200)
-	change["mode"] = "ask"
-	settings("/api/chat-access", change, "", 503)
-	if now, err := runner.ChatAccess(ctx); err != nil || now.Mode != core.AccessFull {
+	change := map[string]string{"location": "podman", "access": "full", "revision": before.Revision}
+	settings("/api/access", change, "", 200)
+	change["access"] = "ask"
+	settings("/api/access", change, "", 503)
+	if now, err := runner.Access(ctx, ""); err != nil || now.Mode != core.AccessFull {
 		t.Fatalf("stale grant accepted %+v %v", now, err)
 	}
 	call := func(name string, args any, ok bool) string {

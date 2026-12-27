@@ -77,11 +77,12 @@ func TestPairedChatPublicLookups(t *testing.T) {
 		policy     rules.Action
 		asks, sent int32
 	}{
-		{"no provider", core.DefaultAccess, rules.Allow, 0, 0},
+		{"no provider", "", rules.Allow, 0, 0},
 		{"full", core.AccessFull, rules.Allow, 0, 6},
-		{"default", core.DefaultAccess, rules.Allow, 0, 6},
+		{"default", "", rules.Allow, 0, 6},
 		{"files off", core.AccessOff, rules.Allow, 0, 6},
-		{"ask", core.AccessAsk, rules.Allow, 6, 0},
+		{"ask", core.AccessAsk, rules.Allow, 0, 6},
+		{"read only", core.AccessRead, rules.Allow, 0, 6},
 		{"rule confirm", core.AccessFull, rules.Confirm, 6, 0},
 		{"rule deny", core.AccessFull, rules.Deny, 0, 0},
 	} {
@@ -99,8 +100,11 @@ func TestPairedChatPublicLookups(t *testing.T) {
 				web.Search = p
 			}
 			host, err := core.New(core.Options{Node: "desk", AgentDir: t.TempDir(), Decider: f,
-				Access: &core.ChatAccess{Load: func() (core.AccessMode, bool, string, error) {
-					return test.mode, test.mode != core.DefaultAccess, "", nil
+				Access: &core.ChatAccess{Load: func() (core.StoredAccess, error) {
+					if test.mode == "" {
+						return core.StoredAccess{Chats: core.AccessAsk}, nil
+					}
+					return core.StoredAccess{New: core.WorkChoice{Location: core.InPodman, Access: test.mode}}, nil
 				}},
 				Models: func(string) (core.Model, error) { return core.Model{Client: f, Name: "fixture"}, nil },
 				Tools:  tools.Config{Web: web}})
