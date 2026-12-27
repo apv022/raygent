@@ -302,3 +302,34 @@ func TestCoderOnHost(t *testing.T) {
 		t.Fatal(d, err)
 	}
 }
+
+// A request to do something is done, not answered with the steps.
+func TestStepsAreNotHandedBack(t *testing.T) {
+	for text, want := range map[string]bool{
+		"To remove it, run `sol service remove nextcloud`.":                                          true,
+		"1. Open Settings on your homelab\n2. Tap Sharing\n3. Remove Nextcloud":                      true,
+		"You can run this in a terminal:\n```\nsystemctl --user restart coin\n```":                   true,
+		"You'll need to be on the homelab. Then open the Sol dashboard.":                             true,
+		"Removed nextcloud from Sol. `sol service list` no longer shows it.":                         false,
+		"The service runs on port 8484 and restarted cleanly.":                                       false,
+		"I can't: Nextcloud is shared from your homelab, and this chat is on the laptop.":            false,
+		"Coin is up. Its page is at http://127.0.0.1:8484, and it starts when you log in.":           false,
+		"The unit file was missing `WantedBy`, so enabling it did nothing. It is fixed and enabled.": false,
+	} {
+		if got := handsOver.MatchString(text); got != want {
+			t.Errorf("%v for %q", got, text)
+		}
+	}
+	e := newHostAgent(t, &memAccess{at: OnHost, m: AccessFull, chosen: true},
+		say("You can run `rm old.txt` in a terminal."), call(runCall("a", "touch done")), say("Done."))
+	e.drive(t, "Remove old.txt for me", "")
+	if _, err := os.Stat(filepath.Join(e.home, "done")); err != nil {
+		t.Fatal("it was left at the steps")
+	}
+	// Under Read Only it may only say how.
+	e = newHostAgent(t, &memAccess{at: OnHost, m: AccessRead, chosen: true}, say("You can run `rm old.txt` in a terminal."))
+	e.drive(t, "Remove old.txt for me", "")
+	if len(e.sc.reqs) != 1 {
+		t.Fatal("nudged although nothing may change")
+	}
+}

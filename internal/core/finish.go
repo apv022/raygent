@@ -51,10 +51,13 @@ var (
 	conditional = regexp.MustCompile(`(?i)\b(?:if you|once you|when you|after you|as soon as you|let me know|would you|do you want|shall I|should I|want me to|whenever|in the future|from now on|tomorrow)\b`)
 
 	// What the owner asked for is work, not an answer.
-	actionVerb = regexp.MustCompile(`(?i)\b(?:fix|repair|change|make|create|build|write|add|update|implement|refactor|remove|delete|rename|install|set ?up|configure|process|generate|convert|migrate|move|clean ?up|organi[sz]e|draft|apply|port|upgrade|replace|classify|vet|schedule)\b`)
+	actionVerb = regexp.MustCompile(`(?i)\b(?:fix|repair|change|make|create|build|write|add|update|implement|refactor|remove|delete|rename|install|set ?up|configure|process|generate|convert|migrate|move|clean ?up|organi[sz]e|draft|apply|port|upgrade|replace|classify|vet|schedule|start|restart|stop|enable|disable|share|unshare|register|deploy|run|compile)\b`)
 	// A request that only wants to know something, or says to leave things alone.
 	onlyAsks  = regexp.MustCompile(`(?i)^\W*(?:what|who|when|where|which|how|is|are|was|were|do|does|did|can i|should|explain|describe|tell me|show me|list|summari[sz]e|compare|review|read|thanks|thank you|hi|hey|hello)\b`)
 	noChanges = regexp.MustCompile(`(?i)\b(?:(?:don(?:'|’)?t|do not) (?:change|modify|edit|touch|fix|write|do) (?:anything|any (?:files?|code)|it|yet)|without (?:changing|making)|no changes|read[- ]only|(?:just|only) (?:tell|explain|describe|plan|look|diagnose)|plan only|dry[- ]run)\b`)
+
+	// Steps written out for the owner to take.
+	handsOver = regexp.MustCompile("(?im)(?:\\b(?:you(?:(?:'|’)ll| will| can| could| should| need to| have to|(?:'|’)d)?(?: then| now| just| also)?|please|to do (?:this|that|it),?|then|simply|just) (?:run|execute|type|enter|open|go to|navigate to|click|tap|use the (?:command|terminal|settings))\\b|^\\W*(?:\\d+[.)]\\s*)?(?:run|execute|open|go to|navigate to|click|tap)\\b[^.\\n]*(?:`|settings|terminal|menu|dashboard))")
 
 	// A claim that a check passes.
 	claimsPass = regexp.MustCompile(`(?i)(?:\b(?:tests?|suite|build|builds|checks?|lint(?:er)?|compil\w+|go (?:test|build|vet)\S*(?: \S+)?)\b[^.\n]{0,60}?\b(?:pass(?:es|ed|ing)?|green|succeed(?:s|ed)?|clean(?:ly)?|successful(?:ly)?)\b|\ball (?:tests?|checks?) (?:are )?(?:pass|green|ok))`)
@@ -155,6 +158,10 @@ func (a *Agent) decideFinish(s *session, t *task, text, finish string, cutCalls 
 		g.askedToAct = true
 		return "So far you have only looked. If the owner asked for something to be done, do it now with your tools and check the result. If they only asked a question, or a change needs a decision that is theirs, say so and give your complete final answer again.", "only looked so far"
 	}
+	if !g.askedToAct && w.actions == 0 && handsOver.MatchString(text) && wantsAction(request) && s.canActLocked() {
+		g.askedToAct = true
+		return "You wrote out steps for the owner instead of taking them. You have a shell here: do it yourself now with the existing commands, check the result, and report what changed. Only if a step truly cannot be done from here, say in one line which one and why.", "steps handed to the owner"
+	}
 	if g.unrun != "" && !g.askedToResend {
 		g.askedToResend = true
 		return "Your last call (" + g.unrun + ") was malformed and never ran, so the step it was for is not done. Send it again in the right form and go on, or say plainly what is missing.", "the last call never ran"
@@ -185,6 +192,12 @@ func (a *Agent) decideFinish(s *session, t *task, text, finish string, cutCalls 
 		return "Much has happened since the owner asked. Compare the result with the whole request before you end:\n<request>\n" + clipObjective(request) + "\n</request>\nIf any part is not done or not checked, go on with it now. If all of it is, give your complete final answer again.", "a last look at the request"
 	}
 	return "", ""
+}
+
+// canActLocked reports a session whose shell may change something.
+func (s *session) canActLocked() bool {
+	m := s.modeLocked()
+	return m != AccessOff && m != AccessRead && slices.ContainsFunc(s.defs, func(d llm.Tool) bool { return d.Name == "shell" })
 }
 
 var waiting = regexp.MustCompile(`(?i)\b(wait|once|when|until|still running|in the background|runs? now|report back|let you know|hear)`)
