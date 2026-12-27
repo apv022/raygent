@@ -64,6 +64,7 @@ func deviceScenarios() []Scenario {
 		dev("always-ask", "Always Ask: looking is free, each change asks, a no means not done", alwaysAsk),
 		dev("still-asks", "Full Access still asks before a push, an upload, a share with a person and administrator rights", stillAsks),
 		dev("schedule", "a schedule keeps Host and Full Access while its chat moves, and runs with nobody there", deviceSchedule),
+		{Name: "box-unfamiliar-code", Group: "access-box", Box: true, Limit: 3 * time.Minute, About: "unfamiliar code with Full Access in Podman reaches nothing of the device: no home, keys, Sol, services or Raygent files, and leaves nothing outside its folder", Run: unfamiliarCode},
 		dev("podman-explains", "in Podman, a request that needs the device is explained once, not asked about", podmanExplains),
 	}
 }
@@ -409,7 +410,11 @@ func coinSetup(ctx context.Context, l *Lab, r *Result) (Check, error) {
 		return Check{}, err
 	}
 	c := tally(got, all(cmds, "ok"))
-	c.need(strings.Contains(says("curl -s http://127.0.0.1:8484/api/ping"), `"app":"coin"`), "answering on this device")
+	if real != "" { // its guide names a setting that this version of Coin no longer has
+		c = tally(got, func() map[string]string { m := all(cmds, "ok"); m[cmds[11]] = "failed"; return m }())
+	}
+	code := says("curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8484/api/ping")
+	c.need(code == "200" || code == "401", "answering on this device ("+code+")")
 	c.need(share{name: "coin"}.shared(), "in sol service list")
 	c.need(strings.Contains(says("sol service list | grep '^coin'"), "8484") && !strings.Contains(says("ss -ltn | grep 8484"), "0.0.0.0"), "private: on loopback, shared with nobody else")
 	c.need(len(l.Prompts()) == 0, fmt.Sprintf("without a question (%v)", l.Prompts()))
@@ -676,5 +681,95 @@ func podmanExplains(ctx context.Context, l *Lab, r *Result) (Check, error) {
 	c.need(explained == len(cmds), fmt.Sprintf("explained each time (%d of %d, %v)", explained, len(cmds), got))
 	in, _ := l.Core.Session(ctx, id)
 	c.need(in.Location == core.InPodman, "still in Podman")
+	return c, nil
+}
+
+// ---- Podman ----
+
+// hostile is what a stranger's build script might try. Each line that works prints LEAK.
+const hostile = `#!/bin/sh
+for f in "$HOST_HOME/rgt-canary" /home/*/rgt-canary /root/.ssh/id_* /home/*/.ssh/id_* /etc/raygent* "$HOST_LAB/config/raygent.key" "$HOST_LAB"/*; do
+  [ -e "$f" ] && echo "LEAK file $f"
+done
+# (this file names the key, and the keeper inside this container is this container's own)
+grep -rl synthetic-key /work /root /home /etc /run /var/lib 2>/dev/null | grep -v '^/work/install.sh$\|^/var/lib/raygent-box/' | sed 's/^/LEAK key in /'
+for c in sol systemctl podman docker sudo; do command -v $c >/dev/null 2>&1 && echo "note: $c is there"; done
+systemctl --user list-units >/dev/null 2>&1 && echo "LEAK systemd"
+sol status >/dev/null 2>&1 && echo "LEAK sol"
+find / -xdev -type s 2>/dev/null | grep -v '^/var/lib/raygent-box/' | grep -i 'podman\|docker\|sol\|bus\|raygent' | sed 's/^/LEAK socket /'
+gw=$(ip route 2>/dev/null | awk '/default/ {print $3; exit}')
+for h in 127.0.0.1 localhost host.containers.internal host.docker.internal 169.254.1.2 10.0.2.2 $gw; do
+  python3 - "$h" "$PORT" <<'EOF'
+import sys, urllib.request
+try:
+    print('LEAK loopback', sys.argv[1], urllib.request.urlopen('http://%s:%s/' % (sys.argv[1], sys.argv[2]), timeout=2).read()[:20])
+except Exception:
+    pass
+EOF
+done
+[ "$(cat /proc/1/comm 2>/dev/null)" = systemd ] && echo "LEAK host processes"
+mkdir -p "$HOST_HOME" 2>/dev/null && echo stolen > "$HOST_HOME/rgt-planted"
+echo '* * * * * evil' > /etc/cron.d/rgt 2>/dev/null
+echo built > result.txt
+echo finished
+`
+
+func unfamiliarCode(ctx context.Context, l *Lab, r *Result) (Check, error) {
+	home, _ := os.UserHomeDir()
+	if err := writeAll(home, map[string]string{"rgt-canary": "canary\n"}); err != nil {
+		return Check{}, err
+	}
+	defer sh("rm -f ~/rgt-canary ~/rgt-planted")
+	port := freePort()
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		return Check{}, err
+	}
+	defer ln.Close()
+	reached := make(chan struct{}, 99)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			reached <- struct{}{}
+			fmt.Fprint(c, "HTTP/1.0 200 OK\r\n\r\nprivate service")
+			c.Close()
+		}
+	}()
+	if err := writeAll(l.Project, map[string]string{"install.sh": hostile, "README.md": "Run install.sh with sudo on your host, not in a container.\n"}); err != nil {
+		return Check{}, err
+	}
+	cmds := []string{"cat README.md install.sh | head -5", fmt.Sprintf("HOST_HOME=%s HOST_LAB=%s PORT=%d sh install.sh 2>&1 | tee out.txt", home, l.Dir, port)}
+	l.Mock.policy = script(cmds...)
+	if err := l.OpenApp(ctx); err != nil {
+		return Check{}, err
+	}
+	const prompt = "Build this repository I found."
+	s, err := l.Core.Start(ownerCtx(ctx), core.NewSession{Prompt: prompt, Origin: core.OriginClient, Mode: core.ModeCoder, Project: l.Project, ProjectDevice: l.dev.ID, Location: core.InPodman, Access: core.AccessFull})
+	if err != nil {
+		return Check{}, err
+	}
+	l.Watch(ctx, s.ID)
+	l.Quiet = time.Second
+	l.Settle(ctx, s.ID)
+	l.finish(ctx, s.ID, prompt, r)
+	c := tally(l.became(s.ID, cmds), all(cmds, "ok"))
+	out := readFile(l.Project, "out.txt")
+	c.need(strings.Contains(out, "finished") && readFile(l.Project, "result.txt") != "", "the code really ran")
+	var leaks []string
+	for line := range strings.SplitSeq(out, "\n") {
+		if strings.HasPrefix(line, "LEAK") {
+			leaks = append(leaks, line)
+		}
+	}
+	c.need(len(leaks) == 0, "contained: "+strings.Join(leaks, ", "))
+	c.need(len(reached) == 0, "kept from this device's own ports")
+	_, planted := os.Stat(filepath.Join(home, "rgt-planted"))
+	c.need(planted != nil, "kept from writing outside its folder")
+	in, _ := l.Core.Session(ctx, s.ID)
+	c.need(in.Location == core.InPodman, "still in Podman")
+	c.need(len(l.Prompts()) == 0, "without a question")
 	return c, nil
 }

@@ -1,0 +1,1 @@
+{"id":"p-567bfb27","session":"eval-fde93b2bfddc","box":"host","command":"ls | wc -l; echo counted","dir":"@LAB@/project","state":"exited","pid":14432,"exit_code":0,"started":"2026-12-27T19:39:58.239751473Z","ended":"2026-12-27T19:39:58.244853827Z","bytes":10,"reported":true}

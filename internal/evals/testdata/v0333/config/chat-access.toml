@@ -1,0 +1,3 @@
+mode = "full"
+scope = "local:@LAB@/state"
+revision = "MWP5SINDVFUDMXHM7TBQIMODAY"

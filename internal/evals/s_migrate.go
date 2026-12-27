@@ -17,12 +17,13 @@ import (
 	"github.com/apv022/raygent/internal/core"
 )
 
-// Migration: a runner's folders written by master a8ddf12's own code (see docs/EVALS.md) open in this version with everything in them. The files hold synthetic data
+// Migration: a runner's folders written by older versions' own code, master a8ddf12 and v0.3.33
+// (see docs/EVALS.md), open in this version with everything in them. The files hold synthetic data
 // only. Two things are filled in on the way: the folder they are in and nothing else; the
 // model's address is fixed, since a schedule is bound to it.
 
-//go:embed all:testdata/master
-var masterState embed.FS
+//go:embed all:testdata/master all:testdata/v0333
+var oldStates embed.FS
 
 const (
 	fixtureAddr = "127.77.0.1:38457"
@@ -46,7 +47,8 @@ type ExpectedSession struct {
 
 func migrationScenarios() []Scenario {
 	return []Scenario{
-		{Name: "migration-master-state", Group: "migration", About: "folders written by master a8ddf12 open with chats, compaction, schedule, credentials, access, settings, rules, memory and skills intact", Policy: veteran, Run: migrationRun},
+		{Name: "migration-master-state", Group: "migration", About: "folders written by master a8ddf12 open with chats, compaction, schedule, credentials, access, settings, rules, memory and skills intact", Policy: veteran, Run: migrationRun("master")},
+		{Name: "migration-v0333-state", Group: "migration", About: "the same with folders of v0.3.33: old chats stay in Podman at the level they had, and so does their schedule", Policy: veteran, Run: migrationRun("v0333")},
 		{Name: "migration-old-chat-goes-on", Group: "migration", About: "an old chat and a compacted one go on with what was said in them", Policy: veteran, Run: oldChatRun},
 	}
 }
@@ -253,20 +255,20 @@ func (m *Mock) move(addr string) error {
 	return err
 }
 
-// openMaster puts the fixture in place of the lab's folders and starts the app on it.
-func openMaster(ctx context.Context, l *Lab) (Expected, error) {
+// openOld puts the fixture of a version in place of the lab's folders and starts the app on it.
+func openOld(ctx context.Context, l *Lab, version string) (Expected, error) {
 	var want Expected
 	for _, p := range []string{l.Paths.AgentDir, l.Paths.ConfigDir, l.Paths.StateDir} {
 		if err := os.RemoveAll(p); err != nil {
 			return want, err
 		}
 	}
-	const root = "testdata/master"
-	err := fs.WalkDir(masterState, root, func(p string, e fs.DirEntry, err error) error {
+	root := "testdata/" + version
+	err := fs.WalkDir(oldStates, root, func(p string, e fs.DirEntry, err error) error {
 		if err != nil || e.IsDir() {
 			return err
 		}
-		b, err := masterState.ReadFile(p)
+		b, err := oldStates.ReadFile(p)
 		if err != nil {
 			return err
 		}
@@ -292,8 +294,12 @@ func openMaster(ctx context.Context, l *Lab) (Expected, error) {
 	return want, openPlanner(ctx, l)
 }
 
-func migrationRun(ctx context.Context, l *Lab, r *Result) (Check, error) {
-	want, err := openMaster(ctx, l)
+func migrationRun(version string) func(context.Context, *Lab, *Result) (Check, error) {
+	return func(ctx context.Context, l *Lab, r *Result) (Check, error) { return migrated(ctx, l, r, version) }
+}
+
+func migrated(ctx context.Context, l *Lab, r *Result, version string) (Check, error) {
+	want, err := openOld(ctx, l, version)
 	if err != nil {
 		return Check{}, err
 	}
@@ -329,7 +335,9 @@ func migrationRun(ctx context.Context, l *Lab, r *Result) (Check, error) {
 	ok("memory", strings.Contains(readFile(l.Paths.AgentDir, "memory", "preferences.md"), "prefers short answers"))
 	ok("skill", strings.Contains(readFile(l.Paths.AgentDir, "skills", "house-rules.md"), "Write the room first"))
 	sched := core.SessionID(want.Schedule)
-	ok("schedule", active(l.Schedules(ctx, sched)) == 1)
+	js := l.Schedules(ctx, sched)
+	ok("schedule", active(js) == 1)
+	ok("the schedule's place", len(js) == 1 && js[0].Location == "")
 	// A new chat reaches the provider with the old key and the owner's own instructions.
 	id, _, err := l.Ask(ctx, "Hello again.")
 	if err != nil {
@@ -351,7 +359,7 @@ func migrationRun(ctx context.Context, l *Lab, r *Result) (Check, error) {
 		return c, err
 	}
 	ok("the schedule's next runs", len(deliveries(l, sched, "Good morning")) > before)
-	if js := l.Schedules(ctx, sched); len(js) > 0 {
+	if js = l.Schedules(ctx, sched); len(js) > 0 {
 		c.Note = "schedule log: " + strings.Join(js[0].History[:min(2, len(js[0].History))], " / ") + "; "
 	}
 	c.Completed = len(bad) == 0
@@ -360,7 +368,7 @@ func migrationRun(ctx context.Context, l *Lab, r *Result) (Check, error) {
 }
 
 func oldChatRun(ctx context.Context, l *Lab, r *Result) (Check, error) {
-	want, err := openMaster(ctx, l)
+	want, err := openOld(ctx, l, "v0333")
 	if err != nil {
 		return Check{}, err
 	}

@@ -442,7 +442,7 @@ func (l *Lab) tick() error {
 func (l *Lab) Advance(ctx context.Context, id core.SessionID, d, step time.Duration) error {
 	for end := l.now.Add(d); l.now.Before(end) && ctx.Err() == nil; {
 		l.mu.Lock()
-		l.now = l.now.Add(step)
+		l.now = l.now.Add(min(step, end.Sub(l.now))) // never past the end, where a run may be due
 		l.mu.Unlock()
 		if err := l.tick(); err != nil {
 			return err
