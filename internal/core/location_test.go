@@ -306,14 +306,19 @@ func TestCoderOnHost(t *testing.T) {
 // A request to do something is done, not answered with the steps.
 func TestStepsAreNotHandedBack(t *testing.T) {
 	for text, want := range map[string]bool{
-		"To remove it, run `sol service remove nextcloud`.":                                          true,
-		"1. Open Settings on your homelab\n2. Tap Sharing\n3. Remove Nextcloud":                      true,
-		"You can run this in a terminal:\n```\nsystemctl --user restart coin\n```":                   true,
-		"You'll need to be on the homelab. Then open the Sol dashboard.":                             true,
-		"Removed nextcloud from Sol. `sol service list` no longer shows it.":                         false,
-		"The service runs on port 8484 and restarted cleanly.":                                       false,
-		"I can't: Nextcloud is shared from your homelab, and this chat is on the laptop.":            false,
-		"Coin is up. Its page is at http://127.0.0.1:8484, and it starts when you log in.":           false,
+		"To remove it, run `sol service remove nextcloud`.":                                true,
+		"1. Open Settings on your homelab\n2. Tap Sharing\n3. Remove Nextcloud":            true,
+		"You can run this in a terminal:\n```\nsystemctl --user restart coin\n```":         true,
+		"You'll need to be on the homelab. Then open the Sol dashboard.":                   true,
+		"Removed nextcloud from Sol. `sol service list` no longer shows it.":               false,
+		"The service runs on port 8484 and restarted cleanly.":                             false,
+		"I can't: Nextcloud is shared from your homelab, and this chat is on the laptop.":  false,
+		"Coin is up. Its page is at http://127.0.0.1:8484, and it starts when you log in.": false,
+		"Just run systemctl --user restart coin.":                                          true,
+		"Go to the Sol dashboard and add a service.":                                       true,
+		"Use `^\\S+@\\S+$`.":           false,
+		"I'd use `Solara` for it.":     false,
+		"1. Open boxes\n2. Label them": false,
 		"The unit file was missing `WantedBy`, so enabling it did nothing. It is fixed and enabled.": false,
 	} {
 		if got := handsOver.MatchString(text); got != want {
@@ -321,12 +326,12 @@ func TestStepsAreNotHandedBack(t *testing.T) {
 		}
 	}
 	for _, ask := range []string{"Can you tell me how to delete my old docker images?", "Give me the command to remove the Nextcloud share", "I'd like to know how to stop the coin service",
-		"Remind me how to restart nginx", "Write a message to my mom that explains how to install Signal", "Draft setup instructions for Coin for the README", "Create a study plan for MATH 152"} {
+		"Remind me how to restart nginx", "Write a message to my mom that explains how to install Signal", "Draft setup instructions for Coin for the README", "Create a study plan for MATH 152", "Create a checklist for moving house"} {
 		if wantsAction(ask) && !wantsSteps.MatchString(ask) {
 			t.Errorf("%q asks for the steps, not for the act", ask)
 		}
 	}
-	for _, ask := range []string{"Remove the Nextcloud share on Homelab", "Restart coin", "Can you stop the coin service?", "Set up Coin on this laptop and start it"} {
+	for _, ask := range []string{"Remove the Nextcloud share on Homelab", "Restart coin", "Can you stop the coin service?", "Set up Coin on this laptop and start it", "Restart coin and tell me when it's up", "Can you set up the server and show me the result?", "Fix the message handling bug", "Restart the plan service", "Update the README"} {
 		if !wantsAction(ask) || wantsSteps.MatchString(ask) {
 			t.Errorf("%q asks for the act", ask)
 		}

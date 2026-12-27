@@ -132,7 +132,7 @@ func (st *approvalStore) wait(w waitingApproval) (ConfirmInfo, bool) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	for _, x := range st.data.Waiting {
-		if x.Session == w.Session && slices.Equal(x.Scope.Parts, w.Scope.Parts) {
+		if x.Session == w.Session && x.Confirm.Location == w.Confirm.Location && slices.Equal(x.Scope.Parts, w.Scope.Parts) {
 			return x.Confirm, false // the same step, skipped again by a later run
 		}
 	}

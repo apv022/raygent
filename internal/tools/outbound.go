@@ -175,7 +175,7 @@ var publishVerbs = map[string][]string{
 	"npm": {"publish", "unpublish", "deprecate"}, "pnpm": {"publish", "unpublish"}, "yarn": {"publish", "npm publish"}, "bun": {"publish"},
 	"cargo": {"publish", "yank"}, "twine": {"upload"}, "gem": {"push", "yank"}, "uv": {"publish"}, "poetry": {"publish"}, "hatch": {"publish"},
 	"flit": {"publish"}, "nuget": {"push"}, "dotnet": {"nuget push"}, "mvn": {"deploy"}, "gradle": {"publish"}, "gradlew": {"publish"},
-	"goreleaser": {"release"}, "mkdocs": {"gh-deploy"}, "gh-pages": {""}, "localtunnel": {""}, "lt": {""}, "ngrok": {"http", "tcp", "tls", "start"}, "helm": {"push", "install", "upgrade", "uninstall"}, "vsce": {"publish"}, "ovsx": {"publish"},
+	"goreleaser": {"release"}, "mkdocs": {"gh-deploy"}, "gh-pages": {""}, "localtunnel": {""}, "lt": {""}, "netlify-cli": {"deploy"}, "firebase-tools": {"deploy"}, "lerna": {"publish"}, "changeset": {"publish"}, "semantic-release": {""}, "ngrok": {"http", "tcp", "tls", "start"}, "helm": {"push", "install", "upgrade", "uninstall"}, "vsce": {"publish"}, "ovsx": {"publish"},
 	"terraform": {"apply", "destroy", "import"}, "tofu": {"apply", "destroy", "import"}, "pulumi": {"up", "destroy"},
 	"vercel": {"deploy", "remove", "rollback", "promote"}, "netlify": {"deploy"}, "wrangler": {"deploy", "publish", "delete"}, "firebase": {"deploy"},
 	"fly": {"deploy", "launch", "destroy"}, "flyctl": {"deploy", "launch", "destroy"}, "heroku": {"create", "destroy"}, "railway": {"up"}, "surge": {""},
@@ -319,6 +319,9 @@ func outward(c shellCommand) string {
 		case "", "get", "describe", "logs", "version", "config", "explain", "top", "api-resources", "api-versions", "cluster-info", "diff", "kustomize", "completion", "help", "auth":
 			return ""
 		}
+		if slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "--dry-run") && a != "--dry-run=none" }) {
+			return ""
+		}
 		for i, a := range args {
 			v, ok := strings.CutPrefix(a, "--context=")
 			if a == "--context" && i+1 < len(args) {
@@ -351,7 +354,7 @@ func outward(c shellCommand) string {
 			return strings.TrimSpace("sol " + strings.Join(rest[:min(2, len(rest))], " "))
 		}
 	}
-	if sendsMail[name] && len(args) > 0 {
+	if sendsMail[name] && len(args) > 0 && !hasFlag(args, "--version", "--help") {
 		return "send mail"
 	}
 	if verbs, ok := publishVerbs[name]; ok {

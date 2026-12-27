@@ -51,7 +51,9 @@ type loginEnv struct {
 
 // startFiles are what a login shell reads. It is asked again only when one of them changed: they
 // may start things, such as an ssh-agent.
-var startFiles = []string{"/etc/profile", "/etc/environment", ".profile", ".bash_profile", ".bash_login", ".bashrc", ".zshenv", ".zprofile", ".zshrc", ".zlogin", ".config/fish/config.fish"}
+var startFiles = []string{"/etc/profile", "/etc/environment", ".profile", ".bash_profile", ".bash_login", ".bashrc", ".zshenv", ".zprofile", ".zshrc", ".zlogin", ".config/fish/config.fish",
+	// Files and folders that those usually read.
+	"/etc/profile.d", ".bash_aliases", ".aliases", ".env", ".bashrc.d", ".config/fish/conf.d", ".config/fish/fish_variables"}
 
 func startStamp() string {
 	home, _ := os.UserHomeDir()
@@ -60,8 +62,14 @@ func startStamp() string {
 		if !filepath.IsAbs(f) {
 			f = filepath.Join(home, f)
 		}
-		if st, err := os.Stat(f); err == nil {
-			fmt.Fprintln(&b, f, st.ModTime().UnixNano(), st.Size())
+		files := []string{f}
+		if in, err := filepath.Glob(filepath.Join(f, "*")); err == nil {
+			files = append(files, in...)
+		}
+		for _, f := range files {
+			if st, err := os.Stat(f); err == nil {
+				fmt.Fprintln(&b, f, st.ModTime().UnixNano(), st.Size())
+			}
 		}
 	}
 	return b.String()

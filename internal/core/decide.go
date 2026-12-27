@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -79,21 +80,23 @@ func (a *Agent) runCall(ctx context.Context, s *session, t *task, c llm.ToolCall
 	in := policyInput{Rule: d, NoRule: prep.NoRule != "", Effect: effect, Review: prep.ConfirmOnce,
 		Folder: prep.Folder || prep.Rule.Tool == "shell" || own && prep.NoRule == "" && fileRule(prep.Rule.Tool) && c.Name != "memory",
 		Secret: a.leaksSecret(c, prep, effect)}
-	scope := tools.ApprovalScope(c.Name, c.Arguments, prep, effect)
-	if s.gate(t).mode != AccessFull {
-		scope = scope.All()
-	}
-	if d.Action == rules.Confirm {
-		// The owner's own rule asks. An answer to the access level's question about the same
-		// kind of call, such as every file edit, does not answer that.
-		for i, p := range scope.Parts {
-			scope.Parts[i] = "rule " + strings.Join(d.Rules, ", ") + ": " + p
-		}
-	}
+	named := tools.ApprovalScope(c.Name, c.Arguments, prep, effect)
 	var gate accessGate
 	for {
 		gate = s.gate(t)
 		in.Mode = gate.mode
+		scope := named
+		if gate.mode != AccessFull {
+			scope = scope.All()
+		}
+		if d.Action == rules.Confirm {
+			// The owner's own rule asks. An answer to the access level's question about the same
+			// kind of call, such as every file edit, does not answer that.
+			scope.Parts = slices.Clone(scope.Parts)
+			for i, p := range scope.Parts {
+				scope.Parts[i] = "rule " + strings.Join(d.Rules, ", ") + ": " + p
+			}
+		}
 		s.mu.Lock()
 		in.FirstLook = in.Folder && s.unchosenDriveLocked()
 		in.Approved = !in.Secret && d.Action != rules.Deny && s.approvedLocked(t, gate.mode, scope)

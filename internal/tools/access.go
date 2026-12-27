@@ -136,6 +136,10 @@ func curlReadOnly(args []string) bool {
 			if i++; i < len(args) && strings.Contains(args[i], "%output{") {
 				return false
 			}
+		case "-o", "--output":
+			if i++; i >= len(args) || args[i] != "/dev/null" {
+				return false
+			}
 		case "--silent", "--fail", "--show-error", "--head", "--include", "--verbose", "--get", "--compressed", "--location":
 		default:
 			if strings.HasPrefix(a, "-") && strings.Trim(a[1:], "sfSiIvkL46") != "" {
@@ -324,7 +328,7 @@ func ClassifyShell(script string) Effect {
 	return EffectRead
 }
 
-var variable = regexp.MustCompile(`^\$\{[A-Za-z_][A-Za-z0-9_]*(:-[A-Za-z0-9_./ -]*)?\}`)
+var variable = regexp.MustCompile(`^\$\{#?[A-Za-z_][A-Za-z0-9_]*(:-[A-Za-z0-9_./ -]*)?\}`)
 
 // plainVariable reports whether the $ that r starts with is a variable or a character. The other
 // forms, as in ${x@P} and $[x], can run a command.

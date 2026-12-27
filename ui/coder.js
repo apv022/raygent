@@ -135,7 +135,7 @@ export async function openCoderDialog({ from = null }) {
   $('cf-open').disabled = false;
   $('coder-dialog').show();
   if (!state.settings) await loadSettings(false);
-  await placeKnown();
+  await placeKnown().catch(() => {}); // another device can still be picked
   const st = state.settings || {};
   render($('cf-device'), html`<option value="">${st.client_only ? 'Choose automatically' : 'This device'}${!st.client_only && state.status?.node ? ` (${state.status.node})` : ''}</option>
     ${(st.devices || []).map((d) => html`<option value="${d.id}" ${d.id === st.host ? raw('selected') : ''}>${runnerLabel(d)}</option>`)}`);

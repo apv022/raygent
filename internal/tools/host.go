@@ -86,6 +86,8 @@ func root(c shellCommand) bool {
 				v = args[i+1]
 			} else if _, x, ok := strings.Cut(a, "="); ok && (strings.HasPrefix(a, "--volume=") || strings.HasPrefix(a, "--mount=")) {
 				v = x
+			} else if x, ok := strings.CutPrefix(a, "-v"); ok {
+				v = strings.TrimPrefix(x, "=")
 			}
 			if a == "--privileged" || strings.HasPrefix(v, "/:") || strings.HasPrefix(v, "/etc:") || strings.Contains(v, "source=/,") || strings.Contains(v, "src=/,") {
 				return true
@@ -192,6 +194,9 @@ func deviceOnly(name string) string {
 	return ""
 }
 
+// fileWriters change the files they are given.
+var fileWriters = map[string]bool{"tee": true, "mv": true, "rm": true, "rmdir": true, "ln": true, "touch": true, "truncate": true, "dd": true, "mkdir": true, "chmod": true, "chown": true, "shred": true, "patch": true, "unlink": true}
+
 // privateIn finds a file in the script's words that no tool may touch here. A command that only
 // reads is held to what the read tool may open, any other to what the write tool may change. dir
 // is where the script starts.
@@ -222,8 +227,9 @@ func (p *place) privateIn(dir string, cmds []shellCommand) string {
 			}
 		}
 		name, args := base(c.args[0]), c.args[1:]
-		check := readOnlyCommands[name]
-		write := check == nil || !check(args)
+		write := fileWriters[name] || (name == "sed" || name == "perl") && slices.ContainsFunc(args, func(a string) bool {
+			return a == "--in-place" || shortOption(a, "i")
+		})
 		if name == "cd" {
 			if len(args) > 0 && !strings.Contains(args[0], "$") {
 				d := args[0]
@@ -237,15 +243,26 @@ func (p *place) privateIn(dir string, cmds []shellCommand) string {
 			}
 			continue
 		}
-		if interpreters[name] {
-			write = false // it reads the script it is given
+		into := -1 // where cp and the like write
+		if name == "cp" || name == "rsync" || name == "install" {
+			for i, a := range args {
+				if t, ok := strings.CutPrefix(a, "--target-directory="); ok && private(t, true) {
+					return t
+				}
+				if (a == "-t" || a == "--target-directory") && i+1 < len(args) {
+					into = i + 1
+					break
+				}
+				if !strings.HasPrefix(a, "-") {
+					into = i
+				}
+			}
 		}
-		copies := name == "cp" || name == "rsync" || name == "install"
 		for i, w := range args {
 			if _, v, ok := strings.Cut(w, "="); ok && !strings.HasPrefix(w, "/") {
 				w = v
 			}
-			if private(w, write && (!copies || i == len(args)-1)) {
+			if private(w, write || i == into) {
 				return w
 			}
 		}

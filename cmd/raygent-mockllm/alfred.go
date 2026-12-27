@@ -76,22 +76,22 @@ func alfred(req request, last, steps int) (string, *call, string, bool) {
 	case strings.Contains(p, "plannercheck"):
 		switch steps {
 		case 0:
-			return "plannercheck", c("tasks", map[string]any{"action": "list"}), "", true
+			return "plannercheck", c("sol_do", map[string]any{"action": "tasks.list"}), "", true
 		case 1:
-			return "plannercheck", c("calendar", map[string]any{"action": "agenda", "args": map[string]any{"from": "2026-12-13T00:00:00Z", "to": "2026-12-16T00:00:00Z"}}), "", true
+			return "plannercheck", c("sol_do", map[string]any{"action": "calendar.agenda", "args": map[string]any{"from": "2026-12-13T00:00:00Z", "to": "2026-12-16T00:00:00Z"}}), "", true
 		}
 		return "plannercheck", nil, "Read both apps.", true
 	case strings.Contains(p, "addtask"):
 		switch steps {
 		case 0:
-			return "addtask", c("tasks", map[string]any{"action": "add", "args": map[string]any{"title": "Synthetic: buy oat milk", "due": "2026-12-14"}}), "", true
+			return "addtask", c("sol_do", map[string]any{"action": "tasks.add", "args": map[string]any{"title": "Synthetic: buy oat milk", "due": "2026-12-14"}}), "", true
 		case 1:
 			return "addtask", c("tasks", map[string]any{"action": "calendar.add", "args": map[string]any{"title": "should not exist", "start": "2026-12-14T10:00"}}), "", true
 		}
 		return "addtask", nil, "Added the task; calendar through tasks said: " + firstLine(prev), true
 	case strings.Contains(p, "addevent"):
 		if steps == 0 {
-			return "addevent", c("calendar", map[string]any{"action": "add", "args": map[string]any{"title": "Synthetic standup", "start": "2026-12-14T09:00", "zone": "America/Los_Angeles"}}), "", true
+			return "addevent", c("sol_do", map[string]any{"action": "calendar.add", "args": map[string]any{"title": "Synthetic standup", "start": "2026-12-14T09:00", "zone": "America/Los_Angeles"}}), "", true
 		}
 		return "addevent", nil, "Calendar answered: " + firstLine(prev), true
 	case strings.Contains(p, "runpy"):

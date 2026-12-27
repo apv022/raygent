@@ -140,9 +140,11 @@ func ApprovalScope(name, args string, p *Prepared, effect Effect) Scope {
 			}
 			if name == "run" && field("language") != "sh" {
 				s.Rest = exact("this exact script").Parts
-			} else if rest, ok := commandScopes(script, plain); len(plain) > 0 && ok {
+			} else if quiet(plain) {
+				// cd, reads and the like need no answer
+			} else if rest, ok := commandScopes(script, plain); ok {
 				s.Rest = run(rest)
-			} else if len(plain) > 0 && ClassifyShell(script) != EffectRead && !quiet(plain) {
+			} else {
 				s.Rest = exact("this exact command").Parts
 			}
 			return s
@@ -269,7 +271,7 @@ var interpreters = map[string]bool{"python": true, "python3": true, "node": true
 func quiet(cmds []shellCommand) bool {
 	return !slices.ContainsFunc(cmds, func(c shellCommand) bool {
 		check := readOnlyCommands[base(c.args[0])]
-		return !steps[base(c.args[0])] && (check == nil || !check(c.args[1:])) || len(c.to) > 0
+		return !steps[base(c.args[0])] && (check == nil || !check(c.args[1:])) || slices.ContainsFunc(c.to, func(f string) bool { return f != "/dev/null" })
 	})
 }
 

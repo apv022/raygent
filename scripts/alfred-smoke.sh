@@ -136,10 +136,10 @@ s=$(chat "websearch wombats please" '["web_search","web_read"]')
 if events "$s" | grep -q 'From the page: Wombats have cube-shaped droppings' && state | grep -q '/pages/wombats' \
   && act raygent.sessions '{}' | grep -q "\"id\":\"$s\"[^}]*\"tainted\":true"; then ok "web search + read (tainted)"; else bad "web search + read"; [ -z "${DEBUG:-}" ] || { events "$s"; act raygent.sessions '{}'; }; fi
 
-# 3. Tasks through the Sol link; calendar.add through the tasks tool is refused.
+# 3. Tasks through the Sol link; the old tasks tool reaches no other app.
 s=$(chat "addtask oat milk")
-if state | grep -q '"title":"Synthetic: buy oat milk"' && ! state | grep -q '"approvals":0' && events "$s" | grep -q 'only tasks' && ! state | grep -q 'should not exist'; then
-  ok "Sol Tasks add; scoped to tasks.*"; else bad "Sol Tasks ($(state))"; fi
+if state | grep -q '"title":"Synthetic: buy oat milk"' && ! state | grep -q '"approvals":0' && ! state | grep -q 'should not exist'; then
+  ok "Sol Tasks add; the old tool name reaches no calendar"; else bad "Sol Tasks ($(state))"; fi
 
 # 4. Calendar through the Sol link, keeping the zone.
 s=$(chat "addevent standup")

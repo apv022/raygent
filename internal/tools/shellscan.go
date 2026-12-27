@@ -59,7 +59,7 @@ func fillIn(s string, vars map[string]string) string {
 		return s
 	}
 	return varName.ReplaceAllStringFunc(s, func(m string) string {
-		if v, ok := vars[strings.Trim(m, "${}")]; ok {
+		if v, ok := vars[strings.Trim(m, "${}")]; ok && len(v) < 1<<16 { // a=$a$a doubles each time
 			return v
 		}
 		return m
@@ -207,7 +207,11 @@ func unwrap(a []string) []string {
 			a = a[1:]
 			continue
 		}
-		switch base(a[0]) {
+		name := base(a[0])
+		if strings.HasPrefix(name, "python3.") {
+			name = "python3"
+		}
+		switch name {
 		case "if", "then", "elif", "else", "while", "until", "do", "!", "{", "time", "exec", "nohup", "command", "builtin", "coproc", "setsid", "stdbuf", "chronic", "unbuffer":
 			a = skipFlags(a[1:], "oea")
 		case "sudo", "doas":
@@ -231,26 +235,12 @@ func unwrap(a []string) []string {
 				return a // root's
 			}
 			a = skipFlags(a[1:], "upEtGHM", "--unit", "--property", "--setenv", "--description", "--slice", "--working-directory", "--on-active", "--on-calendar", "--on-boot", "--on-unit-active", "--service-type", "--nice")
-		case "npx", "bunx", "uvx", "pipx", "uv", "poetry", "pdm", "pnpm", "yarn", "npm", "bundle", "python", "python3", "corepack":
-			// Runners of a named tool: npx wrangler deploy, uv run twine upload.
-			rest := a[1:]
-			switch base(a[0]) {
-			case "npx", "bunx", "uvx":
-				rest = skipFlags(rest, "pc", "--package", "--from", "--with", "--python")
-			case "python", "python3":
-				if first(rest) != "-m" {
-					return a
-				}
-				rest = rest[1:]
-			case "corepack":
-			default:
-				if !slices.Contains([]string{"run", "exec", "dlx", "x"}, first(rest)) || base(a[0]) == "npm" && rest[0] == "run" {
-					return a
-				}
-				rest = skipFlags(rest[1:], "p", "--package", "--with", "--python", "--spec", "--extra", "--group")
-			}
-			if len(rest) == 0 || !publishes(rest) {
-				return a // what it runs says nothing more than the runner's name
+		case "npx", "bunx", "uvx", "pipx", "uv", "poetry", "pdm", "pnpm", "yarn", "npm", "bun", "corepack", "python", "python3":
+			// Runners of a named tool: npx wrangler deploy, uv run twine upload. What else they run
+			// says nothing more than the runner's own name.
+			rest := runnerTool(a)
+			if len(rest) == 0 {
+				return a
 			}
 			a = rest
 		case "timeout":
@@ -261,6 +251,56 @@ func unwrap(a []string) []string {
 		default:
 			return a
 		}
+	}
+	return nil
+}
+
+// runnerTool is the publishing tool that a package runner starts, with its arguments, nil when it
+// starts something else.
+func runnerTool(a []string) []string {
+	name, rest := base(a[0]), a[1:]
+	if strings.HasPrefix(name, "python") {
+		name = "python"
+	}
+	switch name {
+	case "npx", "bunx", "uvx", "corepack":
+	case "python":
+		if first(rest) != "-m" {
+			return nil
+		}
+	default:
+		// The verb that runs a tool, after options such as --filter web. pnpm and yarn also take
+		// the tool itself.
+		i := slices.IndexFunc(rest, func(w string) bool { return slices.Contains([]string{"run", "exec", "dlx", "x", "tool"}, w) })
+		if i < 0 {
+			if name != "pnpm" && name != "yarn" || len(rest) == 0 || rest[0] == "npm" || slices.Contains(publishVerbs[name], rest[0]) {
+				return nil
+			}
+		} else if name == "npm" && rest[i] == "run" {
+			return nil // a script of the project
+		} else if rest = rest[i+1:]; first(rest) == "run" {
+			rest = rest[1:] // uv tool run
+		}
+	}
+	for i := 0; i < len(rest); i++ {
+		w := rest[i]
+		if strings.HasPrefix(w, "-") {
+			if !strings.Contains(w, "=") && slices.Contains([]string{"-p", "--package", "--from", "--with", "--python", "--spec", "--extra", "--group", "--filter"}, w) {
+				i++
+			}
+			continue
+		}
+		if at := strings.LastIndexByte(w, '@'); at > 0 {
+			w = w[:at] // wrangler@latest
+		}
+		tool := append([]string{w}, rest[i+1:]...)
+		if publishes(tool) {
+			return tool
+		}
+		if strings.HasPrefix(base(w), "python") {
+			return runnerTool(append([]string{"python"}, rest[i+1:]...))
+		}
+		return nil
 	}
 	return nil
 }
@@ -397,6 +437,7 @@ func scanSegments(script string) []scanSegment {
 	var pending []doc
 	skipNext := false // the next word is a redirection target
 	writes := false   // and is written to
+	toFD := false     // or is another descriptor
 	hereString := false
 	endWord := func() {
 		if in {
@@ -405,7 +446,9 @@ func scanSegments(script string) []scanSegment {
 				cur.docs = append(cur.docs, word.String())
 				cur.subs = append(cur.subs, subs...)
 			case skipNext && len(subs) == 0:
-				if writes {
+				if toFD && strings.Trim(word.String(), "0123456789-") == "" {
+					// 2>&1 is no file
+				} else if writes {
 					cur.to = append(cur.to, word.String())
 				} else {
 					cur.from = append(cur.from, word.String())
@@ -569,7 +612,7 @@ func scanSegments(script string) []scanSegment {
 				if at(1) == '>' {
 					i++
 				}
-				skipNext, writes = true, true
+				skipNext, writes, toFD = true, true, false
 				continue
 			}
 			endSeg()
@@ -608,7 +651,9 @@ func scanSegments(script string) []scanSegment {
 				d.end = end.String()
 				pending = append(pending, d)
 			default:
+				toFD = false
 				for at(1) == '>' || at(1) == '&' || at(1) == '|' {
+					toFD = toFD || at(1) == '&'
 					i++
 				}
 				skipNext, writes = true, c == '>'
