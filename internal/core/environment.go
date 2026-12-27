@@ -14,13 +14,6 @@ import (
 // holds up a turn.
 const envWait = 1500 * time.Millisecond
 
-type envProjectKey struct{}
-
-// WithEnvProject names the Coder project a session's prompt describes.
-func WithEnvProject(ctx context.Context, project string) context.Context {
-	return context.WithValue(ctx, envProjectKey{}, project)
-}
-
 // environmentPrompt describes where a session runs: the runner, what its shell sees, the access
 // level, and the owner's Sol. Everything in it was read a moment ago from the runner and from
 // Sol. It names no key, token, id or hidden folder.

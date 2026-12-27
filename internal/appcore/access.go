@@ -12,8 +12,8 @@ import (
 // what new work there starts with. An unreachable runner is reported, never replaced.
 func (h *hotCore) Access(ctx context.Context, id core.SessionID) (core.AccessState, error) {
 	h.settingsMu.Lock()
-	defer h.settingsMu.Unlock()
 	ac, err := h.accessTarget()
+	h.settingsMu.Unlock() // a move may take minutes, and other settings go on
 	if err != nil {
 		return core.AccessState{}, err
 	}
@@ -25,8 +25,8 @@ func (h *hotCore) Access(ctx context.Context, id core.SessionID) (core.AccessSta
 // SetAccess changes it, on that runner.
 func (h *hotCore) SetAccess(ctx context.Context, id core.SessionID, c core.AccessChange) (core.AccessState, error) {
 	h.settingsMu.Lock()
-	defer h.settingsMu.Unlock()
 	ac, err := h.accessTarget()
+	h.settingsMu.Unlock() // a move may take minutes, and other settings go on
 	if err != nil {
 		return core.AccessState{}, err
 	}

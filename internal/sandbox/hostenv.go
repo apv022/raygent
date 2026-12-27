@@ -45,16 +45,41 @@ func (h *Host) Name() string {
 type loginEnv struct {
 	mu    sync.Mutex
 	env   []string
-	taken time.Time
+	stamp string
+	next  time.Time // when to ask a shell again that did not answer
 }
 
-const loginEnvAge = 10 * time.Minute
+// startFiles are what a login shell reads. It is asked again only when one of them changed: they
+// may start things, such as an ssh-agent.
+var startFiles = []string{"/etc/profile", "/etc/environment", ".profile", ".bash_profile", ".bash_login", ".bashrc", ".zshenv", ".zprofile", ".zshrc", ".zlogin", ".config/fish/config.fish"}
+
+func startStamp() string {
+	home, _ := os.UserHomeDir()
+	var b strings.Builder
+	for _, f := range startFiles {
+		if !filepath.IsAbs(f) {
+			f = filepath.Join(home, f)
+		}
+		if st, err := os.Stat(f); err == nil {
+			fmt.Fprintln(&b, f, st.ModTime().UnixNano(), st.Size())
+		}
+	}
+	return b.String()
+}
 
 func (l *loginEnv) get() []string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.env == nil || time.Since(l.taken) > loginEnvAge {
-		l.env, l.taken = userEnv(shellEnv), time.Now()
+	stamp, silent := startStamp(), !l.next.IsZero() && time.Now().After(l.next)
+	if l.env == nil || stamp != l.stamp || silent {
+		l.stamp, l.next = stamp, time.Time{}
+		l.env = userEnv(func(env []string) map[string]string {
+			got := shellEnv(env)
+			if got == nil {
+				l.next = time.Now().Add(10 * time.Minute)
+			}
+			return got
+		})
 	}
 	return slices.Clone(l.env)
 }
@@ -131,8 +156,8 @@ func list(vars map[string]string) []string {
 	return out
 }
 
-// shellEnv asks the user's login shell what its commands would see. A shell that is slow,
-// broken or not a POSIX one answers nothing, and the defaults stand.
+// shellEnv asks the user's login shell what its commands would see. A shell that is slow or
+// broken answers nothing, and the defaults stand.
 func shellEnv(env []string) map[string]string {
 	shell := "/bin/bash"
 	for _, kv := range env {
@@ -141,12 +166,12 @@ func shellEnv(env []string) map[string]string {
 		}
 	}
 	switch filepath.Base(shell) {
-	case "bash", "zsh", "sh", "dash", "ksh":
+	case "bash", "zsh", "sh", "dash", "ksh", "fish":
 	default:
 		shell = "/bin/sh"
 	}
 	flags := "-lc"
-	if b := filepath.Base(shell); b == "bash" || b == "zsh" {
+	if b := filepath.Base(shell); b == "bash" || b == "zsh" || b == "fish" {
 		flags = "-ilc" // many put PATH in the file only an interactive shell reads
 	}
 	const mark = "\x00raygent-env\x00"

@@ -144,6 +144,22 @@ func (st *approvalStore) wait(w waitingApproval) (ConfirmInfo, bool) {
 	return w.Confirm, true
 }
 
+// waitsAt is where the call of a waiting approval was to run, "" when that makes no difference
+// to it. old is the place of shell calls from before the choice existed.
+func (st *approvalStore) waitsAt(id SessionID, confirm string, old Location) Location {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	for _, w := range st.data.Waiting {
+		if w.Session == id && w.Confirm.ID == confirm {
+			if t := w.Confirm.Call.Tool; w.Confirm.Location == "" && (t == "shell" || t == "run") {
+				return old
+			}
+			return w.Confirm.Location
+		}
+	}
+	return ""
+}
+
 func (st *approvalStore) take(id SessionID, confirm string) (waitingApproval, bool) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -219,6 +235,15 @@ func (a *Agent) confirmLater(ctx context.Context, s *session, confirmID string, 
 	s.mu.Unlock()
 	if busy && ans != AnswerDeny {
 		return errScheduledTurn // the question stays
+	}
+	if ans != AnswerDeny {
+		s.mu.Lock()
+		now, old := s.ownLocationLocked(), a.boxLocation(s.info.Mode)
+		s.mu.Unlock()
+		if at := a.approvals.waitsAt(s.info.ID, confirmID, old); at != "" && at != now {
+			// A yes for one place is no yes for the other.
+			return fmt.Errorf("this step was for %s, and the chat now works in %s. Move the chat to %s first, or answer no", LocationLabels[at], LocationLabels[now], LocationLabels[at])
+		}
 	}
 	w, ok := a.approvals.take(s.info.ID, confirmID)
 	if !ok {

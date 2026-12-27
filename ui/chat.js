@@ -59,6 +59,7 @@ export function open(id) {
     closeCanvas(); keepDraft(); state.assistantPrompt = false; restoreDraft(id);
   }
   state.cur = id;
+  state.draftPlace = null; // the choice was for the chat that was about to start
   history.replaceState(null, '', id ? '#' + enc(id) : location.pathname);
   renderSessions();
   follow(id);

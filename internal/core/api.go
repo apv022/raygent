@@ -394,11 +394,13 @@ type NewSession struct {
 	ProjectAccess AccessMode `json:"project_access,omitempty"` // from clients older than Access
 	// Location and Access are the owner's choice for this session; empty takes the device's
 	// choice for new work.
-	Location      Location   `json:"location,omitempty"`
-	Access        AccessMode `json:"access,omitempty"`
-	ProjectDevice string     `json:"project_device,omitempty"`
-	Prompt        string     `json:"prompt"`
-	Origin        Origin     `json:"origin"`
+	Location Location   `json:"location,omitempty"`
+	Access   AccessMode `json:"access,omitempty"`
+	// Unplaced is set for a start from a paired device that knows no locations yet.
+	Unplaced      bool   `json:"-"`
+	ProjectDevice string `json:"project_device,omitempty"`
+	Prompt        string `json:"prompt"`
+	Origin        Origin `json:"origin"`
 	// Mode is chat or coder; empty is coder (see ParseMode).
 	Mode Mode `json:"mode,omitempty"`
 	// Grants turn on separately scoped tools for this conversation (see SessionInfo.Grants).

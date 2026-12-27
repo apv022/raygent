@@ -56,8 +56,10 @@ var (
 	onlyAsks  = regexp.MustCompile(`(?i)^\W*(?:what|who|when|where|which|how|is|are|was|were|do|does|did|can i|should|explain|describe|tell me|show me|list|summari[sz]e|compare|review|read|thanks|thank you|hi|hey|hello)\b`)
 	noChanges = regexp.MustCompile(`(?i)\b(?:(?:don(?:'|’)?t|do not) (?:change|modify|edit|touch|fix|write|do) (?:anything|any (?:files?|code)|it|yet)|without (?:changing|making)|no changes|read[- ]only|(?:just|only) (?:tell|explain|describe|plan|look|diagnose)|plan only|dry[- ]run)\b`)
 
-	// Steps written out for the owner to take.
-	handsOver = regexp.MustCompile("(?im)(?:\\b(?:you(?:(?:'|’)ll| will| can| could| should| need to| have to|(?:'|’)d)?(?: then| now| just| also)?|please|to do (?:this|that|it),?|then|simply|just) (?:run|execute|type|enter|open|go to|navigate to|click|tap|use the (?:command|terminal|settings))\\b|^\\W*(?:\\d+[.)]\\s*)?(?:run|execute|open|go to|navigate to|click|tap)\\b[^.\\n]*(?:`|settings|terminal|menu|dashboard)|\\b(?:run|execute):?\\s+`)")
+	// Steps written out for the owner to take: a command to run, or a way through screens.
+	handsOver = regexp.MustCompile("(?im)(?:\\b(?:run|execute|type|enter|use|paste)\\b[^.\\n`]{0,60}(?:`[^`\\n]+`|:?\\s*\\n+\\s*```)|^\\W*\\d+[.)]\\s*(?:open|go to|navigate to|click|tap|select|choose|sign in|log in)\\b|\\b(?:you(?:(?:'|’)ll| will| can| could| should| need to| have to)?|please|then) (?:open|go to|navigate to)\\b[^.\\n]*(?:settings|terminal|dashboard)\\b)")
+	// A request for the steps themselves, or for a text: there the steps are the answer.
+	wantsSteps = regexp.MustCompile(`(?i)\bhow (?:to|do|can|would|does)\b|\b(?:give|tell|show|send|remind|teach) me\b|\b(?:the|a|which|what) commands?\b|\b(?:instructions?|guide|steps|tutorial|explain|explains|read ?me|plan|message|email|letter|recipe)\b|^\W*(?:please )?(?:write|draft)\b`)
 
 	// A claim that a check passes.
 	claimsPass = regexp.MustCompile(`(?i)(?:\b(?:tests?|suite|build|builds|checks?|lint(?:er)?|compil\w+|go (?:test|build|vet)\S*(?: \S+)?)\b[^.\n]{0,60}?\b(?:pass(?:es|ed|ing)?|green|succeed(?:s|ed)?|clean(?:ly)?|successful(?:ly)?)\b|\ball (?:tests?|checks?) (?:are )?(?:pass|green|ok))`)
@@ -158,7 +160,7 @@ func (a *Agent) decideFinish(s *session, t *task, text, finish string, cutCalls 
 		g.askedToAct = true
 		return "So far you have only looked. If the owner asked for something to be done, do it now with your tools and check the result. If they only asked a question, or a change needs a decision that is theirs, say so and give your complete final answer again.", "only looked so far"
 	}
-	if !g.askedToAct && w.actions == 0 && handsOver.MatchString(text) && wantsAction(request) && s.canActLocked() {
+	if !g.askedToAct && w.actions == 0 && handsOver.MatchString(text) && wantsAction(request) && !wantsSteps.MatchString(request) && s.canActLocked() {
 		g.askedToAct = true
 		return "You wrote out steps for the owner instead of taking them. You have a shell here: do it yourself now with the existing commands, check the result, and report what changed. Only if a step truly cannot be done from here, say in one line which one and why.", "steps handed to the owner"
 	}

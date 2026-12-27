@@ -7,7 +7,7 @@ import { curMode } from '/chat.js';
 import { toast } from '/kit/kit.js';
 import { closePop, openPop, popAnchor, popOpen, setPop } from '/pop.js';
 import { html, raw, render } from '/sol.js';
-import { $, $app, info, state } from '/state.js';
+import { $, info, state } from '/state.js';
 
 export const LOCATION = { host: 'Host', podman: 'Podman' };
 export const ACCESS = { read: 'Read Only', ask: 'Always Ask', full: 'Full Access', off: 'Files and shell off' };
@@ -20,7 +20,8 @@ const LEVELS = [
 const s = { now: null, error: '', busy: '', key: null }; // now: core.AccessState of the open chat, or of new work
 let seq = 0;
 
-const keyNow = () => (state.libChat ? 'none' : state.cur || '');
+// A chat that is only in the library goes on as a new one, so the choice for new work holds.
+const keyNow = () => (state.libChat ? '' : state.cur || '');
 const draft = () => !s.now?.session;
 
 /** place is where the open chat works, or where a new one will: { node, location, access }, or null while the device has not said. */
@@ -36,9 +37,14 @@ export function startPlace() {
   return p ? { location: p.location, access: p.access } : {};
 }
 
-/** placeKnown waits, briefly, until the device has said where new work starts, so nothing starts anywhere the bar did not show. */
+// Answers of a device that has no choice to offer: an older Raygent, or none set up yet.
+const NO_CHOICE = /update raygent|set up a model|nothing can run/i;
+
+/** placeKnown waits, briefly, until the device has said where new work starts. It throws when that stays unknown, so nothing starts anywhere the bar did not show. */
 export async function placeKnown() {
-  if (!place() && !s.error) await Promise.race([refreshAccess(), new Promise((r) => setTimeout(r, 4000))]);
+  if (!place()) await Promise.race([refreshAccess(), new Promise((r) => setTimeout(r, 4000))]);
+  if (place() || NO_CHOICE.test(s.error)) return;
+  throw Object.assign(new Error('Nothing was started: the device has not said where this would run.' + (s.error ? ' ' + s.error : '') + ' Try again in a moment.'), { unsent: true });
 }
 
 export const placeWords = (p) => [p?.location && LOCATION[p.location], p?.access && ACCESS[p.access]].filter(Boolean).join(' · ');
@@ -55,7 +61,6 @@ async function ask(id, change) {
 
 export async function refreshAccess() {
   const key = keyNow(), mine = ++seq;
-  if (key === 'none') { s.now = null; s.error = ''; s.key = key; draw(); return; }
   if (s.key !== key) { s.now = null; s.error = ''; s.key = key; draw(); }
   try {
     const v = await ask(key);
@@ -78,6 +83,9 @@ async function choose(change, done) {
     const v = await ask(key, { ...change, revision: was.revision });
     if (key === keyNow()) Object.assign(s, { now: v, error: '' });
     if (done) toast(done);
+    s.busy = '';
+    draw();
+    return true;
   } catch (e) {
     toast(e.message, { kind: 'error' });
     if (key === keyNow()) { s.busy = ''; await refreshAccess(); }
@@ -100,6 +108,8 @@ function panel() {
   const coder = curMode() === 'coder', isDraft = draft();
   const same = isDraft && p.location === a.location && p.access === a.mode;
   const detail = (l) => (!l.available ? l.reason : l.location === 'podman' && coder ? 'A container of this task alone, with the project at /work and internet access.' : l.detail);
+  // The device describes new chats; a new task works on its own project, in its own container.
+  const facts = p.location === a.location && !(coder && isDraft), folder = coder && isDraft ? state.coderProject?.path : facts && a.root;
   return html`
     ${!a.available && p.location === a.location ? html`<p class="notice t-err" role="alert">${LOCATION[a.location]} is not ready. ${a.reason || ''}</p>` : ''}
     <p class="pop-label" id="place-where">Works in</p>
@@ -110,11 +120,11 @@ function panel() {
       ${p.access === 'off' ? html`<p class="notice" role="status">Files and shell are off here. Choose a level to turn them on.</p>` : ''}</div>
     <details class="ui-fold place-more"><summary>Details</summary><dl class="pop-facts">
       <dt>Device</dt><dd>${a.node}</dd>
-      ${p.location === a.location && a.root ? html`<dt>Folder</dt><dd><code>${a.root}</code></dd>` : ''}
-      ${p.location === a.location ? html`<dt>Internet</dt><dd>${a.network ? 'On' : 'Off'}</dd>` : ''}
-      ${p.location === a.location && a.container ? html`<dt>Container</dt><dd><code>${a.container}</code></dd>` : ''}
-      ${p.location === a.location && a.read_only?.length ? html`<dt>Read-only</dt><dd>${a.read_only.join(', ')}</dd>` : ''}
-      ${p.location === a.location && a.hidden?.length ? html`<dt>Hidden</dt><dd>${a.hidden.join(', ')}</dd>` : ''}
+      ${folder ? html`<dt>Folder</dt><dd><code>${folder}</code></dd>` : ''}
+      ${facts ? html`<dt>Internet</dt><dd>${a.network ? 'On' : 'Off'}</dd>` : ''}
+      ${facts && a.container ? html`<dt>Container</dt><dd><code>${a.container}</code></dd>` : ''}
+      ${facts && a.read_only?.length ? html`<dt>Read-only</dt><dd>${a.read_only.join(', ')}</dd>` : ''}
+      ${facts && a.hidden?.length ? html`<dt>Hidden</dt><dd>${a.hidden.join(', ')}</dd>` : ''}
       ${a.always?.length ? html`<dt>Always allowed</dt><dd>${a.always.map((t) => html`<code>${t}</code> `)}</dd>` : ''}</dl>
       ${a.older ? html`<p class="why place-pad">From before you could choose a place. It stays in its container until you move it.</p>` : ''}
       ${!isDraft ? html`<p class="place-pad"><button type="button" class="linkish" data-pop="do:off">${p.access === 'off' ? 'Stop anything still running again' : 'Turn files and shell off here'}</button></p>` : ''}</details>
@@ -131,7 +141,7 @@ function openPlace(anchor, first) {
     if (!b || b.disabled) return;
     const [kind, v] = b.dataset.pop.split(':'), key = kind === 'at' ? 'location' : 'access';
     if (kind === 'again') refreshAccess();
-    else if (kind === 'new') { const at = place(); choose({ location: at.location, access: at.access }, 'New chats and tasks start with ' + placeWords(at) + '.').then(() => { closePop(); draw(); }); }
+    else if (kind === 'new') { const at = place(); choose({ location: at.location, access: at.access }, 'New chats and tasks start with ' + placeWords(at) + '.').then((ok) => { if (ok) closePop(); draw(); }); }
     else if (place()?.[key] === v && v !== 'off') closePop();
     else if (draft()) { state.draftPlace = { ...state.draftPlace, [key]: v }; draw(); }
     else choose({ [key]: v });
@@ -148,7 +158,7 @@ function put(el, body, title, warn) {
 
 function draw() {
   const p = place(), at = $('location-chip'), how = $('access-chip'), spoken = $('call-place');
-  const hide = !!state.libChat || (!p && !s.error);
+  const hide = !p && !s.error;
   at.hidden = hide;
   how.hidden = hide || !p;
   const sick = s.error || (s.now && !s.now.available && p?.location === s.now.location);
@@ -157,7 +167,6 @@ function draw() {
       p ? `Works in ${LOCATION[p.location]} on ${p.node}` : 'Location and access: ' + s.error, sick);
     if (p) put(how, html`<sol-icon name="lock"></sol-icon><span class="ctx-t">${ACCESS[p.access]}</span>`, `Access: ${ACCESS[p.access]}`, p.access === 'off');
   }
-  $app.dataset.location = p?.location || '';
   spoken.hidden = !p;
   if (p) spoken.textContent = `On ${p.node} · ${placeWords(p)}`;
   const anchor = popOpen() && popAnchor();

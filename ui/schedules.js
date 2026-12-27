@@ -45,7 +45,10 @@ document.addEventListener('leavepage', (e) => { if (e.detail === 'schedules') s.
 const chatOf = (x) => state.sessions.find((c) => c.id === x.session);
 // A schedule keeps the place and level its chat had when it was made. Without one it is from
 // before there was a choice, and works in its container.
-const whereOf = (x) => (x.location ? `${placeWords(x)}${x.node ? ' on ' + x.node : ''}` : `Podman${x.node ? ' on ' + x.node : ''}, as before`);
+// A run never does more than its chat may now, so the narrower level is the one shown.
+const RANK = ['off', 'read', 'ask', 'full'];
+const levelOf = (x) => { const c = chatOf(x)?.access; return c && (!x.access || RANK.indexOf(c) < RANK.indexOf(x.access)) ? c : x.access; };
+const whereOf = (x) => `${placeWords({ location: x.location || 'podman', access: levelOf(x) })}${x.node ? ' on ' + x.node : ''}${!x.location ? ', as before' : levelOf(x) !== x.access ? ', as its chat now' : ''}`;
 const movable = (x) => { const c = chatOf(x); return !!c?.location && !x.done && (c.location !== x.location || c.access !== x.access); };
 const chatName = (x) => state.sessions.find((c) => c.id === x.session)?.title || x.chat || 'A chat that is no longer here';
 const TONE = { ok: 'ok', failed: 'err', missed: 'warn' };

@@ -3,6 +3,7 @@ package cli
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -140,7 +141,10 @@ func placeFor(ctx context.Context, c core.Core, env Env, want core.WorkChoice) (
 		want.Location = l
 	}
 	if want.Access != "" {
-		if _, err := core.ParseAccess(string(want.Access)); err != nil {
+		if m, err := core.ParseAccess(string(want.Access)); err != nil || m == core.AccessOff {
+			if err == nil {
+				err = errors.New("choose read, ask or full")
+			}
 			return want, usageError{"--access: " + err.Error()}
 		}
 	}

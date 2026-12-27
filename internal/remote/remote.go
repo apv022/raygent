@@ -10,6 +10,7 @@ package remote
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -433,6 +434,7 @@ func serve(ctx context.Context, c core.Core, q request) (any, error) {
 		if q.New == nil {
 			return nil, errors.New("start needs a session")
 		}
+		q.New.Unplaced = q.New.Location == "" && q.New.Dispatch == nil
 		// A newly paired client must not lose its draft to the local demo.
 		if _, ok := c.(Helloer); ok {
 			info := helloOf(ctx, c)
@@ -554,8 +556,11 @@ func NewClient(dial DialFunc, node string) *Client { return &Client{dial: dial, 
 func (c *Client) call(ctx context.Context, q request, out any) error {
 	q.Zone = core.Zone(ctx)
 	timeout := 30 * time.Second
-	if q.M == "project-start" || q.M == "project-start-access" || q.M == "chat-coder-start" {
+	if q.M == "project-start" || q.M == "project-start-access" || q.M == "chat-coder-start" || q.M == "placed-start" {
 		timeout = 6 * time.Minute
+	}
+	if q.M == "access-set" { // a move to Podman may build the container first
+		timeout = 16 * time.Minute
 	}
 	if q.M == "voice" || q.M == "kokoro" {
 		timeout = 60 * time.Second
@@ -682,6 +687,12 @@ func oldHost(err error) error {
 // answered by a host that does not know modes (it would run a full-tool session) is stopped
 // and deleted there at once, and fails here, so a phone never widens a Chat by dispatch.
 func (c *Client) Start(ctx context.Context, s core.NewSession) (info core.SessionInfo, err error) {
+	if (s.Location == "" || s.Access == "") && s.Dispatch == nil && s.ProjectAccess == "" && s.Origin == core.OriginClient {
+		// Say what the runner's own choice is, so it is not taken for a client without one.
+		if st, err := c.Access(ctx, ""); err == nil {
+			s.Location, s.Access = cmp.Or(s.Location, st.Location), cmp.Or(s.Access, st.Mode)
+		}
+	}
 	method := "start"
 	if s.Project != "" {
 		method = "project-start"
@@ -703,7 +714,8 @@ func (c *Client) Start(ctx context.Context, s core.NewSession) (info core.Sessio
 		_ = c.Delete(ctx, info.ID)
 		return core.SessionInfo{}, fmt.Errorf("the agent on %s does not support Chat sessions yet; update Raygent there", c.node)
 	}
-	if s.Location != "" && info.Location != s.Location || s.Access != "" && info.Access != s.Access {
+	contained := s.Location == core.InPodman && info.Location == "" // an older runner has nothing else
+	if s.Location != "" && info.Location != s.Location && !contained || s.Access != "" && info.Access != s.Access {
 		// An older runner ignores the choice. Working somewhere else is never the answer to that.
 		_ = c.Cancel(ctx, info.ID)
 		_ = c.Delete(ctx, info.ID)

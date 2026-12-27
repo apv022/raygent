@@ -310,8 +310,7 @@ func (r *replay) entry(e entry) {
 		s.info.ProjectAccess, s.accessRev = AccessMode(e.Text), e.RequestID // v0.3.33 and older
 		return
 	case entAccess:
-		s.replayAccess(e)
-		r.flushOutstanding()
+		s.replayAccess(e) // a call may be open meanwhile, and its result comes after this
 		ev.Type, ev.Text = EvAccess, placeLabel(WorkChoice{s.info.Location, s.info.Access})
 	case entReminder:
 		r.reminder(e)

@@ -66,6 +66,13 @@ func (s *session) locationLocked() Location {
 	return s.ownLocationLocked()
 }
 
+// location is where the session's next call runs.
+func (s *session) location() Location {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.locationLocked()
+}
+
 func (s *session) ownLocationLocked() Location {
 	if s.info.Location != "" {
 		return s.info.Location
@@ -141,6 +148,9 @@ func (a *Agent) newChoice(ns NewSession, mode Mode) (WorkChoice, error) {
 		c = WorkChoice{Location: InPodman, Access: oldAccess(string(ns.ProjectAccess))}
 	case a.access != nil:
 		c = a.workDefaults(mode)
+		if ns.Unplaced {
+			c.Location = a.boxLocation(mode) // its owner saw a container there and cannot see another place
+		}
 	}
 	if ns.Location != "" {
 		l, err := ParseLocation(string(ns.Location))

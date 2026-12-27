@@ -175,6 +175,10 @@ func (x scheduleTool) Prepare(ts *tools.Session, args string) (*tools.Prepared, 
 		if in.Action == "update" && job.Session != ts.ID {
 			return nil, errors.New("that schedule belongs to another chat. Change it there, or delete it and make a new one here")
 		}
+		if in.Action == "update" && job.Location == string(OnHost) && x.s.location() != OnHost {
+			// What works in a container now must not write what Host will run.
+			return nil, errors.New("that schedule runs in Host and this chat now works in Podman, so nothing was changed. The owner can edit it under Schedules, move it here with \"Use the chat's\", or move this chat back to Host")
+		}
 		act.ID = job.ID
 		if in.Action == "history" {
 			p.Effect = tools.EffectRead

@@ -60,7 +60,7 @@ const runnerMarkPlain = "[Raygent runner, not the owner]"
 
 // systemFor builds the prefix of a session from what the session is.
 func (a *Agent) systemFor(s *session) string {
-	text := a.buildSystem(WithEnvProject(a.ctx, s.info.Project), s.info.Mode, s.tools, s.info.ChatParent != "")
+	text := a.buildSystem(a.ctx, s.info.Mode, s.tools, s.info.ChatParent != "")
 	return text
 }
 

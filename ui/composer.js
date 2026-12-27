@@ -114,7 +114,7 @@ $('compose').addEventListener('submit', async (e) => {
     }
     autosize();
     renderHead();
-  } catch (err) { fail(new Error('Send not confirmed. Check the chat before retrying. ' + err.message)); } finally { feedback.remove(); state.sending = false; }
+  } catch (err) { fail(err.unsent ? err : new Error('Send not confirmed. Check the chat before retrying. ' + err.message)); } finally { feedback.remove(); state.sending = false; }
 });
 
 // Preserve one admission ID across ambiguous network errors and reloads.

@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -192,9 +191,4 @@ func TestSlowSolDoesNotHoldAChat(t *testing.T) {
 	if p := sc.reqs[0].Messages[0].Content; !strings.Contains(p, "Sol has not answered yet") {
 		t.Fatal(p)
 	}
-}
-
-func ExampleWithEnvProject() {
-	fmt.Println(WithEnvProject(context.Background(), "/srv/app").Value(envProjectKey{}))
-	// Output: /srv/app
 }

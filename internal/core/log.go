@@ -221,7 +221,7 @@ func (l *sessionLog) append(e entry) error {
 	if err != nil {
 		return err
 	}
-	if e.Type == entSession && e.RequestID != "" || e.Type == "project_access" || e.Type == entStarted || e.Type == entAdmission || e.Type == entReceipt || e.Type == entModel || e.Type == entCompacted || e.Type == entPlan || e.Type == entNotice || e.Type == entOffer || e.Type == entBatch || e.Type == "scheduled" || e.Type == entReminder {
+	if e.Type == entSession && e.RequestID != "" || e.Type == "project_access" || e.Type == entAccess || e.Type == entStarted || e.Type == entAdmission || e.Type == entReceipt || e.Type == entModel || e.Type == entCompacted || e.Type == entPlan || e.Type == entNotice || e.Type == entOffer || e.Type == entBatch || e.Type == "scheduled" || e.Type == entReminder {
 		return l.f.Sync()
 	}
 	return nil

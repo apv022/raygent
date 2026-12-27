@@ -49,6 +49,7 @@ function place() {
   $pop.style.top = Math.max(8, under + h <= innerHeight - 8 ? under : over >= 8 ? over : innerHeight - h - 8) + 'px';
 }
 addEventListener('resize', place);
+$pop.addEventListener('toggle', place, true); // a fold inside opened or closed
 
 $pop.addEventListener('close', () => {
   const was = cur;

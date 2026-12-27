@@ -555,6 +555,12 @@ func (o *CoreOptions) ParseFlags(args []string) []string {
 			rest = append(rest, a)
 		}
 	}
+	switch want {
+	case "on":
+		o.Location = "nothing"
+	case "access":
+		o.Access = "nothing"
+	}
 	return rest
 }
 

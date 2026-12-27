@@ -250,6 +250,7 @@ func (t *ui) reset(id core.SessionID) {
 	t.cur = id
 	t.clearTranscript()
 	t.streamStatus = ""
+	t.place = core.WorkChoice{} // the last chat's says nothing about this one
 	t.readPlace()
 	if id == "" {
 		return
@@ -461,6 +462,7 @@ func (t *ui) send(text string) {
 			t.say(err.Error())
 			return
 		}
+		t.want = t.o.Want // a choice made with /on or /access was for this session
 		t.reset(info.ID)
 		return
 	}

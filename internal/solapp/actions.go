@@ -345,6 +345,14 @@ func (a *App) actPrompt(ctx context.Context, c sol.Call) (any, error) {
 	if c.DryRun {
 		return map[string]any{"dry_run": true, "would": "send a prompt to " + in.Session}, nil
 	}
+	if !c.Caller.Self || c.Caller.IsAgent() {
+		// Work that other apps and agents ask for stays in a container (contain).
+		if info, err := a.cfg.Core.Session(ctx, id); err != nil {
+			return nil, apiError(err)
+		} else if info.Location == core.OnHost {
+			return nil, sol.Errorf("forbidden", "that chat works on Host, where only the owner gives work. Start a chat of your own with raygent.start")
+		}
+	}
 	if in.RequestID != "" {
 		ctx = core.WithRequestID(ctx, in.RequestID)
 	}

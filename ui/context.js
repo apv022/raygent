@@ -37,7 +37,7 @@ export const projectOf = () => (state.cur ? info()?.project : state.coderProject
 
 export function renderContext(c, mode) {
   const i = info(), r = runnerFacts();
-  $('context').hidden = !!state.libChat;
+  for (const id of ['project-chip', 'model-chip']) $(id).classList.toggle('ctx-lib', !!state.libChat); // a library chat has neither
   put($('runner-chip'), html`<span class="dot ${r.ready ? 'dot-ok' : r.bad || state.sessionsErr ? 'dot-bad' : ''}" aria-hidden="true"></span><span class="ctx-t">${r.name}${r.bad ? ' · Not ready' : ''}</span>`,
     'Run tasks on ' + r.name + (r.bad ? ' · Not ready' : '') + (r.auto ? ' (automatic)' : '') + '. ' + r.words, !r.known);
 

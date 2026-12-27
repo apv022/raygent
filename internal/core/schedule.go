@@ -341,7 +341,7 @@ func (a *Agent) ProbeSchedule(t jobs.Target, command string) (<-chan jobs.Probe,
 	}
 	nonce := strings.ToLower(rand.Text()[:12])
 	quoted := "'" + strings.ReplaceAll(command, "'", `'\''`) + "'"
-	script := fmt.Sprintf("echo raygent-check-%s start\ntimeout -k 5 %d sh -c %s\nprintf '\\nraygent-check-%s %%s\\n' \"$?\"", nonce, int(checkTimeout.Seconds()), quoted, nonce)
+	script := fmt.Sprintf("echo raygent-check-%s start\nif command -v timeout >/dev/null; then timeout -k 5 %d sh -c %s; else sh -c %s; fi\nprintf '\\nraygent-check-%s %%s\\n' \"$?\"", nonce, int(checkTimeout.Seconds()), quoted, quoted, nonce)
 	at, _ := jobPlace(t)
 	if e := a.checkJobPlace(s, at); e != nil {
 		return nil, e

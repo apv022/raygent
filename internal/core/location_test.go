@@ -320,6 +320,17 @@ func TestStepsAreNotHandedBack(t *testing.T) {
 			t.Errorf("%v for %q", got, text)
 		}
 	}
+	for _, ask := range []string{"Can you tell me how to delete my old docker images?", "Give me the command to remove the Nextcloud share", "I'd like to know how to stop the coin service",
+		"Remind me how to restart nginx", "Write a message to my mom that explains how to install Signal", "Draft setup instructions for Coin for the README", "Create a study plan for MATH 152"} {
+		if wantsAction(ask) && !wantsSteps.MatchString(ask) {
+			t.Errorf("%q asks for the steps, not for the act", ask)
+		}
+	}
+	for _, ask := range []string{"Remove the Nextcloud share on Homelab", "Restart coin", "Can you stop the coin service?", "Set up Coin on this laptop and start it"} {
+		if !wantsAction(ask) || wantsSteps.MatchString(ask) {
+			t.Errorf("%q asks for the act", ask)
+		}
+	}
 	e := newHostAgent(t, &memAccess{at: OnHost, m: AccessFull, chosen: true},
 		say("You can run `rm old.txt` in a terminal."), call(runCall("a", "touch done")), say("Done."))
 	e.drive(t, "Remove old.txt for me", "")

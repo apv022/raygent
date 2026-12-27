@@ -289,9 +289,9 @@ func (a *Agent) SetAccess(ctx context.Context, id SessionID, c AccessChange) (Ac
 		}
 		c.Location = l
 	}
-	a.accessChange.Lock()
-	defer a.accessChange.Unlock()
 	if id == "" {
+		a.accessChange.Lock()
+		defer a.accessChange.Unlock()
 		return a.setNewWork(ctx, c)
 	}
 	s, err := a.owned(id)
@@ -320,6 +320,8 @@ func (a *Agent) SetAccess(ctx context.Context, id SessionID, c AccessChange) (Ac
 		}
 	}
 
+	a.accessChange.Lock() // not while a container is being made: that can take minutes
+	defer a.accessChange.Unlock()
 	s.mu.Lock()
 	if s.deleting || s.info.Archived || s.accessStateLocked().Revision != before.Revision {
 		s.mu.Unlock()
@@ -394,7 +396,11 @@ func (a *Agent) setNewWork(ctx context.Context, c AccessChange) (AccessState, er
 	}
 	a.accessMu.Lock()
 	st, err := a.access.Load()
-	if err == nil && c.Revision != "" && c.Revision != a.accessID+"/new/"+st.Revision {
+	if err != nil {
+		a.log.Warn("stored access choice", "err", err) // choosing again repairs a damaged one
+		err = nil
+	}
+	if c.Revision != "" && c.Revision != a.accessID+"/new/"+st.Revision {
 		err = errAccessMoved
 	}
 	if err == nil {

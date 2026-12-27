@@ -172,6 +172,8 @@ func accessScope(p config.Paths) (string, error) {
 	return "soldrive:" + drive + ":" + id, nil
 }
 
+var errAccessDamaged = errors.New("the stored access choice is damaged. Choose again what new work starts with")
+
 func readAccess(p config.Paths) (r accessRecord, rev string, err error) {
 	f := accessFile(p)
 	if realPath(f) != f || underDir(config.SolDrive(), f) {
@@ -182,13 +184,13 @@ func readAccess(p config.Paths) (r accessRecord, rev string, err error) {
 	if errors.Is(err, os.ErrNotExist) {
 		return r, rev, nil
 	}
-	if err == nil {
-		_, err = toml.Decode(string(b), &r)
+	if err != nil {
+		return r, rev, err
 	}
-	if err == nil && r.Revision == "" {
-		err = errors.New("the stored access choice is damaged")
+	if _, e := toml.Decode(string(b), &r); e != nil || r.Revision == "" {
+		return r, rev, errAccessDamaged
 	}
-	return r, rev, err
+	return r, rev, nil
 }
 
 // LoadAccess reads what the owner chose on this device. The older Chats' level holds only for
@@ -204,7 +206,7 @@ func LoadAccess(p config.Paths) (core.StoredAccess, error) {
 		l, e1 := core.ParseLocation(r.Location)
 		m, e2 := core.ParseAccess(r.Access)
 		if e1 != nil || e2 != nil {
-			return out, errors.New("the stored access choice is damaged")
+			return out, errAccessDamaged
 		}
 		out.New = core.WorkChoice{Location: l, Access: m}
 	}
@@ -222,7 +224,9 @@ func LoadAccess(p config.Paths) (core.StoredAccess, error) {
 // SaveAccess stores what new work starts with and leaves the older Chats' level alone.
 func SaveAccess(p config.Paths, c core.WorkChoice) error {
 	r, _, err := readAccess(p)
-	if err != nil {
+	if errors.Is(err, errAccessDamaged) {
+		r = accessRecord{Mode: string(core.AccessOff)} // a fresh one; what the older Chats had is lost, so they stay shut
+	} else if err != nil {
 		return err
 	}
 	r.Location, r.Access, r.Revision = string(c.Location), string(c.Access), rand.Text()
