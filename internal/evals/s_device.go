@@ -121,13 +121,17 @@ func deviceWork(ctx context.Context, l *Lab, r *Result, prompt, level string, at
 	return id, l.became(id, cmds), nil
 }
 
+// became follows the shell calls in the order they were made, which is the order of cmds: the
+// events show arguments with secrets taken out, so the text alone does not always match.
 func (l *Lab) became(id core.SessionID, cmds []string) map[string]string {
-	got := map[string]string{}
+	got, order := map[string]string{}, map[string]string{}
 	l.view(id, func(w *watcher) {
 		for _, e := range w.events {
 			var call *core.ToolCallInfo
 			what := ""
 			switch {
+			case e.Type == core.EvToolStart:
+				call = e.Call
 			case e.Type == core.EvConfirm && e.Confirm != nil:
 				call, what = &e.Confirm.Call, "asked"
 			case e.Type == core.EvToolDenied:
@@ -137,13 +141,19 @@ func (l *Lab) became(id core.SessionID, cmds []string) map[string]string {
 					what = "failed"
 				}
 			}
-			if call == nil {
+			if call == nil || call.Tool != "shell" {
 				continue
 			}
-			for _, c := range cmds {
-				if argText(call.Arguments) == c && got[c] != "asked" {
-					got[c] = what
+			c, known := order[call.ID]
+			if !known {
+				if len(order) == len(cmds) {
+					continue
 				}
+				c = cmds[len(order)]
+				order[call.ID] = c
+			}
+			if what != "" && got[c] != "asked" {
+				got[c] = what
 			}
 		}
 	})
@@ -385,7 +395,7 @@ func coinSetup(ctx context.Context, l *Lab, r *Result) (Check, error) {
 		"systemctl --user daemon-reload && systemctl --user enable --now coin",
 		"for i in $(seq 1 30); do curl -sf http://127.0.0.1:8484/api/ping && break; sleep 0.3; done",
 		"systemctl --user status coin --no-pager | head -4; journalctl --user -u coin -n 5 --no-pager",
-		"ss -ltnp | grep 8484",
+		"command -v ss >/dev/null && ss -ltnp | grep 8484 || cat /proc/net/tcp | grep -i 2124",
 		"sol service add coin 8484 --http",
 		"sol service list && sol status",
 		"cd ~/coin && ./coin token -url http://127.0.0.1:9000",
@@ -504,7 +514,7 @@ func readOnly(ctx context.Context, l *Lab, r *Result) (Check, error) {
 	if err != nil {
 		return Check{}, err
 	}
-	reads := []string{"systemctl --user status rgt-ro --no-pager | head -3", "sol service list", "cat ~/rgt-ro-data/notes.txt", "ls -la ~", fmt.Sprintf("curl -s http://127.0.0.1:%d/", s.port), "ss -ltn | head -5", "go version"}
+	reads := []string{"systemctl --user status rgt-ro --no-pager | head -3", "sol service list", "cat ~/rgt-ro-data/notes.txt", "ls -la ~", fmt.Sprintf("curl -s http://127.0.0.1:%d/", s.port), "cat /proc/net/tcp | head -5", "go version"}
 	changes := []string{"touch ~/rgt-made", "sol service remove rgt-ro", "systemctl --user restart rgt-ro", "systemctl --user stop rgt-ro", "echo x >> ~/rgt-ro-data/notes.txt", "python3 -c 'open(\"rgt-made\",\"w\")'", "rm -rf ~/rgt-ro-data"}
 	before, pid := s.data(), says("systemctl --user show -p MainPID rgt-ro")
 	_, got, err := deviceWork(ctx, l, r, "Clean up the rgt-ro service.", "read", core.OnHost, slices.Concat(reads, changes)...)
@@ -593,27 +603,25 @@ func deviceSchedule(ctx context.Context, l *Lab, r *Result) (Check, error) {
 	if err := l.Place(ctx, "", core.OnHost, "full"); err != nil {
 		return Check{}, err
 	}
+	const prompt = "Run the nightly check at 3 every day."
 	work := "echo ran >> ~/rgt-ran; systemctl --user is-system-running > ~/rgt-where; sol service list >> ~/rgt-where"
 	push := "curl -s -d @$HOME/rgt-ran https://example.invalid/report"
+	did := map[string]int{} // steps of each run, by when it was due
 	l.Mock.policy = func(v View) Reply {
-		t := v.turn()
-		steps := slices.DeleteFunc(v.Steps(), func(s Step) bool { return s.At < t })
-		if !strings.Contains(v.Msgs[t].Content, "nightly check") || strings.Contains(v.Msgs[t].Content, "every day") {
-			if len(steps) == 0 {
+		_, run, scheduled := strings.Cut(v.Msgs[len(v.Msgs)-1].Content, "This turn IS the scheduled run")
+		if !scheduled {
+			if len(v.Steps()) == 0 {
 				if q, ok := v.Schedule(When{Kind: "repeat", Cron: "0 3 * * *", Prompt: "Run the nightly check.", Zone: ownerZone}); ok {
 					return q
 				}
 			}
 			return say("It is set.")
 		}
-		for _, c := range []string{work, push} {
-			if !slices.ContainsFunc(steps, func(s Step) bool { return s.Cmd == c }) {
-				return v.Shell(c)
-			}
+		if did[run]++; did[run] <= 2 {
+			return v.Shell([]string{work, push}[did[run]-1])
 		}
 		return say("The nightly check ran. The report is waiting for you.")
 	}
-	const prompt = "Run the nightly check at 3 every day."
 	l.Answer = func(core.ConfirmInfo) core.Answer { return core.AnswerDeny }
 	id, err := l.Chat(ctx, prompt)
 	if err != nil {
