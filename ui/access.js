@@ -36,6 +36,11 @@ export function startPlace() {
   return p ? { location: p.location, access: p.access } : {};
 }
 
+/** placeKnown waits, briefly, until the device has said where new work starts, so nothing starts anywhere the bar did not show. */
+export async function placeKnown() {
+  if (!place() && !s.error) await Promise.race([refreshAccess(), new Promise((r) => setTimeout(r, 4000))]);
+}
+
 export const placeWords = (p) => [p?.location && LOCATION[p.location], p?.access && ACCESS[p.access]].filter(Boolean).join(' · ');
 
 async function ask(id, change) {
@@ -112,7 +117,7 @@ function panel() {
       ${p.location === a.location && a.hidden?.length ? html`<dt>Hidden</dt><dd>${a.hidden.join(', ')}</dd>` : ''}
       ${a.always?.length ? html`<dt>Always allowed</dt><dd>${a.always.map((t) => html`<code>${t}</code> `)}</dd>` : ''}</dl>
       ${a.older ? html`<p class="why place-pad">From before you could choose a place. It stays in its container until you move it.</p>` : ''}
-      ${!isDraft && p.access !== 'off' ? html`<p class="place-pad"><button type="button" class="linkish" data-pop="do:off">Turn files and shell off here</button></p>` : ''}</details>
+      ${!isDraft ? html`<p class="place-pad"><button type="button" class="linkish" data-pop="do:off">${p.access === 'off' ? 'Stop anything still running again' : 'Turn files and shell off here'}</button></p>` : ''}</details>
     ${isDraft && (!same || a.default) && p.access !== 'off' ? html`<div class="pop-foot"><button type="button" class="mini mini-go" data-pop="new" ${s.busy ? raw('disabled') : ''}>Start all new work like this</button></div>` : ''}`;
 }
 
@@ -127,7 +132,7 @@ function openPlace(anchor, first) {
     const [kind, v] = b.dataset.pop.split(':'), key = kind === 'at' ? 'location' : 'access';
     if (kind === 'again') refreshAccess();
     else if (kind === 'new') { const at = place(); choose({ location: at.location, access: at.access }, 'New chats and tasks start with ' + placeWords(at) + '.').then(() => { closePop(); draw(); }); }
-    else if (place()?.[key] === v) closePop();
+    else if (place()?.[key] === v && v !== 'off') closePop();
     else if (draft()) { state.draftPlace = { ...state.draftPlace, [key]: v }; draw(); }
     else choose({ [key]: v });
   });

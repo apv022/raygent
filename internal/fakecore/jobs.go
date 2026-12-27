@@ -1,6 +1,7 @@
 package fakecore
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"strings"
@@ -23,7 +24,7 @@ func (d demoRunner) Inspect(session, _ string) (jobs.Target, error) {
 	if err != nil {
 		return jobs.Target{}, errors.New("that chat is not on this runner")
 	}
-	return jobs.Target{Owner: "me", Device: "laptop", Node: d.c.node, Session: session, Project: s.Project, Mode: string(s.Mode), Model: "alpha-large"}, nil
+	return jobs.Target{Owner: "me", Device: "laptop", Node: d.c.node, Session: session, Project: s.Project, Mode: string(s.Mode), Model: "alpha-large", Location: string(cmp.Or(s.Location, core.OnHost)), Access: string(cmp.Or(s.Access, core.AccessFull))}, nil
 }
 
 func (d demoRunner) StartRun(t jobs.Target, st jobs.Start) (jobs.Run, error) {

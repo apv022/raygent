@@ -1,4 +1,5 @@
 // Voice calls. A call is the open chat with a microphone: same session, same tools.
+import { placeKnown } from '/access.js';
 import { resumeWork } from '/api-live.js';
 import { approvalWords, endWords, sentenceEnd, spokenControl, statusWords, waitingFor } from '/call-words.js';
 import { curMode, open } from '/chat.js';
@@ -495,6 +496,7 @@ export async function said(text) {
   try {
     if (!state.cur || state.libChat) {
       const prompt = spokenPrompt(state.libChat ? libraryPrompt(state.libChat.messages, text) : text);
+      await placeKnown();
       const out = await call('raygent.start', { ...newTask(prompt), zone: clientZone(), request_id: request });
       if (voice.audio !== audio) return true;
       Object.assign(voice, { session: out.session, waiting: true, seen: 0 });

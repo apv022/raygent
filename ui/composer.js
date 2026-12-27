@@ -1,4 +1,5 @@
 // Sending: the message box, keyboard shortcuts, delivery that survives a lost reply.
+import { placeKnown } from '/access.js';
 import { clearDraft, composerKey, curMode, keepDraft, open, renderHead } from '/chat.js';
 import { clientZone, newTask } from '/coder.js';
 import { drivePrompt } from '/drive.js';
@@ -97,6 +98,7 @@ $('compose').addEventListener('submit', async (e) => {
       // A library-only chat continues as a new chat on the selected runner (no replay: the
       // earlier messages go in as quoted context).
       const prompt = state.libChat ? libraryPrompt(state.libChat.messages, text) : text;
+      await placeKnown();
       const out = await startTypedTask(newTask(prompt));
       if (out.info && !state.sessions.some((x) => x.id === out.info.id)) state.sessions.unshift(out.info);
       // A slow start can finish after edits or after switching conversations.

@@ -1,5 +1,5 @@
 // Coder: background tasks started from a chat, and the New coding task dialog.
-import { place, refreshAccess, startPlace } from '/access.js';
+import { place, placeKnown, refreshAccess, startPlace } from '/access.js';
 import { keepDraft, renderHead } from '/chat.js';
 import { admitSend, autosize } from '/composer.js';
 import { recentProjects } from '/context.js';
@@ -135,12 +135,13 @@ export async function openCoderDialog({ from = null }) {
   $('cf-open').disabled = false;
   $('coder-dialog').show();
   if (!state.settings) await loadSettings(false);
+  await placeKnown();
   const st = state.settings || {};
   render($('cf-device'), html`<option value="">${st.client_only ? 'Choose automatically' : 'This device'}${!st.client_only && state.status?.node ? ` (${state.status.node})` : ''}</option>
     ${(st.devices || []).map((d) => html`<option value="${d.id}" ${d.id === st.host ? raw('selected') : ''}>${runnerLabel(d)}</option>`)}`);
   $('cf-device').value = st.host || '';
   $('cf-folder').value = '';
-  $('coder-form').elements['cf-location'].value = place()?.location || 'host';
+  $('coder-form').elements['cf-location'].value = place()?.location || 'podman'; // an older runner knows only containers
   coderFields();
   if (from) {
     try {

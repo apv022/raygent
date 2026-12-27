@@ -265,15 +265,14 @@ for (const [w, h] of [[360, 740], [1440, 900]]) {
     await until(() => a.$('#app').dataset.mode === 'coder' && !a.$('#coder-dialog dialog[open]'), 'the Coder task');
     assert.ok(a.$('#project-chip').textContent.includes('demo'), 'the bar names the project');
     assert.ok(/~\/code\/demo.*Nothing runs until you send/.test(a.$('#project-chip').title), a.$('#project-chip').title);
-    await until(() => a.$('#access-chip').textContent === 'Full access','a new task has full access to its folder');
-    reachable(a, '#access-chip');
+    await until(() => a.$('#location-chip').textContent === 'Host' && a.$('#access-chip').textContent === 'Always Ask', 'where and how it will work');
     click(a, '#access-chip');
-    await until(() => a.$('[data-access=changes]'), 'choose before first prompt');
-    await settled(a, "#access-dialog dialog");
-    assert.equal(a.$('#access-root').textContent,'~/code/demo');
-    click(a,'[data-access=changes]');
-    click(a,'#access-apply');
-    await until(() => a.$('#access-chip').textContent === 'Ask before changes','draft saved');
+    await settled(a, '#pop');
+    click(a, '[data-pop="at:podman"]');
+    click(a, '[data-pop="do:full"]');
+    assert.ok(a.$('#pop').textContent.includes('the project at /work'), 'what Podman is for a task');
+    a.$('#pop').close();
+    assert.equal(a.$('#location-chip').textContent + a.$('#access-chip').textContent, 'PodmanFull Access');
     assert.equal(await sessions(), before, 'nothing started');
     noSideScroll(a);
     reachable(a, '#send');
@@ -369,6 +368,10 @@ test('360×740: Existing Coder paths can still open with an older runner, but no
   assert.ok(a.$('#cf-error').textContent.includes('paired owner'));
   assert.ok(a.$('#coder-dialog dialog[open]'));
   refused = false;
+  assert.equal(a.d.querySelector('[name=cf-location]:checked').value, 'host');
+  click(a, '#cf-open');
+  await until(() => /Update Raygent on that device/.test(a.$('#cf-error').textContent), 'no Host on an older runner');
+  a.d.querySelector('[name=cf-location][value=podman]').click();
   click(a, '#cf-open');
   await until(() => a.$('#project-chip').title.includes('~/code/demo'), 'older runner compatibility');
 });
@@ -2046,195 +2049,168 @@ test('a slow attachment stays with its original conversation', async () => {
   assert.ok(a.$('.file-pill')?.textContent.includes('original.txt'));
 });
 
-// ---------- Chat access (ui/access.js) ----------
+// ---------- location and access (ui/access.js) ----------
 
-for (const width of [320, 360, 390, 1440]) test(`${width}: compact Chat access, review, re-open and revoke`, async () => {
-  const a = await app(width, 740);
-  const chip = a.$('#access-chip');
-  await until(() => chip.textContent === 'Ask before changes', 'the access chip');
-  reachable(a, '#access-chip');
-  const dialog = a.$('#access-dialog dialog');
-  const body = a.$('#access-body');
-  const fits = () => {
-    for (const e of [dialog, body, ...body.querySelectorAll('button')]) {
-      assert.ok(e.scrollWidth <= e.clientWidth + 1, `${e.id || e.textContent} fits at ${width}`);
-    }
+const barSays = (a) => ['#runner-chip', '#location-chip', '#access-chip'].map((c) => a.$(c).textContent.trim()).join(' · ');
+const picked = (a) => [...a.d.querySelectorAll('#pop [aria-checked="true"]')].map((e) => e.dataset.pop).join(' ');
+
+for (const width of [320, 360, 390, 1440]) test(`${width}: device, location and access are in view, and change for a new chat or an open one`, async () => {
+  const a = await app(width, 760);
+  await until(() => barSays(a) === 'laptop · Host · Always Ask', 'the bar');
+  for (const c of ['#runner-chip', '#location-chip', '#access-chip']) {
+    reachable(a, c);
+    if (c !== '#runner-chip') { const t = a.$(c + ' .ctx-t'); assert.ok(t.scrollWidth <= t.clientWidth + 1, c + ' is not cut'); }
+  }
+  if (width === 320) a.d.documentElement.style.fontSize = '130%';
+  const posts = [], original = a.w.fetch.bind(a.w);
+  a.w.fetch = (url, opts) => {
+    if (String(url).startsWith('/api/access') && opts?.method === 'POST') posts.push([String(url), JSON.parse(opts.body)]);
+    const req = typeof opts?.body === 'string' ? JSON.parse(opts.body) : {};
+    if (req.action === 'raygent.start') posts.push(['start', req.args]);
+    return original(url, opts);
   };
-  async function open(mode) {
-    click(a, '#access-chip');
-    await until(() => dialog.open && a.$('#access-details'), 'access choices');
-    await settled(a, '#access-dialog dialog');
-    assert.equal(a.$('#access-node').textContent, 'laptop');
-    assert.ok(body.textContent.includes('SolDrive'));
-    assert.ok(!a.$('#access-root') && !a.$('#access-revoke') && !body.textContent.includes('.sol'));
-    const options = [...body.querySelectorAll('[data-access]')];
-    assert.equal(options.map(e => e.textContent).join('|'), 'Ask Every Time|Ask Before Changes|Full Access');
-    assert.equal(options.filter(e => e.getAttribute('aria-pressed') === 'true').map(e => e.dataset.access).join(), mode);
-    if (!mode) assert.ok(body.textContent.includes('Files off'));
-    for (const e of options) {
-      reachable(a, '[data-access=' + e.dataset.access + ']');
-      assert.ok(e.offsetHeight >= (width > 760 ? 32 : 44));
-    }
-    reachable(a, '#access-details');
-    fits();
-    if (width > 760) {
-      const r = dialog.getBoundingClientRect();
-      assert.ok(Math.abs(r.bottom + 8 - chip.getBoundingClientRect().top) < 2, 'anchored above chip');
-    }
-  }
-  async function saved(label) {
-    await until(() => !dialog.open && chip.textContent === label && a.d.activeElement === chip, label);
-  }
-  await open('changes');
-  if (width === 320) assert.ok(body.textContent.includes('asks until you choose')); // the later widths find a choice
-  assert.ok(dialog.offsetHeight < 370, 'compact picker');
-  click(a, '#access-details');
-  assert.ok(body.textContent.includes('Raygent/Workspace stays writable') && body.textContent.includes('.sol'));
-  assert.ok(a.$('#access-revoke'));
-  fits();
-  click(a, '#access-back');
-  assert.equal(a.d.activeElement.id, 'access-details');
-  click(a, '[data-access=ask]');
-  assert.equal(a.$('#access-root').textContent, '/home/runner/SolDrive');
-  assert.ok(body.textContent.includes('model provider') && body.textContent.includes('sharing'));
-  assert.equal(chip.textContent, 'Ask before changes');
-  fits();
-  click(a, '#access-cancel');
-  assert.equal(a.d.activeElement.dataset.access, 'ask');
-  assert.ok(a.w.raygentBack());
-  await saved('Ask before changes');
-  if (width === 320) a.d.documentElement.style.fontSize = '160%';
-  for (const [mode, next, label] of [['changes', 'full', 'Full access'], ['full', 'ask', 'Ask every time'], ['ask', 'changes', 'Ask before changes']]) {
-    await open(mode);
-    click(a, '[data-access=' + next + ']');
-    assert.ok(body.textContent.includes('model provider') && body.textContent.includes('sharing'));
-    if (mode) assert.ok(body.textContent.includes('pending approvals') && body.textContent.includes('running Workbox jobs'));
-    if (next === 'full') assert.ok(body.textContent.includes('delete files') && body.textContent.includes('without asking'));
-    fits();
-    click(a, next === 'full' ? '#access-full-yes' : '#access-apply');
-    await saved(label);
-  }
-  await open('changes');
-  click(a, '#access-details');
-  fits();
-  click(a, '#access-revoke');
-  await saved('Files off');
-  await open('');
-  a.$('#access-dialog').close();
-  await saved('Files off');
-  await open('');
-  click(a, '[data-access=changes]');
-  click(a, '#access-apply');
-  await saved('Ask before changes');
+  click(a, '#location-chip');
+  await until(() => a.d.querySelectorAll('#pop [role=radio]').length === 5, 'the choices');
+  await settled(a, '#pop');
+  assert.equal(picked(a), 'at:host do:ask');
+  assert.equal(a.d.activeElement.dataset.pop, 'at:host', 'the location is where the keyboard starts');
+  const pop = a.$('#pop');
+  for (const e of [pop, ...pop.querySelectorAll('button')]) assert.ok(e.scrollWidth <= e.clientWidth + 1, `${e.textContent.slice(0, 20)} fits at ${width}`);
+  for (const e of pop.querySelectorAll('[role=radio]')) assert.ok(e.offsetHeight >= (width > 760 ? 32 : 44));
+  // A choice before the first message belongs to that chat alone, until it is made the rule.
+  click(a, '[data-pop="do:full"]');
+  assert.equal(barSays(a), 'laptop · Host · Full Access');
+  assert.equal(posts.length, 0, 'nothing saved yet');
+  assert.ok(pop.querySelector('[data-pop="new"]'), 'an offer to keep it');
+  assert.ok(a.w.raygentBack(), 'Back closes the panel');
+  await until(() => !pop.open && a.d.activeElement === a.$('#location-chip'), 'focus to go back');
   a.d.documentElement.style.removeProperty('font-size');
+  type(a, 'hello there');
+  a.$('#compose').requestSubmit();
+  await until(() => posts.some((p) => p[0] === 'start') && a.w.location.hash.length > 1, 'the start');
+  const sent = posts.find((p) => p[0] === 'start')[1];
+  assert.equal(sent.location + ' ' + sent.access, 'host full', 'it starts with what was shown');
+  await until(() => barSays(a) === 'laptop · Host · Full Access', 'the open chat keeps it');
+  await until(() => a.$('#cancel').hidden, 'the reply');
+  // An open chat changes at once, on its device.
+  posts.length = 0;
+  click(a, '#access-chip');
+  await until(() => pop.open && picked(a) === 'at:host do:full', 'the state of this chat');
+  await settled(a, '#pop');
+  assert.equal(a.d.activeElement.dataset.pop, 'do:full');
+  click(a, '[data-pop="at:podman"]');
+  await until(() => barSays(a) === 'laptop · Podman · Full Access', 'the move');
+  click(a, '[data-pop="do:read"]');
+  await until(() => barSays(a) === 'laptop · Podman · Read Only', 'the level');
+  assert.ok(posts.length === 2 && posts.every(([url, q]) => /\?session=./.test(url) && q.revision), JSON.stringify(posts));
+  click(a, '#pop summary');
+  assert.ok(pop.textContent.includes('/home/runner/SolDrive') && pop.textContent.includes('.sol'), 'details of the container');
+  click(a, '#pop [data-pop="do:off"]');
+  await until(() => a.$('#access-chip').textContent === 'Files and shell off', 'off');
+  pop.close();
+  // New work still starts as it did.
+  click(a, '#new');
+  await until(() => barSays(a) === 'laptop · Host · Always Ask', 'a new chat');
   noSideScroll(a);
-  a.$('#app').dataset.mode = 'coder';
-  await until(() => chip.hidden, 'no project selected');
-  let level = 'changes';
-  const original = a.w.fetch.bind(a.w);
-  a.w.fetch = async (url,opts) => {
-    if (url !== '/api/chat-access?project=test-task') return original(url,opts);
-    if (opts.method === 'POST') {
-      const q=JSON.parse(opts.body);
-      assert.equal(q.revision, 'fixture-'+level);
-      level=q.mode;
-    }
-    return Response.json({project:'test-task', mode:level, revision:'fixture-'+level, available:true, root:'/tmp/fixture', node:'runner'});
-  };
-  a.$('#app').dataset.accessTask='test-task';
-  await until(() => !chip.hidden && chip.textContent === 'Ask before changes','bound project');
-  reachable(a,'#access-chip');
-  for (const next of ['full','ask','changes']) {
-    click(a,'#access-chip');
-    await until(() => dialog.open && a.$('[data-access=full]'),'Coder options');
-    assert.equal(a.$('#access-root').textContent,'/tmp/fixture');
-    assert.equal(a.$('#access-node').textContent,'runner');
-    click(a,'[data-access='+next+']');
-    click(a,next==='full'?'#access-full-yes':'#access-apply');
-    await until(() => !dialog.open && level===next,'saved project access');
-    noSideScroll(a);
-  }
 });
 
-test('Chat access rejects stale confirmation and reports failed updates without replaying them', async () => {
-  const a = await app(360, 740);
-  const chip = a.$('#access-chip');
-  await until(() => chip.textContent === 'Ask before changes', 'access ready');
+test('390: one tap makes a choice the start of all new work, and a stale view changes nothing', async () => {
+  const a = await app(390, 844);
+  await until(() => barSays(a) === 'laptop · Host · Always Ask', 'the bar');
   const original = a.w.fetch.bind(a.w);
-  let posts = 0;
+  let fail = true, posts = 0;
   a.w.fetch = async (url, opts) => {
-    if (!String(url).includes('/api/chat-access') || opts?.method !== 'POST') return original(url, opts);
+    if (!String(url).startsWith('/api/access') || opts?.method !== 'POST') return original(url, opts);
     posts++;
-    return new Response('Runner changed. Cannot confirm job stop.', {status: 503});
-  };
-  click(a, '#access-chip');
-  await until(() => a.$('[data-access=full]'), 'choices');
-  click(a, '[data-access=full]');
-  const confirm = a.$('#access-full-yes');
-  a.$('#runner-chip').textContent = 'Studio';
-  await until(() => a.$('[data-access=full]'), 'new runner check');
-  confirm.click();
-  assert.equal(posts, 0);
-  click(a, '[data-access=full]');
-  click(a, '#access-full-yes');
-  await until(() => a.$('#access-body [role=alert]')?.textContent.includes('job stop'), 'failed save');
-  assert.equal(chip.textContent, 'Access unavailable');
-  assert.ok(!a.$('[data-access]'));
-  click(a, '#access-retry');
-  await until(() => a.$('[data-access=full]'), 're-read runner');
-  assert.equal(chip.textContent, 'Ask before changes');
-  assert.equal(posts, 1);
-  a.$('#access-dialog').close();
-});
-
-test('320: an unavailable Workbox can still be revoked and an unconfirmed stop retried', async () => {
-  const a = await app(320, 640);
-  await until(() => a.$('#access-chip')?.textContent === 'Ask before changes', 'access ready');
-  const original = a.w.fetch.bind(a.w);
-  const runner = { mode: 'changes', node: 'studio', revision: 'before', label: 'Ask Before Changes',
-    root: '/' + 'very-long-project-name'.repeat(8), available: false, reason: 'Container unavailable' };
-  const writes = [];
-  a.w.fetch = async (url, opts) => {
-    if (!String(url).includes('/api/chat-access')) return original(url, opts);
-    if (opts?.method === 'POST') {
-      writes.push(JSON.parse(opts.body));
-      Object.assign(runner, { mode: 'off', revision: 'after', label: 'File access revoked' });
-      if (writes.length === 1) return new Response('Stopping jobs is unconfirmed. Retry revocation.', {status: 503});
-    }
-    return Response.json(runner);
-  };
-  click(a, '#access-chip');
-  await until(() => a.$('#access-details'), 'read access');
-  assert.equal(a.d.querySelectorAll('[data-access]:disabled').length, 3);
-  click(a, '#access-details');
-  const dialog = a.$('#access-dialog dialog');
-  assert.ok(dialog.scrollWidth <= dialog.clientWidth + 1);
-  click(a, '#access-revoke');
-  await until(() => a.$('#access-retry'), 'unconfirmed stop');
-  click(a, '#access-retry');
-  await until(() => a.$('#access-details'), 'refresh only');
-  assert.equal(writes.length, 1);
-  click(a, '#access-details');
-  assert.equal(a.$('#access-revoke').textContent, 'Retry revocation');
-  click(a, '#access-revoke');
-  await until(() => !dialog.open, 'retry successful');
-  assert.equal(writes.map(w => w.mode + '/' + w.revision).join(), 'off/before,off/after');
-});
-
-test('360: an unreachable runner is shown as such, never replaced by this device', async () => {
-  const a = await app(360, 740);
-  await until(() => a.$('#access-chip')?.textContent === 'Ask before changes', 'the access chip');
-  const original = a.w.fetch.bind(a.w);
-  a.w.fetch = async (url, opts) => {
-    if (String(url).includes('/api/chat-access')) return new Response('the agent on Studio is not reachable now; nothing runs on this device', {status: 503});
+    if (fail) return new Response('the runner or its access changed meanwhile. Look again, then choose', { status: 503 });
     return original(url, opts);
   };
   click(a, '#access-chip');
-  await until(() => a.$('#access-body [role=alert]')?.textContent.includes('Studio'), 'the runner error');
-  assert.ok(!a.$('[data-access]'), 'no level controls for an unreachable runner');
-  assert.equal(a.$('#access-chip').textContent, 'Access unavailable');
-  assert.ok(a.$('#access-chip').classList.contains('access-warn'));
-  a.d.getElementById('access-dialog').close();
+  await until(() => a.$('[data-pop="do:read"]'), 'choices');
+  click(a, '[data-pop="do:read"]');
+  click(a, '[data-pop="new"]');
+  await until(() => /changed meanwhile/.test(a.d.body.textContent) || a.d.querySelector('sol-toast, .toast'), 'the refusal');
+  assert.equal(posts, 1, 'sent once');
+  await until(() => !a.$('#pop').open, 'closed');
+  fail = false;
+  click(a, '#access-chip');
+  await until(() => a.$('[data-pop="do:read"]') && a.$('[data-pop="new"]'), 'choices again');
+  click(a, '[data-pop="new"]');
+  await until(() => !a.$('#pop').open && posts === 2, 'saved');
+  click(a, '#new');
+  await until(() => barSays(a) === 'laptop · Host · Read Only', 'new work');
+  click(a, '#access-chip');
+  await until(() => a.$('[data-pop="do:ask"]'), 'choices');
+  assert.ok(!a.$('[data-pop="new"]'), 'nothing left to keep');
+  click(a, '[data-pop="do:ask"]');
+  click(a, '[data-pop="new"]');
+  await until(() => !a.$('#pop').open && posts === 3, 'put back');
+});
+
+test('360: an unreachable device is shown as such, never replaced by this one', async () => {
+  const a = await app(360, 740);
+  await until(() => a.$('#access-chip').textContent, 'the bar');
+  const original = a.w.fetch.bind(a.w);
+  a.w.fetch = async (url, opts) => {
+    if (String(url).startsWith('/api/access')) return new Response('the agent on Studio is not reachable now; nothing runs on this device', { status: 503 });
+    return original(url, opts);
+  };
+  click(a, '#location-chip');
+  await until(() => a.$('#pop [role=alert]')?.textContent.includes('Studio'), 'the error');
+  assert.ok(!a.$('#pop [role=radio]'), 'no choices for a device that does not answer');
+  assert.equal(a.$('#location-chip').textContent, 'Access unavailable');
+  assert.ok(a.$('#location-chip').classList.contains('access-warn') && a.$('#access-chip').hidden);
+  a.w.fetch = original;
+  click(a, '#pop [data-pop="again"]');
+  await until(() => a.$('#pop [role=radio]'), 'the device again');
+  a.$('#pop').close();
+});
+
+test('320: a location that is not ready says why, and running work stays where it is', async () => {
+  const a = await app(320, 640);
+  await until(() => a.$('#access-chip').textContent, 'the bar');
+  const original = a.w.fetch.bind(a.w);
+  a.w.fetch = async (url, opts) => {
+    if (!String(url).startsWith('/api/access')) return original(url, opts);
+    const v = await (await original(url, opts)).json();
+    return Response.json({ ...v, location: 'podman', available: false, reason: 'Podman is not installed.', busy: true, session: v.session,
+      locations: v.locations.map((l) => (l.location === 'host' ? { ...l, available: false, reason: 'Raygent runs as root here.' } : l)) });
+  };
+  click(a, '#location-chip');
+  await until(() => a.$('#pop [role=alert]')?.textContent.includes('not installed'), 'the reason');
+  assert.ok(a.$('#location-chip').classList.contains('access-warn'));
+  assert.ok(a.$('[data-pop="at:host"]').disabled && a.$('[data-pop="at:host"]').textContent.includes('as root'));
+  assert.ok(a.$('#pop').scrollWidth <= a.$('#pop').clientWidth + 1);
+  a.$('#pop').close();
+});
+
+test('390: a schedule shows where it runs and moves with its chat only when asked', async () => {
+  const a = await app(390, 844);
+  type(a, 'a chat with a schedule');
+  a.$('#compose').requestSubmit();
+  await until(() => a.w.location.hash.length > 1 && a.$('#cancel').hidden, 'the chat');
+  const id = decodeURIComponent(a.w.location.hash.slice(1)), asked = [], original = a.w.fetch.bind(a.w);
+  const job = { id: 'j1', title: 'Back up', session: id, node: 'laptop', mode: 'chat', kind: 'work', text: 'Back up', trigger: { type: 'cron', label: 'every day at 07:00', cron: '0 7 * * *', zone: 'UTC' }, state: 'active', starts: 0, today: 0, per_day: 288, location: 'podman', access: 'full' };
+  a.w.fetch = async (url, opts) => {
+    if (url !== '/api/automations') return original(url, opts);
+    const q = JSON.parse(opts.body);
+    asked.push(q.op);
+    if (q.op === 'place') Object.assign(job, { location: 'host', access: 'ask' });
+    return Response.json({ automations: [job], runs: q.op === 'history' ? [] : undefined, id: 'j1', note: '' });
+  };
+  click(a, '#schedules-btn');
+  await until(() => a.$('.sch-main'), 'the schedule');
+  await until(() => /Podman · Full Access/.test(a.$('.sch-s').textContent), 'its place in the list');
+  click(a, '.sch-main');
+  await until(() => a.$('.sch-more'), 'its details');
+  assert.ok(/Works inPodman · Full Access on laptop/.test(a.$('.sch-more .pop-facts').textContent), a.$('.sch-more').textContent);
+  await until(() => /Use the chat’s: Host · Always Ask/.test(a.$('.sch-more').textContent), 'the offer to follow the chat');
+  click(a, '[data-sch="place"]');
+  await until(() => /Host · Always Ask/.test(a.$('.sch-s').textContent) && !a.$('[data-sch="place"]'), 'the move');
+  assert.ok(asked.includes('place'));
+  click(a, '#schedule-new');
+  await until(() => a.$('[data-sch-place]'), 'the form');
+  assert.ok(/Work runs in Host · Always Ask, as that chat does now/.test(a.$('[data-sch-place]').textContent), a.$('[data-sch-place]').textContent);
 });
 
 for (const width of [360, 1440]) test(`${width}: reasoning effort only offers current model capabilities`, async () => {
@@ -2616,10 +2592,10 @@ async function demo(a, name) {
   await until(() => a.$('#timeline .bubble'), name + ' to start');
 }
 
-for (const [w, h] of [[360, 740], [390, 844], [1280, 800]]) test(`${w}×${h}: one line under the message shows runner, model and access, and each opens its panel`, async () => {
+for (const [w, h] of [[360, 740], [390, 844], [1280, 800]]) test(`${w}×${h}: one line under the message shows device, location, access and model, and each opens its panel`, async () => {
   const a = await app(w, h);
   await until(() => !a.$('#runner-chip').hidden && a.$('#access-chip').textContent.trim(), 'the bar');
-  const chips = ['#runner-chip', '#project-chip', '#model-chip', '#access-chip'];
+  const chips = ['#runner-chip', '#location-chip', '#access-chip', '#project-chip', '#model-chip'];
   for (const c of chips) reachable(a, c);
   assert.equal(new Set(chips.map((c) => Math.round(a.$(c).getBoundingClientRect().top))).size, 1, 'on one line');
   click(a, '#runner-chip');
