@@ -25,6 +25,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -63,6 +64,11 @@ type Prepared struct {
 	Also []rules.Call
 	// Folder marks a call that acts through the workbox or project folder.
 	Folder bool
+	// Env is what the session's shell exports, for judging a command that uses it.
+	Env map[string]string
+	// Refuse, when set, is why this call cannot work where the session is. The owner is not asked
+	// about it, because no answer of theirs would make it work.
+	Refuse string
 	// ConfirmOnce requires explicit one-time approval even with full access.
 	ConfirmOnce string
 	// Rule is the call as the rules engine sees it.
@@ -107,16 +113,17 @@ type Session struct {
 	// ReadsOnly says whether a change would need the owner's yes right now. Commands that count
 	// as reads then run without the right to write. nil means yes.
 	ReadsOnly func() bool
+	// OnHost says whether the session's commands and files are the device's own right now; nil
+	// means never. Folder is where it starts there, "" for the owner's home.
+	OnHost func() bool
+	Folder string
 	// StateFile keeps the shell's folder and exported variables across restarts; "" does not.
 	StateFile string
 	// Secret reports a value that must not be written to StateFile.
 	Secret func(string) bool
 
 	mu          sync.Mutex
-	shellDir    string
-	shellEnv    map[string]string
-	shellUnset  map[string]bool
-	shellLoaded bool
+	shells      [2]shellCarry // in the box, and on the host: a folder of one means nothing in the other
 	lastProject string
 	tested      fixture
 	untrusted   atomic.Bool // a call of this session brings in untrusted content
@@ -129,69 +136,89 @@ type shellState struct {
 	Unset []string          `json:"unset,omitempty"`
 }
 
-func (s *Session) loadShellLocked() {
-	if s.shellLoaded {
-		return
-	}
-	s.shellLoaded = true
-	s.shellEnv, s.shellUnset = map[string]string{}, map[string]bool{}
-	var st shellState
-	if b, err := os.ReadFile(s.StateFile); s.StateFile == "" || err != nil || json.Unmarshal(b, &st) != nil {
-		return
-	}
-	s.shellDir = st.Dir
-	for k, v := range st.Env {
-		s.shellEnv[k] = v
-	}
-	for _, k := range st.Unset {
-		s.shellUnset[k] = true
-	}
+type shellCarry struct {
+	file   string // "" is not kept across restarts
+	dir    string
+	env    map[string]string
+	unset  map[string]bool
+	loaded bool
 }
 
-func (s *Session) saveShellLocked() {
-	if s.StateFile == "" {
+// shell locks the session and returns what its shell carries where it works now.
+func (s *Session) shell() *shellCarry {
+	host := s.OnHost != nil && s.OnHost() // before the lock: it asks the engine
+	s.mu.Lock()
+	c := &s.shells[0]
+	if host {
+		c = &s.shells[1]
+	}
+	if c.loaded {
+		return c
+	}
+	c.loaded = true
+	c.env, c.unset = map[string]string{}, map[string]bool{}
+	if c.file = s.StateFile; c.file != "" && host {
+		c.file = strings.TrimSuffix(c.file, ".json") + "-host.json"
+	}
+	var st shellState
+	if b, err := os.ReadFile(c.file); c.file == "" || err != nil || json.Unmarshal(b, &st) != nil {
+		return c
+	}
+	c.dir = st.Dir
+	for k, v := range st.Env {
+		c.env[k] = v
+	}
+	for _, k := range st.Unset {
+		c.unset[k] = true
+	}
+	return c
+}
+
+func (s *Session) saveShellLocked(c *shellCarry) {
+	if c.file == "" {
 		return
 	}
-	st := shellState{Dir: s.shellDir, Env: map[string]string{}, Unset: sortedKeys(s.shellUnset)}
-	for k, v := range s.shellEnv {
+	st := shellState{Dir: c.dir, Env: map[string]string{}, Unset: sortedKeys(c.unset)}
+	for k, v := range c.env {
 		if s.Secret == nil || !s.Secret(k+"="+v) {
 			st.Env[k] = v
 		}
 	}
-	if b, err := json.Marshal(st); err == nil && os.WriteFile(s.StateFile+".tmp", b, 0o600) == nil {
-		_ = os.Rename(s.StateFile+".tmp", s.StateFile)
+	if b, err := json.Marshal(st); err == nil && os.WriteFile(c.file+".tmp", b, 0o600) == nil {
+		_ = os.Rename(c.file+".tmp", c.file)
 	}
 }
 
 // exported returns the variables the next command gets, and those it does not get any more.
 func (s *Session) exported() (map[string]string, []string) {
-	s.mu.Lock()
+	if s == nil {
+		return nil, nil
+	}
+	c := s.shell()
 	defer s.mu.Unlock()
-	s.loadShellLocked()
-	return maps.Clone(s.shellEnv), sortedKeys(s.shellUnset)
+	return maps.Clone(c.env), sortedKeys(c.unset)
 }
 
 // left records what a command left behind for the next one. sameDir keeps the folder: the call
 // had one of its own.
 func (s *Session) left(st proc.State, sameDir bool) {
-	s.mu.Lock()
+	c := s.shell()
 	defer s.mu.Unlock()
-	s.loadShellLocked()
-	if (sameDir || st.Dir == "" || st.Dir == s.shellDir) && len(st.Env) == 0 && len(st.Unset) == 0 {
+	if (sameDir || st.Dir == "" || st.Dir == c.dir) && len(st.Env) == 0 && len(st.Unset) == 0 {
 		return
 	}
 	if st.Dir != "" && !sameDir {
-		s.shellDir = st.Dir
+		c.dir = st.Dir
 	}
 	for k, v := range st.Env {
-		s.shellEnv[k] = v
-		delete(s.shellUnset, k)
+		c.env[k] = v
+		delete(c.unset, k)
 	}
 	for _, k := range st.Unset {
-		delete(s.shellEnv, k)
-		s.shellUnset[k] = true
+		delete(c.env, k)
+		c.unset[k] = true
 	}
-	s.saveShellLocked()
+	s.saveShellLocked(c)
 }
 
 func (s *Session) guarded() bool { return s.ReadsOnly == nil || s.ReadsOnly() }
@@ -201,19 +228,17 @@ func (s *Session) ShellDir() string {
 	if s == nil {
 		return ""
 	}
-	s.mu.Lock()
+	c := s.shell()
 	defer s.mu.Unlock()
-	s.loadShellLocked()
-	return s.shellDir
+	return c.dir
 }
 
 // SetShellDir records the shell working directory for the next call.
 func (s *Session) SetShellDir(d string) {
-	s.mu.Lock()
+	c := s.shell()
 	defer s.mu.Unlock()
-	s.loadShellLocked()
-	s.shellDir = d
-	s.saveShellLocked()
+	c.dir = d
+	s.saveShellLocked(c)
 }
 
 func (s *Session) tainted() bool { return s != nil && s.Tainted != nil && s.Tainted() }
@@ -252,8 +277,14 @@ type Config struct {
 	// Private are folders and files of this machine no tool reads or writes, beside Raygent's own.
 	Private []string
 
-	// Sandbox runs shell; nil means no shell tool (a phone node).
+	// Sandbox is the box Coder's shell runs in; nil means no shell tool (a phone node).
 	Sandbox sandbox.Runner
+	// Host is this device as its ordinary user, where sessions work that the owner put on Host.
+	// nil means there is none, and NoHost says why. HostDir is where their shell starts, "" for
+	// the owner's home.
+	Host    *sandbox.Host
+	NoHost  string
+	HostDir string
 	// WorkDir is where the agent works: relative file paths resolve here and the shell
 	// starts here. Empty means agent/workspace.
 	WorkDir string
@@ -329,7 +360,7 @@ func NewSet(cfg Config) *Set {
 		cfg.SolTimeout = 60 * time.Second
 	}
 	s := &Set{cfg: cfg}
-	here := &place{cfg: &s.cfg, start: cmp.Or(cfg.ShellDir, cfg.base())}
+	here := &place{cfg: &s.cfg, start: cmp.Or(cfg.ShellDir, cfg.base()), onHost: s.cfg.hostPlace()}
 	if cfg.Sandbox != nil {
 		here.boxes = cfg.Sandbox
 		s.tools = append(s.tools, &shellTool{here}, &processTool{here})
@@ -362,7 +393,7 @@ func NewSet(cfg Config) *Set {
 // where they need its box, are left out when it cannot run, so the model never tries them.
 func (s *Set) Available() []Tool {
 	out := make([]Tool, 0, len(s.tools))
-	down := s.cfg.Sandbox != nil && !s.cfg.Sandbox.Status().Available
+	down := s.cfg.Host == nil && s.cfg.Sandbox != nil && !s.cfg.Sandbox.Status().Available
 	for _, t := range s.tools {
 		if b, ok := t.(boxed); ok && down {
 			if _, shell := t.(*shellTool); shell || !b.where().host() {

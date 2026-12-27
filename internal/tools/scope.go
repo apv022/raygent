@@ -16,8 +16,11 @@ func Classify(name, args string, p *Prepared) Effect {
 	switch p.Rule.Tool {
 	case "shell":
 		// The same command means the same thing in every box, online or not.
-		if len(outwardCalls(name, args)) > 0 {
+		if len(outwardCalls(name, args, p.Env)) > 0 {
 			return EffectExternal
+		}
+		if p.Effect == EffectAdmin {
+			return EffectAdmin
 		}
 		if p.Effect == EffectExternal && ScriptOf(name, args) != "" {
 			return EffectChange
@@ -54,7 +57,7 @@ func Classify(name, args string, p *Prepared) Effect {
 }
 
 // outwardCalls lists the outward acts of a shell-like call, also in its other language.
-func outwardCalls(name, args string) []string {
+func outwardCalls(name, args string, env map[string]string) []string {
 	script := ScriptOf(name, args)
 	var in struct{ Language string }
 	_ = json.Unmarshal([]byte(args), &in)
@@ -64,7 +67,7 @@ func outwardCalls(name, args string) []string {
 		}
 		return nil
 	}
-	return OutboundScopes(script)
+	return OutboundScopes(script, env)
 }
 
 // Scope is what one approval covers: every part must be approved for a call to pass.
@@ -102,7 +105,9 @@ func ApprovalScope(name, args string, p *Prepared, effect Effect) Scope {
 		var parts []string
 		var ok bool
 		if effect == EffectExternal {
-			parts, ok = outwardCalls(name, args), true
+			parts, ok = outwardCalls(name, args, p.Env), true
+		} else if effect == EffectAdmin {
+			parts, ok = elevated(scanShell(script, p.Env)), true
 		} else {
 			parts, ok = commandScopes(script)
 		}
@@ -110,7 +115,7 @@ func ApprovalScope(name, args string, p *Prepared, effect Effect) Scope {
 			return exact("this exact command")
 		}
 		label := "commands: " + strings.Join(parts, ", ")
-		if effect == EffectExternal {
+		if effect == EffectExternal || effect == EffectAdmin {
 			label = strings.Join(parts, ", ")
 		}
 		kind := "run "
@@ -227,7 +232,7 @@ func recipients(args json.RawMessage) (who []string, found bool) {
 var subcommandTools = map[string]bool{"git": true, "npm": true, "pnpm": true, "yarn": true, "bun": true, "cargo": true, "go": true, "docker": true, "podman": true,
 	"pip": true, "pip3": true, "uv": true, "poetry": true, "apt": true, "apt-get": true, "dnf": true, "apk": true, "pacman": true, "brew": true, "make": true, "just": true,
 	"npx": true, "bunx": true, "rustup": true, "systemctl": true, "gem": true, "bundle": true, "gradle": true, "gradlew": true, "mvn": true, "cmake": true, "ninja": true, "gh": true,
-	"kubectl": true, "helm": true, "terraform": true, "flutter": true, "dotnet": true, "deno": true, "composer": true, "sqlite3": true}
+	"kubectl": true, "helm": true, "terraform": true, "flutter": true, "dotnet": true, "deno": true, "sol": true, "composer": true, "sqlite3": true}
 
 // Commands that can do almost anything or destroy a lot: only the exact call is approved.
 var exactCommands = map[string]bool{"rm": true, "rmdir": true, "dd": true, "mkfs": true, "shred": true, "truncate": true, "chown": true, "chmod": true, "kill": true, "pkill": true, "killall": true,
@@ -273,7 +278,7 @@ func commandScopes(script string) ([]string, bool) {
 			}
 			if len(args) > 1 && args[0] == "-m" {
 				add(name + " -m " + args[1])
-			} else if _, rest := operands(args); len(rest) > 0 {
+			} else if _, rest := operands(args); len(rest) > 0 && !strings.Contains(rest[0], "$") {
 				add(name + " " + rest[0])
 			} else {
 				return nil, false

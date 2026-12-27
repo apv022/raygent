@@ -1,6 +1,9 @@
 package tools
 
 import (
+	"maps"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -28,18 +31,56 @@ type scanWord struct {
 const maxScanDepth = 6
 
 // scanShell lists the commands of script, including those nested in substitutions and shells.
-func scanShell(script string) []shellCommand { return scanDepth(script, 0) }
+// env holds what the shell exports already. Variables the script sets itself are followed too, as
+// far as its text gives their values.
+func scanShell(script string, env ...map[string]string) []shellCommand {
+	vars := map[string]string{}
+	for _, m := range env {
+		maps.Copy(vars, m)
+	}
+	return scanDepth(script, 0, vars)
+}
 
-func scanDepth(script string, depth int) []shellCommand {
+// ranHere stands in a word for the output of a command.
+const ranHere = "$()"
+
+var varName = regexp.MustCompile(`\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))`)
+
+func fillIn(s string, vars map[string]string) string {
+	if len(vars) == 0 || !strings.Contains(s, "$") {
+		return s
+	}
+	return varName.ReplaceAllStringFunc(s, func(m string) string {
+		if v, ok := vars[strings.Trim(m, "${}")]; ok {
+			return v
+		}
+		return m
+	})
+}
+
+func scanDepth(script string, depth int, vars map[string]string) []shellCommand {
 	if depth > maxScanDepth {
 		return nil
 	}
 	var out []shellCommand
 	for _, seg := range scanSegments(script) {
 		var c shellCommand
+		if len(seg.words) > 1 && (seg.words[0].text == "for" || seg.words[0].text == "read" || seg.words[0].text == "unset" || seg.words[0].text == "select") {
+			for _, w := range seg.words[1:] {
+				delete(vars, w.text) // its values come and go
+			}
+		}
+		sets := len(seg.words) > 0 && slices.Contains([]string{"export", "local", "declare", "readonly", "typeset"}, seg.words[0].text)
+		for i := range seg.words {
+			w := &seg.words[i]
+			w.text = fillIn(w.text, vars)
+			if k, v, ok := strings.Cut(w.text, "="); ok && isAssignment(w.text) && (sets || i == 0 || isAssignment(seg.words[i-1].text)) {
+				vars[k] = v
+			}
+		}
 		nested := func(subs []string) {
 			for _, sub := range subs {
-				inner := scanDepth(sub, depth+1)
+				inner := scanDepth(sub, depth+1, maps.Clone(vars))
 				out = append(out, inner...)
 				for _, ic := range inner {
 					if len(ic.args) > 0 && fileReaders[base(ic.args[0])] {
@@ -69,10 +110,10 @@ func scanDepth(script string, depth int) []shellCommand {
 				}
 			}
 			if body != "" {
-				out = append(out, scanDepth(body, depth+1)...)
+				out = append(out, scanDepth(body, depth+1, maps.Clone(vars))...)
 			}
 		case "eval":
-			out = append(out, scanDepth(strings.Join(c.args[1:], " "), depth+1)...)
+			out = append(out, scanDepth(strings.Join(c.args[1:], " "), depth+1, vars)...)
 			continue
 		case "find":
 			for i, a := range c.args {
@@ -365,10 +406,12 @@ func scanSegments(script string) []scanSegment {
 				case r[i] == '$' && i+1 < len(r) && r[i+1] == '(':
 					s, end := paren(i + 2)
 					subs = append(subs, s)
+					word.WriteString(ranHere)
 					i = end
 				case r[i] == '`':
 					s, end := tick(i + 1)
 					subs = append(subs, s)
+					word.WriteString(ranHere)
 					i = end
 				default:
 					word.WriteRune(r[i])
@@ -377,6 +420,7 @@ func scanSegments(script string) []scanSegment {
 		case c == '$' && at(1) == '(' && at(2) != '(':
 			s, end := paren(i + 2)
 			subs = append(subs, s)
+			word.WriteString(ranHere)
 			in = true
 			i = end
 		case (c == '<' || c == '>') && at(1) == '(':
@@ -387,6 +431,7 @@ func scanSegments(script string) []scanSegment {
 		case c == '`':
 			s, end := tick(i + 1)
 			subs = append(subs, s)
+			word.WriteString(ranHere)
 			in = true
 			i = end
 		case c == '#' && !in:

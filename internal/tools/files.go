@@ -82,6 +82,7 @@ func (t *readTool) Def() llm.Tool {
 }
 
 func (t *readTool) Prepare(s *Session, args string) (*Prepared, error) {
+	p := t.p.at(s)
 	var a struct {
 		Path   string `json:"path"`
 		Offset int    `json:"offset"`
@@ -103,10 +104,10 @@ func (t *readTool) Prepare(s *Session, args string) (*Prepared, error) {
 	}
 	var rule string
 	var err error
-	if q.Path, rule, err = t.p.path(s, a.Path, false); err != nil {
+	if q.Path, rule, err = p.path(s, a.Path, false); err != nil {
 		return nil, err
 	}
-	return t.p.prepared(s, "read", q, rule), nil
+	return p.prepared(s, "read", q, rule), nil
 }
 
 // searchTool finds text or files.
@@ -129,6 +130,7 @@ func (t *searchTool) Def() llm.Tool {
 }
 
 func (t *searchTool) Prepare(s *Session, args string) (*Prepared, error) {
+	p := t.p.at(s)
 	var a struct {
 		Pattern    string `json:"pattern"`
 		Path       string `json:"path"`
@@ -149,11 +151,11 @@ func (t *searchTool) Prepare(s *Session, args string) (*Prepared, error) {
 	if a.Pattern == "" {
 		a.Files = true
 	}
-	path, rule, err := t.p.path(s, cmp.Or(a.Path, "."), false)
+	path, rule, err := p.path(s, cmp.Or(a.Path, "."), false)
 	if err != nil {
 		return nil, err
 	}
-	return t.p.prepared(s, "read", fileops.Request{Op: "search", Path: path, Pattern: a.Pattern, Glob: a.Glob, Files: a.Files, Context: max(a.Context, 0),
+	return p.prepared(s, "read", fileops.Request{Op: "search", Path: path, Pattern: a.Pattern, Glob: a.Glob, Files: a.Files, Context: max(a.Context, 0),
 		IgnoreCase: a.IgnoreCase, Literal: a.Literal, All: a.All, Limit: max(a.Limit, 0)}, rule), nil
 }
 
@@ -174,6 +176,7 @@ func (t *editTool) Def() llm.Tool {
 }
 
 func (t *editTool) Prepare(s *Session, args string) (*Prepared, error) {
+	p := t.p.at(s)
 	var a struct {
 		Path  string         `json:"path"`
 		Old   string         `json:"old"`
@@ -200,14 +203,14 @@ func (t *editTool) Prepare(s *Session, args string) (*Prepared, error) {
 		}
 		values = append(values, e.New)
 	}
-	if err := t.p.clean(values...); err != nil {
+	if err := p.clean(values...); err != nil {
 		return nil, err
 	}
-	path, rule, err := t.p.path(s, a.Path, true)
+	path, rule, err := p.path(s, a.Path, true)
 	if err != nil {
 		return nil, err
 	}
-	return t.p.prepared(s, "edit", fileops.Request{Op: "edit", Path: path, Edits: a.Edits}, rule), nil
+	return p.prepared(s, "edit", fileops.Request{Op: "edit", Path: path, Edits: a.Edits}, rule), nil
 }
 
 // writeTool creates or replaces a file.
@@ -219,6 +222,7 @@ func (t *writeTool) Def() llm.Tool {
 }
 
 func (t *writeTool) Prepare(s *Session, args string) (*Prepared, error) {
+	p := t.p.at(s)
 	var a struct {
 		Path    string  `json:"path"`
 		Content *string `json:"content"`
@@ -229,14 +233,14 @@ func (t *writeTool) Prepare(s *Session, args string) (*Prepared, error) {
 	if a.Content == nil {
 		return nil, errors.New("content is required")
 	}
-	if err := t.p.clean(*a.Content); err != nil {
+	if err := p.clean(*a.Content); err != nil {
 		return nil, err
 	}
-	path, rule, err := t.p.path(s, a.Path, true)
+	path, rule, err := p.path(s, a.Path, true)
 	if err != nil {
 		return nil, err
 	}
-	return t.p.prepared(s, "write", fileops.Request{Op: "write", Path: path, Content: *a.Content}, rule), nil
+	return p.prepared(s, "write", fileops.Request{Op: "write", Path: path, Content: *a.Content}, rule), nil
 }
 
 // patchTool changes several files at once.
@@ -260,6 +264,7 @@ func (t *patchTool) Def() llm.Tool {
 }
 
 func (t *patchTool) Prepare(s *Session, args string) (*Prepared, error) {
+	p := t.p.at(s)
 	var a struct {
 		Patch string `json:"patch"`
 	}
@@ -270,18 +275,18 @@ func (t *patchTool) Prepare(s *Session, args string) (*Prepared, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := t.p.clean(a.Patch); err != nil {
+	if err := p.clean(a.Patch); err != nil {
 		return nil, err
 	}
 	var calls []rules.Call
 	for _, f := range paths {
-		_, rule, err := t.p.path(s, f, true)
+		_, rule, err := p.path(s, f, true)
 		if err != nil {
 			return nil, err
 		}
 		calls = append(calls, rules.Call{Tool: "edit", Path: rule})
 	}
-	pr := t.p.prepared(s, "edit", fileops.Request{Op: "patch", Patch: a.Patch}, calls[0].Path)
+	pr := p.prepared(s, "edit", fileops.Request{Op: "patch", Patch: a.Patch}, calls[0].Path)
 	pr.Also = calls[1:]
 	return pr, nil
 }
@@ -294,15 +299,16 @@ func (t *listTool) Def() llm.Tool {
 }
 
 func (t *listTool) Prepare(s *Session, args string) (*Prepared, error) {
+	p := t.p.at(s)
 	var a struct {
 		Path string `json:"path"`
 	}
 	if err := decode(args, &a); err != nil {
 		return nil, err
 	}
-	path, rule, err := t.p.path(s, cmp.Or(a.Path, "."), false)
+	path, rule, err := p.path(s, cmp.Or(a.Path, "."), false)
 	if err != nil {
 		return nil, err
 	}
-	return t.p.prepared(s, "read", fileops.Request{Op: "list", Path: path}, rule), nil
+	return p.prepared(s, "read", fileops.Request{Op: "list", Path: path}, rule), nil
 }

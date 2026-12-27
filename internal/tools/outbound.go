@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"net/netip"
 	"net/url"
 	"regexp"
 	"slices"
@@ -12,13 +13,20 @@ import (
 // reads commands and their arguments, so a branch called release, a commit message about a
 // push or a download with headers does not count. It cannot see what a program does while it
 // runs; docs/CHAT-ACCESS.md says what that leaves to the owner.
-func Outbound(script string) bool { return len(OutboundScopes(script)) > 0 }
+func Outbound(script string, env ...map[string]string) bool {
+	return len(OutboundScopes(script, env...)) > 0
+}
 
 // OutboundScopes names each outward act of a script, in the words an approval for it would
-// cover, such as "git push origin" or "ssh build.example". It is empty when nothing is sent.
-func OutboundScopes(script string) []string {
+// cover, such as "git push origin" or "ssh build.example". It is empty when nothing is sent. env
+// is what the shell already exports, so an address in a variable is known.
+func OutboundScopes(script string, env ...map[string]string) []string {
+	return outwardOf(scanShell(script, env...))
+}
+
+func outwardOf(cmds []shellCommand) []string {
 	var out []string
-	for _, c := range scanShell(script) {
+	for _, c := range cmds {
 		if s := outward(c); s != "" && !slices.Contains(out, s) {
 			out = append(out, s)
 		}
@@ -27,16 +35,51 @@ func OutboundScopes(script string) []string {
 	return out
 }
 
-// UsesNetwork reports whether a script runs a command that talks to a network by nature. It
-// matters only when the arguments also hold a secret.
-func UsesNetwork(script string) bool {
-	for _, c := range scanShell(script) {
+// UsesNetwork reports whether a script runs a command that talks to another machine by nature.
+// It matters only when the arguments also hold a secret: a token for a service on this device
+// goes nowhere.
+func UsesNetwork(script string, env ...map[string]string) bool {
+	for _, c := range scanShell(script, env...) {
+		args := c.args[1:]
 		switch base(c.args[0]) {
-		case "curl", "wget", "http", "https", "xh", "ssh", "scp", "sftp", "rsync", "nc", "ncat", "socat", "ftp", "telnet", "git", "gh", "glab":
+		case "curl":
+			if !allLoopback(curlHosts(args)) {
+				return true
+			}
+		case "wget", "http", "https", "xh":
+			var hosts []string
+			for _, a := range args {
+				if strings.Contains(a, "://") {
+					hosts = append(hosts, urlHost(a))
+				}
+			}
+			if !allLoopback(hosts) {
+				return true
+			}
+		case "ssh", "scp", "sftp", "rsync", "nc", "ncat", "socat", "telnet":
+			if outward(c) != "" {
+				return true
+			}
+		case "ftp", "gh", "glab":
 			return true
+		case "git":
+			_, rest := operands(args, "-C", "-c", "--git-dir", "--work-tree", "--namespace")
+			switch first(rest) {
+			case "push", "fetch", "pull", "clone", "ls-remote", "remote", "submodule", "lfs", "send-email", "archive":
+				return true
+			}
 		}
 	}
 	return false
+}
+
+func allLoopback(hosts []string) bool {
+	for _, h := range hosts {
+		if !loopback(h) {
+			return false
+		}
+	}
+	return len(hosts) > 0
 }
 
 // operands splits args into flags and the rest. withValue lists flags whose next word is a value.
@@ -77,18 +120,34 @@ func first(a []string) string {
 
 func loopback(host string) bool {
 	host = strings.Trim(strings.ToLower(host), "[]")
-	return host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasPrefix(host, "127.") || host == "::1" || host == "0.0.0.0"
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && (ip.IsLoopback() || ip.IsUnspecified())
 }
 
+// urlHost is the host of an address as a command line has it, "" when that is only known at run
+// time. A port that is still a variable does not hide the host in front of it.
 func urlHost(s string) string {
-	if !strings.Contains(s, "://") {
-		s = "http://" + s
+	if _, rest, ok := strings.Cut(s, "://"); ok {
+		s = rest
 	}
-	u, err := url.Parse(s)
-	if err != nil {
+	if i := strings.IndexAny(s, "/?#"); i >= 0 {
+		s = s[:i]
+	}
+	if i := strings.LastIndexByte(s, '@'); i >= 0 {
+		s = s[i+1:]
+	}
+	if strings.HasPrefix(s, "[") {
+		s, _, _ = strings.Cut(s[1:], "]")
+	} else {
+		s, _, _ = strings.Cut(s, ":")
+	}
+	if strings.ContainsAny(s, "$`{") {
 		return ""
 	}
-	return strings.ToLower(u.Hostname())
+	return strings.ToLower(s)
 }
 
 func localPath(s string) bool {
@@ -127,6 +186,17 @@ var sendsMail = map[string]bool{"mail": true, "mailx": true, "sendmail": true, "
 
 // inlineSend finds an upload in inline Python, Node or similar program text.
 var inlineSend = regexp.MustCompile(`(?i)\b(requests|httpx|session|client|axios)\.(post|put|patch|delete)\s*\(|\bsmtplib\b|\bparamiko\b|\bmethod\s*[:=]\s*["'](POST|PUT|PATCH|DELETE)["']`)
+
+// localClient is a call with a path in place of an address, as test clients of web frameworks
+// take it.
+var localClient = regexp.MustCompile(`(?i)\.(post|put|patch|delete)\s*\(\s*f?["'` + "`" + `]/`)
+
+// runsCode reports whether a command runs program text it is given, unlike cat or tee, which only
+// write it down.
+func runsCode(name string) bool {
+	return interpreters[name] || strings.HasPrefix(name, "python") || slices.Contains([]string{"nodejs", "deno", "bun", "tsx", "ts-node", "uv", "poetry", "pipenv", "ipython", "osascript"}, name)
+}
+
 var inlineURL = regexp.MustCompile(`(?i)https?://([a-z0-9.\-\[\]:]+)`)
 
 func outward(c shellCommand) string {
@@ -211,6 +281,9 @@ func outward(c shellCommand) string {
 	case "docker", "podman", "buildah", "skopeo", "nerdctl", "oras", "crane":
 		flags, rest := operands(args, "-H", "--host", "--context", "-c", "-f", "--file", "-t", "--tag", "--platform", "--build-arg", "-p", "--project-name", "--name", "-v", "-e", "--network", "--authfile")
 		verb := first(rest)
+		if verb == "push" && len(rest) > 1 && loopback(urlHost(rest[len(rest)-1])) {
+			return "" // a registry on this device
+		}
 		switch {
 		case verb == "push" || verb == "compose" && slices.Contains(rest[1:], "push") || verb == "manifest" && slices.Contains(rest[1:], "push") || (verb == "image" || verb == "buildx") && len(rest) > 1 && rest[1] == "push":
 			return name + " push" + last(rest, "push")
@@ -244,6 +317,11 @@ func outward(c shellCommand) string {
 		if hasFlag(flags, "--dry-run", "-n", "--snapshot", "--help", "-h", "--version") && name != "npm" || hasFlag(flags, "--dry-run", "--help", "-h") {
 			return ""
 		}
+		for i, a := range args {
+			if v, ok := strings.CutPrefix(a, "--registry="); ok && loopback(urlHost(v)) || a == "--registry" && i+1 < len(args) && loopback(urlHost(args[i+1])) {
+				return ""
+			}
+		}
 		for _, v := range verbs {
 			switch {
 			case v == "":
@@ -259,14 +337,14 @@ func outward(c shellCommand) string {
 		}
 		return ""
 	}
-	if c.code != "" && inlineSend.MatchString(c.code) {
+	if c.code != "" && runsCode(name) && inlineSend.MatchString(c.code) {
 		urls := inlineURL.FindAllStringSubmatch(c.code, -1)
 		for _, u := range urls {
 			if h := urlHost(u[0]); h != "" && !loopback(h) {
 				return "upload to " + h
 			}
 		}
-		if len(urls) == 0 {
+		if len(urls) == 0 && !localClient.MatchString(c.code) {
 			return name + " upload"
 		}
 	}
@@ -309,7 +387,7 @@ func gitOutward(args []string) string {
 			return ""
 		}
 		remote := first(rest)
-		if localPath(remote) {
+		if localPath(remote) || strings.Contains(remote, "://") && loopback(urlHost(remote)) {
 			return ""
 		}
 		if remote == "" {
@@ -336,8 +414,19 @@ func gitOutward(args []string) string {
 const curlValue = "AbcCdDeEFhHKmoPQrtTuUwxXyYz"
 
 func curlOutward(args []string, reads bool) string {
-	var hosts []string
-	data, get, config, upload := false, false, false, false
+	hosts, sends := curlRequest(args)
+	if !sends && !reads {
+		return ""
+	}
+	return uploadTo(hosts)
+}
+
+func curlHosts(args []string) []string { hosts, _ := curlRequest(args); return hosts }
+
+// curlRequest is where a curl command goes, and whether it sends more than a question. A request
+// through a Unix socket stays on this device; one through a proxy goes to the proxy too.
+func curlRequest(args []string) (hosts []string, sends bool) {
+	data, get, config, upload, socket := false, false, false, false, false
 	method := ""
 	value := func(opt, v string) {
 		switch opt {
@@ -350,8 +439,12 @@ func curlOutward(args []string, reads bool) string {
 			method = strings.ToUpper(v)
 		case "K", "--config":
 			config = true
-		case "--url":
+		case "--url", "x", "--proxy", "--preproxy", "--socks5", "--socks5-hostname":
 			hosts = append(hosts, urlHost(v))
+		case "--connect-to", "--resolve":
+			hosts = append(hosts, urlHost(v[strings.LastIndexByte(strings.TrimRight(v, ":0123456789"), ':')+1:]))
+		case "--unix-socket", "--abstract-unix-socket":
+			socket = true
 		}
 	}
 	for i := 0; i < len(args); i++ {
@@ -367,7 +460,7 @@ func curlOutward(args []string, reads bool) string {
 			switch name {
 			case "--data", "--data-raw", "--data-binary", "--data-ascii", "--data-urlencode", "--json", "--form", "--form-string", "--upload-file", "--request", "--config", "--url",
 				"--header", "--output", "--user", "--user-agent", "--cookie", "--cookie-jar", "--referer", "--max-time", "--connect-timeout", "--retry", "--retry-delay", "--retry-max-time",
-				"--proxy", "--range", "--write-out", "--cacert", "--cert", "--key", "--resolve", "--interface", "--limit-rate", "--max-redirs", "--output-dir", "--url-query", "--unix-socket", "--dump-header", "--ciphers", "--continue-at", "--max-filesize", "--proto", "--tls-max", "--noproxy", "--connect-to", "--stderr", "--time-cond", "--oauth2-bearer":
+				"--proxy", "--range", "--write-out", "--cacert", "--cert", "--key", "--resolve", "--interface", "--limit-rate", "--max-redirs", "--output-dir", "--url-query", "--unix-socket", "--abstract-unix-socket", "--preproxy", "--socks5", "--socks5-hostname", "--dump-header", "--ciphers", "--continue-at", "--max-filesize", "--proto", "--tls-max", "--noproxy", "--connect-to", "--stderr", "--time-cond", "--oauth2-bearer":
 				takes = true
 			}
 			if takes && !has && i+1 < len(args) {
@@ -396,10 +489,10 @@ func curlOutward(args []string, reads bool) string {
 		}
 	}
 	safe := method == "" || method == "GET" || method == "HEAD" || method == "OPTIONS"
-	if !(config || !safe || data && !get || upload || reads) {
-		return ""
+	if socket {
+		return []string{"localhost"}, false
 	}
-	return uploadTo(hosts)
+	return hosts, config || !safe || data && !get || upload
 }
 
 func uploadTo(hosts []string) string {
@@ -569,20 +662,38 @@ func solVerb(v string) Effect {
 	return EffectChange
 }
 
+// solCLI are the sol command's own verbs that solVerb would misread. Sharing a port with nobody
+// named is private to the owner's own devices.
+var solCLI = map[string]Effect{
+	"service add": EffectChange, "service list": EffectRead, "service remove": EffectChange,
+	"tunnel open": EffectChange, "tunnel list": EffectRead, "tunnel close": EffectChange,
+	"app install": EffectChange, "app connect": EffectChange, "app remove": EffectChange, "app run": EffectChange, "apps": EffectRead,
+	"theme list": EffectRead, "theme set": EffectChange, "transports list": EffectRead, "people list": EffectRead, "events": EffectRead,
+	// These reach another person or device, or cut this one off from Sol.
+	"pair": EffectExternal, "people set": EffectExternal, "ssh": EffectExternal, "nc": EffectExternal, "stop": EffectExternal, "restart": EffectExternal,
+	"anchor setup": EffectExternal, "network-install": EffectExternal, "network-setup": EffectExternal,
+}
+
 // SolEffect says what a Sol command or action does, from its name: reads, changes the owner's
 // own things, or reaches other people. args are the words after `sol`; an app action is
 // ["do", "app.verb"], with --person when it calls a contact's app.
 func SolEffect(args []string) Effect {
-	flags, rest := operands(args, "--person", "--device", "--json", "--to")
+	flags, rest := operands(args, "--person", "--device", "--to", "--with", "--port", "--dir")
 	if len(rest) == 0 {
 		return EffectRead
 	}
-	if hasFlag(flags, "--person") || slices.Contains(args, "--to") {
+	if hasFlag(flags, "--person", "--to", "--with", "-person", "-to", "-with") {
 		return EffectExternal
 	}
 	if rest[0] == "do" && len(rest) > 1 {
 		_, verb, _ := strings.Cut(rest[1], ".")
 		return solVerb(verb)
+	}
+	if e, ok := solCLI[strings.Join(rest[:min(2, len(rest))], " ")]; ok {
+		return e
+	}
+	if e, ok := solCLI[rest[0]]; ok {
+		return e
 	}
 	if e := solVerb(rest[0]); e != EffectChange || len(rest) == 1 {
 		return e

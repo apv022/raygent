@@ -1,6 +1,9 @@
 package tools
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Effect is what a prepared call can do, for the Chat access levels (docs/CHAT-ACCESS.md). The
 // core compares it with the owner's chosen level at the execution boundary; the model never
@@ -18,6 +21,9 @@ const (
 	// runner (invitations, shares, pushes, uploads). Every level asks, unless the owner already
 	// answered for that kind of call.
 	EffectExternal
+	// EffectAdmin asks for administrator rights on the device (sudo and the like). Every level
+	// asks, as for EffectExternal.
+	EffectAdmin
 	// EffectNotes changes one line of Raygent's own notes (memory, a suggestion). The owner
 	// gets a receipt and can undo it, so only Ask Every Time stops for it.
 	EffectNotes
@@ -31,6 +37,8 @@ func (e Effect) String() string {
 		return "external"
 	case EffectNotes:
 		return "notes"
+	case EffectAdmin:
+		return "admin"
 	}
 	return "change"
 }
@@ -49,9 +57,78 @@ var readOnlyCommands = map[string]func(args []string) bool{
 	"find": findReadOnly, "sort": sortReadOnly, "uniq": uniqReadOnly, "tree": treeReadOnly,
 	"file": fileReadOnly, "date": dateReadOnly, "git": gitReadOnly, "which": anyArgs,
 	"command": commandReadOnly, "type": anyArgs,
+	// A look at the device: its services, processes, ports and Sol.
+	"systemctl": systemctlReadOnly, "journalctl": journalReadOnly, "loginctl": loginctlReadOnly, "ss": ssReadOnly, "ps": anyArgs, "pgrep": anyArgs, "free": anyArgs, "uptime": anyArgs,
+	"lsblk": anyArgs, "nproc": anyArgs, "hostname": noArgs, "groups": anyArgs, "printenv": anyArgs, "env": noArgs, "getent": anyArgs,
+	"curl": curlReadOnly, "sol": solReadOnly, "go": goReadOnly, "diff": anyArgs, "cmp": anyArgs, "strings": anyArgs, "whereis": anyArgs,
 }
 
 func anyArgs([]string) bool { return true }
+
+func noArgs(args []string) bool { return len(args) == 0 }
+
+func systemctlReadOnly(args []string) bool {
+	_, rest := operands(args, "-n", "--lines", "-o", "--output", "-t", "--type", "-p", "--property")
+	for _, a := range args {
+		if shortOption(a, "HM") || longOption(a, "--host", "--ho") || longOption(a, "--machine", "--m") {
+			return false
+		}
+	}
+	return len(rest) == 0 || slices.Contains(systemctlReads, rest[0])
+}
+
+func loginctlReadOnly(args []string) bool {
+	_, rest := operands(args, "-p", "--property", "-n", "-o")
+	return len(rest) == 0 || strings.HasPrefix(rest[0], "list-") || strings.HasPrefix(rest[0], "show-") || strings.HasSuffix(rest[0], "-status")
+}
+
+// journalctl also rotates, trims and sets up its files.
+func journalReadOnly(args []string) bool {
+	for _, a := range args {
+		if shortOption(a, "f") || longOption(a, "--follow", "--fo") || longOption(a, "--rotate", "--ro") || longOption(a, "--flush", "--fl") || strings.HasPrefix(a, "--vacuum") ||
+			longOption(a, "--sync", "--sy") || longOption(a, "--relinquish-var", "--re") || longOption(a, "--smart-relinquish-var", "--sm") || longOption(a, "--setup-keys", "--se") || longOption(a, "--update-catalog", "--up") || longOption(a, "--cursor-file", "--cursor-f") {
+			return false
+		}
+	}
+	return true
+}
+
+func ssReadOnly(args []string) bool {
+	for _, a := range args {
+		if shortOption(a, "KD") || longOption(a, "--kill", "--k") || longOption(a, "--diag", "--di") {
+			return false
+		}
+	}
+	return true
+}
+
+// curlReadOnly is a plain question to a service on this device.
+func curlReadOnly(args []string) bool {
+	hosts, sends := curlRequest(args)
+	if sends || !allLoopback(hosts) {
+		return false
+	}
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; a {
+		case "-w", "--write-out", "-H", "--header", "-m", "--max-time", "--connect-timeout", "-A", "--user-agent", "--retry", "--retry-delay":
+			if i++; i < len(args) && strings.Contains(args[i], "%output{") {
+				return false
+			}
+		case "--silent", "--fail", "--show-error", "--head", "--include", "--verbose", "--get", "--compressed", "--location":
+		default:
+			if strings.HasPrefix(a, "-") && strings.Trim(a[1:], "sfSiIvkL46") != "" {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func solReadOnly(args []string) bool { return SolEffect(args) == EffectRead && solOwner(args) == "" }
+
+func goReadOnly(args []string) bool {
+	return len(args) > 0 && (args[0] == "version" && len(args) == 1 || args[0] == "env" && !slices.Contains(args, "-w") && !slices.Contains(args, "-u") && !slices.Contains(args, "--w"))
+}
 
 // noVariable refuses -v of test, [ and printf: bash runs a substitution in the index of the
 // variable it names, as in test -v 'a[$(command)]'.

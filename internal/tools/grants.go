@@ -145,7 +145,7 @@ func newGrantTools(c *Config) map[string][]Tool {
 		GrantCalendar:  {&solScopedTool{app: "calendar", cfg: cfg}},
 		GrantSkills:    {&skillSearchTool{cfg: cfg}, &skillReadTool{cfg: cfg}, &skillSaveTool{cfg: cfg}, &skillRunTool{cfg: cfg}, &skillEditTool{cfg: cfg}},
 	}
-	box := &place{cfg: c, chat: true, start: "/work"}
+	box := &place{cfg: c, chat: true, start: "/work", onHost: c.hostPlace()}
 	if cfg.Runner != nil {
 		box.boxes = cfg.Runner
 	}

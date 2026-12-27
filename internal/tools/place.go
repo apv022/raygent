@@ -17,8 +17,9 @@ import (
 	"github.com/apv022/raygent/internal/sandbox"
 )
 
-// place is where one kind of session works: this machine's own files, a Coder container or the
-// Chat Workbox. The shell, process and file tools are the same everywhere; only the place differs.
+// place is where one kind of session works: this machine itself (Host), a Coder container or the
+// Chat Workbox (Podman). The shell, process and file tools are the same everywhere; only the place
+// differs, and at says which one a session is in now (docs/EXECUTION.md).
 //
 // In a container the file tools run inside it, next to the shell, so its mounts are the boundary
 // for both and a link leads no further than the shell gets. On this machine they run here, with
@@ -28,6 +29,40 @@ type place struct {
 	chat  bool
 	start string // where a new session's shell is
 	boxes boxes  // nil: no shell here, only this machine's files
+
+	onHost *place // the same tools on the device itself, for sessions the owner put there
+	local  bool   // this is that place
+}
+
+// at is the place of a session's calls now. A session on Host never falls back to a container,
+// nor one in a container to Host: where its place cannot be had, its calls fail with the reason.
+func (p *place) at(s *Session) *place {
+	if p.onHost == nil || s == nil || s.OnHost == nil || !s.OnHost() {
+		return p
+	}
+	h := *p.onHost
+	h.start = cmp.Or(s.Folder, h.start)
+	return &h
+}
+
+// hostPlace is the device as its ordinary user.
+func (c *Config) hostPlace() *place {
+	p := &place{cfg: c, local: true, start: c.HostDir}
+	if c.Host != nil {
+		p.boxes = c.Host
+	}
+	if p.start == "" {
+		p.start, _ = os.UserHomeDir()
+	}
+	return p
+}
+
+// unavailable is why nothing can work here, nil when it can.
+func (p *place) unavailable() error {
+	if p.local && p.boxes == nil {
+		return fmt.Errorf("the Host shell is not available on this device: %s. Nothing was run, and nothing ran in Podman instead", cmp.Or(p.cfg.NoHost, "it is not set up"))
+	}
+	return nil
 }
 
 type boxes interface {
@@ -35,10 +70,10 @@ type boxes interface {
 	Mount(session string) string
 }
 
-// host reports whether paths are this machine's own. Chat never works there: without its box it
-// has no files at all.
+// host reports whether paths are this machine's own. The Chat Workbox never is: without its box
+// it has no files at all.
 func (p *place) host() bool {
-	return !p.chat && (p.boxes == nil || p.boxes.Mount("") == sandbox.HostMount)
+	return p.local || !p.chat && (p.boxes == nil || p.boxes.Mount("") == sandbox.HostMount)
 }
 
 // dir is the session's working folder.
@@ -52,6 +87,9 @@ func (p *place) dir(s *Session) string {
 var errNoBox = errors.New("no runner is configured here. Nothing was run")
 
 func (p *place) box(ctx context.Context, session string) (proc.Box, error) {
+	if err := p.unavailable(); err != nil {
+		return nil, err
+	}
 	if p.boxes == nil {
 		return nil, errNoBox
 	}
@@ -70,6 +108,9 @@ func (p *place) path(s *Session, arg string, write bool) (use, rule string, err 
 	}
 	if strings.ContainsRune(arg, 0) {
 		return "", "", errors.New("path contains a NUL byte")
+	}
+	if err := p.unavailable(); err != nil {
+		return "", "", err
 	}
 	if p.host() {
 		if arg == "~" || strings.HasPrefix(arg, "~/") {
@@ -193,20 +234,23 @@ func (p *place) do(ctx context.Context, s *Session, q fileops.Request) (r fileop
 }
 
 // placeOf is where a kind of session works.
-func (s *Set) placeOf(chat bool) *place {
+func (s *Set) placeOf(sess *Session, chat bool) *place {
 	if t, ok := s.Lookup("read", chat).(boxed); ok {
-		return t.where()
+		return t.where().at(sess)
+	}
+	if sess != nil && sess.OnHost != nil && sess.OnHost() {
+		return s.cfg.hostPlace()
 	}
 	return &place{cfg: &s.cfg, chat: chat, start: s.cfg.base()}
 }
 
 // ShellFolder is the session's working folder, as its shell sees it.
-func (s *Set) ShellFolder(sess *Session, chat bool) string { return s.placeOf(chat).dir(sess) }
+func (s *Set) ShellFolder(sess *Session, chat bool) string { return s.placeOf(sess, chat).dir(sess) }
 
 // ReadRaw returns a whole file where the session works, for the engine's own work on calls the
 // rules already allowed. A missing file is os.ErrNotExist.
 func (s *Set) ReadRaw(ctx context.Context, sess *Session, chat bool, path string, limit int) ([]byte, error) {
-	p := s.placeOf(chat)
+	p := s.placeOf(sess, chat)
 	use, _, err := p.path(sess, path, false)
 	if err != nil {
 		return nil, err
@@ -225,7 +269,7 @@ func (s *Set) ReadRaw(ctx context.Context, sess *Session, chat bool, path string
 
 // WriteRaw replaces a whole file where the session works, like ReadRaw.
 func (s *Set) WriteRaw(ctx context.Context, sess *Session, chat bool, path string, data []byte) error {
-	p := s.placeOf(chat)
+	p := s.placeOf(sess, chat)
 	use, _, err := p.path(sess, path, true)
 	if err != nil {
 		return err

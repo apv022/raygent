@@ -58,7 +58,7 @@ func (t *runTool) Prepare(s *Session, args string) (*Prepared, error) {
 		}
 		values = append(values, v)
 	}
-	if err := t.p.clean(values...); err != nil {
+	if err := t.p.at(s).clean(values...); err != nil {
 		return nil, err
 	}
 	dir := ""
@@ -70,14 +70,18 @@ func (t *runTool) Prepare(s *Session, args string) (*Prepared, error) {
 		}
 		dir = "/work/" + pr
 	}
-	c := &command{p: t.p, text: a.Script, dir: t.p.start}
+	p := t.p.at(s)
+	if p.host() && dir != "" {
+		return nil, errors.New("project names a folder of the container, and this chat works on Host now. Use shell with a dir")
+	}
+	c := &command{p: p, text: a.Script, dir: p.start}
 	if a.Language == "sh" && len(a.Files) == 0 && dir == "" {
 		c.read = ClassifyShell(a.Script) == EffectRead
 	} else {
 		c.text = job(a.Language, a.Script, a.Files, dir)
 	}
 	pr := c.prepared(s, args)
-	if len(outwardCalls("run", args)) > 0 {
+	if len(outwardCalls("run", args, pr.Env)) > 0 {
 		pr.Effect = EffectExternal
 	} else if pr.Effect == EffectExternal {
 		pr.Effect = EffectChange

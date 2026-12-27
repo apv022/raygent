@@ -138,7 +138,7 @@ func (t *processTool) Prepare(s *Session, args string) (*Prepared, error) {
 		if a.Input == "" && len(a.Keys) == 0 {
 			return nil, errors.New("give input, keys or both")
 		}
-		if err := t.p.clean(a.Input); err != nil {
+		if err := t.p.at(s).clean(a.Input); err != nil {
 			return nil, err
 		}
 		keys, err := proc.Keys(a.Keys)
@@ -161,6 +161,8 @@ func (t *processTool) Prepare(s *Session, args string) (*Prepared, error) {
 			pr.NoRule, pr.Rule, pr.Effect = "", rules.Call{Tool: "shell"}, EffectChange
 			if Outbound(a.Input) {
 				pr.Effect = EffectExternal
+			} else if len(elevated(scanShell(a.Input))) > 0 {
+				pr.Effect = EffectAdmin
 			}
 		} else {
 			pr.Effect = EffectChange

@@ -35,11 +35,10 @@ type shellTool struct{ p *place }
 func (t *shellTool) Def() llm.Tool {
 	desc := "Run a shell command or a whole script. The folder and exported variables carry over to the next call. " +
 		"A command that outlasts timeout is not stopped: it goes on in the background and you are told when it ends."
-	if t.p.chat {
+	if t.p.onHost.boxes != nil {
+		desc += " It runs on Host (the device itself) or in Podman, as the runner state of this turn says."
+	} else if t.p.chat {
 		desc += " Runs in the Workbox: /work is the runner's drive, a new chat starts in the private folder /scratch."
-	}
-	if d, ok := t.p.boxes.(interface{ Description() string }); ok {
-		desc += " " + d.Description()
 	}
 	return llm.Tool{Name: "shell", Description: desc, Parameters: schema(map[string]any{
 		"command":    str("Command or script"),
@@ -73,10 +72,11 @@ func (t *shellTool) Prepare(s *Session, args string) (*Prepared, error) {
 	if a.Timeout < 0 {
 		return nil, errors.New("timeout must not be negative")
 	}
-	if err := t.p.clean(a.Command, a.Stdin, a.Dir); err != nil {
+	p := t.p.at(s)
+	if err := p.clean(a.Command, a.Stdin, a.Dir); err != nil {
 		return nil, err
 	}
-	c := &command{p: t.p, text: a.Command, dir: a.Dir, stdin: a.Stdin, pty: a.PTY, background: a.Background,
+	c := &command{p: p, text: a.Command, dir: a.Dir, stdin: a.Stdin, pty: a.PTY, background: a.Background,
 		wait: time.Duration(a.Timeout * float64(time.Second)), read: ClassifyShell(a.Command) == EffectRead}
 	return c.prepared(s, args), nil
 }
@@ -107,10 +107,15 @@ func (c *command) prepared(s *Session, args string) *Prepared {
 	if c.read && !c.pty {
 		effect = EffectRead
 	}
-	if Outbound(ScriptOf("shell", args)) {
+	env, _ := s.exported()
+	cmds := scanShell(ScriptOf("shell", args), env)
+	switch {
+	case len(outwardOf(cmds)) > 0:
 		effect = EffectExternal
+	case len(elevated(cmds)) > 0:
+		effect = EffectAdmin
 	}
-	return &Prepared{Effect: effect, Folder: true, Rule: rules.Call{Tool: "shell"}, Run: func(ctx context.Context) Result { return c.run(ctx, s) }}
+	return &Prepared{Env: env, Refuse: c.p.refusal(cmds), Effect: effect, Folder: true, Rule: rules.Call{Tool: "shell"}, Run: func(ctx context.Context) Result { return c.run(ctx, s) }}
 }
 
 func (c *command) run(ctx context.Context, s *Session) Result {
