@@ -63,6 +63,9 @@ func (c *androidVoiceControl) stream(ctx context.Context, w http.ResponseWriter,
 	p := &phoneCall{id: hex.EncodeToString(call.ID[:]), ctx: ctx, target: target, speech: speech, current: current, next: 1,
 		talk: newPhoneTalk(ctx, cancel, target, speech, current)}
 	c.mu.Lock()
+	p.talk.mu.Lock()
+	p.talk.assistant = r.Header.Get("X-Raygent-Assistant") == "1"
+	p.talk.mu.Unlock()
 	c.phone = p
 	c.mu.Unlock()
 	defer func() {

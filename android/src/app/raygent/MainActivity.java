@@ -50,13 +50,29 @@ public class MainActivity extends Activity implements Backend.Listener {
     static final String SOL_PACKAGE = "app.sol";
 
     private WebView web;
+    private static final int PICTURE = 4;
+    private android.webkit.ValueCallback<Uri[]> pictureCallback;
+    private WebView pickerView;
     private String pendingChat;
     static final String ACTION_FOCUS_PROMPT = "app.raygent.action.FOCUS_PROMPT";
+    /** From the assistant panel: open the assistant composer with a screen-text draft (AssistHandoff). */
+    static final String ACTION_ASSIST_SCREEN = "app.raygent.action.ASSIST_SCREEN";
+    static final String EXTRA_HANDOFF = "handoff";
     private long promptFocusRequest;
+    /** {draft, note} taken once from AssistHandoff; never read from intent extras. */
+    private String[] pendingDraft;
 
     private void readLaunch(Intent intent) {
         if (intent != null && ACTION_FOCUS_PROMPT.equals(intent.getAction())) {
             pendingChat = null;
+            pendingDraft = null;
+            promptFocusRequest++;
+            return;
+        }
+        if (intent != null && ACTION_ASSIST_SCREEN.equals(intent.getAction())) {
+            // Only the in-process key is read; any other extra (from another app) is ignored.
+            pendingChat = null;
+            pendingDraft = AssistHandoff.take(intent.getStringExtra(EXTRA_HANDOFF));
             promptFocusRequest++;
             return;
         }
@@ -70,9 +86,13 @@ public class MainActivity extends Activity implements Backend.Listener {
         if (view == null || origin == null || promptFocusRequest == focusedPromptRequest) return;
         if (!trustedVoicePage(view)) return;
         long request = promptFocusRequest;
-        view.evaluateJavascript("typeof raygentFocusPrompt === 'function' && raygentFocusPrompt()", result -> {
-            if ("true".equals(result) && view == web && request == promptFocusRequest)
+        String[] draft = pendingDraft;
+        String args = draft == null ? "" : org.json.JSONObject.quote(draft[0]) + "," + org.json.JSONObject.quote(draft[1]);
+        view.evaluateJavascript("typeof raygentFocusPrompt === 'function' && raygentFocusPrompt(" + args + ")", result -> {
+            if ("true".equals(result) && view == web && request == promptFocusRequest) {
                 focusedPromptRequest = request;
+                if (pendingDraft == draft) pendingDraft = null;
+            }
         });
     }
 
@@ -238,6 +258,20 @@ public class MainActivity extends Activity implements Backend.Listener {
         s.setSupportMultipleWindows(false);
         w.setBackgroundColor(getColor(R.color.surface));
         w.setWebChromeClient(new WebChromeClient() {
+            // One owner-selected document, with a temporary content grant only.
+            @Override public boolean onShowFileChooser(WebView v, android.webkit.ValueCallback<Uri[]> callback,
+                                                        WebChromeClient.FileChooserParams params) {
+                if (!trustedVoicePage(v) || pictureCallback != null || params.isCaptureEnabled()) return false;
+                pictureCallback = callback;
+                pickerView = v;
+                Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType("image/*").putExtra(Intent.EXTRA_MIME_TYPES,
+                                new String[]{"image/jpeg", "image/png", "image/webp"});
+                try { startActivityForResult(pick, PICTURE); }
+                catch (android.content.ActivityNotFoundException e) { finishPicture(null); }
+                return true;
+            }
+
             @Override public void onPermissionRequest(PermissionRequest request) {
                 if (!validMicRequest(w, request)) { request.deny(); return; }
                 if (checkSelfPermission(RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
@@ -529,6 +563,11 @@ public class MainActivity extends Activity implements Backend.Listener {
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == PICTURE) {
+            Uri selected = res == RESULT_OK && data != null ? data.getData() : null;
+            finishPicture(selected);
+            return;
+        }
         if (req != CONNECT) return;
         String token = data == null ? null : data.getStringExtra("token");
         String api = data == null ? null : data.getStringExtra("api");
@@ -558,7 +597,17 @@ public class MainActivity extends Activity implements Backend.Listener {
         Backend.start(this);
     }
 
+    private void finishPicture(Uri uri) {
+        android.webkit.ValueCallback<Uri[]> cb = pictureCallback;
+        WebView view = pickerView;
+        pictureCallback = null;
+        pickerView = null;
+        if (cb != null) cb.onReceiveValue(uri != null && "content".equals(uri.getScheme())
+                && trustedVoicePage(view) ? new Uri[]{uri} : null);
+    }
+
     private void dropWebView() {
+        finishPicture(null);
         voiceControl = null;
         stopBackgroundCall();
         if (micRequest != null) { micRequest.deny(); micRequest = null; }

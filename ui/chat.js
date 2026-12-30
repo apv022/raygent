@@ -1,3 +1,4 @@
+import { toast } from '/kit/kit.js';
 // One open chat: following its events, the draft, the header.
 import { syncPlace } from '/access.js';
 import { closeCanvas, loadArts } from '/canvas.js';
@@ -217,7 +218,7 @@ export function renderHead() {
 }
 
 // Notification intents navigate only. They never answer an approval.
-globalThis.raygentFocusPrompt = () => {
+globalThis.raygentFocusPrompt = (draft, note) => {
   // Never interrupt a live call, an approval dialog or an in-flight submission.
   if (dictating.active || voice.on || phoneCall || state.sending || document.querySelector('dialog[open]')) return false;
   showPage('chat');
@@ -229,6 +230,15 @@ globalThis.raygentFocusPrompt = () => {
     renderHead();
   }
   if ($text.disabled || !$text.getClientRects().length) return false;
+  if (typeof draft === 'string' && draft.trim() && draft.length <= 16384) {
+    const cur = $text.value.trim();
+    $text.value = cur ? `${cur}\n\n${draft}` : draft;
+    $text.dispatchEvent(new Event('input', { bubbles: true }));
+    const runner = state.settings?.host_name || state.settings?.host || '';
+    const where = runner ? ` It goes to ${runner} only when you press Send.` : '';
+    toast(typeof note === 'string' && note.length <= 300 && !runner ? note
+      : `Screen text from Android is in your message.${where}`);
+  }
   $text.focus({ preventScroll: true });
   return document.activeElement === $text;
 };

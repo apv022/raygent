@@ -18,9 +18,10 @@ import (
 
 // Frames of the held response. The phone ends the call at anything else.
 const (
-	frameAlive byte = 1 // nothing follows
-	frameAudio byte = 2 // four bytes of length, big endian, then mono PCM16 at 16 kHz
-	framePhase byte = 3 // one byte of length, then what the call shows while no one speaks
+	frameReplyEnd byte = 4 // opt-in native assistant only, after the last audio frame
+	frameAlive    byte = 1 // nothing follows
+	frameAudio    byte = 2 // four bytes of length, big endian, then mono PCM16 at 16 kHz
+	framePhase    byte = 3 // one byte of length, then what the call shows while no one speaks
 )
 
 const (
@@ -42,22 +43,23 @@ type phoneTalk struct {
 	wake    chan struct{} // something was put in the queue
 	phase   chan struct{} // shown changed
 
-	mu      sync.Mutex
-	shown   string
-	chat    core.SessionID
-	queue   []string
-	waiting bool // a reply is owed
-	cue     *time.Timer
-	cued    bool
-	retried bool
-	text    string // the piece of the reply being written
-	read    int    // how much of it was said
-	said    int    // characters of this reply that were said
-	any     bool   // this reply had text
-	all     strings.Builder
-	rest    []string          // what is left of a long reply
-	made    []string          // artifacts of this turn
-	sent    map[string]string // messages that joined a running task and were not picked up yet
+	mu        sync.Mutex
+	assistant bool
+	shown     string
+	chat      core.SessionID
+	queue     []string
+	waiting   bool // a reply is owed
+	cue       *time.Timer
+	cued      bool
+	retried   bool
+	text      string // the piece of the reply being written
+	read      int    // how much of it was said
+	said      int    // characters of this reply that were said
+	any       bool   // this reply had text
+	all       strings.Builder
+	rest      []string          // what is left of a long reply
+	made      []string          // artifacts of this turn
+	sent      map[string]string // messages that joined a running task and were not picked up yet
 
 	state   core.State
 	started time.Time
@@ -94,7 +96,7 @@ func (t *phoneTalk) frame(b []byte) {
 // sayLocked puts words in line. Short pieces that wait together become one, without gaps.
 func (t *phoneTalk) sayLocked(text string) {
 	for _, p := range voice.SpeechParts(text) {
-		if n := len(t.queue); n > 1 && len([]rune(t.queue[n-1]))+len([]rune(p)) < phonePiece {
+		if n := len(t.queue); n > 1 && t.queue[n-1] != "" && len([]rune(t.queue[n-1]))+len([]rune(p)) < phonePiece {
 			t.queue[n-1] += " " + p
 		} else {
 			t.queue = append(t.queue, p)
@@ -127,6 +129,12 @@ func (t *phoneTalk) speaker() {
 	for {
 		t.mu.Lock()
 		piece := ""
+		if len(t.queue) > 0 && t.queue[0] == "" {
+			t.queue = t.queue[1:]
+			t.mu.Unlock()
+			t.frame([]byte{frameReplyEnd})
+			continue
+		}
 		if len(t.queue) > 0 && time.Until(until) < 8*time.Second {
 			piece, t.queue = t.queue[0], t.queue[1:]
 		}
@@ -181,6 +189,16 @@ func (t *phoneTalk) sound(text string) []byte {
 
 // phaseLocked tells the phone what to show while no one speaks.
 func (t *phoneTalk) phaseLocked() {
+	// A phase update may overtake queued speech. Only end the one-shot
+	// assistant after the speaker has flushed the final words.
+	if t.assistant && (!t.waiting || t.confirm != nil) {
+		t.assistant = false
+		t.queue = append(t.queue, "")
+		select {
+		case t.wake <- struct{}{}:
+		default:
+		}
+	}
 	p := "Listening"
 	if t.waiting {
 		p = "Working"
@@ -541,6 +559,7 @@ func (t *phoneTalk) saw(ev core.Event) {
 		t.cued = true
 		if ev.Confirm != nil {
 			t.sayLocked(approvalWords(*ev.Confirm))
+			t.phaseLocked()
 		}
 	case core.EvDone, core.EvError:
 		t.readLocked(true)

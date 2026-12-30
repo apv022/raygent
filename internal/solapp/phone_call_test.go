@@ -41,6 +41,7 @@ type fixturePhone struct {
 	words         string   // what recognition hears, "same words" when empty
 	cancels       int
 	answers       []core.Answer
+	reply         string
 	silent        bool // prompts get no answer by themselves
 }
 
@@ -67,7 +68,7 @@ func (p *fixturePhone) answerLocked(text string) {
 		return
 	}
 	p.emitLocked(core.Event{Type: core.EvState, State: core.StateRunning}, core.Event{Type: core.EvUser, Text: text},
-		core.Event{Type: core.EvText, Text: "synthetic answer"}, core.Event{Type: core.EvDone, Text: "synthetic answer", Outcome: core.OutcomeDone},
+		core.Event{Type: core.EvText, Text: cmp.Or(p.reply, "synthetic answer")}, core.Event{Type: core.EvDone, Text: "synthetic answer", Outcome: core.OutcomeDone},
 		core.Event{Type: core.EvState, State: core.StateIdle})
 }
 
