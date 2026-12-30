@@ -1,0 +1,21 @@
+/* The desktop assistant window (assist.html): one narrow column, the app's own colours. */
+body.assist { margin: 0; background: var(--paper); color: var(--ink); font-family: var(--sans); }
+#assist { max-width: 560px; margin: 0 auto; padding: 16px 18px 24px; display: grid; gap: 10px; }
+.assist-head { display: flex; align-items: center; gap: 10px; }
+.assist-head h1 { font-size: 1.15rem; margin: 0; }
+.assist-mark { border-radius: 50%; outline: 3px solid transparent; outline-offset: 2px; }
+#assist[data-state="capturing"] .assist-mark { outline-color: var(--gate); animation: assist-spin 1.6s linear infinite; }
+#assist[data-state="ready"] .assist-mark { outline-color: var(--beam); }
+#assist[data-state="error"] .assist-mark { outline-color: var(--stop); }
+@keyframes assist-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { #assist .assist-mark { animation: none !important; } }
+.assist-status { font-size: 1rem; margin: 0; }
+#assist[data-state="error"] .assist-status { color: var(--stop); }
+.assist-where, .assist-note { color: var(--ink-2); font-size: .85rem; margin: 0; }
+.assist-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+#assist-result { display: grid; gap: 8px; }
+#assist-result figure { margin: 0; }
+#assist-preview { max-width: 100%; height: auto; border: 1px solid var(--rule); border-radius: 8px; background: var(--card); }
+#assist-caption { color: var(--ink-2); font-size: .8rem; margin-top: 4px; }
+#assist-text, #assist-ask { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--rule); border-radius: 8px; padding: 8px; }
+#assist-text { font-family: var(--mono); font-size: .8rem; resize: vertical; }

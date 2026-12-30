@@ -156,6 +156,12 @@ final class Backend {
 
     static synchronized void removeListener(Listener l) { listeners.remove(l); }
 
+    /** True while any screen (MainActivity) besides the assistant panel uses the binary. */
+    static synchronized boolean usedBesides(Listener l) {
+        for (Listener x : listeners) if (x != l) return true;
+        return false;
+    }
+
     private static synchronized boolean has(Listener l) { return listeners.contains(l); }
 
     private static synchronized List<Listener> snapshot() { return new ArrayList<>(listeners); }
