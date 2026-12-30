@@ -333,3 +333,25 @@ func TestCoreSurvivesABriefOutage(t *testing.T) {
 	}
 	t.Fatal("no retry event reached the clients")
 }
+
+type pictureFailure struct{ scripted }
+
+func (p *pictureFailure) PictureScope(model string) string { return model }
+
+func TestPictureNeverUsesFallback(t *testing.T) {
+	main := &pictureFailure{scripted{err: &llm.Error{Kind: llm.ErrRetry, Err: errors.New("unavailable")}}}
+	c := &roleClient{Client: main, fallback: func() (llm.Client, config.ModelConfig, error) {
+		t.Fatal("fallback used")
+		return nil, config.ModelConfig{}, nil
+	}}
+	for _, until := range []time.Time{{}, time.Now().Add(time.Hour)} {
+		c.until = until
+		_, err := c.Stream(t.Context(), llm.Request{Model: "gpt-4o", Messages: []llm.Message{{Role: llm.RoleUser, ImageURL: "synthetic"}}}, nil)
+		if err == nil {
+			t.Fatal("failed picture accepted")
+		}
+	}
+	if len(main.models) != 2 {
+		t.Fatal("picture rerouted")
+	}
+}

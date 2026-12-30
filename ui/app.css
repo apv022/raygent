@@ -988,3 +988,7 @@ sol-dialog .dlg-body { padding: 8px 18px 18px; font-size: var(--t-body); }
 @media (max-width: 380px) { .context { padding: 0 2px 2px; } .ctx { gap: 4px; padding: 0 5px; font-size: var(--t-tiny); } }
 @media (max-width: 360px) { .hello-face { display: none; } .chat-head .icon-btn { width: 36px; } }
 @media (forced-colors: active) { .dot, .spin, .ring { forced-color-adjust: none; } }
+
+.file-pill.picture { max-width: 100%; padding: 4px; flex-wrap: wrap; }
+.file-pill.picture img { max-width: 120px; max-height: 80px; object-fit: contain; }
+.file-pill.picture button { padding: 5px; min-height: 36px; }

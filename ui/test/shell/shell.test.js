@@ -2742,3 +2742,71 @@ test('390: a fact is added, corrected, forgotten and brought back', async () => 
   await until(() => !fact(), 'cleaned up');
   noSideScroll(a);
 });
+
+test('Chat previews one picture locally, preserves it on rejection and drops it on removal', async () => {
+  const a = await app(390, 800);
+  const canvas = a.d.createElement('canvas');
+  canvas.width = 80; canvas.height = 48;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fa0000'; ctx.fillRect(0,0,80,48);
+  const blob = await new Promise(r => canvas.toBlob(r));
+  const dt = new a.w.DataTransfer();
+  dt.items.add(new a.w.File([blob], 'private.png', {type:'image/png'}));
+  const input = a.$('#file-in'), fetch = a.w.fetch;
+  let sent;
+  a.w.fetch = (url, init) => {
+    if (url !== '/api/picture') return fetch(url, init);
+    sent = JSON.parse(init.body);
+    return Promise.resolve(new Response('Unsupported model', { status:409 }));
+  };
+  click(a, '#plus');
+  click(a, '[data-act="attach"]');
+  input.files = dt.files;
+  input.dispatchEvent(new a.w.Event('change'));
+  const img = await until(() => a.$('#files img'), 'picture preview');
+  await img.decode();
+  assert.equal(img.naturalWidth, 80);
+  assert.ok(!sent && !JSON.stringify(sessionStorage).includes('data:image'));
+  type(a,'Which colour?');
+  click(a,'#send');
+  await until(() => sent, 'explicit image send');
+  assert.equal(sent.picture, img.src);
+  assert.equal(sent.text, 'Which colour?');
+  assert.ok(!JSON.stringify(sent).includes('private.png'));
+  await until(() => a.d.body.textContent.includes('Unsupported model'), 'unsupported model');
+  assert.ok(a.$('#files img'));
+  click(a,'[data-unattach]');
+  assert.ok(!a.$('#files img'));
+});
+
+test('Window capture denies full screens, stops tracks and takes only one synthetic frame', async () => {
+  const a = await app(1280, 800);
+  let requests = 0, track;
+  const canvas = a.d.createElement('canvas');
+  canvas.width = 96;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  const share = () => { click(a,'#plus'); click(a,'[data-act="window"]'); };
+  Object.defineProperty(a.w.navigator.mediaDevices, 'getDisplayMedia', {value:async () => {
+    requests++;
+    if (requests === 1) throw new DOMException('denied','NotAllowedError');
+    const stream = canvas.captureStream(10);
+    track = stream.getVideoTracks()[0];
+    track.getSettings = () => ({ displaySurface: requests === 2 ? 'monitor' : 'window' });
+    setTimeout(() => ctx.fillRect(0,0,96,64), 50);
+    return stream;
+  }});
+  assert.equal(requests,0);
+  share();
+  await until(() => a.d.body.textContent.includes('canceled or denied'), 'denied');
+  assert.ok(!a.$('#files img'));
+  share();
+  await until(() => track?.readyState === 'ended','monitor stopped');
+  assert.ok(!a.$('#files img'));
+  share();
+  const img = await until(() => a.$('#files img'), 'window preview');
+  await img.decode();
+  assert.equal(img.naturalWidth,96);
+  assert.equal(track.readyState,'ended');
+  assert.equal(requests,3);
+});

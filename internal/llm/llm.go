@@ -33,8 +33,9 @@ const (
 
 // Message is one entry in the conversation.
 type Message struct {
-	Role    Role
-	Content string
+	ImageURL string `json:"-"` // ephemeral, only in the main request
+	Role     Role
+	Content  string
 	// ToolCalls are requested by an assistant message.
 	ToolCalls []ToolCall
 	// ToolCallID links a tool message to the call it answers.
@@ -71,8 +72,9 @@ type EffortPreset struct {
 }
 
 type ModelChoice struct {
-	ID      string         `json:"id"`
-	Efforts []EffortPreset `json:"supported_reasoning_levels"`
+	InputModalities []string       `json:"input_modalities,omitempty"`
+	ID              string         `json:"id"`
+	Efforts         []EffortPreset `json:"supported_reasoning_levels"`
 	// Window is the context window the endpoint advertises, 0 when it doesn't.
 	Window int `json:"context_window,omitempty"`
 }
@@ -201,4 +203,14 @@ func DoAPIRequest(client *http.Client, r *http.Request) (*http.Response, error) 
 	c := *client
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return c.Do(r)
+}
+
+// VisionModel limits image sends to known multimodal IDs. Never infer support
+// from an arbitrary compatible endpoint's name or switch models on failure.
+func VisionModel(model string) bool {
+	switch model {
+	case "gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini", "gpt-4.1-nano", "gpt-5", "gpt-5-mini", "gpt-5-nano", "gpt-5.1", "gpt-5.2", "gpt-5.3-codex", "gpt-5.4", "gpt-5.4-mini", "gpt-5.5":
+		return true
+	}
+	return false
 }

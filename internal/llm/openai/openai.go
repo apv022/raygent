@@ -212,7 +212,7 @@ type streamOptions struct {
 
 type wireMessage struct {
 	Role       string         `json:"role"`
-	Content    *string        `json:"content"`
+	Content    any            `json:"content"`
 	ToolCalls  []wireToolCall `json:"tool_calls,omitempty"`
 	ToolCallID string         `json:"tool_call_id,omitempty"`
 	// What the endpoint sent as reasoning goes back to it in the field it used.
@@ -307,6 +307,9 @@ func (c *Client) encode(req llm.Request) wireRequest {
 		if m.Content != "" || len(m.ToolCalls) == 0 {
 			content := m.Content
 			wm.Content = &content
+			if m.Role == llm.RoleUser && m.ImageURL != "" {
+				wm.Content = []any{map[string]string{"type": "text", "text": content}, map[string]any{"type": "image_url", "image_url": map[string]string{"url": m.ImageURL}}}
+			}
 		}
 		for i, tc := range m.ToolCalls {
 			wc := wireToolCall{ID: tc.ID, Type: "function", Function: wireFunction{Name: tc.Name, Arguments: arguments(tc.Arguments)}}
@@ -584,4 +587,8 @@ func (c *toolCalls) add(f wireToolCall) (int, bool) {
 	}
 	tc.Arguments += args
 	return idx, isNew
+}
+
+func (c *Client) PictureScope(model string) string {
+	return c.scope(model)
 }

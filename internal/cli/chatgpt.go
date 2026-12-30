@@ -199,7 +199,7 @@ func catalogOf(ctx context.Context, c llm.Client, mc config.ModelConfig) ([]llm.
 		}
 		var choices []llm.ModelChoice
 		for _, m := range catalog {
-			choices = append(choices, llm.ModelChoice{ID: m.Slug, Efforts: m.Efforts, Window: m.Window})
+			choices = append(choices, llm.ModelChoice{ID: m.Slug, Efforts: m.Efforts, Window: m.Window, InputModalities: m.InputModalities})
 		}
 		// The plan catalog determines which models this account can use. If it
 		// does not publish levels, the same official Responses API accepts the
@@ -283,4 +283,11 @@ func nonEmpty(a, b string) string {
 		return a
 	}
 	return b
+}
+
+func (a automaticOpenAI) PictureScope(model string) string {
+	if officialAPIEfforts(model, true) != nil {
+		return a.responses.PictureScope(model)
+	}
+	return a.chat.PictureScope(model)
 }

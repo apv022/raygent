@@ -171,3 +171,16 @@ func TestDroppedStreamKeepsTheText(t *testing.T) {
 		t.Fatal(err, len(*bodies))
 	}
 }
+
+func TestPictureResponses(t *testing.T) {
+	c, bodies := keyed(t, events(`{"type":"response.output_text.delta","delta":"ok"}`, done))
+	url := "data:image/jpeg;base64,/9j/2Q=="
+	_, err := c.Stream(t.Context(), llm.Request{Model: "gpt-4o", Messages: []llm.Message{{Role: llm.RoleUser, Content: "inspect", ImageURL: url}}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := (*bodies)[0]["input"].([]any)[0].(map[string]any)["content"].([]any)
+	if input[0].(map[string]any)["text"] != "inspect" || input[1].(map[string]any)["type"] != "input_image" || input[1].(map[string]any)["image_url"] != url {
+		t.Fatal("bad picture input")
+	}
+}

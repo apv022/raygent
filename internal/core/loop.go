@@ -115,6 +115,10 @@ func (a *Agent) runTask(ctx context.Context, s *session, t *task, prompts []foll
 	s.mu.Unlock()
 	invalidShellRounds, overflowed := 0, false
 	for _, p := range prompts {
+		if p.pic != nil {
+			s.taint("Picture supplied for analysis")
+			t.pic, t.picturePrompt = p.pic, p.text
+		}
 		a.deliver(s, p)
 	}
 	a.continueBatch(s)
@@ -419,6 +423,22 @@ func (a *Agent) callModel(ctx context.Context, s *session, t *task, m Model) (_ 
 	s.lastEstimate = estimateTokens("", msgs) + s.defsSizeLocked()
 	s.mu.Unlock()
 
+	if t.pic != nil {
+		if pictureScope(m) != t.pic.scope {
+			return llm.Message{}, "", false, errors.New("picture destination changed. Attach it again")
+		}
+		found := false
+		for i := len(msgs) - 1; i >= 0; i-- {
+			if msgs[i].Role == llm.RoleUser && strings.HasPrefix(msgs[i].Content, t.picturePrompt) {
+				msgs[i].ImageURL = t.pic.url
+				found = true
+				break
+			}
+		}
+		if !found {
+			return llm.Message{}, "", false, errors.New("picture prompt no longer in context. Attach it again")
+		}
+	}
 	start := time.Now()
 	var first time.Duration
 	resp, err := a.streamCall(ctx, s, m, llm.Request{Model: m.Name, Messages: msgs, Tools: defs, MaxTokens: m.MaxTokens, ReasoningEffort: m.ReasoningEffort, CacheKey: string(s.info.ID)}, func(e llm.Event) {
@@ -438,11 +458,15 @@ func (a *Agent) callModel(ctx context.Context, s *session, t *task, m Model) (_ 
 		if c := context.Cause(ctx); c != nil {
 			return llm.Message{}, "", false, c
 		}
+		if t.pic != nil {
+			return llm.Message{}, "", false, errors.New("image request failed. Check that this endpoint accepts pictures and attach it again")
+		}
 		if llm.KindOf(err) == llm.ErrAuth {
 			return llm.Message{}, "", false, fmt.Errorf("the model provider refused the sign-in or key. Sign in again or fix the key in Settings, then say continue: %w", redactedError{err, a.red.String(err.Error())})
 		}
 		return llm.Message{}, "", false, fmt.Errorf("model call: %w", redactedError{err, a.red.String(err.Error())})
 	}
+	t.pic = nil
 	// Acknowledge the owner's messages only once the provider answered a request with them.
 	s.mu.Lock()
 	for _, f := range s.awaiting {

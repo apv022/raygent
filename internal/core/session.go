@@ -98,10 +98,12 @@ type session struct {
 
 // task is the state of one running task.
 type task struct {
-	job     *scheduled
-	cancel  context.CancelCauseFunc
-	done    chan struct{} // closed when the task has ended
-	started time.Time
+	pic           *picture
+	picturePrompt string
+	job           *scheduled
+	cancel        context.CancelCauseFunc
+	done          chan struct{} // closed when the task has ended
+	started       time.Time
 
 	pending   map[string]chan Answer // confirmations waiting for an answer
 	asking    map[string]tools.Scope // what each open prompt would cover
@@ -381,7 +383,7 @@ func (a *Agent) newSession(ctx context.Context, ns NewSession) (*session, error)
 	info := s.info
 	first := ""
 	if ns.RequestID != "" {
-		s.startID, s.startDigest = ns.RequestID, startDigest(ns)
+		s.startID, s.startDigest = ns.RequestID, startDigest(ctx, ns)
 		first = ns.Prompt
 	}
 	if err := s.log.append(entry{Type: entSession, RequestID: s.startID, Digest: s.startDigest, Text: first, Term: s.term, Time: now, Session: &info, System: s.system, Tools: names, Version: promptVersion}); err != nil {

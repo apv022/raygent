@@ -245,10 +245,11 @@ func (c *Client) Models(ctx context.Context) ([]string, error) {
 }
 
 type Choice struct {
-	Slug        string             `json:"slug"`
-	DisplayName string             `json:"display_name"`
-	Efforts     []llm.EffortPreset `json:"supported_reasoning_levels"`
-	Window      int                `json:"context_window,omitempty"`
+	InputModalities []string           `json:"input_modalities,omitempty"`
+	Slug            string             `json:"slug"`
+	DisplayName     string             `json:"display_name"`
+	Efforts         []llm.EffortPreset `json:"supported_reasoning_levels"`
+	Window          int                `json:"context_window,omitempty"`
 }
 
 // Catalog preserves the account's display order. Older endpoints used data/id.
@@ -437,7 +438,11 @@ func encode(req llm.Request, scope string, replay bool) request {
 				w.Input = append(w.Input, item{Type: "function_call", CallID: tc.ID, Name: tc.Name, Arguments: tc.Arguments})
 			}
 		default:
-			w.Input = append(w.Input, item{Type: "message", Role: string(m.Role), Content: m.Content})
+			var content any = m.Content
+			if m.Role == llm.RoleUser && m.ImageURL != "" {
+				content = []map[string]string{{"type": "input_text", "text": m.Content}, {"type": "input_image", "image_url": m.ImageURL}}
+			}
+			w.Input = append(w.Input, item{Type: "message", Role: string(m.Role), Content: content})
 		}
 	}
 	w.Instructions = strings.Join(sys, "\n\n")
@@ -745,3 +750,7 @@ func decode(r io.Reader, plan bool, onEvent func(llm.Event)) (*llm.Response, err
 
 // HasDirect reports whether scopes include plan usage.
 func HasDirect(scopes []string) bool { return slices.Contains(scopes, ScopeDirect) }
+
+func (c *Client) PictureScope(model string) string {
+	return c.scope(model)
+}

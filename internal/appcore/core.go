@@ -599,6 +599,11 @@ func (h *hotCore) Start(ctx context.Context, s core.NewSession) (core.SessionInf
 	target := h.c
 	ready := h.built != nil && h.err == nil
 	h.mu.RUnlock()
+	if core.HasPicture(ctx) {
+		if _, ok := target.(*core.Agent); !ok || !local || !ready {
+			return core.SessionInfo{}, errors.New("pictures need a configured local Chat runner")
+		}
+	}
 	if s.Dispatch != nil {
 		if s.Mode != core.ModeCoder || s.Project == "" || h.sol == nil || (!local && !h.paired(ctx, s.ProjectDevice)) {
 			return core.SessionInfo{}, errors.New("verify this Chat's Sol runner before dispatch")
@@ -637,6 +642,11 @@ func (h *hotCore) Start(ctx context.Context, s core.NewSession) (core.SessionInf
 }
 func (h *hotCore) Prompt(ctx context.Context, id core.SessionID, text string) error {
 	c := h.cur()
+	if core.HasPicture(ctx) {
+		if _, ok := c.(*core.Agent); !ok {
+			return errors.New("pictures need a configured local Chat runner")
+		}
+	}
 	if client, ok := c.(*remote.Client); ok {
 		current, err := client.Session(ctx, id)
 		if err != nil {
@@ -1151,3 +1161,5 @@ func (h *hotCore) ChatControl(ctx context.Context, id core.SessionID, op, name s
 	}
 	return c.ChatControl(ctx, id, op, name)
 }
+
+func (h *hotCore) LocalPictures() bool { _, ok := h.cur().(*core.Agent); return ok }

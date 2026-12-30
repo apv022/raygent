@@ -410,6 +410,10 @@ func (a *Agent) Start(ctx context.Context, ns NewSession) (SessionInfo, error) {
 	if ns.Prompt == "" {
 		return SessionInfo{}, errEmptyPrompt
 	}
+	pic, err := a.picture(ctx, ns.Mode, "")
+	if err != nil {
+		return SessionInfo{}, err
+	}
 	if ns.RequestID != "" {
 		prev, release, e := a.reserveStart(ctx, ns)
 		if e != nil {
@@ -441,7 +445,7 @@ func (a *Agent) Start(ctx context.Context, ns NewSession) (SessionInfo, error) {
 		a.linked[s.info.ChatParent] = s
 	}
 	a.mu.Unlock()
-	a.startTaskLocked(s, []followUp{{text: ns.Prompt, zone: Zone(ctx)}})
+	a.startTaskLocked(s, []followUp{{text: ns.Prompt, zone: Zone(ctx), pic: pic}})
 	s.mu.Unlock()
 	return s.snapshot(), nil
 }
@@ -455,12 +459,26 @@ func (a *Agent) Prompt(ctx context.Context, id SessionID, text string) error {
 	if err != nil {
 		return err
 	}
+	// The capability lookup can contact the configured model catalog.
+	// Never hold the session lock across it.
+	var pic *picture
+	var override string
+	if HasPicture(ctx) {
+		info := s.snapshot()
+		override = info.ModelOverride
+		pic, err = a.picture(ctx, info.Mode, override)
+		if err != nil {
+			return err
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.deleting {
 		return ErrNoSession
 	}
-
+	if pic != nil && s.info.ModelOverride != override {
+		return errors.New("chat model changed. Review the destination before sending")
+	}
 	if s.info.Mode != ModeChat {
 		if err := a.checkProject(s.info, s.ownLocationLocked()); err != nil {
 			return err
@@ -475,7 +493,10 @@ func (a *Agent) Prompt(ctx context.Context, id SessionID, text string) error {
 	if s.task != nil && s.task.job != nil {
 		return errScheduledTurn
 	}
-	f := followUp{zone: Zone(ctx), id: RequestID(ctx), text: text, queued: s.task != nil}
+	if pic != nil && s.task != nil {
+		return errors.New("wait for this turn to finish before sending a picture")
+	}
+	f := followUp{zone: Zone(ctx), id: RequestID(ctx), text: text, queued: s.task != nil, pic: pic}
 	if f.queued && f.id == "" {
 		f.id = randomHex(16)
 	}
@@ -490,7 +511,9 @@ func (a *Agent) Prompt(ctx context.Context, id SessionID, text string) error {
 		return nil
 	}
 	if f.id != "" {
-		s.awaiting = append(s.awaiting, f)
+		receipt := f
+		receipt.pic = nil
+		s.awaiting = append(s.awaiting, receipt)
 	}
 	a.startTaskLocked(s, []followUp{f})
 	return nil

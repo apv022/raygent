@@ -167,6 +167,15 @@ func (c *roleClient) AllowsReasoningEffort(model, effort string) bool {
 }
 
 func (c *roleClient) Stream(ctx context.Context, req llm.Request, onEvent func(llm.Event)) (*llm.Response, error) {
+	// A picture may never follow a fallback route, even during an outage.
+	for _, m := range req.Messages {
+		if m.ImageURL != "" {
+			if c.PictureScope(req.Model) == "" {
+				return nil, errors.New("unsupported image model")
+			}
+			return c.Client.Stream(ctx, req, onEvent)
+		}
+	}
 	c.mu.Lock()
 	down := c.fallback != nil && time.Now().Before(c.until)
 	c.mu.Unlock()
@@ -229,4 +238,11 @@ func (c *roleClient) Stream(ctx context.Context, req llm.Request, onEvent func(l
 	}
 	resp.Model = mc.Model
 	return resp, nil
+}
+
+func (c *roleClient) PictureScope(model string) string {
+	if v, ok := c.Client.(interface{ PictureScope(string) string }); ok {
+		return v.PictureScope(model)
+	}
+	return ""
 }

@@ -671,6 +671,9 @@ func modelCatalog(ctx context.Context, base, key string) ([]llm.ModelChoice, err
 			llm.ModelChoice
 			// How the servers that say so name the context window: OpenRouter, vLLM, Mistral
 			// and Groq, and llama.cpp with the size it was started with.
+			Architecture struct {
+				Inputs []string `json:"input_modalities"`
+			} `json:"architecture"`
 			Length   int `json:"context_length"`
 			MaxModel int `json:"max_model_len"`
 			MaxCtx   int `json:"max_context_length"`
@@ -692,6 +695,9 @@ func modelCatalog(ctx context.Context, base, key string) ([]llm.ModelChoice, err
 	}
 	var list []llm.ModelChoice
 	for _, m := range out.Data {
+		if m.InputModalities == nil {
+			m.InputModalities = m.Architecture.Inputs
+		}
 		m.Window = cmp.Or(m.Window, m.Length, m.MaxModel, m.Meta.N, m.MaxCtx)
 		list = append(list, m.ModelChoice)
 	}

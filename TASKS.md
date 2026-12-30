@@ -1462,3 +1462,10 @@ Post-release mock check on 9f5fdb8. The original mock lacked raygent-terminal sc
 
 - [x] Keep owner identity and preferences short, retrieve other subjects on demand and plan with the built-in owner-goals skill using existing Sol records. See [Owner goals](docs/OWNER-GOALS.md) for scope and synthetic acceptance.
 - [ ] Verify with an owner on paired devices, including a stale synced note and a task with an uncertain receipt.
+
+## Chat pictures and one-window capture
+
+- Chat’s + menu can attach a local JPEG, PNG or WebP and can take one frame of a window the owner chooses in the browser picker. Tracks close immediately. No desktop sockets or media permissions are added to Workbox.
+- Review the preview before Send. Read text explicitly requests local Tesseract OCR and replaces the picture with a text attachment. Removing the picture or leaving the page drops the preview. A draft is held in memory while switching chats.
+- POST /api/picture uses the paired owner checks and normal Chat admission. Local Chat only. Pixels go into one main model request (including any retries to the same provider), never fallback, compaction or durable history. Text and replies follow ordinary Chat retention. Chat Completions and Responses use the selected model’s input modalities, with a limited known GPT list for catalogs without that field.
+- [ ] Verify the physical desktop picker on Wayland, Android role and WebView on a disposable emulator and Pixel, and full checks on a Unix-socket-capable runner. Synthetic tests use a canvas stream, a generated JPEG, local Tesseract and loopback model fixtures.

@@ -94,6 +94,7 @@ function menuAct(act, ctx, arg) {
     case 'continue-coder': openCoderDialog({ from: id }); break;
     case 'skill': makeSkill(); break;
     case 'drive': openDrive(); break;
+    case 'window': $('file-in').dispatchEvent(new Event('window-shot')); break;
     case 'attach': $('file-in').click(); break;
     case 'use-art': showArtsMenu($('plus'), { attach: true }); break;
     case 'attach-art': attachArtifact(arg); break;

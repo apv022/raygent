@@ -3,7 +3,8 @@ import { placeKnown } from '/access.js';
 import { clearDraft, composerKey, curMode, keepDraft, open, renderHead } from '/chat.js';
 import { clientZone, newTask } from '/coder.js';
 import { drivePrompt } from '/drive.js';
-import { withFiles } from '/files.js';
+import { postPicture } from '/picture.js';
+import { picture, withFiles } from '/files.js';
 import { toast } from '/kit/kit.js';
 import { libraryPrompt, sendsOnKey } from '/lib.js';
 import { chatCommand } from '/models.js';
@@ -30,6 +31,7 @@ $text.addEventListener('keydown', (e) => {
 // Send now reaches the model at its next step. This keeps the message until the work is done.
 $('queue-send').addEventListener('click', () => {
   if (dictating.active || !state.cur || (!$text.value.trim() && !state.files.length)) return;
+  if (picture()) return toast('Pictures cannot be queued. Wait for the turn to finish.', { kind: 'error' });
   queueMessage(state.cur, withFiles($text.value.trim() || 'Have a look at the attached file.'));
   $text.value = '';
   clearDraft();
@@ -76,6 +78,9 @@ $('compose').addEventListener('submit', async (e) => {
   }
   if (!state.files.length && curMode() === 'chat' && drivePrompt($text.value.trim())) { $text.value = ''; clearDraft(); autosize(); return; }
   const text = withFiles($text.value.trim() || 'Have a look at the attached file.');
+  const pic = picture();
+  if (pic && (curMode() !== 'chat' || state.libChat || state.tl.running || voice.on || (!state.cur && state.draftModel)))
+    return toast('Use an idle Chat with the configured model for pictures. End any call first.', { kind: 'error' });
   state.sending = true;
   const submitted = state.cur, draft = $text.value;
   const key = composerKey(), generation = state.gen, files = state.files.slice();
@@ -90,7 +95,25 @@ $('compose').addEventListener('submit', async (e) => {
     $('compose').prepend(feedback);
   }
   try {
-    if (voice.on && !voice.waiting && !state.tl.running && ['listening','muted','speaking','transcribing'].includes(voice.phase)) {
+    if (pic) {
+      if (!submitted) await placeKnown();
+      if (!sameComposer() || !unchanged()) return;
+      const task = submitted ? {} : newTask(text);
+      const body = { location: task.location, access: task.access, session: submitted || '', text, zone: clientZone(), picture: pic.image };
+      // Never let the non-WebCrypto retry cache retain picture data.
+      if (!crypto.subtle) throw Object.assign(new Error('Pictures require a secure Raygent origin.'), { unsent: true });
+      const out = await admitSend(submitted || 'start', JSON.stringify(body), request_id => {
+        if (!sameComposer() || !unchanged()) throw Object.assign(new Error('Draft changed.'), { unsent: true });
+        return postPicture({ ...body, request_id });
+      });
+      if (!sameComposer() || !unchanged()) return;
+      $text.value = '';
+      clearDraft();
+      if (!submitted) {
+        if (out.info && !state.sessions.some(x => x.id === out.info.id)) state.sessions.unshift(out.info);
+        open(out.session);
+      }
+    } else if (voice.on && !voice.waiting && !state.tl.running && ['listening','muted','speaking','transcribing'].includes(voice.phase)) {
       if (await said(text)) {
         if (submitted !== state.cur || draft === $text.value) { $text.value = ''; clearDraft(); }
       }

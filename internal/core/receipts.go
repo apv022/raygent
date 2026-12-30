@@ -26,6 +26,7 @@ const entReceipt = "follow_up_result"
 // followUp is one thing that starts or joins a task: a message of the owner, or a schedule, a
 // notice or a message of the engine's own.
 type followUp struct {
+	pic         *picture
 	zone        string
 	job         *scheduled
 	notice      *Notice
@@ -48,7 +49,11 @@ func (a *Agent) admitLocked(s *session, f followUp) (bool, error) {
 	if !validRequest.MatchString(f.id) {
 		return false, errors.New("invalid follow-up request ID")
 	}
-	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(f.id+"\x00"+f.text)))
+	var image string
+	if f.pic != nil {
+		image = f.pic.url
+	}
+	digest := admissionDigest([]byte(f.id+"\x00"+f.text), image)
 	if prev, ok := s.receipts[f.id]; ok {
 		if prev.digest != digest {
 			return false, errors.New("follow-up request ID already used for different text")
@@ -91,12 +96,22 @@ func (a *Agent) receiptLocked(s *session, f followUp, typ EventType) {
 // The request ID is scoped to this runner and retained with its session.
 // Compare the entire request, including project and grants, before returning
 // an earlier admission. Never hold the agent mutex during container setup.
-func startDigest(ns NewSession) string {
+func admissionDigest(body []byte, image string) string {
+	if image != "" {
+		sum := sha256.Sum256([]byte(image))
+		body = append(body, 0)
+		body = append(body, sum[:]...)
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(body))
+}
+
+func startDigest(ctx context.Context, ns NewSession) string {
 	if ns.Origin == "" {
 		ns.Origin = OriginClient
 	}
 	b, _ := json.Marshal(ns)
-	return fmt.Sprintf("%x", sha256.Sum256(b))
+	url, _ := ctx.Value(pictureKey{}).(string)
+	return admissionDigest(b, url)
 }
 
 func (a *Agent) reserveStart(ctx context.Context, ns NewSession) (*session, func(), error) {
@@ -104,7 +119,7 @@ func (a *Agent) reserveStart(ctx context.Context, ns NewSession) (*session, func
 	if !validRequest.MatchString(id) {
 		return nil, nil, errors.New("invalid session request ID")
 	}
-	digest := startDigest(ns)
+	digest := startDigest(ctx, ns)
 	for {
 		a.mu.Lock()
 		if wait := a.starting[id]; wait != nil {
