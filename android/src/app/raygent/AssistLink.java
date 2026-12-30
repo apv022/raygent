@@ -96,9 +96,34 @@ final class AssistLink implements AssistTurn.Link {
     @Override public void open(String runner) throws IOException {
         this.runner = runner;
         phone.open(runner);
+        // Current runners send speech on the held response, independently of
+        // the turn acknowledgement. Never retry a submitted utterance.
+        Thread listener = new Thread(() -> {
+            try { phone.monitor(); }
+            catch (IOException ignored) { /* loss of the hold ends the turn */ }
+            finally { ended = true; }
+        }, "assistant-reply");
+        listener.setDaemon(true);
+        listener.start();
     }
 
-    @Override public byte[] turn(byte[] wav) throws IOException { return phone.turn(wav); }
+    private volatile boolean ended;
+
+    @Override public byte[] turn(byte[] wav) throws IOException {
+        if (ended || phone.stalled()) throw new IOException();
+        if (!phone.turn(wav)) return new byte[0];
+        long start = System.nanoTime();
+        while (!ended && !phone.stalled() && System.nanoTime() - start < 95_000_000_000L) {
+            byte[] pcm = phone.speech();
+            if (pcm != null) return pcm;
+            try { Thread.sleep(20); }
+            catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException(e);
+            }
+        }
+        throw new IOException();
+    }
 
     @Override public String chat() {
         HttpURLConnection c = null;
@@ -112,5 +137,5 @@ final class AssistLink implements AssistTurn.Link {
         }
     }
 
-    @Override public void close() { phone.close(); }
+    @Override public void close() { ended = true; phone.close(); }
 }

@@ -124,6 +124,12 @@ final class AssistTurn implements Runnable {
                 byte[] wav;
                 try { wav = vad.accept(frame); }
                 catch (IllegalStateException tooLong) { fail(AssistSurface.Problem.TOO_LONG); return null; }
+                // Continuous calls split at the limit. A one-shot assistant
+                // must never submit a truncated command.
+                if (wav != null && wav.length >= 44 + vad.maxSeconds * 32000) {
+                    fail(AssistSurface.Problem.TOO_LONG);
+                    return null;
+                }
                 if (wav != null) return wav;
                 // accept() buffers speech once an onset is found; until then frames only rotate.
                 if (!heard && frames >= ONSET_FRAMES) { fail(AssistSurface.Problem.NO_SPEECH); return null; }
