@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Raygent as the digital assistant (android/ASSISTANT.md). supportsAssist: the assist gesture opens
+     RaygentSession. Not launched from the keyguard's voice-assist affordance, and no hotword service:
+     the session never acts from the lock screen and nothing listens in standby. -->
+<voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:sessionService="app.raygent.RaygentSessionService"
+    android:recognitionService="app.raygent.RaygentRecognitionService"
+    android:supportsAssist="true"
+    android:supportsLaunchVoiceAssistFromKeyguard="false"
+    android:supportsLocalInteraction="false" />

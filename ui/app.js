@@ -37,3 +37,16 @@ loadStatus().then((s) => {
 }
 restoreDraft(state.cur);
 if (state.cur) open(state.cur); else { renderAll(true); renderSessions(); if (state.mode === 'coder') loadWorkspace(null); }
+
+// The desktop assistant window (assist.html) leaves one unsent draft in this tab's sessionStorage.
+// Take it once; it is placed in the assistant composer and never sent by itself.
+function takeAssistDraft() {
+  const raw = sessionStorage.getItem('raygent.assist.draft');
+  if (!raw) return;
+  sessionStorage.removeItem('raygent.assist.draft');
+  try {
+    const { draft, note } = JSON.parse(raw);
+    globalThis.raygentFocusPrompt(draft, note);
+  } catch { /* malformed: dropped */ }
+}
+setTimeout(takeAssistDraft, 0);

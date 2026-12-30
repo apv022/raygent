@@ -19,6 +19,7 @@ import (
 	"io/fs"
 	"net/http"
 	"strings"
+	"sync"
 
 	"github.com/apv022/raygent"
 	"github.com/apv022/raygent/internal/artifact"
@@ -169,6 +170,9 @@ type App struct {
 	handler  http.Handler
 
 	me, dev string // this device's person and device ids, for external mode
+
+	desktop     *desktopShare // desktop.go: portal capture for the desktop assistant page
+	desktopOnce sync.Once
 }
 
 // New creates the app. api is the Sol app API (nil only in tests that never touch it).
@@ -250,6 +254,8 @@ func (a *App) buildHandler() http.Handler {
 	mux.HandleFunc("GET /api/sessions/stream", a.streamSessions)
 	mux.HandleFunc("GET /api/sessions/{id}/events", a.streamEvents)
 	mux.HandleFunc("GET /api/artifacts/{id}/{rev}/view", a.viewArtifact)
+	mux.HandleFunc("GET /api/desktop/status", a.desktopStatus)
+	mux.HandleFunc("POST /api/desktop/share", a.desktopCapture)
 	mux.Handle("GET /kit/", http.StripPrefix("/kit/", http.FileServerFS(kit.FS)))
 	mux.HandleFunc("GET /sol.js", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
