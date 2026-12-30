@@ -15,7 +15,12 @@ The model is separate: configure an OpenAI-compatible provider (including a suit
 endpoint), or use a supported ChatGPT plan sign-in on the runner. Raygent does not bundle an
 inference model or a provider subscription.
 
-<p align="center"><img src="docs/img/session-light.png" alt="A task in Raygent: each step on a beam, a refused write, and a confirmation" width="100%"></p>
+**From a question to an interactive page.** Ask Chat for a wave simulator, open the result in Canvas and adjust the amplitude. These browser views use the scripted demo from [0.3.34](https://github.com/apv022/raygent/releases/tag/v0.3.34). No model account or private conversations were used.
+
+<p align="center">
+<a href="docs/tour/raygent-canvas.webp"><img src="docs/tour/raygent-canvas.webp" alt="Wave simulator running beside the chat that requested it" width="75%"></a>
+<a href="docs/tour/raygent-phone-chat-dark.webp"><img src="docs/tour/raygent-phone-chat-dark.webp" alt="Reading a pairing explanation on a phone" width="21%"></a>
+</p>
 
 ## Get started
 
