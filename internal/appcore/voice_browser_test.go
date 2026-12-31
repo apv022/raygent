@@ -35,7 +35,7 @@ func (s *browserSpeech) Voice(ctx context.Context, q voice.Request) (voice.Resul
 }
 
 // Optional Chromium test with synthetic input, real Worklet, paired runner and
-// packaged Whisper and Piper. Chat generation, the Sol network and audio devices are simulated.
+// packaged TinyASR and Piper. Chat generation, the Sol network and audio devices are simulated.
 func TestPairedVoiceBrowser(t *testing.T) {
 	fixture := os.Getenv("RAYGENT_TEST_CALL_WAV")
 	if fixture == "" {

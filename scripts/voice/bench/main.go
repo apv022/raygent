@@ -4,9 +4,9 @@
 // installed, espeak-ng; mixes noise and overlapping speech at fixed SNRs;
 // builds interruption and silence clips; then replays every clip through
 // a faithful copy of the browser call's endpointing (ui/voice-audio.js)
-// and decodes previews and finals with real whisper.cpp runs. Capture runs
+// and decodes previews and finals with real TinyASR runs. Capture runs
 // on a simulated clock; every decode is a real process with measured wall
-// time and CPU time. Nothing leaves the machine.
+// time and decode wall time. Nothing leaves the machine.
 //
 //	go run ./scripts/voice/bench -voice /path/to/raygent-app/voice -out /tmp/voicebench
 //
@@ -78,7 +78,7 @@ type outcome struct {
 	FinalAfterEnd                float64 // seconds after the end of speech
 	Endpointed                   bool    // the browser VAD ended the turn by itself
 	Decodes                      int
-	CPU                          float64
+	DecodeWall                   float64
 	Errors                       []string
 	Words, Edits                 int
 	TermExact, TermLoose, Terms  int
@@ -89,7 +89,7 @@ type outcome struct {
 }
 
 func main() {
-	voiceDir := flag.String("voice", "", "Raygent voice payload directory (contains whisper/, piper/, models)")
+	voiceDir := flag.String("voice", "", "Raygent voice payload directory (contains tinyasr, piper/, models)")
 	out := flag.String("out", "", "private work and result directory (default: new temp directory)")
 	only := flag.String("candidates", "", "comma-separated candidate names (default all)")
 	limit := flag.Int("limit", 0, "use only the first N corpus lines (0: all)")
@@ -560,7 +560,7 @@ func dictate(c candidate, cl clip) outcome {
 	o := outcome{
 		Candidate: c.Name + "-dictation", Clip: cl.Name, Voice: cl.Voice, Cond: cl.Cond, Ref: cl.Ref,
 		FinalModel: d.M.Model, AudioSeconds: float64(len(cl.PCM)) / rate, Final: d.Text,
-		FirstPartialAt: -1, FinalAfterEnd: d.M.Wall.Seconds(), Endpointed: true, Decodes: 1, CPU: d.M.CPU.Seconds(),
+		FirstPartialAt: -1, FinalAfterEnd: d.M.Wall.Seconds(), Endpointed: true, Decodes: 1, DecodeWall: d.M.Wall.Seconds(),
 	}
 	if d.Err != nil {
 		o.Errors = []string{d.Err.Error()}
@@ -594,7 +594,7 @@ func simulate(c candidate, cl clip) outcome {
 			o.AudioSeconds = float64(len(pcm)) / rate
 		}
 		o.Decodes++
-		o.CPU += d.M.CPU.Seconds()
+		o.DecodeWall += d.M.Wall.Seconds()
 		if d.Err != nil {
 			o.Errors = append(o.Errors, d.Err.Error())
 		}
@@ -783,131 +783,20 @@ func score(o *outcome, cl clip) {
 // ---- candidates ----
 
 func candidates(voiceDir string) []candidate {
-	whisper := filepath.Join(voiceDir, "whisper", "whisper-avx2")
-	if _, err := os.Stat(whisper); err != nil {
-		whisper = filepath.Join(voiceDir, "whisper", "whisper-cli")
+	decode := func(pcm []float64, preview bool) decoded {
+		var m voice.Measurement
+		e := voice.Engine{Dir: voiceDir, Measure: func(x voice.Measurement) { m = x }}
+		out, err := e.Voice(context.Background(), voice.Request{Op: "transcribe", WAV: toWAV(pcm), Preview: preview})
+		return decoded{Text: out.Text, M: m, Err: err}
 	}
-	threads := min(4, runtime.NumCPU())
-	legacyClean := func(s string) (string, error) {
-		s = strings.TrimSpace(s)
-		prev, run := "", 0
-		for _, w := range strings.Fields(s) {
-			if w != prev {
-				prev, run = w, 0
-			}
-			run++
-			if run >= 12 {
-				return "", errors.New("loop")
-			}
-		}
-		return s, nil
-	}
-	// raw runs whisper.cpp directly with argument edits, for variants that
-	// are not (or no longer) the production configuration.
-	raw := func(edit func(args []string, preview bool, wavBytes int) []string, clean func(string) (string, error), tinyOnly bool) func([]float64, bool) decoded {
-		return func(pcm []float64, preview bool) decoded {
-			b := toWAV(pcm)
-			q := voice.Request{Op: "transcribe", WAV: b, Preview: preview}
-			// Historical configurations used Base only through eight seconds.
-			model := voice.SpeechModel(voiceDir, !tinyOnly && len(b) <= 44+8*32000, q, threads)
-			args := edit(voice.WhisperArgs(model, q, threads), preview, len(b))
-			return execWhisper(whisper, args, b, model, preview, clean)
-		}
-	}
-	withoutPrompt := func(args []string) []string {
-		if i := slices.Index(args, "--prompt"); i >= 0 {
-			return append(args[:i:i], args[i+2:]...)
-		}
-		return args
-	}
-	legacy := func(args []string, preview bool, _ int) []string {
-		return append(withoutPrompt(args), "-nt")
-	}
-	engine := func(threads int, tiny bool) func([]float64, bool) decoded {
-		return func(pcm []float64, preview bool) decoded {
-			var m voice.Measurement
-			e := voice.Engine{Dir: voiceDir, Threads: threads, TinyOnly: tiny, Measure: func(x voice.Measurement) { m = x }}
-			out, err := e.Voice(context.Background(), voice.Request{Op: "transcribe", WAV: toWAV(pcm), Preview: preview})
-			return decoded{Text: out.Text, M: m, Err: err}
-		}
-	}
-	prod := engine(threads, false)
-	old := candidate{First: 75, Every: 100, Later: 250, MaxFrame: 2225}
-	with := func(c candidate, name, note string, d func([]float64, bool) decoded) candidate {
-		c.Name, c.Note, c.Decode = name, note, d
-		return c
-	}
-	fast := candidate{First: 40, Every: 50, Later: 150, MaxFrame: 2225, Adaptive: true}
-	prior := fast
-	fast.Grace = 14
-	beforePause := fast
-	fast.Preempt = true
-	return []candidate{
-		with(prior, "prior-live", "integrated voice before the first-preview grace window", prod),
-		with(old, "v0.3.16", "shipped: -nt, no prompt, previews at 1.5 s then every 2 s", raw(legacy, legacyClean, false)),
-		with(old, "timestamps", "v0.3.16 without -nt", raw(func(a []string, p bool, n int) []string { return withoutPrompt(a) }, legacyClean, false)),
-		with(old, "prompt-all", "timestamps + vocabulary prompt on previews too", raw(func(a []string, p bool, n int) []string {
-			if p {
-				a = append(a, "--prompt", voice.Prompt(nil))
-			}
-			return a
-		}, voice.Clean, false)),
-		with(old, "proposed", "timestamps, prompt on finals, Clean(); shipped endpointing and preview cadence", prod),
-		with(beforePause, "before-pause", "busy preview blocks speculation until endpoint", prod),
-		with(fast, "tiny-live", "Tiny finals with the accelerated binary when available", engine(threads, true)),
-		with(fast, "proposed-live", "proposed + noise-floor endpointing + previews at 0.8 s then every 1 s (ui change)", prod),
-		with(fast, "beam2", "Two beams on finals", raw(func(a []string, p bool, n int) []string {
-			if !p {
-				return append(a, "-bs", "2", "-bo", "2")
-			}
-			return a
-		}, voice.Clean, false)),
-		with(fast, "base8", "Earlier eight-second Base cutoff", raw(func(a []string, p bool, n int) []string {
-			return a
-		}, voice.Clean, false)),
-		with(fast, "live-tiny-only", "proposed-live on a host without AVX2 (Tiny finals; this machine's AVX2 build)", raw(func(a []string, p bool, n int) []string { return a }, voice.Clean, true)),
-		with(fast, "live-1-thread", "proposed-live with one decoder thread, a stand-in for a slower host", engine(1, false)),
-	}
+	prior := candidate{Name: "prior-live", Note: "Early preview cadence", First: 40, Every: 50, Later: 150, MaxFrame: 2225, Adaptive: true, Decode: decode}
+	current := prior
+	current.Name = "proposed-live"
+	current.Note = "Production TinyASR"
+	current.Grace = 14
+	current.Preempt = true
+	return []candidate{prior, current}
 }
-
-func execWhisper(bin string, args []string, wav []byte, model string, preview bool, clean func(string) (string, error)) decoded {
-	dir, err := os.MkdirTemp("", "voicebench-")
-	if err != nil {
-		return decoded{Err: err}
-	}
-	defer os.RemoveAll(dir)
-	in, out := filepath.Join(dir, "in.wav"), filepath.Join(dir, "out")
-	if err := os.WriteFile(in, wav, 0o600); err != nil {
-		return decoded{Err: err}
-	}
-	// The shipped engine stopped any run after 55 s; keep that bound.
-	ctx, cancel := context.WithTimeout(context.Background(), 55*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, append(args, "-f", in, "-otxt", "-of", out)...)
-	start := time.Now()
-	err = cmd.Run()
-	d := decoded{M: voice.Measurement{Preview: preview, Model: filepath.Base(model), Wall: time.Since(start)}}
-	if cmd.ProcessState != nil {
-		d.M.CPU = cmd.ProcessState.UserTime() + cmd.ProcessState.SystemTime()
-	}
-	if ctx.Err() != nil {
-		d.Err = errors.New("timed out after 55 s")
-		return d
-	}
-	if err != nil {
-		d.Err = err
-		return d
-	}
-	b, err := os.ReadFile(out + ".txt")
-	if err != nil {
-		d.Err = err
-		return d
-	}
-	d.Text, d.Err = clean(strings.ReplaceAll(string(b), "\n", " "))
-	return d
-}
-
-// ---- report ----
 
 func pct(a, b int) string {
 	if b == 0 {
@@ -944,7 +833,7 @@ func nameRecall(ref, final string) (hit, total int) {
 }
 
 func report(w *os.File, rs []outcome, voiceDir string) {
-	fmt.Fprintf(w, "# Raygent voice bench\n\n%s, %d CPUs, %s/%s, whisper.cpp payload %s\n\n", time.Now().Format("2006-01-02"), runtime.NumCPU(), runtime.GOOS, runtime.GOARCH, voiceDir)
+	fmt.Fprintf(w, "# Raygent voice bench\n\n%s, %d CPUs, %s/%s, TinyASR payload %s\n\n", time.Now().Format("2006-01-02"), runtime.NumCPU(), runtime.GOOS, runtime.GOARCH, voiceDir)
 	var names []string
 	for _, r := range rs {
 		if !slices.Contains(names, r.Candidate) {
@@ -952,13 +841,13 @@ func report(w *os.File, rs []outcome, voiceDir string) {
 		}
 	}
 	groups := []string{"clean", "pink15", "pink5", "babble10"}
-	fmt.Fprintln(w, "| candidate | cond | clips | WER | SolDrive-family names exact / heard | name recall | first partial p50 / p90 s | final after speech end or dictation stop p50 / p90 s | no endpoint | CPU s/utt | loops | errors |")
+	fmt.Fprintln(w, "| candidate | cond | clips | WER | SolDrive-family names exact / heard | name recall | first partial p50 / p90 s | final after speech end or dictation stop p50 / p90 s | no endpoint | decode wall s/utt | loops | errors |")
 	fmt.Fprintln(w, "|---|---|---|---|---|---|---|---|---|---|---|---|")
 	for _, n := range names {
 		for _, g := range append(groups, "all") {
 			var words, eds, te, tl, tt, clips, noEnd, loops, errs, nameHits, nameTotal int
 			var fp, fin []float64
-			cpu := 0.0
+			decodeWall := 0.0
 			for _, r := range rs {
 				if r.Candidate != n || r.Cond == "interrupt" || r.Cond == "nospeech" || (g != "all" && r.Cond != g) {
 					continue
@@ -982,7 +871,7 @@ func report(w *os.File, rs []outcome, voiceDir string) {
 					loops++
 				}
 				errs += len(r.Errors)
-				cpu += r.CPU
+				decodeWall += r.DecodeWall
 				h, t := nameRecall(r.Ref, r.Final)
 				nameHits += h
 				nameTotal += t
@@ -992,7 +881,7 @@ func report(w *os.File, rs []outcome, voiceDir string) {
 			}
 			fmt.Fprintf(w, "| %s | %s | %d | %.1f%% | %s / %s | %d/%d | %s / %s | %s / %s | %d | %.2f | %d | %d |\n", n, g, clips,
 				100*float64(eds)/float64(max(1, words)), pct(te, tt), pct(tl, tt), nameHits, nameTotal, quantile(fp, 0.5), quantile(fp, 0.9),
-				quantile(fin, 0.5), quantile(fin, 0.9), noEnd, cpu/float64(clips), loops, errs)
+				quantile(fin, 0.5), quantile(fin, 0.9), noEnd, decodeWall/float64(clips), loops, errs)
 		}
 	}
 	fmt.Fprintln(w, "\n| candidate | interruption: second request words kept | loops | interruption errors | no-speech clips with words (word count) | prompt names leaked | control errors |")

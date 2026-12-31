@@ -21,14 +21,13 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-go@v6
-        if: startsWith(matrix.target, 'darwin')
         with:
           go-version-file: go.mod
           cache: false
       - name: Build and smoke-test pinned voice engines
         run: |
           scripts/vendor-voice.sh out/voice
-          out/voice/whisper/whisper-cli --help >/dev/null 2>&1
+          RAYGENT_VOICE_PAYLOAD="$PWD/out/voice" go test -count=1 ./internal/voice -run ^TestRealEngineSolDrive$
           printf '%s\n' 'Raygent voice release smoke test.' |
             out/voice/piper/piper --model out/voice/voice.onnx --output_file out/smoke.wav
           test -s out/smoke.wav

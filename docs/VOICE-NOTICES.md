@@ -1,13 +1,16 @@
 # Raygent speech payload
 
-Raygent's signed application package includes separate, unmodified runtime
+Raygent's signed application package includes separate runtime
 components to transcribe and synthesize English speech. These do not use a
 browser-vendor service. The execution device needs no model/runtime downloads.
 
-- [whisper.cpp v1.8.2](https://github.com/ggml-org/whisper.cpp/tree/v1.8.2), MIT.
-  Its license is next to the CLI built from that tag. The [quantized Tiny and Base
-  English models](https://huggingface.co/ggerganov/whisper.cpp) are derived from
-  [OpenAI Whisper](https://github.com/openai/whisper), MIT.
+- [Telegram TinyASR](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84),
+  including its en-ru-uk INT4 weights, Apache 2.0. Raygent omits the optional
+  language identifier and provides its own native executable. See
+  licenses/TinyASR-Apache-2.0 and licenses/Silero-MIT for the bundled
+  [Silero VAD](https://github.com/snakers4/silero-vad) by the Silero Team.
+  The upstream card credits [YODAS v3](https://huggingface.co/datasets/espnet/yodas3)
+  (ESPnet, CC BY 3.0) as the primary training corpus.
 - [Piper 2023.11.14-2](https://github.com/rhasspy/piper/releases/tag/2023.11.14-2),
   its [phonemizer snapshot](https://github.com/rhasspy/piper-phonemize/tree/fccd4f335aa68ac0b72600822f34d84363daa2bf)
   and [the eSpeak NG fork](https://github.com/rhasspy/espeak-ng/tree/0f65aa301e0d6bae5e172cc74197d32a6182200f).
@@ -103,5 +106,5 @@ completed in 105 ms including the 100 ms delay and a fresh reply succeeded.
 To reproduce, compile the internal/voice and internal/remote Go tests
 with `go test -c` alongside the release's voice directory. Run the
 binaries with `RAYGENT_TEST_SPEECH=1` and `-test.run SpeechPack -test.v`.
-For the loaded benchmark set `RAYGENT_WHISPER_LOAD` to the path of a
+For the loaded benchmark set `RAYGENT_STT_LOAD` to the path of a
 16 kHz mono PCM speech WAV.

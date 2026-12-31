@@ -14,7 +14,7 @@ import (
 	"unicode/utf8"
 )
 
-// One process per runner. The slot also serializes idle expiry. Whisper
+// One process per runner. The slot also serializes idle expiry. TinyASR
 // uses its own slot so a long synthesis cannot block microphone previews.
 var kokoroSlot = make(chan struct{}, 1)
 var warm *worker

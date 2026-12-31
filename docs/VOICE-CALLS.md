@@ -69,11 +69,11 @@ SOL_BROWSER=/path/to/chromium \
   "$work/browser.test" -test.run '^TestPairedVoiceBrowser$' -test.v -test.count=3
 ```
 
-The corpus simulator measures real CLI decodes on a simulated capture clock. It does not model the cancellation of an already running child, capture after the first endpoint, real audio drivers or transport. The separate browser test enters through the handset button and feeds synthetic PCM through a Web Audio stream with echo cancellation reported as available. The real worklet, WAV conversion, HTTP handlers, runner binding, in-memory Sol pairing, Whisper and Piper are exercised. Chat is scripted. Timings start at clip injection. First reply signal is the Web Audio start request plus the offset of the first sample above 1% full scale. Interruption ends at the stop request. Physical output buffers and acoustic echo are outside this test.
+The corpus simulator measures real CLI decodes on a simulated capture clock. It does not model the cancellation of an already running child, capture after the first endpoint, real audio drivers or transport. The separate browser test enters through the handset button and feeds synthetic PCM through a Web Audio stream with echo cancellation reported as available. The real worklet, WAV conversion, HTTP handlers, runner binding, in-memory Sol pairing, TinyASR and Piper are exercised. Chat is scripted. Timings start at clip injection. First reply signal is the Web Audio start request plus the offset of the first sample above 1% full scale. Interruption ends at the stop request. Physical output buffers and acoustic echo are outside this test.
 
 ## Results against ac883ed8
 
-Linux amd64, nine visible CPUs, AVX2, four Whisper threads, existing quantized models. The two builds used the same cached synthetic Piper, US and Scottish eSpeak NG audio with clean and 15 dB pink noise conditions. These are synthetic voices and repeats of the same prompts. They cannot establish accuracy on a particular speaker or accent.
+Historical Whisper measurements before the TinyASR migration. Linux amd64, nine visible CPUs, AVX2, four Whisper threads, existing quantized models. The two builds used the same cached synthetic Piper, US and Scottish eSpeak NG audio with clean and 15 dB pink noise conditions. These are synthetic voices and repeats of the same prompts. They cannot establish accuracy on a particular speaker or accent.
 
 | Measurement | Integrated | Candidate |
 |---|---:|---:|
@@ -105,5 +105,5 @@ The single browser prompt showed slower medians and substantial run-to-run varia
 ## Remaining work
 
 1. Repeat the same tests on a physical Pixel with built-in speaker, headset and Bluetooth, including microphone denial, revocation, lock screen, service notification, rejoin, mute and End. Verify the microphone indicator turns off. Measure actual speaker onset and cutoff over a paired network with an external audio reference before changing native buffering.
-2. Stress the selected runner with simultaneous Whisper, Piper or optional Kokoro, including a long correction and connection loss during a final. Count missed prefetch deadlines, not just synthesis speed. A replacement driver should keep only one prefetched chunk and stop immediately on cancellation.
+2. Stress the selected runner with simultaneous TinyASR, Piper or optional Kokoro, including a long correction and connection loss during a final. Count missed prefetch deadlines, not just synthesis speed. A replacement driver should keep only one prefetched chunk and stop immediately on cancellation.
 3. Investigate a resident decoder or streaming ASR only if model loading still dominates on target hardware. Compare name errors, clipped onsets and short commands on permission-cleared human accents first. Require an offline license and size review before adding weights. Keep the existing fallback.

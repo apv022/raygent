@@ -108,7 +108,13 @@ copies credentials. An existing Sol app sign-in takes priority. When absent,
 the app can reuse a private CLI sign-in under the same user's default XDG
 config directory. Explicit config paths remain separate.
 
-### Optional English speech
+### English speech
+
+Dictation and call previews use bundled TinyASR on the selected runner.
+[Upgrading from Whisper](docs/VOICE-BENCH.md#tinyasr-deployment-and-migration)
+requires a complete voice package. Existing models and settings are left intact.
+
+### Optional English speaking voice
 
 Piper is the default. On a Sol manager, select your Linux x64 runner
 under **Settings → Run tasks on**. In **Speaking voice**, choose

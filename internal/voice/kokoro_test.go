@@ -6,7 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"os"
-	"os/exec"
+
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -36,15 +36,18 @@ func TestSpeechPack(t *testing.T) {
 	defer stopWorker()
 	exe, _ := os.Executable()
 	dir := filepath.Join(filepath.Dir(exe), "voice")
-	if wav := os.Getenv("RAYGENT_WHISPER_LOAD"); wav != "" {
+	if wav := os.Getenv("RAYGENT_STT_LOAD"); wav != "" {
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
 		defer func() { cancel(); <-done }()
 		go func() {
 			defer close(done)
 			for ctx.Err() == nil {
-				cmd := exec.CommandContext(ctx, filepath.Join(dir, "whisper", "whisper-avx2"), "-m", filepath.Join(dir, "ggml-tiny.en-q5_1.bin"), "-f", wav, "-nt", "-t", "2")
-				if e := cmd.Run(); e != nil && ctx.Err() == nil {
+				audio, e := os.ReadFile(wav)
+				if e == nil {
+					_, e = (Engine{Dir: dir}).Voice(ctx, Request{Op: "transcribe", WAV: audio, Preview: true})
+				}
+				if e != nil && ctx.Err() == nil {
 					t.Error(e)
 					return
 				}

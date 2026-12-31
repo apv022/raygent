@@ -73,21 +73,21 @@ func Local(ctx context.Context, q Request) (Result, error) {
 
 // Only the execution host selects the model. Unknown settings use automatic selection.
 func localEngine() Engine {
-	return Engine{TinyOnly: os.Getenv("RAYGENT_STT") == "tiny"}
+	return Engine{} // Legacy RAYGENT_STT values intentionally converge on TinyASR.
 }
 
 // Voice implements Service for this host.
 func (e Engine) Voice(ctx context.Context, q Request) (Result, error) {
 	dir := e.dir()
-	whisper, fast := e.whisper(dir)
+	recognizer := filepath.Join(dir, "tinyasr")
 	if q.Op == "transcribe" && e.Threads <= 0 {
 		e.Threads = decoderThreads(runtime.GOMAXPROCS(0), loadAverage())
 	}
-	model := SpeechModel(dir, fast && !e.TinyOnly, q, e.Threads)
+
 	piper := filepath.Join(dir, "piper", "piper")
 	voiceModel := filepath.Join(dir, "voice.onnx")
-	for _, name := range []string{whisper, model, piper, voiceModel, voiceModel + ".json"} {
-		if st, e := os.Stat(name); e != nil || !st.Mode().IsRegular() {
+	for _, name := range []string{recognizer, piper, voiceModel, voiceModel + ".json"} {
+		if st, e := os.Stat(name); e != nil || !st.Mode().IsRegular() || (name == recognizer && st.Mode().Perm()&0111 == 0) {
 			if q.Op == "status" {
 				return Result{Error: errMissing.Error()}, nil
 			}
@@ -105,7 +105,7 @@ func (e Engine) Voice(ctx context.Context, q Request) (Result, error) {
 	}
 	switch q.Op {
 	case "transcribe":
-		return e.transcribe(ctx, q, whisper, model)
+		return e.transcribe(ctx, q, recognizer)
 	case "speak":
 		text := strings.TrimSpace(q.Text)
 		if text == "" || len(text) > MaxText || !utf8.ValidString(text) {

@@ -17,20 +17,10 @@ dl() {
   if command -v sha256sum >/dev/null 2>&1; then want=$(sha256sum "$2"); else want=$(shasum -a 256 "$2"); fi
   [ "${want%% *}" = "$3" ] || { echo "Hash mismatch: $1" >&2; exit 1; }
 }
-mkdir "$tmp/out" "$tmp/out/whisper" "$tmp/cpp"
-dl https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/refs/tags/v1.8.2 "$tmp/whisper.tar.gz" bcee25589bb8052d9e155369f6759a05729a2022d2a8085c1aa4345108523077
-tar -xzf "$tmp/whisper.tar.gz" -C "$tmp/cpp" --strip-components=1
-cmake -S "$tmp/cpp" -B "$tmp/build" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_AVX2=OFF -DGGML_FMA=OFF -DGGML_F16C=OFF -DGGML_BMI2=OFF -DGGML_AVX=OFF -DGGML_SSE42=OFF -DWHISPER_BUILD_TESTS=OFF
-cmake --build "$tmp/build" --target whisper-cli --parallel "${VOICE_BUILD_JOBS:-4}"
-cp "$tmp/build/bin/whisper-cli" "$tmp/cpp/LICENSE" "$tmp/out/whisper/"
-# Keep the portable CLI for older hosts. The app selects the faster build
-# only when the CPU and operating system support every enabled extension.
-if [ "$(uname -m)" = x86_64 ]; then
-  cmake -S "$tmp/cpp" -B "$tmp/fast" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=OFF -DGGML_AVX=ON -DGGML_SSE42=ON -DWHISPER_BUILD_TESTS=OFF
-  cmake --build "$tmp/fast" --target whisper-cli --parallel "${VOICE_BUILD_JOBS:-4}"
-  dl 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en-q5_1.bin?download=true' "$tmp/out/ggml-base.en-q5_1.bin" 4baf70dd0d7c4247ba2b81fafd9c01005ac77c2f9ef064e00dcf195d0e2fdd2f
-  cp "$tmp/fast/bin/whisper-cli" "$tmp/out/whisper/whisper-avx2"
-fi
+base=https://raw.githubusercontent.com/dkaraush/tinyasr/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/models
+dl "$base/en-ru-uk.tzf.gz" "$tmp/asr.gz" 5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53
+dl "$base/silero_vad.onnx.gz" "$tmp/vad.gz" 4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13
+sh "$(dirname "$0")/voice/build-stt.sh" "$tmp"
 dl "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/$p.tar.gz" "$tmp/piper.tar.gz" "$hash"
 tar -xzf "$tmp/piper.tar.gz" -C "$tmp/out"
 [ -x "$tmp/out/piper/piper" ]
@@ -56,12 +46,10 @@ exec "$here/piper-bin" "$@"
 WRAPPER
   chmod 755 "$tmp/out/piper/piper"
 fi
-dl https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en-q5_1.bin?download=true "$tmp/out/ggml-tiny.en-q5_1.bin" c77c5766f1cef09b6b7d47f21b546cbddd4157886b3b5d6d4f709e91e66c7c2b
 base=https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/ljspeech/medium
 dl "$base/en_US-ljspeech-medium.onnx?download=true" "$tmp/out/voice.onnx" 6f52a751e2349abe7a76735eb09dc1875298c77ea2342ffd2fef79ff81b87f22
 dl "$base/en_US-ljspeech-medium.onnx.json" "$tmp/out/voice.onnx.json" 141d612cc0a95ed7efc1ca936b845c2364967f2e9217c5dbfcf69fc4d6c65860
 dl "$base/MODEL_CARD" "$tmp/out/VOICE_MODEL_CARD" fbee1529c89d36b3fe76d7e9f3f832dce17f44900a52d76a9bda735654766b4d
-mkdir "$tmp/out/licenses"
 dl https://raw.githubusercontent.com/rhasspy/piper/2023.11.14-2/LICENSE.md "$tmp/out/licenses/Piper-MIT" 4cd71dece7037f1d6d93cce7570c57ab75ea9ac566fd4990be2f3ab08d15b47f
 dl https://raw.githubusercontent.com/microsoft/onnxruntime/v1.14.1/LICENSE "$tmp/out/licenses/ONNXRuntime-MIT" 2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c
 dl https://raw.githubusercontent.com/microsoft/onnxruntime/v1.14.1/ThirdPartyNotices.txt "$tmp/out/licenses/ONNXRuntime-ThirdPartyNotices.txt" cc63920441c5681cfb1663caf1de1858349b517fc1bed9ca669a85bc526cd13e

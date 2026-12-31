@@ -14,6 +14,11 @@ jobs:
         with:
           go-version-file: go.mod
       - run: make check
+      - run: bash android/test.sh
       - run: make terminal-smoke
       - name: Test Chat, Coder, Library and Canvas in headless Chrome
         run: SOL_BROWSER="$(command -v google-chrome)" make browser-test
+
+  voice:
+    if: startsWith(github.ref, 'refs/heads/validation/raygent-') || github.event_name == 'pull_request'
+    uses: ./.github/workflows/voice-payload.yml

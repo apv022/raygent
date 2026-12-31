@@ -10,8 +10,6 @@ import (
 
 // Vocabulary is the fixed, owner-controlled list of names Raygent may bias
 // recognition toward. It is never built from files, web pages or transcripts.
-// The bundled English Whisper models hear "SolDrive" as "salt drive" or
-// "store drive" without it (see docs/VOICE-BENCH.md).
 var Vocabulary = []string{"Raygent", "SolDrive", "Sol Notes", "Sol Calendar", "Sol Tasks", "Raypass", "Raychat"}
 
 // MaxTerms bounds the extra names a caller may add (the agent's display name).
@@ -46,8 +44,8 @@ func CleanTerms(in []string) []string {
 }
 
 // Prompt is the initial prompt for a final transcription: the fixed
-// vocabulary plus cleaned extra names. Previews get no prompt because a
-// prompt with Tiny's greedy decoding can loop on a sentence.
+// vocabulary plus cleaned extra names. Previews get no prompt because
+// previews only reflect live audio.
 func Prompt(terms []string) string {
 	all := append(CleanTerms(terms), Vocabulary...)
 	return strings.Join(all, ", ") + "."
@@ -82,10 +80,10 @@ func Canonical(s string) string {
 	return s
 }
 
-// Whisper writes these for silence or noise. They are not speech.
+// Drop non-speech annotations from any recognizer.
 var nonSpeech = regexp.MustCompile(`\[[A-Za-z _]{2,24}\]|\((?i:blank audio|silence|music|applause|laughter|noise|inaudible|static|wind)\)|\*[A-Za-z ]{2,24}\*`)
 
-// Clean turns raw Whisper text into one line for the UI or a chat turn.
+// Clean turns raw TinyASR text into one line for the UI or a chat turn.
 // It removes non-speech tags and stray leading punctuation, rejects a
 // single word stuck in a loop, collapses a repeated phrase loop, and
 // writes the fixed names canonically. It never rewrites ordinary words.

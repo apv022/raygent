@@ -94,6 +94,10 @@ jobs:
       - name: Prepare optional Linux x64 speech helper for embedding
         working-directory: raygent
         run: sh scripts/voice/build-helper.sh
+      # The pinned Sol packager still checks the retired Whisper layout.
+      # Apply only the Raygent voice checks, failing closed on upstream drift.
+      - name: Verify TinyASR instead of legacy model files during packaging
+        run: git -C sol apply "$GITHUB_WORKSPACE/raygent/scripts/release/tinyasr.patch"
       - name: Check, package, sign, verify draft and publish
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}

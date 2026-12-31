@@ -11,13 +11,11 @@ import (
 	"time"
 )
 
-// fakePayload lays out a payload whose whisper-cli is a shell script. The
-// script records its arguments and then runs body with $OF set to the
-// output prefix whisper.cpp would write to.
+// A test double for the line header and bounded binary body protocol.
 func fakePayload(t *testing.T, body string) (Engine, string) {
 	t.Helper()
 	dir := t.TempDir()
-	for _, f := range []string{"ggml-tiny.en-q5_1.bin", "voice.onnx", "voice.onnx.json", "piper/piper"} {
+	for _, f := range []string{"voice.onnx", "voice.onnx.json", "piper/piper"} {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, f)), 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -26,14 +24,11 @@ func fakePayload(t *testing.T, body string) (Engine, string) {
 		}
 	}
 	args := filepath.Join(dir, "args")
-	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + args + "\nOF=\nwhile [ $# -gt 0 ]; do [ \"$1\" = -of ] && OF=$2; shift; done\n" + body + "\n"
-	if err := os.MkdirAll(filepath.Join(dir, "whisper"), 0700); err != nil {
+	script := "#!/bin/sh\nwhile read -r mode n names; do\nhead -c $n >/dev/null\necho \"$mode $n $names\" > '" + args + "'\n" + body + "\ndone\n"
+	if err := os.WriteFile(filepath.Join(dir, "tinyasr"), []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "whisper", "whisper-cli"), []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
-	return Engine{Dir: dir, Portable: true, PreviewTimeout: 2 * time.Second, FinalTimeout: 2 * time.Second, SlotWait: 3 * time.Second}, args
+	return Engine{Dir: dir, PreviewTimeout: 2 * time.Second, FinalTimeout: 2 * time.Second, SlotWait: 3 * time.Second}, args
 }
 
 func testWAV(seconds float64) []byte {
@@ -69,17 +64,8 @@ func readArgs(t *testing.T, path string) []string {
 	return strings.Split(strings.TrimSpace(string(b)), "\n")
 }
 
-func has(args []string, flag string) bool {
-	for _, a := range args {
-		if a == flag {
-			return true
-		}
-	}
-	return false
-}
-
 func TestEngineArgumentsAndCleanup(t *testing.T) {
-	e, argsFile := fakePayload(t, `printf ', How many folders are in my Sol Drive?\n How many folders are in my Sol Drive?\n' > "$OF.txt"`)
+	e, argsFile := fakePayload(t, `printf ', How many folders are in my Sol Drive? How many folders are in my Sol Drive?\n'`)
 	ctx := context.Background()
 	out, err := e.Voice(ctx, Request{Op: "transcribe", WAV: testWAV(2), Terms: []string{"Jarvis", "bad;term"}})
 	if err != nil || out.Text != "How many folders are in my SolDrive?" {
@@ -87,26 +73,30 @@ func TestEngineArgumentsAndCleanup(t *testing.T) {
 	}
 	args := readArgs(t, argsFile)
 	joined := strings.Join(args, " ")
-	if has(args, "-nt") || !has(args, "--prompt") || !strings.Contains(joined, "Jarvis, Raygent, SolDrive") || strings.Contains(joined, "bad;term") || has(args, "-bs") {
-		t.Fatalf("final args: %q", args)
+	if !strings.HasPrefix(joined, "F 64000 Jarvis, Raygent, SolDrive") || strings.Contains(joined, "bad;term") {
+		t.Fatal(args)
 	}
-	if _, err = e.Voice(ctx, Request{Op: "transcribe", WAV: testWAV(2), Preview: true, Terms: []string{"Jarvis"}}); err != nil {
-		t.Fatal(err)
-	}
-	args = readArgs(t, argsFile)
-	if has(args, "-nt") || has(args, "--prompt") || !has(args, "-bs") || !has(args, "-nf") {
-		t.Fatalf("preview args: %q", args)
-	}
-	// The audio context follows the clip length (50 steps a second + 128).
-	for i, a := range args {
-		if a == "-ac" && args[i+1] != "256" {
-			t.Fatalf("2 s clip ac %s", args[i+1])
+	q := Request{Op: "transcribe", Preview: true, Terms: []string{"Jarvis"}, WAV: testWAV(1)}
+	for _, tc := range []struct {
+		mode string
+		pcm  []byte
+	}{
+		{"P 32000", q.WAV}, {"A 32000", append(append([]byte(nil), q.WAV...), make([]byte, 32000)...)}, {"P 96000", testWAV(3)},
+	} {
+		q.WAV = tc.pcm
+		binary.LittleEndian.PutUint32(q.WAV[4:], uint32(len(q.WAV)-8))
+		binary.LittleEndian.PutUint32(q.WAV[40:], uint32(len(q.WAV)-44))
+		if _, err := e.Voice(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+		if got := readArgs(t, argsFile)[0]; got != tc.mode {
+			t.Fatalf("got %q, want %s", got, tc.mode)
 		}
 	}
 }
 
 func TestEngineMissingProvider(t *testing.T) {
-	e := Engine{Dir: t.TempDir(), Portable: true}
+	e := Engine{Dir: t.TempDir()}
 	st, err := e.Voice(context.Background(), Request{Op: "status"})
 	if err != nil || st.Ready || st.Error != errMissing.Error() {
 		t.Fatalf("status: %+v %v", st, err)
@@ -118,11 +108,11 @@ func TestEngineMissingProvider(t *testing.T) {
 
 func TestEngineFailureFreesSlot(t *testing.T) {
 	e, _ := fakePayload(t, `exit 3`)
-	if _, err := e.Voice(context.Background(), Request{Op: "transcribe", WAV: testWAV(1)}); err == nil || err.Error() != "Local transcription failed." {
+	if _, err := e.Voice(context.Background(), Request{Op: "transcribe", WAV: testWAV(1)}); err == nil || !strings.Contains(err.Error(), "TinyASR") {
 		t.Fatalf("crash: %v", err)
 	}
 	// A failed run must not keep the host's slot.
-	ok, _ := fakePayload(t, `echo hello > "$OF.txt"`)
+	ok, _ := fakePayload(t, `echo hello`)
 	if out, err := ok.Voice(context.Background(), Request{Op: "transcribe", WAV: testWAV(1)}); err != nil || out.Text != "hello" {
 		t.Fatalf("after crash: %q %v", out.Text, err)
 	}
@@ -150,8 +140,8 @@ func TestEngineStallIsStopped(t *testing.T) {
 }
 
 func TestEngineSlotPreviewDropsFinalWaits(t *testing.T) {
-	slow, _ := fakePayload(t, `sleep 0.6; echo first > "$OF.txt"`)
-	fast, _ := fakePayload(t, `echo final words > "$OF.txt"`)
+	slow, _ := fakePayload(t, `sleep 0.6; echo first`)
+	fast, _ := fakePayload(t, `echo final words`)
 	done := make(chan error, 1)
 	go func() {
 		_, err := slow.Voice(context.Background(), Request{Op: "transcribe", WAV: testWAV(1)})
@@ -179,11 +169,11 @@ func TestEngineSlotPreviewDropsFinalWaits(t *testing.T) {
 }
 
 func TestEngineRejectsLoopAndNonSpeech(t *testing.T) {
-	e, _ := fakePayload(t, `printf '[BLANK_AUDIO]\n' > "$OF.txt"`)
+	e, _ := fakePayload(t, `printf '[BLANK_AUDIO]\n'`)
 	if out, err := e.Voice(context.Background(), Request{Op: "transcribe", WAV: testWAV(1)}); err != nil || out.Text != "" {
 		t.Fatalf("silence: %q %v", out.Text, err)
 	}
-	e, _ = fakePayload(t, `yes 4 | head -40 | tr '\n' ' ' > "$OF.txt"`)
+	e, _ = fakePayload(t, `yes 4 | head -40 | tr '\n' ' '; echo`)
 	if _, err := e.Voice(context.Background(), Request{Op: "transcribe", WAV: testWAV(1)}); err == nil {
 		t.Fatal("loop accepted")
 	}
@@ -206,7 +196,7 @@ func TestDecoderThreads(t *testing.T) {
 }
 
 // TestRealEngineSolDrive runs the extracted release payload end to end:
-// Piper says APV's failing request, and the bundled whisper.cpp must hear
+// Piper says APV's failing request, and the bundled TinyASR must hear
 // "SolDrive" once, without the repeated sentence the old -nt flag caused.
 //
 //	RAYGENT_VOICE_PAYLOAD=/path/to/raygent-app/voice go test ./internal/voice -run RealEngine -v
@@ -222,6 +212,13 @@ func TestRealEngineSolDrive(t *testing.T) {
 		t.Fatal(err)
 	}
 	wav := resample16k(t, spoken.WAV)
+	// Start a session on an actual prefix, then extend it through the same
+	// production path used by browser snapshots.
+	head := wavSamples((len(wav) - 44) / 4)
+	copy(head[44:], wav[44:])
+	if _, err := e.Voice(ctx, Request{Op: "transcribe", WAV: head, Preview: true}); err != nil {
+		t.Fatal(err)
+	}
 	for _, preview := range []bool{true, false} {
 		start := time.Now()
 		out, err := e.Voice(ctx, Request{Op: "transcribe", WAV: wav, Preview: preview})
@@ -273,7 +270,7 @@ func resample16k(t *testing.T, b []byte) []byte {
 }
 
 func TestDigitalSilence(t *testing.T) {
-	e, args := fakePayload(t, `echo heard > "$OF.txt"`)
+	e, args := fakePayload(t, `echo heard`)
 	q := Request{Op: "transcribe", WAV: wavSamples(48000)}
 	for _, preview := range []bool{true, false} {
 		q.Preview = preview
@@ -294,7 +291,7 @@ func TestLocalSTTSelection(t *testing.T) {
 	for _, mode := range []string{"tiny", "auto", "", "unknown"} {
 		t.Setenv("RAYGENT_STT", mode)
 		e := localEngine()
-		if e.TinyOnly != (mode == "tiny") || e.Portable {
+		if e.Dir != "" || e.Threads != 0 {
 			t.Fatalf("unexpected STT selection for %q", mode)
 		}
 	}
@@ -302,7 +299,7 @@ func TestLocalSTTSelection(t *testing.T) {
 
 // Making the next sentence into sound must not delay hearing an interruption, or the reverse.
 func TestHearingAndSpeakingDoNotWaitForEachOther(t *testing.T) {
-	e, _ := fakePayload(t, `echo stop > "$OF.txt"`)
+	e, _ := fakePayload(t, `echo stop`)
 	if err := os.WriteFile(filepath.Join(e.Dir, "piper", "piper"), []byte("#!/bin/sh\nOUT=\nwhile [ $# -gt 0 ]; do [ \"$1\" = --output_file ] && OUT=$2; shift; done\nsleep 1.5\nhead -c 100 /dev/zero | tr '\\000' 'x' > \"$OUT.x\"\nprintf 'RIFF0000WAVE' > \"$OUT\"\ncat \"$OUT.x\" >> \"$OUT\"\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -319,5 +316,27 @@ func TestHearingAndSpeakingDoNotWaitForEachOther(t *testing.T) {
 	}
 	if err := <-said; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestLegacyPayloadAndBoundedOutput(t *testing.T) {
+	e, _ := fakePayload(t, "head -c 9000 /dev/zero; echo")
+	q := Request{Op: "transcribe", WAV: testWAV(1)}
+	if _, err := e.Voice(t.Context(), q); err == nil {
+		t.Fatal("accepted oversized output")
+	}
+	if err := os.Remove(filepath.Join(e.Dir, "tinyasr")); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(e.Dir, "ggml-tiny.en-q5_1.bin")
+	if err := os.WriteFile(old, []byte("legacy"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("RAYGENT_STT", "tiny")
+	if _, err := e.Voice(t.Context(), q); !errors.Is(err, errMissing) {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(old); err != nil || string(b) != "legacy" {
+		t.Fatal("legacy model changed")
 	}
 }
