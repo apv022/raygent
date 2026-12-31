@@ -47,7 +47,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         match mode {
             "F" => {
                 let mut f = Transcription::new(&m,"en",4)?;
-                f.set_context(&[(prompt,1.)],0.);
+                // This is a bounded list from voice.Prompt, not prose. Include
+                // spoken spacing variants already recognized by voice.Canonical.
+                let mut names: Vec<_> = prompt.trim_end_matches('.').split(", ").collect();
+                names.extend(["Sol Drive", "Ray Gent"]);
+                f.set_context_phrases(&names, 3.5);
                 for chunk in pcm.chunks(16000) {
                     f.push(chunk);
                     for words in f.by_ref() { append(&mut text,words); }

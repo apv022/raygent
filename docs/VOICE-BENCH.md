@@ -48,7 +48,7 @@ No installer runs at recognition time. See [source review](../third_party/tinyas
 
 The one English helper embeds a 38,257,705-byte en-ru-uk pack plus
 2,204,103-byte Silero VAD. Their combined gzip downloads are 35,337,796
-bytes. The stripped Linux x86-64 executable measured 41,864,744 bytes
+bytes. The initial stripped Linux x86-64 executable measured 41,864,744 bytes
 including weights. The previous two model files alone were 91,887,166
 bytes. Piper and optional Kokoro are independent.
 
@@ -60,10 +60,17 @@ audio resets it. Finals always use full-context recognition. Neither the
 browser nor the Android client runs the model locally when paired to a
 desktop runner. No audio is written by the STT helper.
 
-One shared Xeon Platinum 8573C run used 20 synthetic US/UK English clips
+An initial comparison at 8feeecb on a shared Xeon Platinum 8573C used 20 synthetic US/UK English clips
 (108.54 s, 284 words) over loopback HTTP. The v0.3.35 and TinyASR runs
 scored 7.39% vs 6.34% WER, 3.26% vs 3.50% CER, and 5/8 vs 4/8 exact
 clean commands. Six noisy copies at 10 dB scored 11.43% vs 4.29% WER.
 Median warm final request time was 2.40 vs 0.179 s and aggregate RTF
 was 0.570 vs 0.053. Cloud load varied. These numbers are neither a
 hardware forecast nor evidence of general accuracy gains.
+
+Finals use explicit vocabulary phrases with a 3.5 beam-search bonus,
+including the spoken spacing variants Sol Drive and Ray Gent. This
+adjustment followed a missed SolDrive on a macOS ARM64 Piper recording.
+The initial figures above predate that change. The prompt is still
+limited to the built-in vocabulary and sanitized display name. No
+phonetic substitutions are applied to the returned transcript.
