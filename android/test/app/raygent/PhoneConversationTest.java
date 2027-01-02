@@ -117,21 +117,34 @@ public final class PhoneConversationTest {
                     }
                 }
                 public void pause() { listening = false; }
-                public void play(byte[] pcm) throws Exception {
+                int frames, drains;
+                public void flush() {
+                    if (plays == 1 && (frames != 1 || drains != 0)) throw new AssertionError("did not cut pending audio");
+                    if (plays == 2 && (frames != 4 || drains != 1)) throw new AssertionError("missing PCM or drain");
+                    frames = 0;
+                    i = 0;
+                }
+                public void drain(int generation) {
+                    if (plays != 2 || frames != 4 || generation != link.generation) throw new AssertionError("stale playback");
+                    drains++;
+                    call.stop();
+                }
+                public void play(byte[] pcm, int generation) throws Exception {
                     if (listening || i < 90 || pcm.length != 3200 || pcm[0] != 42) throw new AssertionError("bad playback");
                     if (!"Speaking".equals(call.phase())) throw new AssertionError(call.phase());
-                    i = 0;
+                    if (++frames > 1) return;
                     if (++plays == 1) {
                         // A new observer after a renderer gap must see the same generation.
                         Thread.sleep(1100);
                         String snapshot = status(origin);
                         if (lost.get() || !snapshot.contains(id) || !snapshot.contains("fixture-chat")) throw new AssertionError(snapshot);
-                    } else call.stop();
+                        link.interruptSpeech();
+                    }
                 }
             }, link);
         } finally { link.close(); }
         monitor.join(3000);
         if (!lost.get() || !status(origin).contains("\"control_connected\":false")) throw new AssertionError("still active");
-        System.out.println("Two native PCM turns, status rejoin and End passed");
+        System.out.println("Native PCM, interrupt, rejoin, four-frame reply, drain and End passed");
     }
 }

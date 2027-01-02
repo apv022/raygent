@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Exercise the actual release decision with ONE changed path per push.
+# Use a temporary Git repository so this never modifies a checkout or index.
+set -euo pipefail
+check=$(cd "$(dirname "$0")" && pwd)/changed
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+cd "$tmp"
+git init -q
+git config user.name 'Release path fixture'
+git config user.email 'test@example.invalid'
+git -c commit.gpgsign=false commit -qm base --allow-empty
+n=0
+for item in \
+    'true internal/voice/phonon/catalog.go' \
+    'true third_party/phonon/SHA256SUMS' \
+    'true third_party/phonon/Cargo.lock' \
+    'true third_party/phonon/src/main.rs' \
+    'true third_party/phonon/ptts/src/loader.rs' \
+    'true third_party/phonon/vendor/test.crate' \
+    'true scripts/voice/build-tts.sh' \
+    'true scripts/voice/fetch.sh' \
+    'true scripts/voice/tinyasr.rs' \
+    'true docs/VOICE-NOTICES.md' \
+    'false ui/test/shell/shell.test.js' \
+    'false internal/voice/tts_test.go' \
+    'false TASKS.md'; do
+  read -r expected file <<<"$item"
+  prior="v0.0.$((++n))"
+  git tag "$prior"
+  mkdir -p "$(dirname "$file")"
+  echo fixture >"$file"
+  git add "$file"
+  git -c commit.gpgsign=false commit -qm "$file"
+  actual=$(bash "$check" "$prior" HEAD^ HEAD)
+  echo "$file $actual"
+  [[ $actual == "changed=$expected" ]]
+done

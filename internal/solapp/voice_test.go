@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"github.com/apv022/raygent/internal/fakecore"
 	"github.com/apv022/raygent/internal/voice"
+	"github.com/apv022/raygent/internal/voice/phonon"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -19,7 +20,10 @@ type voiceCore struct {
 
 func (c *voiceCore) Voice(_ context.Context, q voice.Request) (voice.Result, error) {
 	c.seen = q
-	return voice.Result{Ready: true, Text: "heard you", WAV: []byte("fake playback")}, nil
+	if q.PCM != nil {
+		return voice.Result{}, q.PCM([]byte{42, 0})
+	}
+	return voice.Result{Ready: true, Text: "heard you"}, nil
 }
 
 func TestVoiceHTTP(t *testing.T) {
@@ -51,12 +55,26 @@ func TestVoiceHTTP(t *testing.T) {
 		t.Fatalf("cross-site: %d", w.Code)
 	}
 	w = request(http.MethodPost, "speak", "application/json", "same-origin", raw, true)
-	if w.Code != 200 || c.seen.Text != "play this" || c.seen.Binding != "runner-fixture" || w.Header().Get("Content-Type") != "audio/wav" {
+	if w.Code != 200 || c.seen.Text != "play this" || c.seen.Binding != "runner-fixture" || w.Header().Get("Content-Type") != "application/vnd.raygent.pcm" || !w.Flushed || !bytes.Equal(w.Body.Bytes(), []byte{2, 0, 0, 0, 42, 0, 0, 0, 0, 0}) {
 		t.Fatalf("speak: %d %s", w.Code, w.Body)
 	}
-	w = request(http.MethodPost, "speak", "application/json", "same-origin", []byte(`{"text":"hello","engine":"kokoro"}`), true)
-	if w.Code != 200 || c.seen.Engine != "kokoro" {
-		t.Fatal("lost selected engine")
+
+	for _, old := range []string{"piper", "kokoro"} {
+		w = request(http.MethodPost, "speak", "application/json", "same-origin", []byte(`{"text":"hello","engine":"`+old+`"}`), true)
+		if w.Code != 200 || c.seen.Selection != phonon.Default() {
+			t.Fatal(old, "did not migrate to Toby")
+		}
+	}
+	for _, bad := range []string{
+		`{"text":"hello","engine":"unavailable"}`,
+		`{"text":"hello","engine":"piper","model":"31m-en","voice":"D6COLz20Hw7uh3UK"}`,
+		`{"text":"hello","model":"40m-fr","voice":"dME3IWyZBvmh1n1q"}`,
+		`{"text":"hello","voice":"../file"}`,
+		`{"text":"hello"}{}`,
+	} {
+		if w := request(http.MethodPost, "speak", "application/json", "same-origin", []byte(bad), true); w.Code != 400 {
+			t.Fatalf("invalid speech request %q: %d", bad, w.Code)
+		}
 	}
 	b := make([]byte, 46)
 	copy(b, "RIFF")

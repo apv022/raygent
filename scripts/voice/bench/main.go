@@ -1,6 +1,6 @@
 // Command bench measures Raygent's speech-to-text path on synthetic audio.
 //
-// It synthesizes a fixed corpus with the bundled Piper voice and, when
+// It synthesizes a fixed corpus with the bundled Phonon voice and, when
 // installed, espeak-ng; mixes noise and overlapping speech at fixed SNRs;
 // builds interruption and silence clips; then replays every clip through
 // a faithful copy of the browser call's endpointing (ui/voice-audio.js)
@@ -89,7 +89,7 @@ type outcome struct {
 }
 
 func main() {
-	voiceDir := flag.String("voice", "", "Raygent voice payload directory (contains tinyasr, piper/, models)")
+	voiceDir := flag.String("voice", "", "Raygent voice payload directory (contains tinyasr, phonon, models)")
 	out := flag.String("out", "", "private work and result directory (default: new temp directory)")
 	only := flag.String("candidates", "", "comma-separated candidate names (default all)")
 	limit := flag.Int("limit", 0, "use only the first N corpus lines (0: all)")
@@ -222,11 +222,20 @@ func synth(voiceDir, work, who string, u utterance) ([]float64, error) {
 	raw := filepath.Join(dir, u.ID+".raw.wav")
 	var cmd *exec.Cmd
 	switch who {
-	case "piper":
-		p := filepath.Join(voiceDir, "piper")
-		cmd = exec.Command(filepath.Join(p, "piper"), "--model", filepath.Join(voiceDir, "voice.onnx"), "--output_file", raw)
-		cmd.Env = append(os.Environ(), "LD_LIBRARY_PATH="+p)
-		cmd.Stdin = strings.NewReader(u.Text + "\n")
+	case "phonon":
+		f, err := os.Create(raw)
+		if err != nil {
+			return nil, err
+		}
+		_, err = (voice.Engine{Dir: voiceDir}).Voice(context.Background(), voice.Request{Op: "speak", Text: u.Text, PCM: func(p []byte) error { _, err := f.Write(p); return err }})
+		closeErr := f.Close()
+		if err != nil {
+			return nil, err
+		}
+		if closeErr != nil {
+			return nil, closeErr
+		}
+		cmd = exec.Command("sox", "-t", "raw", "-r", "24000", "-c", "1", "-b", "16", "-e", "signed-integer", "-L", raw, "-r", "16000", final)
 	case "scotland":
 		cmd = exec.Command("espeak-ng", "-v", "en-gb-scotland", "-s", "165", "-w", raw, u.Text)
 	case "espeak":
@@ -235,8 +244,10 @@ func synth(voiceDir, work, who string, u utterance) ([]float64, error) {
 	if b, err := cmd.CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("%s %s: %v %s", who, u.ID, err, b)
 	}
-	if b, err := exec.Command("sox", raw, "-r", "16000", "-c", "1", "-b", "16", "-e", "signed-integer", final).CombinedOutput(); err != nil {
-		return nil, fmt.Errorf("sox: %v %s", err, b)
+	if who != "phonon" {
+		if b, err := exec.Command("sox", raw, "-r", "16000", "-c", "1", "-b", "16", "-e", "signed-integer", final).CombinedOutput(); err != nil {
+			return nil, fmt.Errorf("sox: %v %s", err, b)
+		}
 	}
 	os.Remove(raw)
 	return readWAV(final)
@@ -368,7 +379,7 @@ func shape(speech []float64) ([]float64, float64, float64) {
 }
 
 func buildClips(voiceDir, work string, corpus []utterance, conds []string, scottish bool) ([]clip, error) {
-	voices := []string{"piper"}
+	voices := []string{"phonon"}
 	if _, err := exec.LookPath("espeak-ng"); err == nil {
 		voices = append(voices, "espeak")
 	}

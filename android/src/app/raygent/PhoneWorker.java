@@ -73,29 +73,50 @@ final class PhoneWorker extends Thread implements VoiceService.Owner {
         }
 
         public void pause() { mic.stop(); }
-        public void close() { mic.release(); }
+        static final int PLAY_RATE = PhoneConversation.PLAY_RATE;
+        final int size = Math.max(PhoneConversation.BUFFER_BYTES, AudioTrack.getMinBufferSize(PLAY_RATE, AudioFormat.CHANNEL_OUT_MONO, PCM));
+        AudioTrack speaker;
+        int written;
 
-        public void play(byte[] pcm) throws Exception {
-            int output = AudioFormat.CHANNEL_OUT_MONO;
-            int size = Math.max(3840, AudioTrack.getMinBufferSize(RATE, output, PCM));
-            AudioTrack speaker = new AudioTrack(AudioManager.STREAM_MUSIC, RATE, output, PCM, size, AudioTrack.MODE_STREAM);
-            try {
-                if (pcm.length < size) pcm = java.util.Arrays.copyOf(pcm, size);
-                long deadline = SystemClock.elapsedRealtime() + 3000 + pcm.length / 32;
+        public void close() {
+            try { flush(); } finally { mic.release(); }
+        }
+
+        public void play(byte[] pcm, int generation) throws Exception {
+            if (speaker == null) {
+                speaker = new AudioTrack(AudioManager.STREAM_MUSIC, PLAY_RATE, AudioFormat.CHANNEL_OUT_MONO,
+                    PCM, size, AudioTrack.MODE_STREAM);
+                if (speaker.getState() != AudioTrack.STATE_INITIALIZED) throw new IllegalStateException();
                 speaker.play();
-                int offset = 0;
-                while (call.active() && speaker.getPlaybackHeadPosition() < pcm.length/2) {
-                    if (SystemClock.elapsedRealtime() >= deadline) throw new IllegalStateException();
-                    if (offset < pcm.length) {
-                        int n = speaker.write(pcm, offset, pcm.length-offset, AudioTrack.WRITE_NON_BLOCKING);
-                        if (n < 0) throw new IllegalStateException();
-                        offset += n;
-                    }
-                    Thread.sleep(5);
-                }
-            } finally {
-                try { speaker.pause(); speaker.flush(); } finally { speaker.release(); }
             }
+            long deadline = SystemClock.elapsedRealtime() + 3000;
+            for (int offset = 0; offset < pcm.length && call.active() && generation == link.generation;) {
+                if (SystemClock.elapsedRealtime() >= deadline) throw new IllegalStateException();
+                int n = speaker.write(pcm, offset, pcm.length - offset, AudioTrack.WRITE_NON_BLOCKING);
+                if (n < 0) throw new IllegalStateException();
+                offset += n;
+                written += n;
+                if (n == 0) Thread.sleep(5);
+            }
+        }
+
+        public void drain(int generation) throws Exception {
+            if (speaker == null) return;
+            // A very short final utterance may not have reached the platform's
+            // start threshold. Never pad individual codec frames.
+            int minimum = speaker.getBufferSizeInFrames() * 2;
+            if (written < minimum) play(new byte[minimum - written], generation);
+            long deadline = SystemClock.elapsedRealtime() + 3000;
+            while (call.active() && generation == link.generation && speaker.getPlaybackHeadPosition() < written/2) {
+                if (SystemClock.elapsedRealtime() >= deadline) throw new IllegalStateException();
+                Thread.sleep(5);
+            }
+        }
+
+        public void flush() {
+            if (speaker == null) return;
+            try { speaker.pause(); speaker.flush(); }
+            finally { speaker.release(); speaker = null; written = 0; }
         }
     }
 }

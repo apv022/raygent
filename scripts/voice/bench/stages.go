@@ -9,11 +9,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-
 	"path/filepath"
-
 	"sort"
-
 	"time"
 
 	"github.com/apv022/raygent/internal/fakecore"
@@ -54,7 +51,7 @@ func stages(voiceDir string, clips []clip, n int) error {
 	type row struct{ http, pair, upload float64 }
 	var rows []row
 	for _, cl := range clips {
-		if cl.Cond != "clean" || cl.Voice != "piper" || len(rows) == n {
+		if cl.Cond != "clean" || cl.Voice != "phonon" || len(rows) == n {
 			continue
 		}
 		// What the browser uploads: lead-in, speech and the 960 ms quiet tail.
@@ -87,7 +84,7 @@ func stages(voiceDir string, clips []clip, n int) error {
 		rows = append(rows, r)
 	}
 	if len(rows) == 0 {
-		return fmt.Errorf("no clean Piper clips")
+		return fmt.Errorf("no clean Phonon clips")
 	}
 	med := func(f func(row) float64) float64 {
 		var x []float64
@@ -97,7 +94,7 @@ func stages(voiceDir string, clips []clip, n int) error {
 		sort.Float64s(x)
 		return x[len(x)/2]
 	}
-	fmt.Printf("\n## Stage timings, final transcription (median of %d clean Piper commands)\n\n", len(rows))
+	fmt.Printf("\n## Stage timings, final transcription (median of %d clean Phonon commands)\n\n", len(rows))
 	fmt.Println("| stage | ms |\n|---|---|")
 	fmt.Printf("| upload size (KiB, not time) | %.0f |\n", med(func(r row) float64 { return r.upload }))
 	fmt.Printf("| HTTP voice handler, same host (wall) | %.0f |\n", med(func(r row) float64 { return r.http }))

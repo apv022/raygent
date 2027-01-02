@@ -15,6 +15,7 @@ import (
 	"github.com/apv022/raygent/internal/core"
 	"github.com/apv022/raygent/internal/remote"
 	"github.com/apv022/raygent/internal/version"
+	"github.com/apv022/raygent/internal/voice"
 	"golang.org/x/sys/unix"
 )
 
@@ -148,6 +149,20 @@ func Serve(ctx context.Context, c core.Core, managed bool) (func(), error) {
 // Connect prefers the managed app. A configured but stopped managed app never forks history
 // into standalone Raygent. Standalone behavior is otherwise unchanged.
 func Connect(ctx context.Context) (*remote.Client, remote.Info, error) {
+	return connect(ctx, true)
+}
+
+// ConnectVoice returns only the same user's speech endpoint. Browsing and
+// auditioning local voices does not require a chat model or credentials.
+func ConnectVoice(ctx context.Context) (func(context.Context, voice.Request) (voice.Result, error), error) {
+	c, _, err := connect(ctx, false)
+	if err != nil || c == nil {
+		return nil, err
+	}
+	return c.TerminalVoice, nil
+}
+
+func connect(ctx context.Context, chat bool) (*remote.Client, remote.Info, error) {
 	var empty remote.Info
 	dir, err := socketDir()
 	if err != nil {
@@ -212,7 +227,7 @@ func Connect(ctx context.Context) (*remote.Client, remote.Info, error) {
 		if info.Version != version.Version {
 			return nil, empty, fmt.Errorf("Raygent terminal version %s differs from the running app %s; run the binary from your Sol app install (see Headless server in the README)", version.Version, info.Version)
 		}
-		if !info.ModelConfigured || remote.State(info, nil) != remote.StateReady {
+		if (chat && !info.ModelConfigured) || remote.State(info, nil) != remote.StateReady {
 			return nil, empty, errors.New("configure or select the model runner in Raygent before starting a terminal session")
 		}
 		return remote.NewClient(dial, info.Node), info, nil

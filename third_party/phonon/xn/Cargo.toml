@@ -1,0 +1,28 @@
+# Modified for Raygent. See third_party/phonon/README.md.
+[package]
+name = "xn"
+version = "0.2.16"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[dependencies.byteorder]
+version = "1"
+
+[dependencies.gemm]
+version = "0.20.2"
+package = "xn-gemm"
+default-features = false
+features = ["std"]
+
+[dependencies.half]
+version = "2.7.1"
+features = ["num-traits"]
+
+[dependencies.libm]
+version = "0.2"
+
+[dependencies.num-traits]
+version = "0.2.19"
+
+[dependencies.thiserror]
+version = "2.0.17"

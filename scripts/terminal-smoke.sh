@@ -8,15 +8,24 @@ mockpid=
 sol_started=
 cleanup() {
   if [ -n "$sol_started" ]; then "$D/sol-bin" stop >/dev/null 2>&1 || true; fi
-  for p in "$mockpid"; do
-    if [ -n "$p" ]; then kill "$p" 2>/dev/null || true; wait "$p" 2>/dev/null || true; fi
-  done
+  if [ -n "$mockpid" ]; then
+    kill "$mockpid" 2>/dev/null || true
+    wait "$mockpid" 2>/dev/null || true
+  fi
   rm -rf "$D"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-make package VERSION=0.0.0-terminal-smoke
+if [ -n "${RAYGENT_TEST_PACKAGE:-}" ]; then
+  pkg=$RAYGENT_TEST_PACKAGE
+  test -x "$pkg/voice/phonon"
+  version=0.0.0
+else
+  version=0.0.0-terminal-smoke
+  make package VERSION="$version"
+  pkg="$PWD/build/raygent-app"
+fi
 go build -o "$D/mock" ./cmd/raygent-mockllm
 if [ -n "${RAYGENT_TEST_SOL_BIN:-}" ]; then
   cp "$RAYGENT_TEST_SOL_BIN" "$D/sol-bin"
@@ -40,10 +49,8 @@ with socket.socket() as a, socket.socket() as b:
     print(a.getsockname()[1], b.getsockname()[1])
 PY
 )
-set -- $ports
-mock=$1
-port=$2
-pkg="$PWD/build/raygent-app"
+mock=${ports% *}
+port=${ports#* }
 data="$SOL_DIR/appdata/raygent"
 SOL_APP_DATA="$data" "$pkg/raygent" init >/dev/null
 cat >>"$data/agent/config.toml" <<CONFIG
@@ -70,10 +77,26 @@ managed="$SOL_DIR/apps/raygent/raygent"
 test "$(readlink "$HOME/.local/bin/raygent")" = "$managed"
 test ! -e "$HOME/.local/bin/agent"
 test ! -L "$HOME/.local/bin/agent"
-test "$(raygent --version)" = "raygent 0.0.0-terminal-smoke"
+test "$(raygent --version)" = "raygent $version"
 test "$(raygent --version)" = "$("$managed" --version)"
-"$D/sol-bin" do raygent.status --json >"$D/status.json"
-grep -q '0.0.0-terminal-smoke' "$D/status.json"
+"$D/sol-bin" "do" raygent.status --json >"$D/status.json"
+grep -Fq "$version" "$D/status.json"
+if [ -n "${RAYGENT_TEST_PACKAGE:-}" ]; then
+  # SSH must control this Sol app, not a second standalone configuration.
+  raygent voice list >"$D/voices"
+  grep -F '* dME3IWyZBvmh1n1q' "$D/voices"
+  raygent voice sample "Good morning." >"$D/toby"
+  raygent voice set Brooklyn
+  grep -Fq 'D6COLz20Hw7uh3UK' "$data/config/speech.json"
+  test ! -e "$XDG_CONFIG_HOME/raygent/speech.json"
+  raygent voice list >"$D/voices"
+  grep -F '* D6COLz20Hw7uh3UK' "$D/voices"
+  raygent voice sample "Good morning." >"$D/brooklyn"
+  test -s "$D/toby"
+  test -s "$D/brooklyn"
+  if cmp -s "$D/toby" "$D/brooklyn"; then exit 1; fi
+  printf '%s\n' 'PASS: managed voice selection, same app settings, distinct streamed samples'
+fi
 raygent run "Headless script fixture" </dev/null | grep -q 'mock model'
 python3 - <<'PY'
 import errno
@@ -130,7 +153,7 @@ finally:
         p.wait()
     os.close(master)
 PY
-"$D/sol-bin" do raygent.sessions --json >"$D/sessions.json"
+"$D/sol-bin" "do" raygent.sessions --json >"$D/sessions.json"
 grep -qi 'Terminal PTY fixture' "$D/sessions.json"
 grep -qi 'Headless script fixture' "$D/sessions.json"
 printf '%s\n' 'PASS: one package, same version, real PTY, noninteractive CLI, shared web history'

@@ -15,7 +15,7 @@ jobs:
           - {target: darwin-amd64, runner: macos-15-intel}
           - {target: darwin-arm64, runner: macos-15}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v6
         with:
@@ -24,21 +24,105 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - name: Build and smoke-test pinned voice engines
+      - name: Fetch and verify pinned voice inputs
         run: |
-          scripts/vendor-voice.sh out/voice
-          RAYGENT_VOICE_PAYLOAD="$PWD/out/voice" go test -count=1 ./internal/voice -run ^TestRealEngineSolDrive$
-          printf '%s\n' 'Raygent voice release smoke test.' |
-            out/voice/piper/piper --model out/voice/voice.onnx --output_file out/smoke.wav
-          test -s out/smoke.wav
+          go mod download
+          go mod verify
+          sh scripts/voice/fetch.sh out/inputs
+      - name: Build offline and smoke-test the native payload through Raygent
+        run: |
+          export GOPROXY=off GOWORK=off GOTOOLCHAIN=local
+          RAYGENT_VOICE_INPUTS="$PWD/out/inputs" scripts/vendor-voice.sh out/voice
+          go run ./scripts/voice/pack verify out/voice
+          RAYGENT_VOICE_PAYLOAD="$PWD/out/voice" go test -count=1 ./internal/voice -run '^TestReal(EngineSolDrive|Phonon)'
+          go test -c -o out/paired.test ./internal/appcore
+          RAYGENT_TEST_SPEECH=1 out/paired.test -test.run '^TestPairedPhononChoice$' -test.v
+          go test -c -o out/remote.test ./internal/remote
+          RAYGENT_TEST_SPEECH=1 out/remote.test -test.run '^TestPairedSpeechPack$'
+          CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o out/raygent ./cmd/raygent
+          sh scripts/voice/test-package.sh out
           # On a Mac, Podman's containers are Linux. The Raygent inside them travels in this folder.
           case ${{ matrix.target }} in darwin-*)
             CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w" -o out/voice/raygent-box ./cmd/raygent;;
           esac
-          tar -czf voice-${{ matrix.target }}.tar.gz -C out voice
+          COPYFILE_DISABLE=1 tar -czf voice-${{ matrix.target }}.tar.gz -C out voice
       - uses: actions/upload-artifact@v4
         with:
           name: voice-${{ matrix.target }}
           path: voice-${{ matrix.target }}.tar.gz
           if-no-files-found: error
           retention-days: 2
+
+  package:
+    needs: bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: raygent
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: apv022/sol
+          ref: 1513fe73b9846838373879d09408df487b67d338
+          path: sol
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: raygent/go.mod
+          cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: voice-*
+          path: voices
+          merge-multiple: true
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Check the Android client and the release browser
+        working-directory: raygent
+        run: |
+          "${ANDROID_HOME:?}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+          go mod download
+          go mod verify
+          SOL_BROWSER="$GITHUB_WORKSPACE/sol/scripts/test-firefox.sh" make browser-test
+          ABIS=arm64-v8a RAYGENT_VERSION=0.0.0 make apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging android/build/raygent.apk >apk-details
+          grep -Fx "native-code: 'arm64-v8a'" apk-details
+          sha256sum android/build/raygent.apk
+      - name: Verify four unsigned app bundles through the pinned Sol packager
+        run: |
+          git -C sol apply "$GITHUB_WORKSPACE/raygent/scripts/release/tinyasr.patch"
+          bash sol/scripts/release/test
+          sed -i -E 's/^( +"version": )"[^"]+"/\1"0.0.0"/' raygent/app.json
+          GOPROXY=off bash sol/scripts/release/standalone raygent 0.0.0
+          for target in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64; do
+            name="dist/raygent/raygent-app-$target.tar.gz"
+            tar -tzf "$name" >files
+            grep -Fx 'raygent-app/voice/phonon' files
+            grep -Fx 'raygent-app/voice/tinyasr' files
+            if grep -Ei 'piper|kokoro|onnxruntime|voice\.onnx|whisper' files; then exit 1; fi
+            mkdir "$target"
+            tar -xzf "$name" -C "$target"
+            app="$target/raygent-app"
+            grep -F '"version": "0.0.0"' "$app/app.json"
+            cmp "$app/raygent" "dist/raygent/raygent-$target"
+            test "$(find "$app/voice/31m-en/voices" -type f | wc -l)" -eq 42
+            case "$target" in
+              linux-amd64)  cpu='ELF 64-bit.*x86-64';;
+              linux-arm64)  cpu='ELF 64-bit.*aarch64';;
+              darwin-amd64) cpu='Mach-O 64-bit.*x86_64';;
+              darwin-arm64) cpu='Mach-O 64-bit.*arm64';;
+            esac
+            for binary in "$app/raygent" "$app/voice/phonon" "$app/voice/tinyasr"; do
+              test -x "$binary"
+              file -b "$binary" | grep -E "$cpu"
+            done
+            stat -c '%n %s bytes' "$name" "$app/voice/phonon"
+            sha256sum "$name" "$app/voice/phonon" "$app/voice/tinyasr"
+          done
+          cd linux-amd64
+          sh ../raygent/scripts/voice/test-package.sh raygent-app
+          RAYGENT_TEST_PACKAGE="$PWD/raygent-app" sh ../raygent/scripts/terminal-smoke.sh

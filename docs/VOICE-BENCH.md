@@ -18,7 +18,7 @@ The Android foreground service has its own [call lifecycle](../android/VOICE-LIF
 
 ## Reproduce
 
-Use a disposable directory and an extracted Linux x86-64 app package with its bundled Piper and TinyASR engines. Install SoX for corpus conversion. The optional second synthetic voice uses espeak-ng. The scripts make no external audio requests. The stages test uses a loopback HTTP server and an in-memory pair of owner devices.
+Use a disposable directory and an extracted Linux x86-64 app package with its bundled Phonon and TinyASR engines. Install SoX for corpus conversion. The optional second synthetic voice uses espeak-ng. The scripts make no external audio requests. The stages test uses a loopback HTTP server and an in-memory pair of owner devices.
 
 ```sh
 export RAYGENT_VOICE_PAYLOAD=/path/to/extracted/raygent-app/voice
@@ -50,7 +50,7 @@ The one English helper embeds a 38,257,705-byte en-ru-uk pack plus
 2,204,103-byte Silero VAD. Their combined gzip downloads are 35,337,796
 bytes. The initial stripped Linux x86-64 executable measured 41,864,744 bytes
 including weights. The previous two model files alone were 91,887,166
-bytes. Piper and optional Kokoro are independent.
+bytes. [Phonon synthesis](PHONON.md) has a separate process and queue.
 
 A runner starts the helper on demand and expires it after 30 idle seconds.
 One to four threads are selected at startup. Previews keep sending regular

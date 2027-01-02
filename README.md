@@ -108,21 +108,29 @@ copies credentials. An existing Sol app sign-in takes priority. When absent,
 the app can reuse a private CLI sign-in under the same user's default XDG
 config directory. Explicit config paths remain separate.
 
-### English speech
+### Listening and speaking
 
-Dictation and call previews use bundled TinyASR on the selected runner.
-[Upgrading from Whisper](docs/VOICE-BENCH.md#tinyasr-deployment-and-migration)
-requires a complete voice package. Existing models and settings are left intact.
+These instructions apply to builds after v0.3.36. Both the client and
+selected runner need the new streaming protocol.
 
-### Optional English speaking voice
+Dictation and calls use TinyASR on the selected runner. Phonon speaks calls and
+reads replies aloud. English starts with **Toby (British)**. In **Settings →
+Voice → Speaking voice**, choose a model and voice, tap **Preview**, then **Save voice**.
+The 15 British, 15 American and 12 character voices share one English model.
+Preview plays on this device without saving. The saved choice applies to
+read-aloud and new calls on this device, including Android hands-free calls.
 
-Piper is the default. On a Sol manager, select your Linux x64 runner
-under **Settings → Run tasks on**. In **Speaking voice**, choose
-**Install Kokoro** and check the computer name before confirming the
-optional download. Settings shows progress and reconnects if you reopen
-it. Once verified, select Kokoro from the voice list. Select Piper to
-switch back at any time. Both devices need the updated release.
-See [speech notices and storage](docs/VOICE-NOTICES.md).
+Install the **complete app package** on your runner. Earlier Piper and Kokoro
+choices start with Toby.
+Existing settings, downloaded files and chat data stay in place. Speech needs
+no package installation or download. The phone uses the runner's payload.
+
+From the same user’s terminal, use `raygent voice list`, `raygent voice set Brooklyn` or
+`raygent voice set 31m-en Toby`. `raygent voice sample 'Good morning.' > sample.pcm`
+writes 24 kHz mono signed 16-bit little-endian samples. The running app
+shares its voice and runner with the terminal. See [voice selection,
+offline packs and playback](docs/PHONON.md), [notices](docs/VOICE-NOTICES.md)
+and [upgrading from Whisper](docs/VOICE-BENCH.md#tinyasr-deployment-and-migration).
 
 ## Raygent on a headless server
 

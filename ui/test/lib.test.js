@@ -1,5 +1,6 @@
 // Tests for ui/lib.js: the timeline reducer, the markdown renderer and helpers. Run with
 // `make browser-test` (headless Firefox, no Node).
+import { PCMPlayer, readPCM } from '/pcm.js';
 import { test, assert } from '/kit/testing.js';
 import { Timeline, markdown, modeOf, artifactFileName, speakable, speechParts, agentName, agentIcon, spokenPrompt, unspoken, VOICE_TAG, runnerLabel, turnModel, clampPane, diffLines, changeGroups, taskChangeCount, handoff, fileBlock, splitAttachments, fileSize, artifactSegments, patchOf, Catalogs, pickerOptions, libraryTimeline, libraryPrompt, webLinks, needsYou } from '../lib.js';
 import { normal, specOf } from '/api-schedules.js';
@@ -94,7 +95,7 @@ test('speechParts keeps every word and breaks at spaces within the engine limit'
   assert.equal(parts.join(' '), text);
   assert.deepEqual(speechParts('  '), []);
   assert.deepEqual(speechParts('Sure, I can do that. ' + 'More words here. '.repeat(3)), ['Sure, I can do that.', 'More words here. '.repeat(3).trim()], 'the first sentence goes first');
-  assert.deepEqual(speechParts("The meeting starts at ten. Your notes are ready for review. We can go over the schedule together.", true), ["The meeting starts at ten.", "Your notes are ready for review.", "We can go over the schedule together."]);
+  assert.deepEqual(speechParts("The meeting starts at ten. Your notes are ready for review. We can go over the schedule together."), ["The meeting starts at ten.", "Your notes are ready for review. We can go over the schedule together."]);
   assert.deepEqual(speechParts('Hi. Then more.'), ['Hi. Then more.'], 'too short to split');
 });
 
@@ -426,4 +427,68 @@ test('a call\'s arguments read as short rows, and a hostile value stays text', (
 test('a chat needs the owner for an open question or a step an unattended run left', () => {
   assert.ok(needsYou({ state: 'confirming' }) && needsYou({ state: 'idle', waiting_approvals: [{}] }));
   assert.ok(!needsYou({ state: 'running' }));
+});
+
+test('framed PCM streams before EOF and rejects corrupt lengths, truncation and replay', async () => {
+  const headers = {'Content-Type':'application/vnd.raygent.pcm','X-Raygent-Sample-Rate':'24000'};
+  const ctrl = new AbortController();
+  let queue, first;
+  const ready = new Promise(resolve => { first = resolve; });
+  const stream = new ReadableStream({start(c) { queue = c; }});
+  const audio = [];
+  const reading = readPCM(new Response(stream, {headers}), ctrl.signal, p => { audio.push(...p); first(); });
+  for (const n of [2,0,0,0,7,8]) queue.enqueue(Uint8Array.of(n));
+  await ready;
+  assert.deepEqual(audio, [7,8]);
+  queue.enqueue(Uint8Array.of(2,0,0,0,9,10,0,0,0,0));
+  queue.close();
+  await reading;
+  assert.deepEqual(audio, [7,8,9,10]);
+  for (const broken of [[0,0,0,0], [1,0,0,0], [2,0,0,0,42], [2,0,0,0,1,0], [2,0,0,0,1,0,0,0,0,0,2], [2,15,0,0]]) {
+    let rejected = false;
+    try { await readPCM(new Response(Uint8Array.from(broken), {headers}), ctrl.signal, () => {}); }
+    catch { rejected = true; }
+    assert.ok(rejected);
+  }
+});
+
+test('playback uses the 24 kHz audio clock and cancels all scheduled blocks', async () => {
+  const times = [], samples = [], signal = new AbortController().signal;
+  let stopped = 0;
+  const clock = {
+    currentTime: 1,
+    createBuffer(channels, n, rate) {
+      assert.equal(rate, 24000);
+      const data = new Float32Array(n);
+      samples.push(data);
+      return {getChannelData: () => data};
+    },
+    createBufferSource: () => ({connect(){}, disconnect(){}, start(t){ times.push(t); }, stop(){ stopped++; }}),
+  };
+  const output = new PCMPlayer(clock);
+  for (let i=0; i<3; ++i) {
+    const b = new Uint8Array(3840);
+    b[1]=128;
+    await output.write(b, signal);
+    if (i < 2) assert.equal(times.length, 0);
+    clock.currentTime += i === 0 ? .23 : .04;
+  }
+  assert.equal(samples[0][0],-1);
+  assert.equal(times.length, 3);
+  assert.ok(Math.abs(times[2]-times[0]-0.16)<1e-6);
+  const finished = output.drain();
+  output.stop();
+  await finished;
+  assert.equal(stopped, 3);
+  const short = new Uint8Array([0,0,0,128]).subarray(2);
+  await output.write(short, signal);
+  output.stop();
+  await output.drain();
+  assert.equal(times.length, 3, 'stopping before priming discards the queued audio');
+  await output.write(short, signal);
+  const end = output.drain();
+  assert.equal(times.length, 4, 'a complete short phrase starts on drain');
+  assert.equal(samples[3][0], -1);
+  output.stop();
+  await end;
 });

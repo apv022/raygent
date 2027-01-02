@@ -1,0 +1,9 @@
+# Build the helper from the checked-in registry even with an empty CARGO_HOME.
+[net]
+offline = true
+
+[source.crates-io]
+replace-with = "pinned"
+
+[source.pinned]
+local-registry = "vendor"

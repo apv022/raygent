@@ -19,11 +19,50 @@ final class PhoneLink {
     private int sequence;
     private volatile long heartbeat;
     // What the runner sends while the call is open: speech to play, and what it is doing.
-    private final java.util.concurrent.LinkedBlockingQueue<byte[]> speech = new java.util.concurrent.LinkedBlockingQueue<>();
+    static final class Sound {
+        final byte[] pcm; // empty means drain
+        final int generation;
+        Sound(byte[] pcm, int generation) { this.pcm = pcm; this.generation = generation; }
+    }
+    private final java.util.concurrent.ArrayBlockingQueue<Sound> speech = new java.util.concurrent.ArrayBlockingQueue<>(64);
     volatile String phase = "Listening";
-    volatile int maxSeconds = 15;
+    volatile int maxSeconds = 15, generation;
+    private volatile boolean cutting;
 
-    byte[] speech() { return speech.poll(); }
+    Sound speech() { return speech.poll(); }
+    Sound next() throws InterruptedException {
+        return speech.poll(20, java.util.concurrent.TimeUnit.MILLISECONDS);
+    }
+
+    // The gesture invalidates audio immediately, even if synthesis is
+    // currently blocked on the paired runner. Wait for the server's cut
+    // before accepting new frames. Never resend a chat turn.
+    synchronized void interruptSpeech() {
+        if (closed || cutting || id == null) return;
+        cutting = true;
+        ++generation;
+        speech.clear();
+        new Thread(() -> {
+            try {
+                HttpURLConnection c = request("interrupt", ("{\"id\":\"" + id + "\"}").getBytes(StandardCharsets.UTF_8), 3000);
+                try { if (c.getResponseCode() != 204) throw new IOException(); }
+                finally { c.disconnect(); }
+            } catch (IOException e) {
+                if (hold != null) hold.disconnect();
+            }
+        }, "Raygent interrupt").start();
+    }
+
+    private void queue(byte[] pcm) throws IOException {
+        Sound block = new Sound(pcm, generation);
+        try {
+            while (!closed && !cutting && generation == block.generation) {
+                if (speech.offer(block, 100, java.util.concurrent.TimeUnit.MILLISECONDS)) break;
+                // The owner is still finishing a sentence. Apply backpressure.
+                heartbeat = System.nanoTime();
+            }
+        } catch (InterruptedException e) { throw new IOException(e); }
+    }
 
     boolean stalled() {
         long last = heartbeat;
@@ -74,7 +113,7 @@ final class PhoneLink {
         } finally { c.disconnect(); }
         String args = "{\"audio\":true,\"runner\":\"" + runner + "\",\"ticket\":\"" + ticket + "\"}";
         hold = request("hold", args.getBytes(StandardCharsets.UTF_8), 20000);
-        if (hold.getResponseCode() != 200) throw new IOException();
+        if (hold.getResponseCode() != 200 || hold.getHeaderFieldInt("X-Raygent-Playback-Rate", 0) != PhoneConversation.PLAY_RATE) throw new IOException();
         String key = hold.getHeaderField("X-Raygent-Call");
         if (key == null || !key.matches("[0-9a-f]{32}")) throw new IOException();
         int limit = hold.getHeaderFieldInt("X-Raygent-Max-Seconds", 15);
@@ -86,17 +125,28 @@ final class PhoneLink {
     }
 
     // The held response: 1 is a sign of life, 2 is speech, 3 is the phase to show. Anything
-    // else, and the end of the stream, ends the call.
+    // else except a drain (4), cut (5) or acknowledged gesture (6) ends the call.
     void monitor() throws IOException {
         try (DataInputStream in = new DataInputStream(new java.io.BufferedInputStream(hold.getInputStream(), 65536))) {
             while (!closed) {
                 int kind = in.read();
                 if (kind == 2) {
                     int n = in.readInt();
-                    if (n <= 0 || n % 2 != 0 || n > 120 * 32000) return;
+                    if (n <= 0 || n % 2 != 0 || n > PhoneConversation.BLOCK_BYTES) return;
                     byte[] pcm = new byte[n];
                     in.readFully(pcm);
-                    speech.add(pcm);
+                    queue(pcm);
+                } else if (kind == 4) {
+                    queue(new byte[0]);
+                } else if (kind == 5 || kind == 6) {
+                    synchronized (this) {
+                        ++generation;
+                        speech.clear();
+                        if (kind == 6) {
+                            cutting = false;
+                            notifyAll();
+                        }
+                    }
                 } else if (kind == 3) {
                     byte[] text = new byte[in.readUnsignedByte()];
                     in.readFully(text);
@@ -107,8 +157,26 @@ final class PhoneLink {
         }
     }
 
+    // Capture resumes immediately on a local cut. Hold the next upload
+    // until the runner has cut the previous reply on this exact stream.
+    // Otherwise a delayed interrupt POST could silence the new reply.
+    private synchronized void awaitCut() throws IOException {
+        long deadline = System.nanoTime() + 5_000_000_000L;
+        while (cutting && !closed) {
+            long left = deadline - System.nanoTime();
+            if (left <= 0) throw new IOException("interrupt timed out");
+            try { java.util.concurrent.TimeUnit.NANOSECONDS.timedWait(this, left); }
+            catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException(e);
+            }
+        }
+        if (closed) throw new IOException("call ended");
+    }
+
     // Hands over one utterance. False: it held no words. The answer comes as speech.
     boolean turn(byte[] wav) throws IOException {
+        awaitCut();
         HttpURLConnection c = request("turn", wav, 95000);
         try {
             int code = c.getResponseCode();
@@ -118,7 +186,10 @@ final class PhoneLink {
     }
 
     void close() {
-        closed = true;
+        synchronized (this) {
+            closed = true;
+            notifyAll();
+        }
         String key = id;
         if (key != null) {
             try {

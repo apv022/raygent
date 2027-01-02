@@ -763,8 +763,8 @@ details[open] > summary > .tc-c, [aria-expanded="true"] > .tc-c { transform: rot
 .runner-panel > .mini { margin-top: 10px; }
 .runner-setup { margin-top: 14px; overflow-wrap: anywhere; }
 .runner-setup > summary { display: flex; align-items: center; gap: 6px; font-size: var(--t-small); font-weight: 600; cursor: pointer; }
-.setup, .runner-setup form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; max-width: 28rem; margin-top: 14px; }
-.setup .why, .runner-setup .why { margin: 0; }
+.setup, .runner-setup form, [data-speech-settings] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; max-width: 28rem; margin-top: 14px; }
+.setup .why, .runner-setup .why, [data-speech-settings] .why, [data-speech-settings] .row-actions { margin: 0; }
 .pick-field { display: grid; gap: 4px; }
 .pick-label { color: var(--ink-2); font-size: var(--t-small); font-weight: 550; }
 .pick-row { display: flex; align-items: center; gap: 4px; }

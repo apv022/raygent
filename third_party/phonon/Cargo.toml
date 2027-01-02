@@ -1,0 +1,15 @@
+[package]
+name = "phonon"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+ptts = { path = "ptts" }
+xn = { path = "xn" }
+serde_json = "1"
+
+[profile.release]
+lto = "thin"
+strip = "symbols"
+panic = "abort"
+codegen-units = 1

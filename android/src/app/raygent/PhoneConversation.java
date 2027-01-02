@@ -10,6 +10,8 @@ import java.nio.charset.StandardCharsets;
 // reaches the limit is sent and the rest follows as the next. Never submit one cut off by End.
 final class PhoneConversation {
     static final int FRAME = 640; // 20 ms of mono signed 16 kHz PCM
+    // Three 80 ms blocks protect the beginning of a reply during cold startup.
+    static final int PLAY_RATE = 24000, BLOCK_BYTES = 3840, BUFFER_BYTES = 3 * BLOCK_BYTES;
     private final ByteArrayOutputStream speech = new ByteArrayOutputStream();
     private final byte[][] onset = new byte[10][FRAME];
     private int pos, voiced, quiet, skip;
@@ -38,7 +40,9 @@ final class PhoneConversation {
         void listen() throws Exception;
         void read(byte[] frame) throws Exception;
         void pause();
-        void play(byte[] pcm) throws Exception;
+        void play(byte[] pcm, int generation) throws Exception;
+        void drain(int generation) throws Exception;
+        void flush();
     }
 
     void run(Audio audio, PhoneLink link) throws Exception {
@@ -57,15 +61,35 @@ final class PhoneConversation {
         sender.start();
         phase = "";
         boolean open = false;
+        PhoneLink.Sound pending = null;
         try {
             while (!ended) {
                 if (failed.get() != null) throw failed.get();
                 // Let the owner finish a sentence before the next piece of speech plays.
-                byte[] words = speech.size() == 0 ? link.speech() : null;
-                if (words != null) {
+                PhoneLink.Sound words = pending;
+                pending = null;
+                if (words == null && speech.size() == 0) words = link.speech();
+                if (words != null && words.generation == link.generation && words.pcm.length > 0) {
                     if (open) { audio.pause(); open = false; }
                     phase = "Speaking";
-                    audio.play(words);
+                    int generation = words.generation;
+                    try {
+                        while (!ended && generation == link.generation) {
+                            if (words != null) {
+                                if (words.generation != generation) break;
+                                if (words.pcm.length == 0) {
+                                    audio.drain(generation);
+                                    break;
+                                }
+                                audio.play(words.pcm, generation);
+                            }
+                            if (generation != link.generation) break;
+                            words = link.next();
+                            // A cut may have arrived while poll was sleeping.
+                            // Leave the first frame of the new reply intact.
+                            if (words != null && words.generation != generation) pending = words;
+                        }
+                    } finally { audio.flush(); }
                     phase = "";
                     forget();
                     skip = 8; // 160 ms, until the room's echo of the voice has died away

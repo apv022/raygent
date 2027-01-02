@@ -788,9 +788,33 @@ function stubAudio(a, { binding = 'local', seconds = 45, ready = true, deny = fa
     async resume() {}
     async close() {}
     createMediaStreamSource() { return node; }
-    async decodeAudioData() { return {sampleRate: 16000, getChannelData: () => new Float32Array(3200).fill(0.1)}; }
+    currentTime = 0;
+    queue = [];
+    createBuffer(channels, n, rate) {
+      assert.equal(channels, 1);
+      assert.equal(rate, 24000);
+      return {getChannelData: () => new Float32Array(n)};
+    }
     createBufferSource() {
-      return { ...node, start() { log.played++; log.finish = () => this.onended(); }, stop() { this.onended(); } };
+      const ctx = this;
+      return { ...node,
+        start() {
+          if (!ctx.queue.length) log.played++;
+          ctx.queue.push(this);
+          log.finish = () => {
+            const source = ctx.queue.shift();
+            if (!source) return;
+            ctx.currentTime += .08;
+            source.onended?.();
+            if (ctx.queue.length) log.played++;
+          };
+        },
+        stop() {
+          log.cuts = (log.cuts || 0) + 1;
+          ctx.queue = ctx.queue.filter(s => s !== this);
+          this.onended?.();
+        }
+      };
     }
   };
   a.w.AudioWorkletNode = class {
@@ -804,7 +828,11 @@ function stubAudio(a, { binding = 'local', seconds = 45, ready = true, deny = fa
   };
   const old = a.w.fetch.bind(a.w);
   a.w.fetch = (path, opts) => {
-    if (path === '/api/voice/status') return Promise.resolve(new Response(JSON.stringify({ready, binding, max_seconds: seconds})));
+    if (path === '/api/voice/status') return Promise.resolve(Response.json({
+      ready, binding, max_seconds: seconds, playback: 'pcm16le-24000-v1',
+      selection: {model:'31m-en',voice:'dME3IWyZBvmh1n1q'},
+      packs: [{id:'31m-en',language:'en',license:'apache-2.0',voices:[{id:'dME3IWyZBvmh1n1q',name:'Toby',locale:'en-gb'}]}],
+    }));
     if (path === '/api/voice/transcribe') {
       const wav = new DataView(opts.body);
       assert.equal(wav.getUint32(24, true), 16000);
@@ -814,7 +842,12 @@ function stubAudio(a, { binding = 'local', seconds = 45, ready = true, deny = fa
       log.samples = wav.getUint32(40, true) / 2;
       return Promise.resolve(new Response(JSON.stringify({text:'Build a wave simulator for the voice test'})));
     }
-    if (path === '/api/voice/speak') { log.spoke = true; log.speechBinding = opts.headers['X-Raygent-Voice-Binding']; return Promise.resolve(new Response(new Uint8Array(44))); }
+    if (path === '/api/voice/speak') {
+      log.spoke = true; log.speechBinding = opts.headers['X-Raygent-Voice-Binding'];
+      const raw = new Uint8Array(3848);
+      new DataView(raw.buffer).setUint32(0, 3840, true);
+      return Promise.resolve(new Response(raw, {headers: {'Content-Type':'application/vnd.raygent.pcm', 'X-Raygent-Sample-Rate':'24000'}}));
+    }
     if (typeof opts?.body === 'string') {
       const req = JSON.parse(opts.body);
       if (['raygent.start','raygent.prompt'].includes(req.action)) (log.turns ||= []).push(req.args.request_id);
@@ -1411,20 +1444,41 @@ test('390: a reply reads aloud with its speaker button, outside any call, and st
   const a = await app(390, 850);
   assert.equal(a.$('.hello h2').textContent, 'Raygent', 'the empty chat names the agent');
   const log = stubAudio(a);
-  const played = [];
-  a.w.Audio = class { constructor(url) { this.url = url; played.push(this); } play() { this.playing = true; return Promise.resolve(); } pause() { this.playing = false; } removeAttribute() {} };
   type(a, 'Build a wave simulator for reading aloud');
   a.$('#compose').requestSubmit();
   await until(() => a.$('[data-read]'), 'speaker button');
   click(a, '[data-read]');
-  await until(() => played.length === 1 && played[0].playing, 'reply audio playing');
+  await until(() => log.played === 1, 'reply audio playing');
   assert.equal(log.opened, 0, 'no microphone');
   assert.equal(log.speechBinding, 'local', 'read-aloud pins the runner for all chunks');
   a.d.dispatchEvent(new a.w.Event('visibilitychange'));
   assert.equal(a.$('[data-read]').getAttribute('aria-pressed'), 'true', 'still playing after a tab switch');
   click(a, '[data-read]');
   await until(() => a.$('[data-read]').getAttribute('aria-pressed') === 'false', 'stopped');
-  assert.ok(!played[0].playing);
+  assert.ok(log.cuts > 0);
+});
+
+test('an older runner cannot offer a preset or start microphone capture', async () => {
+  const a = await app(390, 850);
+  const log = stubAudio(a), fallback = a.w.fetch.bind(a.w);
+  let probes = 0;
+  a.w.fetch = (path,opts) => {
+    if (path !== '/api/voice/status') return fallback(path,opts);
+    probes++;
+    return Promise.resolve(Response.json({ready:true, binding:'old', kokoro:true}));
+  };
+  click(a, '#status-btn');
+  await until(() => a.$('[data-speech-note]')?.textContent.includes('Update Raygent'), 'stale host warning');
+  click(a, '[data-set="voice"]');
+  assert.ok(a.$('[data-speech-preview]').disabled && a.$('[data-speech-save]').disabled);
+  assert.equal(a.$('[data-speech]').options.length,0);
+  click(a, '#settings-back');
+  if (!a.$('#settings').hidden) click(a, '#settings-back');
+  const before = probes;
+  click(a, '#voice');
+  await until(() => probes > before && a.$('#call').hidden, 'incompatible runner rejected');
+  assert.equal(log.opened, 0);
+  assert.ok(!log.spoke);
 });
 
 test('missing engine does not request microphone permission', async () => {
@@ -1711,60 +1765,67 @@ for (const width of [360,1440]) test(`${width}: correct a shared fact without ch
   noSideScroll(a);
 });
 
-for (const width of [360,1440]) test(`${width}: opt in to Kokoro only on a ready runner`, async () => {
+for (const width of [360,1440]) test(`${width}: Phonon selection, preview and call on the same runner`, async () => {
   const a = await app(width, 820);
   const log = stubAudio(a);
   const fallback = a.w.fetch.bind(a.w);
-  let installed = false, engine = '', attempts = 0;
+  const toby = 'dME3IWyZBvmh1n1q', brooklyn = 'D6COLz20Hw7uh3UK';
+  const packs = [{id:'31m-en', language:'en', license:'apache-2.0', voices:[
+    {id:toby, name:'Toby', locale:'en-gb'}, {id:brooklyn, name:'Brooklyn', locale:'en-us'},
+  ]},{id:'40m-fr', language:'fr', license:'cc-by-nc-4.0', voices:[{id:'fixture', name:'French', locale:'fr-fr'}]}];
+  let selection = {model:'31m-en', voice:toby}, attempts = 0;
+  const spoken = [];
   a.w.fetch = (path, opts) => {
-    if (path === '/api/runner-kokoro') {
-      const {device,op} = JSON.parse(opts.body);
-      if (op === 'install') attempts++;
-      if (attempts === 2) installed = true;
-      return Promise.resolve(new Response(JSON.stringify({device,phase:installed?'installed':attempts?'failed':'available',message:attempts===1?'checksum mismatch':''})));
+    if (path === '/api/voice/status') return Promise.resolve(Response.json({ready:true,binding:'studio',playback:'pcm16le-24000-v1',selection,packs}));
+    if (path === '/api/voice/speak') spoken.push(JSON.parse(opts.body));
+    if (path === '/api/voice/select') {
+      assert.equal(opts.headers['X-Raygent-Voice-Binding'],'studio');
+      if (++attempts === 1) return Promise.resolve(Response.json({error:'Invalid local model.'},{status:503}));
+      selection = JSON.parse(opts.body);
+      return Promise.resolve(Response.json({selection,binding:'studio'}));
     }
-    if (path === '/api/voice/status') return Promise.resolve(new Response(JSON.stringify({ready:true,kokoro:installed,kokoro_install:true})));
-    if (path === '/api/voice/speak') engine = JSON.parse(opts.body).engine;
     return fallback(path, opts);
   };
+  localStorage.setItem('raygent.voice','kokoro');
   try {
     click(a, '#status-btn');
-    const action = '[data-kokoro-actions] button';
-    await until(() => a.$(action)?.textContent.includes('Install Kokoro'), 'missing pack');
-    click(a, action);
-    assert.ok(a.$('[data-speech-note]').textContent.includes('333 MiB'));
-    click(a, action);
-    await until(() => a.$(action)?.textContent.includes('Install Kokoro'), 'cancel');
-    assert.equal(attempts,0);
-    click(a,action);
-    click(a,action+':last-child');
-    await until(() => a.$(action)?.textContent.includes('Retry'), 'failed verification');
-    assert.ok(a.$('[data-speech-note]').textContent.includes('checksum mismatch'));
-    const first = a.$('[data-speech]');
-    assert.equal(first.value, 'piper');
-    assert.ok(first.options[1].disabled);
+    await until(() => a.$('[data-speech]')?.value === toby, 'default voice');
+    click(a, '[data-set="voice"]');
+    const picker = a.$('[data-speech]'), model = a.$('[data-speech-model]');
+    const change = (el,id) => { el.value = id; el.dispatchEvent(new a.w.Event('change', {bubbles:true})); };
+    reachable(a, '[data-speech-preview]');
+    reachable(a, '[data-speech-save]');
+    assert.equal(picker.querySelectorAll('optgroup').length,2);
+    change(model,'40m-fr');
+    assert.equal(picker.value,'fixture');
+    assert.ok(a.$('[data-speech-note]').textContent.includes('Non-commercial'));
+    change(model,'31m-en');
+    change(picker,brooklyn);
+    click(a, '[data-speech-preview]');
+    await until(() => log.played === 1, 'preview played');
+    assert.equal(spoken[0].voice, brooklyn);
+    assert.equal(selection.voice, toby);
+    assert.equal(log.opened, 0);
+    click(a, '[data-speech-preview]');
+    assert.ok(log.cuts > 0);
+    click(a, '[data-speech-save]');
+    await until(() => a.$('[data-speech-note]').textContent.includes('Invalid local model'), 'invalid pack refused');
+    assert.equal(selection.voice, toby);
+    click(a, '[data-speech-save]');
+    await until(() => a.$('[data-speech-note]').textContent.includes('Saved'), 'preference saved');
+    assert.equal(selection.voice, brooklyn);
     noSideScroll(a);
-    click(a,action);
-    click(a,action+':last-child');
-    await until(() => !first.options[1].disabled,'pack verified');
-    assert.equal(first.value,'piper');
-    assert.equal(attempts,2);
     click(a, '#settings-back');
-    click(a, '#status-btn');
-    await until(() => a.$('[data-speech]') && !a.$('[data-speech]').options[1].disabled, 'pack ready');
-    const picker = a.$('[data-speech]');
-    picker.value = 'kokoro';
-    picker.dispatchEvent(new a.w.Event('change', {bubbles:true}));
-    click(a, '#settings-back');
+    if (width < 760) click(a,'#settings-back');
     click(a, '#voice');
     await until(() => log.enabled, 'listening');
     for (let i = 0; i < 35; i++) log.frame(0.1);
     for (let i = 0; i < 33; i++) log.frame(0);
-    await until(() => log.played === 1, 'reply');
-    assert.equal(engine, 'kokoro');
-  } finally {
-    localStorage.removeItem('raygent.voice');
-  }
+    await until(() => log.played >= 2, 'reply');
+    assert.equal(spoken[1].voice, brooklyn);
+    assert.equal(log.speechBinding,'studio');
+    click(a,'#call-end');
+  } finally { localStorage.removeItem('raygent.voice'); }
 });
 
 test('a lost first reply keeps the same admission ID without copying the prompt', async () => {
@@ -2481,7 +2542,7 @@ async function scriptedCall(options = {}) {
     await until(() => sent().length > n, 'the message');
     c.ev('state', { state: 'running' });
     c.ev('user', { text: sent().at(-1).text });
-    await until(() => a.$('#call').dataset.phase === 'thinking', 'thinking');
+    await until(() => a.$('#call').dataset.phase === 'thinking' && log.enabled, 'listening while thinking');
   };
   c.sent = sent;
   click(a, '#voice');

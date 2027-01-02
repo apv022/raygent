@@ -1,10 +1,14 @@
-// Captures microphone PCM and plays returned WAVs; never touches Web Speech.
+// Capture stays at 16 kHz on Android. Playback always uses Phonon's native 24 kHz.
+import { PCMPlayer, readPCM } from '/pcm.js';
 export class CallAudio {
   constructor() {
     const Context = globalThis.AudioContext || globalThis.webkitAudioContext;
     if (!Context || !navigator.mediaDevices?.getUserMedia)
       throw new Error('Microphone access requires localhost or HTTPS and a browser with audio capture.');
     this.ctx = new Context();
+    this.player = new PCMPlayer(this.ctx);
+    this.pending = [];
+    this.drains = [];
     this.ready = this.ctx.resume();
     this.ready.catch(() => {}); // startCall may still be checking the voice host
     this.closed = false;
@@ -42,7 +46,7 @@ export class CallAudio {
     this.tap.disconnect();
     this.tap = this.source = null;
   }
-  nativeTick(generation, pcm, echo, play, queued) {
+  nativeTick(generation, pcm, echo, play, queued, bufferFrames = 5760) {
     if (!this.native || this.closed) return null;
     this.echo = echo;
     if (generation === this.captureGeneration && this.enabled && pcm) {
@@ -53,16 +57,13 @@ export class CallAudio {
         this.frame(Float32Array.from(samples.subarray(i, i+320), x => x / 32768));
     }
     const next = {capture: this.enabled ? this.captureGeneration : -1, play: this.playGeneration || 0};
-    const chunk = this.chunk;
-    if (chunk && (play !== next.play || queued < 2560)) {
-      if (chunk.offset < chunk.data.length) {
-        const part = chunk.data.subarray(chunk.offset, chunk.offset + 3840);
-        chunk.offset += part.length;
-        next.audio = btoa(String.fromCharCode(...part));
-      } else if (queued === 0) {
-        this.chunk = null;
-        chunk.done();
-      }
+    if (this.pending.length && (play !== next.play || queued < bufferFrames)) {
+      next.audio = btoa(String.fromCharCode(...this.pending.shift()));
+      this.writable?.();
+      this.writable = null;
+    } else if (!this.pending.length && this.drains.length) {
+      if (queued === 0) this.drains.splice(0).forEach(done => done());
+      else next.drain = true;
     }
     return next;
   }
@@ -204,29 +205,28 @@ export class CallAudio {
       osc.stop(t + 0.18);
     }
   }
-  async play(bytes) {
-    this.stopPlaying();
+  async play(response, signal) {
     const generation = this.playGeneration;
-    const buffer = await this.ctx.decodeAudioData(bytes);
-    if (this.closed || generation !== this.playGeneration) return;
-    if (this.native) {
-      const data = new Uint8Array(wav([buffer.getChannelData(0)], buffer.sampleRate), 44);
-      return new Promise(done => { this.chunk = {data, offset: 0, done}; });
-    }
-    const src = this.ctx.createBufferSource();
-    this.player = src;
-    src.buffer = buffer;
-    src.connect(this.ctx.destination);
-    await new Promise((resolve, reject) => {
-      src.onended = () => { if (this.player === src) this.player = null; src.disconnect(); resolve(); };
-      try { src.start(); } catch (err) { this.player = null; src.disconnect(); reject(err); }
+    await readPCM(response, signal, async pcm => {
+      if (this.closed || generation !== this.playGeneration || signal.aborted) return;
+      if (!this.native) return this.player.write(pcm, signal);
+      // Android owns the playback clock. Native ticks pull at most one
+      // frame each. Stop invalidates both this queue and AudioTrack.
+      if (this.pending.length >= 12) await new Promise(resolve => { this.writable = resolve; });
+      if (!this.closed && generation === this.playGeneration && !signal.aborted) this.pending.push(pcm);
     });
+  }
+  drain() {
+    if (!this.native) return this.player.drain();
+    return new Promise(resolve => { this.drains.push(resolve); });
   }
   stopPlaying() {
     this.playGeneration = (this.playGeneration || 0) + 1;
-    this.chunk?.done();
-    this.chunk = null;
-    if (this.player) { try { this.player.stop(); } catch {} this.player = null; }
+    this.pending.length = 0;
+    this.writable?.();
+    this.drains.splice(0).forEach(done => done());
+    this.writable = null;
+    this.player.stop();
   }
   close() {
     if (this.closed) return;

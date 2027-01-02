@@ -2,7 +2,7 @@
 
 ## How a call works
 
-A call is the open chat with a microphone. It uses the same session, tools, access level, memory and engine as typing. The prompt asks for a short spoken answer and for the whole job behind it. Hearing and speaking are local Whisper and Piper or Kokoro on the selected runner.
+A call is the open chat with a microphone. It uses the same session, tools, access level, memory and engine as typing. The prompt asks for a short spoken answer and for the whole job behind it. TinyASR recognizes speech and [Phonon](PHONON.md) synthesizes it on the selected runner.
 
 - **The microphone stays open while Raygent works.** While it speaks, the page listens only if the browser cancels echo. The phone's own call does not listen while it speaks.
 - **Speech during a task joins that task.** Raygent says that it got it. If the task ends first, the next one answers the message, and the call keeps waiting for that.
@@ -24,11 +24,17 @@ The rules for these words are in `ui/call-words.js` and `ui/lib.js` for the page
 
 ### The phone's own call
 
-The Android service captures speech and posts each utterance to `turn`, which answers as soon as it was understood and passed on. Everything Raygent says comes over the held response as frames: a sign of life each second, speech as 16 kHz PCM, and the phase to show. So a task can take as long as it needs. A call ends after four hours at the latest, on End, when the connection is lost, or when the runner restarts. A request longer than the runner accepts (45 seconds) is sent at the limit and the rest follows as the next message. Delivery that failed is reported aloud and never repeated.
+The Android service captures speech and posts each utterance to `turn`, which answers as soon as it was understood and passed on. Everything Raygent says comes over the held response as frames: a sign of life each second, speech as 24 kHz mono PCM, playback drain and interrupt markers, and the phase to show. So a task can take as long as it needs. A call ends after four hours at the latest, on End, when the connection is lost, or when the runner restarts. A request longer than the runner accepts (45 seconds) is sent at the limit and the rest follows as the next message. Delivery that failed is reported aloud and never repeated.
 
 ### Speech engines
 
-Hearing and speaking each have a slot of their own, so making the next sentence into sound never delays hearing an interruption.
+Recognition and synthesis have separate slots. Each runner keeps one Phonon
+model resident across requests. A voice change loads a new speaker embedding.
+Both the WebView and hands-free service use the choice saved on that phone.
+The browser cancels a pending synthesis and clears queued audio when a
+confirmed interruption arrives. The native service pauses capture during
+playback. Tap **Stop speaking** to cut a reply without ending the call.
+A connection lost after partial audio never causes the whole reply to replay.
 
 ## Capture details
 
@@ -37,7 +43,7 @@ Tap the handset to start a call. Only the selected runner recognizes speech. A d
 - **Getting a preview.** A 20 ms gap at the first deadline used to skip the entire first second of feedback. After 40 captured frames, try once on the next voiced frame through frame 54. Keep subsequent deadlines fixed. A busy preview can still be dropped. The 12-frame lead-in means the first request can occur less than 800 ms after speech onset.
 - **Correcting a request.** A 320 ms pause can start a speculative final. Two consecutive voiced frames during the pause, or three after endpointing, confirm a continuation. Cancel the obsolete HTTP request, detach its pending promise and invalidate its callbacks. The same capture keeps both clauses. Do not retry the cancelled decode. The host has one slot for recognition and the paired transport closes the outstanding connection on cancellation. The existing 640/960 ms endpoint thresholds, maximum recording length, runner binding, single bounded retry for a failed final and prohibition on Chat replay remain intact.
 - **Talking over a reply.** A playback interruption still requires echo cancellation and eight qualifying frames out of ten. Each frame must now also clear the tracked room floor. This prevents a steady fan at 0.04 RMS from interrupting a call once the floor is established. A newly started noise source can still trigger. In loud rooms a soft voice may need the manual stop-speaking button. Keep the 18-frame pre-roll.
-- **Playback and Android.** One following WAV can be fetched while the first plays. Native playback checks the outstanding samples and uses a playback generation to flush on stop. The browser uses the input context rate and averages samples into 16 kHz mono PCM. Native capture already arrives at 16 kHz. Browser calls and foreground WebView calls share the changed JavaScript. The phone's own call never retries a turn. There is no automatic mic reopening after permission loss or a disconnected call.
+- **Playback and Android.** Web Audio starts after three 80 ms frames arrive (or an earlier end marker), schedules them with a 10 ms lead and limits queued sound to about a second. AudioTrack requests at least three frames, subject to the platform minimum. A fast worker fills this buffer sooner than 240 ms. Native playback checks the outstanding samples and uses a playback generation to flush on stop. The browser uses the input context rate and averages samples into 16 kHz mono PCM. Native capture already arrives at 16 kHz. Browser calls and foreground WebView calls share the changed JavaScript. The phone's own call never retries a turn. There is no automatic mic reopening after permission loss or a disconnected call.
 
 ## What other systems do
 
@@ -52,7 +58,6 @@ The source links pin the code inspected. Timing constants describe decisions or 
 | [Pipecat](https://github.com/pipecat-ai/pipecat/blob/ae2f25c39c92b0af1a11d0392d1068853786c6b9/src/pipecat/audio/vad/vad_analyzer.py#L26) · BSD-2-Clause | The VAD analyzer combines confidence, volume and time gates. Defaults here are 200 ms for start and stop. | Python processing pipeline plus selected models and transport. The analyzer itself supplies no speech model. Local operation needs local plugins. | Combine existing energy gates for interruption. Keep the longer conversational pause window. |
 | [whisper.cpp v1.8.2](https://github.com/ggml-org/whisper.cpp/blob/4979e04f5dcaccb36057e059bbaed8a2f5288315/examples/stream/stream.cpp#L20) · MIT | Stream example has 3 s steps, a 10 s window, 200 ms retained audio and a separate VAD mode. | Local CPU. Raygent already has 31 MiB Tiny and 57 MiB Base English Q5_1 on AVX2. Each CLI launch reloads weights. | Keep bounded greedy previews, prompted timestamped finals and automatic model selection. No new speech downloads. |
 | [sherpa-onnx 1.12.23](https://github.com/k2-fsa/sherpa-onnx/blob/7e227a529be6c383134a358c5744d0eb1cb5ae1f/sherpa-onnx/csrc/endpoint.cc#L15) · Apache-2.0 | Online endpoint rules consider nonsilence, trailing silence and total length. | Online recognition needs its own compatible model and runtime. Optional local Kokoro uses this runtime on Linux x64. Its [pinned model and licenses](VOICE-NOTICES.md#optional-english-kokoro-voice) require about 333 MiB download and 382 MiB installed. | Do not require this optional pack for speech input. Keep its worker and cancellation path. |
-| [Piper 2023.11.14-2](https://github.com/rhasspy/piper/blob/38917ffd8c0e219c6581d73e07b30ef1d572fce1/src/cpp/main.cpp#L116) · MIT with separate [component licenses](VOICE-NOTICES.md) | Loads the voice before reading lines. Can produce raw audio. | Bundled local CPU voice, about 61 MiB LJ Speech weights plus 52 MiB extracted runtime here. [Measured onsets](VOICE-BENCH.md#kokoro-startup-and-contention) vary with CPU contention. | Keep Piper as default. A persistent worker needs reliable request framing and restart after cancellation. |
 | [Media Capture](https://www.w3.org/TR/2025/CRD-mediacapture-streams-20251009/) and [Web Audio](https://www.w3.org/TR/2021/REC-webaudio-20210617/) · browser APIs | Request mono capture, inspect granted echo cancellation and move sample handling to AudioWorklet. | Existing browser or WebView, no extra speech assets. Device processing and buffer sizes vary. Requires an allowed capture origin and microphone permission. | Use actual track settings. No browser cloud recognition. Preserve [Android foreground microphone requirements](https://developer.android.com/develop/background-work/services/fgs/service-types#microphone). |
 
 ## Reproduce
@@ -65,11 +70,11 @@ Start with the [speech checks](VOICE-BENCH.md#reproduce), including the executab
 RAYGENT_TEST_PREVIEW_CORPUS="$work/compare" go test -count=1 -v ./scripts/voice/bench -run '^TestPreviewPairs$'
 go test -c -o "$work/browser.test" ./internal/appcore
 SOL_BROWSER=/path/to/chromium \
-  RAYGENT_TEST_CALL_WAV="$work/compare/audio/piper/soldrive.wav" \
+  RAYGENT_TEST_CALL_WAV="$work/compare/audio/phonon/soldrive.wav" \
   "$work/browser.test" -test.run '^TestPairedVoiceBrowser$' -test.v -test.count=3
 ```
 
-The corpus simulator measures real CLI decodes on a simulated capture clock. It does not model the cancellation of an already running child, capture after the first endpoint, real audio drivers or transport. The separate browser test enters through the handset button and feeds synthetic PCM through a Web Audio stream with echo cancellation reported as available. The real worklet, WAV conversion, HTTP handlers, runner binding, in-memory Sol pairing, TinyASR and Piper are exercised. Chat is scripted. Timings start at clip injection. First reply signal is the Web Audio start request plus the offset of the first sample above 1% full scale. Interruption ends at the stop request. Physical output buffers and acoustic echo are outside this test.
+The corpus simulator measures real CLI decodes on a simulated capture clock. It does not model the cancellation of an already running child, capture after the first endpoint, real audio drivers or transport. The separate browser test enters through the handset button and feeds synthetic PCM through a Web Audio stream with echo cancellation reported as available. The real worklet, WAV conversion, HTTP handlers, runner binding, in-memory Sol pairing, TinyASR and Phonon are exercised. Chat is scripted. Timings start at clip injection. First reply signal is the Web Audio start request plus the offset of the first sample above 1% full scale. Interruption ends at the stop request. Physical output buffers and acoustic echo are outside this test.
 
 ## Results against ac883ed8
 
@@ -105,5 +110,5 @@ The single browser prompt showed slower medians and substantial run-to-run varia
 ## Remaining work
 
 1. Repeat the same tests on a physical Pixel with built-in speaker, headset and Bluetooth, including microphone denial, revocation, lock screen, service notification, rejoin, mute and End. Verify the microphone indicator turns off. Measure actual speaker onset and cutoff over a paired network with an external audio reference before changing native buffering.
-2. Stress the selected runner with simultaneous TinyASR, Piper or optional Kokoro, including a long correction and connection loss during a final. Count missed prefetch deadlines, not just synthesis speed. A replacement driver should keep only one prefetched chunk and stop immediately on cancellation.
+2. Stress the selected runner with simultaneous TinyASR and Phonon, including a long correction and connection loss during a final. Count missed prefetch deadlines, not just synthesis speed. A replacement driver should keep only one prefetched chunk and stop immediately on cancellation.
 3. Investigate a resident decoder or streaming ASR only if model loading still dominates on target hardware. Compare name errors, clipped onsets and short commands on permission-cleared human accents first. Require an offline license and size review before adding weights. Keep the existing fallback.

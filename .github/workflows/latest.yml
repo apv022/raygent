@@ -50,6 +50,9 @@ jobs:
     uses: ./.github/workflows/voice-payload.yml
   release:
     needs: [plan, voice]
+    # A tested integration can be held for an explicit release request.
+    # This never skips the plan, checks, native builds or package validation.
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[hold release]')
     runs-on: ubuntu-latest
     timeout-minutes: 55
     # APV approved the master-only release environment without a routine reviewer.
@@ -91,12 +94,8 @@ jobs:
           java-version: '17'
       - name: Prepare Android SDK
         run: '"${ANDROID_HOME:?}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"'
-      - name: Prepare optional Linux x64 speech helper for embedding
-        working-directory: raygent
-        run: sh scripts/voice/build-helper.sh
-      # The pinned Sol packager still checks the retired Whisper layout.
-      # Apply only the Raygent voice checks, failing closed on upstream drift.
-      - name: Verify TinyASR instead of legacy model files during packaging
+      # The pinned Sol packager still checks the retired voice layout.
+      - name: Verify TinyASR and Phonon during packaging
         run: git -C sol apply "$GITHUB_WORKSPACE/raygent/scripts/release/tinyasr.patch"
       - name: Check, package, sign, verify draft and publish
         env:

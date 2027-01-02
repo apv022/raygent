@@ -1,0 +1,13 @@
+# Modified for Raygent. See third_party/phonon/README.md.
+[package]
+name = "ptts"
+version = "0.10.2"
+license = "MIT OR Apache-2.0"
+edition = "2024"
+
+[dependencies]
+xn = { path = "../xn" }
+rand = { version = "0.9.0", default-features = false, features = ["std_rng"] }
+rand_distr = { version = "0.5.0", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

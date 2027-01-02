@@ -14,13 +14,17 @@ import (
 
 	"github.com/apv022/raygent/internal/core"
 	"github.com/apv022/raygent/internal/voice"
+	"github.com/apv022/raygent/internal/voice/phonon"
 )
 
 // Frames of the held response. The phone ends the call at anything else.
 const (
-	frameAlive byte = 1 // nothing follows
-	frameAudio byte = 2 // four bytes of length, big endian, then mono PCM16 at 16 kHz
-	framePhase byte = 3 // one byte of length, then what the call shows while no one speaks
+	frameAlive  byte = 1 // nothing follows
+	frameAudio  byte = 2 // four bytes of length, big endian, then mono PCM16LE at 24 kHz
+	frameDrain  byte = 4 // finish the queued audio before reopening capture
+	frameCut    byte = 5 // flush playback immediately
+	frameCutAck byte = 6 // flush and acknowledge a local Stop speaking gesture
+	framePhase  byte = 3 // one byte of length, then what the call shows while no one speaks
 )
 
 const (
@@ -37,27 +41,31 @@ type phoneTalk struct {
 	end     context.CancelFunc // ends the call
 	target  core.Core
 	speech  voice.Service
+	choice  phonon.Selection
 	current func() bool
 	out     chan []byte   // frames for the phone
 	wake    chan struct{} // something was put in the queue
 	phase   chan struct{} // shown changed
 
-	mu      sync.Mutex
-	shown   string
-	chat    core.SessionID
-	queue   []string
-	waiting bool // a reply is owed
-	cue     *time.Timer
-	cued    bool
-	retried bool
-	text    string // the piece of the reply being written
-	read    int    // how much of it was said
-	said    int    // characters of this reply that were said
-	any     bool   // this reply had text
-	all     strings.Builder
-	rest    []string          // what is left of a long reply
-	made    []string          // artifacts of this turn
-	sent    map[string]string // messages that joined a running task and were not picked up yet
+	mu           sync.Mutex
+	cancelSpeech context.CancelFunc
+	cut          byte // pending frameCut or frameCutAck
+	hushed       bool
+	shown        string
+	chat         core.SessionID
+	queue        []string
+	waiting      bool // a reply is owed
+	cue          *time.Timer
+	cued         bool
+	retried      bool
+	text         string // the piece of the reply being written
+	read         int    // how much of it was said
+	said         int    // characters of this reply that were said
+	any          bool   // this reply had text
+	all          strings.Builder
+	rest         []string          // what is left of a long reply
+	made         []string          // artifacts of this turn
+	sent         map[string]string // messages that joined a running task and were not picked up yet
 
 	state   core.State
 	started time.Time
@@ -67,8 +75,8 @@ type phoneTalk struct {
 	procs   map[string]core.ProcessInfo
 }
 
-func newPhoneTalk(ctx context.Context, end context.CancelFunc, target core.Core, speech voice.Service, current func() bool) *phoneTalk {
-	t := &phoneTalk{ctx: ctx, end: end, target: target, speech: speech, current: current,
+func newPhoneTalk(ctx context.Context, end context.CancelFunc, target core.Core, speech voice.Service, current func() bool, choice phonon.Selection) *phoneTalk {
+	t := &phoneTalk{ctx: ctx, end: end, target: target, speech: speech, current: current, choice: choice,
 		out: make(chan []byte), wake: make(chan struct{}, 1), phase: make(chan struct{}, 1), sent: map[string]string{}, procs: map[string]core.ProcessInfo{}}
 	go t.speaker()
 	return t
@@ -80,13 +88,6 @@ func (t *phoneTalk) status() (core.SessionID, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.chat, t.waiting
-}
-
-func (t *phoneTalk) frame(b []byte) {
-	select {
-	case t.out <- b:
-	case <-t.ctx.Done():
-	}
 }
 
 // ---------- speaking ----------
@@ -108,7 +109,7 @@ func (t *phoneTalk) sayLocked(text string) {
 
 // replyLocked says a piece of a reply, and keeps what goes past a comfortable length.
 func (t *phoneTalk) replyLocked(text string) {
-	if text == "" {
+	if text == "" || t.hushed {
 		return
 	}
 	t.cued = true
@@ -122,61 +123,132 @@ func (t *phoneTalk) replyLocked(text string) {
 	}
 }
 
+// Interrupting playback does not cancel the owner's chat or open a new
+// microphone. The speaker serializes the cut after old frames and before any
+// new ones, including when the worker is between sentences.
+func (t *phoneTalk) interruptLocked(kind byte) {
+	t.queue = nil
+	if t.cancelSpeech != nil {
+		t.cancelSpeech()
+	}
+	// A concurrent chat interruption must never swallow a gesture acknowledgment.
+	if t.cut != frameCutAck {
+		t.cut = kind
+	}
+	select {
+	case t.wake <- struct{}{}:
+	default:
+	}
+}
+
 func (t *phoneTalk) speaker() {
-	var until time.Time // when the phone has played what it was sent
-	for {
+	var until time.Time
+	for t.live() {
 		t.mu.Lock()
-		piece := ""
-		if len(t.queue) > 0 && time.Until(until) < 8*time.Second {
-			piece, t.queue = t.queue[0], t.queue[1:]
-		}
-		more := len(t.queue) > 0
-		t.mu.Unlock()
-		if piece == "" {
-			var later <-chan time.Time
-			if more {
-				later = time.After(500 * time.Millisecond)
+		if cut := t.cut; cut != 0 {
+			t.cut = 0
+			t.mu.Unlock()
+			until = time.Time{}
+			select {
+			case t.out <- []byte{cut}:
+			case <-t.ctx.Done():
+				return
 			}
+			continue
+		}
+		if len(t.queue) == 0 {
+			t.mu.Unlock()
 			select {
 			case <-t.ctx.Done():
 				return
 			case <-t.wake:
-			case <-later:
 			}
 			continue
 		}
-		pcm := t.sound(piece)
-		if len(pcm) == 0 {
-			continue // the words are in the chat
+		piece := t.queue[0]
+		t.queue = t.queue[1:]
+		ctx, cancel := context.WithTimeout(t.ctx, 90*time.Second)
+		t.cancelSpeech = cancel
+		t.mu.Unlock()
+
+		// Keep the phone's playback queue short even on a very fast runner.
+		sent := false
+		err := t.sound(ctx, piece, func(p []byte) error {
+			if wait := time.Until(until.Add(-1500 * time.Millisecond)); wait > 0 {
+				select {
+				case <-time.After(wait):
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			if ctx.Err() != nil || !t.live() {
+				return voice.ErrRunnerChanged
+			}
+			b := append([]byte{frameAudio, 0, 0, 0, 0}, p...)
+			binary.BigEndian.PutUint32(b[1:], uint32(len(p)))
+			select {
+			case t.out <- b:
+				sent = true
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			if now := time.Now(); until.Before(now) {
+				until = now
+			}
+			until = until.Add(time.Duration(len(p)) * time.Second / (voice.SampleRate * 2))
+			return nil
+		})
+		cancel()
+		t.mu.Lock()
+		t.cancelSpeech = nil
+		// A failed piece may follow an undrained piece in the same
+		// reply, even if this piece produced no frames. Never leave the
+		// phone waiting with its mic paused, or skip part of the reply.
+		if err != nil && t.cut == 0 {
+			t.mu.Unlock()
+			t.end()
+			return
 		}
-		b := append([]byte{frameAudio, 0, 0, 0, 0}, pcm...)
-		binary.BigEndian.PutUint32(b[1:], uint32(len(pcm)))
-		t.frame(b)
-		if now := time.Now(); until.Before(now) {
-			until = now
+		drain := sent && t.cut == 0 && len(t.queue) == 0
+		t.mu.Unlock()
+		if drain {
+			select {
+			case t.out <- []byte{frameDrain}:
+			case <-t.ctx.Done():
+				return
+			}
 		}
-		until = until.Add(time.Duration(len(pcm)/32) * time.Millisecond)
 	}
 }
 
-func (t *phoneTalk) sound(text string) []byte {
-	for try := 0; try < 3 && t.live(); try++ {
-		ctx, cancel := context.WithTimeout(t.ctx, 60*time.Second)
-		out, err := t.speech.Voice(ctx, voice.Request{Op: "speak", Text: text})
-		cancel()
-		if err == nil && out.Error == "" {
-			pcm, err := playbackPCM(out.WAV)
-			if err != nil {
-				return nil
-			}
-			return pcm
+// Retry only before any PCM was sent. Restarting after a partly spoken reply
+// would repeat words and could play over an interruption.
+func (t *phoneTalk) sound(ctx context.Context, text string, sink voice.PCM) error {
+	sent := false
+	q := voice.Request{Op: "speak", Text: text, Selection: t.choice, PCM: func(b []byte) error {
+		sent = true
+		return sink(b)
+	}}
+	for try := 0; ; try++ {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if !t.live() {
+			return voice.ErrRunnerChanged
+		}
+		out, err := t.speech.Voice(ctx, q)
+		if err == nil && out.Error != "" {
+			err = errors.New(out.Error)
+		}
+		if err == nil || sent || try == 2 {
+			return err
 		}
 		select {
-		case <-t.ctx.Done():
+		case <-ctx.Done():
+			return ctx.Err()
 		case <-time.After(time.Second):
 		}
 	}
-	return nil
 }
 
 // phaseLocked tells the phone what to show while no one speaks.
@@ -211,11 +283,12 @@ func (t *phoneTalk) phaseFrame() []byte {
 func (t *phoneTalk) heard(ctx context.Context, text string) {
 	word := voice.ControlOf(text)
 	t.mu.Lock()
-	chat, works, ask, owed := t.chat, t.waiting || t.state == core.StateRunning || t.state == core.StateConfirming, t.confirm, len(t.queue) > 0
+	chat, works, ask, owed := t.chat, t.waiting || t.state == core.StateRunning || t.state == core.StateConfirming, t.confirm, len(t.queue) > 0 || t.cancelSpeech != nil
 	say := func(s string) { t.mu.Lock(); t.sayLocked(s); t.phaseLocked(); t.mu.Unlock() }
 	switch {
 	case word == voice.ControlStop:
-		t.queue, t.rest = nil, nil
+		t.interruptLocked(frameCut)
+		t.rest = nil
 		if works && chat != "" {
 			t.mu.Unlock()
 			if err := t.target.Cancel(ctx, chat); err != nil {
@@ -276,7 +349,11 @@ func (t *phoneTalk) heard(ctx context.Context, text string) {
 			return
 		}
 	}
-	t.queue, t.rest = nil, nil
+	if t.cancelSpeech != nil || len(t.queue) > 0 {
+		t.interruptLocked(frameCut)
+	}
+	t.hushed = false
+	t.rest = nil
 	t.mu.Unlock()
 	t.send(ctx, chat, text, works)
 }
@@ -332,7 +409,7 @@ func (t *phoneTalk) send(ctx context.Context, chat core.SessionID, text string, 
 
 // beginLocked starts waiting for a reply.
 func (t *phoneTalk) beginLocked() {
-	t.waiting, t.cued, t.retried, t.any = true, false, false, false
+	t.waiting, t.cued, t.retried, t.any, t.hushed = true, false, false, false, false
 	t.said, t.rest, t.made = 0, nil, nil
 	t.all.Reset()
 	if t.cue != nil {

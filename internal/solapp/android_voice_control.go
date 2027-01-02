@@ -77,6 +77,23 @@ func (c *androidVoiceControl) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	switch r.URL.Path {
+	case androidVoicePrefix + "interrupt":
+		var in struct{ ID string }
+		if !readNativeVoice(w, r, &in) {
+			return
+		}
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		p := c.phone
+		if p == nil || p.id != in.ID || p.ctx.Err() != nil || !p.current() {
+			http.Error(w, "call unavailable", 409)
+			return
+		}
+		p.talk.mu.Lock()
+		p.talk.interruptLocked(frameCutAck)
+		p.talk.hushed, p.talk.cued = true, true
+		p.talk.mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
 	case androidVoicePrefix + "turn":
 		c.turn(w, r)
 	case androidVoicePrefix + "ticket":

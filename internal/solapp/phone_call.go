@@ -2,9 +2,7 @@ package solapp
 
 import (
 	"context"
-	"encoding/binary"
 	"encoding/hex"
-	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -13,6 +11,7 @@ import (
 
 	"github.com/apv022/raygent/internal/core"
 	"github.com/apv022/raygent/internal/voice"
+	"github.com/apv022/raygent/internal/voice/phonon"
 )
 
 // One transport per explicit native call. The held response belongs to the
@@ -56,12 +55,21 @@ func (c *androidVoiceControl) stream(ctx context.Context, w http.ResponseWriter,
 	probe, done := context.WithTimeout(ctx, 10*time.Second)
 	ready, err := speech.Voice(probe, voice.Request{Op: "status"})
 	done()
-	if err != nil || !ready.Ready || !current() || ctx.Err() != nil {
+	if err != nil || !ready.Ready || ready.Playback != voice.Playback || !current() || ctx.Err() != nil {
+		http.Error(w, "voice unavailable", 503)
+		return
+	}
+	choice := phonon.Default()
+	if prefs, ok := c.app.cfg.Core.(interface{ VoiceSelection() phonon.Selection }); ok {
+		choice = prefs.VoiceSelection()
+	}
+	choice, err = phonon.Selected(ready.Packs, choice)
+	if err != nil {
 		http.Error(w, "voice unavailable", 503)
 		return
 	}
 	p := &phoneCall{id: hex.EncodeToString(call.ID[:]), ctx: ctx, target: target, speech: speech, current: current, next: 1,
-		talk: newPhoneTalk(ctx, cancel, target, speech, current)}
+		talk: newPhoneTalk(ctx, cancel, target, speech, current, choice)}
 	c.mu.Lock()
 	c.phone = p
 	c.mu.Unlock()
@@ -73,6 +81,7 @@ func (c *androidVoiceControl) stream(ctx context.Context, w http.ResponseWriter,
 		c.mu.Unlock()
 	}()
 	w.Header().Set("X-Raygent-Call", p.id)
+	w.Header().Set("X-Raygent-Playback-Rate", strconv.Itoa(voice.SampleRate))
 	w.Header().Set("X-Raygent-Max-Seconds", strconv.Itoa(max(15, ready.MaxSeconds)))
 	w.Header().Set("Content-Type", "application/octet-stream")
 	ticker := time.NewTicker(time.Second)
@@ -145,48 +154,4 @@ func (c *androidVoiceControl) turn(w http.ResponseWriter, r *http.Request) {
 	}
 	p.talk.heard(ctx, text)
 	w.WriteHeader(200)
-}
-
-// Piper writes mono signed 16-bit RIFF at the voice model's own rate.
-// Skip bounded ancillary chunks and interpolate to the native 16 kHz clock.
-func playbackPCM(b []byte) ([]byte, error) {
-	bad := errors.New("invalid speech audio")
-	if len(b) < 44 || len(b) > voice.MaxOutput || string(b[:4]) != "RIFF" || string(b[8:12]) != "WAVE" {
-		return nil, bad
-	}
-	u := binary.LittleEndian
-	rate := 0
-	for b = b[12:]; len(b) >= 8; {
-		n := int(u.Uint32(b[4:8]))
-		if n < 0 || n > len(b)-8 {
-			return nil, bad
-		}
-		chunk := b[8 : 8+n]
-		switch string(b[:4]) {
-		case "fmt ":
-			if n < 16 || u.Uint16(chunk) != 1 || u.Uint16(chunk[2:]) != 1 || u.Uint16(chunk[14:]) != 16 {
-				return nil, bad
-			}
-			rate = int(u.Uint32(chunk[4:]))
-		case "data":
-			if n < 2 || n%2 != 0 || rate < 8000 || rate > 48000 || n > rate*2*120 {
-				return nil, bad
-			}
-			samples := n / 2
-			result := make([]byte, 2*int(int64(samples)*16000/int64(rate)))
-			sample := func(i int) int { return int(int16(u.Uint16(chunk[i*2:]))) }
-			for i := 0; i < len(result)/2; i++ {
-				pos := int64(i) * int64(rate)
-				j, f := int(pos/16000), int(pos%16000)
-				v := (sample(j)*(16000-f) + sample(min(j+1, samples-1))*f) / 16000
-				u.PutUint16(result[2*i:], uint16(v))
-			}
-			return result, nil
-		}
-		b = b[8+n:]
-		if n%2 == 1 && len(b) > 0 {
-			b = b[1:]
-		}
-	}
-	return nil, bad
 }

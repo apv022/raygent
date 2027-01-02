@@ -1,17 +1,13 @@
 package voice
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
-	"time"
-	"unicode/utf8"
+
+	"github.com/apv022/raygent/internal/voice/phonon"
 )
 
 const MaxWAV = 44 + 45*16000*2
@@ -19,25 +15,30 @@ const MaxText = 1800
 const MaxOutput = 16 << 20
 
 type Request struct {
-	Binding string `json:"-"` // local UI only, never forwarded to another runner
-	Engine  string `json:"engine,omitempty"`
-	Preview bool   `json:"preview,omitempty"`
-	Op      string `json:"op"`
-	WAV     []byte `json:"wav,omitempty"`
-	Text    string `json:"text,omitempty"`
+	Binding   string           `json:"-"` // local UI only, never forwarded to another runner
+	Selection phonon.Selection `json:"selection,omitempty"`
+	Fallback  bool             `json:"fallback,omitempty"` // only for a stale device preference
+	PCM       PCM              `json:"-"`
+	Preview   bool             `json:"preview,omitempty"`
+	Op        string           `json:"op"`
+	WAV       []byte           `json:"wav,omitempty"`
+	Text      string           `json:"text,omitempty"`
 	// Terms are extra names for recognition, normally the agent's display
 	// name from the owner's settings. See CleanTerms for the bounds.
 	Terms []string `json:"terms,omitempty"`
 }
+
+const Playback = "pcm16le-24000-v1"
+
 type Result struct {
-	Binding       string `json:"binding,omitempty"`
-	Kokoro        bool   `json:"kokoro,omitempty"`
-	KokoroInstall bool   `json:"kokoro_install,omitempty"`
-	MaxSeconds    int    `json:"max_seconds,omitempty"`
-	Ready         bool   `json:"ready"`
-	Error         string `json:"error,omitempty"`
-	WAV           []byte `json:"wav,omitempty"`
-	Text          string `json:"text,omitempty"`
+	Playback   string           `json:"playback,omitempty"`
+	Binding    string           `json:"binding,omitempty"`
+	Packs      []phonon.Pack    `json:"packs,omitempty"`
+	Selection  phonon.Selection `json:"selection"`
+	MaxSeconds int              `json:"max_seconds,omitempty"`
+	Ready      bool             `json:"ready"`
+	Error      string           `json:"error,omitempty"`
+	Text       string           `json:"text,omitempty"`
 }
 type Service interface {
 	Voice(context.Context, Request) (Result, error)
@@ -84,60 +85,28 @@ func (e Engine) Voice(ctx context.Context, q Request) (Result, error) {
 		e.Threads = decoderThreads(runtime.GOMAXPROCS(0), loadAverage())
 	}
 
-	piper := filepath.Join(dir, "piper", "piper")
-	voiceModel := filepath.Join(dir, "voice.onnx")
-	for _, name := range []string{recognizer, piper, voiceModel, voiceModel + ".json"} {
-		if st, e := os.Stat(name); e != nil || !st.Mode().IsRegular() || (name == recognizer && st.Mode().Perm()&0111 == 0) {
-			if q.Op == "status" {
-				return Result{Error: errMissing.Error()}, nil
-			}
-			return Result{}, errMissing
-		}
-	}
-	if q.Op == "status" {
-		return Result{Ready: true, Kokoro: pack() != "", KokoroInstall: canInstall(), MaxSeconds: (MaxWAV - 44) / 32000}, nil
-	}
-	if q.Engine != "" {
-		if q.Engine == "kokoro" && q.Op == "speak" {
-			return kokoro(ctx, q.Text)
-		}
-		return Result{}, errors.New("Unsupported speech engine.")
-	}
 	switch q.Op {
 	case "transcribe":
+		if !executable(recognizer) {
+			return Result{}, errMissing
+		}
 		return e.transcribe(ctx, q, recognizer)
+	case "status":
+		packs := phonon.Packs(dir)
+		if _, _, err := phonon.Resolve(packs, phonon.Default(), false); err != nil || !executable(recognizer) || !executable(filepath.Join(dir, "phonon")) {
+			return Result{Error: errMissing.Error()}, nil
+		}
+		return Result{Ready: true, Playback: Playback, MaxSeconds: (MaxWAV - 44) / 32000, Packs: packs, Selection: phonon.Default()}, nil
+	case "validate":
+		if !q.Selection.Known() || q.Fallback {
+			return Result{}, phonon.ErrSelection
+		}
+		if err := e.synthesize(ctx, q); err != nil {
+			return Result{}, err
+		}
+		return Result{Ready: true, Playback: Playback, Selection: q.Selection}, nil
 	case "speak":
-		text := strings.TrimSpace(q.Text)
-		if text == "" || len(text) > MaxText || !utf8.ValidString(text) {
-			return Result{}, errors.New("Invalid speech text.")
-		}
-		release, err := e.acquire(ctx, speaking, false)
-		if err != nil {
-			return Result{}, err
-		}
-		defer release()
-		ctx, cancel := context.WithTimeout(ctx, 55*time.Second)
-		defer cancel()
-		temp, err := os.MkdirTemp("", "raygent-voice-")
-		if err != nil {
-			return Result{}, err
-		}
-		defer os.RemoveAll(temp)
-		out := filepath.Join(temp, "speech.wav")
-		cmd := exec.CommandContext(ctx, piper, "--model", voiceModel, "--sentence_silence", "0.08", "--length_scale", "0.94", "--output_file", out)
-		cmd.Stdin = bytes.NewBufferString(strings.Join(strings.Fields(text), " ") + "\n")
-		if err = cmd.Run(); err != nil {
-			return Result{}, errors.New("Local speech playback synthesis failed.")
-		}
-		st, err := os.Stat(out)
-		if err != nil || st.Size() < 44 || st.Size() > MaxOutput {
-			return Result{}, errors.New("Local synthesis returned invalid audio.")
-		}
-		b, err := os.ReadFile(out)
-		if err != nil || !bytes.HasPrefix(b, []byte("RIFF")) || string(b[8:12]) != "WAVE" {
-			return Result{}, errors.New("Local synthesis returned invalid audio.")
-		}
-		return Result{WAV: b}, nil
+		return Result{}, e.synthesize(ctx, q)
 	}
 	return Result{}, errors.New("Unknown voice operation.")
 }

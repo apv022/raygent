@@ -89,6 +89,9 @@ func TestPrivateTerminal(t *testing.T) {
 	if _, _, err := Connect(ctx); err == nil {
 		t.Fatal("accepted world-writable socket")
 	}
+	if _, err := ConnectVoice(t.Context()); err == nil {
+		t.Fatal("voice: accepted world-writable socket")
+	}
 	if err := os.Chmod(path, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -113,6 +116,9 @@ func TestPrivateTerminal(t *testing.T) {
 	if _, _, err := Connect(ctx); err == nil {
 		t.Fatal("allowed a different service version")
 	}
+	if _, err := ConnectVoice(t.Context()); err == nil {
+		t.Fatal("voice: allowed a different service version")
+	}
 }
 
 func TestStoppedManagedDoesNotFallBack(t *testing.T) {
@@ -128,6 +134,9 @@ func TestStoppedManagedDoesNotFallBack(t *testing.T) {
 	}
 	if _, _, err := Connect(t.Context()); err == nil {
 		t.Fatal("stopped managed service silently fell back")
+	}
+	if _, err := ConnectVoice(t.Context()); err == nil {
+		t.Fatal("voice: stopped managed service silently fell back")
 	}
 }
 

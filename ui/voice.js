@@ -67,18 +67,9 @@ function renderCall() {
   $('voice').setAttribute('aria-label', voice.on ? 'End voice call' : 'Start a voice call');
 }
 
-export function usesKokoro() {
-  return localStorage.getItem('raygent.voice') === 'kokoro';
-}
-
-export function voiceParts(text) {
-  return speechParts(text, usesKokoro());
-}
+export function voiceParts(text) { return speechParts(text); }
 
 export async function voiceFetch(route, init = {}) {
-  if (route === 'speak' && usesKokoro()) {
-    init.body = JSON.stringify({...JSON.parse(init.body), engine: 'kokoro'});
-  }
   const response = await fetch('/api/voice/' + route, { cache: 'no-store', ...init });
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
@@ -87,6 +78,18 @@ export async function voiceFetch(route, init = {}) {
     throw error;
   }
   return response;
+}
+
+// Check the full runner contract before opening a microphone or offering
+// a preset. An older host may report ready while still serving a WAV.
+export async function speechStatus(signal) {
+  const s = await (await voiceFetch('status', { signal })).json();
+  if (!s.ready) throw new Error(s.error || 'The selected Raygent host does not have the voice package.');
+  const pack = s.packs?.find(p => p.id === s.selection?.model);
+  if (s.playback !== 'pcm16le-24000-v1' || !s.binding ||
+      !pack?.voices?.some(v => v.id === s.selection.voice))
+    throw new Error('Update Raygent on the selected runner to use Phonon.');
+  return s;
 }
 
 function abortVoiceRequest() {
@@ -105,11 +108,10 @@ async function startCall() {
   renderCall();
   const request = voice.request = new AbortController();
   try {
-    const status = await (await voiceFetch('status', { signal: request.signal })).json();
+    const status = await speechStatus(request.signal);
     if (voice.audio !== audio) return;
-    if (!status.ready) throw new Error(status.error || 'The selected Raygent host does not have the voice package.');
-    if (usesKokoro() && !status.kokoro) throw new Error('Install Kokoro on the runner or choose Piper in Settings.');
-    voice.binding = status.binding || '';
+    voice.selection = status.selection;
+    voice.binding = status.binding;
     if (status.max_seconds >= 45) audio.maxFrames = 2225; // older hosts accept only 16 s
     await audio.open();
     if (voice.audio !== audio) return;
@@ -340,13 +342,13 @@ function allowInterruption() {
 // sound join the last waiting piece, so a reply plays in few pieces without gaps.
 function tell(text, extra = {}) {
   if (!voice.on || !text?.trim()) return;
-  const cap = usesKokoro() ? 110 : 330;
+  const cap = 330;
   for (const part of voiceParts(text)) {
     const last = voice.queue.at(-1);
-    if (last && voice.queue.length > 1 && !last.audio && !last.cue && !extra.cue && last.text.length + part.length < cap) last.text += ' ' + part;
+    if (last && voice.queue.length > 1 && !last.cue && !extra.cue && last.text.length + part.length < cap) last.text += ' ' + part;
     else voice.queue.push({ text: part, ...extra });
   }
-  if (voice.playing) prefetch();
+  if (voice.playing) voice.playing.wake?.();
   else if (!['listening', 'transcribing', 'starting'].includes(voice.phase)) play();
 }
 
@@ -355,28 +357,18 @@ function hush() {
   const run = voice.playing;
   voice.playing = null;
   run?.abort();
-  for (const q of voice.queue) q.audio = null;
+  // A cough can interrupt after the last network frame but before the
+  // speaker has played it. Keep only pieces still on the audio clock.
+  if (run?.buffered) voice.queue.unshift(...run.buffered);
   if (voice.queue[0]?.cue) voice.queue.shift();
   voice.audio?.stopPlaying();
 }
-
-function sound(q) {
-  if (q && !q.audio) {
-    q.audio = voiceFetch('speak', {
-      method: 'POST', body: JSON.stringify({ text: q.text }),
-      headers: { 'Content-Type': 'application/json', 'X-Raygent-Voice-Binding': voice.binding }, signal: voice.playing.signal,
-    }).then((r) => r.arrayBuffer());
-    q.audio.catch(() => {}); // the loop below reports it when its turn comes
-  }
-  return q?.audio;
-}
-// One piece is made while another plays.
-const prefetch = () => { if (voice.playing?.ready) sound(voice.queue[1]); };
 
 async function play() {
   if (!voice.on || voice.playing || !voice.queue.length) return;
   abortVoiceRequest();
   const audio = voice.audio, run = voice.playing = new AbortController();
+  run.buffered = new Set();
   const current = () => voice.on && voice.playing === run;
   audio.pause();
   audio.stopPlaying();
@@ -388,18 +380,34 @@ async function play() {
   try {
     while (voice.queue.length) {
       const q = voice.queue[0];
-      voice.playingText = q.text;
-      const bytes = await sound(q);
+      voice.playingText = run.buffered.values().next().value?.text || q.text;
+      const response = await voiceFetch('speak', {
+        method: 'POST', body: JSON.stringify({ text: q.text, ...voice.selection }),
+        headers: { 'Content-Type': 'application/json', 'X-Raygent-Voice-Binding': voice.binding },
+        signal: run.signal,
+      });
       if (!current()) return;
-      run.ready = true;
-      prefetch();
-      await audio.play(bytes);
+      await audio.play(response, run.signal);
       if (!current()) return;
       voice.queue.shift();
+      run.buffered.add(q);
+      const heard = audio.drain().then(() => {
+        run.buffered.delete(q);
+        if (current()) voice.playingText = run.buffered.values().next().value?.text || voice.queue[0]?.text || '';
+      });
+      // Start making the next piece while the audio clock is still playing
+      // this one, including when more text arrives during the final drain.
+      if (!voice.queue.length) {
+        await Promise.race([heard, new Promise(wake => { run.wake = wake; })]);
+        run.wake = null;
+        if (!current()) return;
+      }
     }
   } catch (err) {
     if (!current()) return;
     if (err?.status === 409) { endCall(); fail(err); return; }
+    run.abort();
+    audio.stopPlaying();
     voice.queue = [];
     voice.note = 'Could not play the reply: ' + err.message;
   }
@@ -632,6 +640,18 @@ globalThis.raygentPhoneIntent = runner => {
   return ok;
 };
 
+let interruptID = '';
+globalThis.raygentInterrupt = id => {
+  const ok = !!id && interruptID === id && phoneCall?.id === id && !document.hidden;
+  interruptID = '';
+  return ok;
+};
+$('phone-interrupt').addEventListener('click', () => {
+  if (!phoneCall) return;
+  interruptID = phoneCall.id;
+  globalThis.RaygentAndroid.interruptSpeech(interruptID);
+});
+
 globalThis.raygentPhoneStop = id => {
   const ok = !!id && phoneStop === id && phoneCall?.id === id;
   phoneStop = '';
@@ -655,6 +675,7 @@ async function observePhone() {
     if (phoneCall) {
       const name = state.settings?.host === data.runner ? state.settings.host_name : '';
       const phase = bridge.phonePhase?.(data.id) || (data.busy ? 'Waiting for reply' : 'Call active');
+      $('phone-interrupt').hidden = !bridge.interruptSpeech || phase !== 'Speaking';
       $('phone-phase').textContent = phase + ' · ' + (name || data.runner);
       $('phone-chat').hidden = !data.chat || state.cur === data.chat;
     }

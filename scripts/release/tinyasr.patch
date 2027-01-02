@@ -1,17 +1,24 @@
 --- a/scripts/release/standalone
 +++ b/scripts/release/standalone
-@@ -23,9 +23,12 @@
+@@ -23,9 +23,18 @@
   # Raygent's four native builders smoke-test these archives before signing.
   voice="$tmp/$r-app/voice"
   tar -xzf "../voices/voice-$target.tar.gz" -C "$tmp/$r-app" voice
 - test -x "$voice/whisper/whisper-cli"
+- test -x "$voice/piper/piper"
+- for model in ggml-tiny.en-q5_1.bin voice.onnx voice.onnx.json; do
 + test -x "$voice/tinyasr"
 + test -s "$voice/tinyasr"
 + test ! -e "$voice/whisper"
 + (cd "$voice" && grep -Ex '[0-9a-f]{64}  tinyasr' tinyasr.sha256 && sha256sum --strict --check tinyasr.sha256)
-  test -x "$voice/piper/piper"
-- for model in ggml-tiny.en-q5_1.bin voice.onnx voice.onnx.json; do
-+ for model in licenses/TinyASR-Apache-2.0 licenses/Silero-MIT voice.onnx voice.onnx.json; do
++ for old in piper kokoro voice.onnx voice.onnx.json; do test ! -e "$voice/$old"; done
++ test -x "$voice/phonon"
++ test -s "$voice/phonon"
++ (cd "$voice" && grep -Ex '[0-9a-f]{64}  phonon' phonon.sha256 && sha256sum --strict --check phonon.sha256)
++ # Verify against Raygent's pins independently of the archive's manifest.
++ env -u GOOS -u GOARCH go run ./scripts/voice/pack verify "$voice"
++ (cd "$voice" && sha256sum --strict --check 31m-en.sha256)
++ for model in licenses/TinyASR-Apache-2.0 licenses/Silero-MIT licenses/ptts-MIT licenses/ptts-Apache-2.0 licenses/xn-MIT licenses/xn-Apache-2.0 licenses/Phonon-model-and-voices-Apache-2.0 licenses/Phonon-dependencies.txt NOTICE.md; do
    test -s "$voice/$model"
   done
   cp "$tmp/$r-app/$r" "$out/$r-$target"

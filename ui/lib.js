@@ -395,19 +395,18 @@ export function speakable(md, max = 1200) {
  * speechParts splits text for the voice engine at word boundaries: each part is at most 330
  * characters (the host caps a request by its UTF-8 worst case) and ends with a sentence when it can.
  */
-export function speechParts(text, short = false) {
+export function speechParts(text) {
   const parts = [];
   let chars = Array.from(text);
   while (chars.length) {
-    let stop = Math.min(short ? 110 : 330, chars.length);
-    // The first part ends with the first sentence: Piper takes about 0.55 s for a sentence and
-    // 1.2 s for 300 characters, so the reply starts sooner while the rest is synthesized.
-    const first = parts.length && !short ? -1 : chars.slice(0, stop).join('').search(/[.!?](\s|$)/);
+    let stop = Math.min(330, chars.length);
+    // Hand the first complete sentence to the runner promptly.
+    const first = parts.length ? -1 : chars.slice(0, stop).join('').search(/[.!?](\s|$)/);
     if (first >= 15 && first + 1 < stop) stop = Array.from(chars.join('').slice(0, first + 1)).length;
     else if (stop < chars.length) {
       // Best between two sentences, else between two words.
       const at = (from, fits) => { for (let i = stop - 1; i >= from; i--) if (/\s/.test(chars[i]) && fits(chars[i - 1])) return i + 1; return 0; };
-      stop = (!short && at(100, (c) => /[.!?]/.test(c))) || at(short ? 65 : 210, () => true) || stop;
+      stop = at(100, (c) => /[.!?]/.test(c)) || at(210, () => true) || stop;
     }
     const part = chars.slice(0, stop).join('').trim();
     chars = chars.slice(stop);

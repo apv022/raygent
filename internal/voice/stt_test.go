@@ -15,14 +15,6 @@ import (
 func fakePayload(t *testing.T, body string) (Engine, string) {
 	t.Helper()
 	dir := t.TempDir()
-	for _, f := range []string{"voice.onnx", "voice.onnx.json", "piper/piper"} {
-		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, f)), 0700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, f), []byte("x"), 0700); err != nil {
-			t.Fatal(err)
-		}
-	}
 	args := filepath.Join(dir, "args")
 	script := "#!/bin/sh\nwhile read -r mode n names; do\nhead -c $n >/dev/null\necho \"$mode $n $names\" > '" + args + "'\n" + body + "\ndone\n"
 	if err := os.WriteFile(filepath.Join(dir, "tinyasr"), []byte(script), 0700); err != nil {
@@ -196,7 +188,7 @@ func TestDecoderThreads(t *testing.T) {
 }
 
 // TestRealEngineSolDrive runs the extracted release payload end to end:
-// Piper says APV's failing request, and the bundled TinyASR must hear
+// Toby says the regression prompt, and the bundled TinyASR must hear
 // "SolDrive" once, without the repeated sentence the old -nt flag caused.
 //
 //	RAYGENT_VOICE_PAYLOAD=/path/to/raygent-app/voice go test ./internal/voice -run RealEngine -v
@@ -207,11 +199,12 @@ func TestRealEngineSolDrive(t *testing.T) {
 	}
 	e := Engine{Dir: dir}
 	ctx := context.Background()
-	spoken, err := e.Voice(ctx, Request{Op: "speak", Text: "How many folders are in my SolDrive?"})
+	var pcm []byte
+	_, err := e.Voice(ctx, Request{Op: "speak", Text: "How many folders are in my SolDrive?", PCM: func(b []byte) error { pcm = append(pcm, b...); return nil }})
 	if err != nil {
 		t.Fatal(err)
 	}
-	wav := resample16k(t, spoken.WAV)
+	wav := resample16k(t, pcm)
 	// Start a session on an actual prefix, then extend it through the same
 	// production path used by browser snapshots.
 	head := wavSamples((len(wav) - 44) / 4)
@@ -235,27 +228,12 @@ func TestRealEngineSolDrive(t *testing.T) {
 	}
 }
 
-// resample16k turns Piper's mono 16-bit WAV (22.05 kHz for the bundled
-// voice) into the 16 kHz canonical WAV the engine accepts, padded with the
-// browser's lead-in and quiet tail.
-func resample16k(t *testing.T, b []byte) []byte {
+// Convert Phonon PCM to a 16 kHz input fixture with a quiet lead and tail.
+func resample16k(t *testing.T, data []byte) []byte {
 	t.Helper()
 	u := binary.LittleEndian
-	rate, data := 0, []byte(nil)
-	for rest := b[12:]; len(rest) >= 8; {
-		n := int(u.Uint32(rest[4:8]))
-		if n > len(rest)-8 {
-			t.Fatal("bad WAV")
-		}
-		switch string(rest[:4]) {
-		case "fmt ":
-			rate = int(u.Uint32(rest[12:16]))
-		case "data":
-			data = rest[8 : 8+n]
-		}
-		rest = rest[8+n+n%2:]
-	}
-	if rate == 0 || data == nil {
+	rate := SampleRate
+	if len(data) == 0 || len(data)%2 != 0 {
 		t.Fatal("no audio")
 	}
 	in := len(data) / 2
@@ -300,22 +278,15 @@ func TestLocalSTTSelection(t *testing.T) {
 // Making the next sentence into sound must not delay hearing an interruption, or the reverse.
 func TestHearingAndSpeakingDoNotWaitForEachOther(t *testing.T) {
 	e, _ := fakePayload(t, `echo stop`)
-	if err := os.WriteFile(filepath.Join(e.Dir, "piper", "piper"), []byte("#!/bin/sh\nOUT=\nwhile [ $# -gt 0 ]; do [ \"$1\" = --output_file ] && OUT=$2; shift; done\nsleep 1.5\nhead -c 100 /dev/zero | tr '\\000' 'x' > \"$OUT.x\"\nprintf 'RIFF0000WAVE' > \"$OUT\"\ncat \"$OUT.x\" >> \"$OUT\"\n"), 0700); err != nil {
+	release, err := e.acquire(t.Context(), speaking, false)
+	if err != nil {
 		t.Fatal(err)
 	}
-	said := make(chan error, 1)
+	defer release()
 	start := time.Now()
-	go func() {
-		_, err := e.Voice(context.Background(), Request{Op: "speak", Text: "A long sentence."})
-		said <- err
-	}()
-	time.Sleep(100 * time.Millisecond)
 	out, err := e.Voice(context.Background(), Request{Op: "transcribe", WAV: testWAV(1)})
 	if err != nil || out.Text != "stop" || time.Since(start) > 1200*time.Millisecond {
 		t.Fatalf("hearing waited for speech: %q %v after %s", out.Text, err, time.Since(start))
-	}
-	if err := <-said; err != nil {
-		t.Fatal(err)
 	}
 }
 

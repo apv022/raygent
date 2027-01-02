@@ -29,6 +29,7 @@ import (
 	"github.com/apv022/raygent/internal/sollink"
 	"github.com/apv022/raygent/internal/tools"
 	"github.com/apv022/raygent/internal/voice"
+	"github.com/apv022/raygent/internal/voice/phonon"
 	"github.com/apv022/raygent/internal/workspace"
 	"github.com/apv022/sol/sdk/go/sol"
 )
@@ -40,7 +41,6 @@ type hotCore struct {
 	jobs         *jobs.Manager
 	stopJobs     context.CancelFunc
 	planner      *planning.Manager
-	speechPack   kokoroJob
 	voiceClient  *remote.Client
 	voiceBinding string
 	coding       *coding.Manager
@@ -577,7 +577,6 @@ func (h *hotCore) Close() error {
 	if h.planner != nil {
 		h.planner.Close()
 	}
-	h.speechPack.close()
 	if h.coding != nil {
 		h.coding.Close()
 	}
@@ -1097,6 +1096,16 @@ func (h *hotCore) Coding(ctx context.Context, q coding.Request) (coding.View, er
 
 func (h *hotCore) VoiceName() string { return cli.LoadSettings(h.paths).AgentName }
 
+// VoiceSelection belongs to the client. Browser and native phone calls
+// use the same local preference, even when synthesis is on a paired host.
+func (h *hotCore) VoiceSelection() phonon.Selection {
+	p, err := config.ResolvePaths(h.paths)
+	if err != nil {
+		return phonon.Default()
+	}
+	return phonon.Load(p.ConfigDir)
+}
+
 // Pin browser capture to the exact client seen at call start. Switching
 // runners during a partial or the one retry must never reroute the audio.
 func (h *hotCore) Voice(ctx context.Context, q voice.Request) (voice.Result, error) {
@@ -1117,18 +1126,67 @@ func (h *hotCore) Voice(ctx context.Context, q voice.Request) (voice.Result, err
 	} else if on != "" {
 		return voice.Result{Error: "The selected execution device is unavailable."}, nil
 	}
+	changed := func() bool {
+		h.mu.RLock()
+		defer h.mu.RUnlock()
+		now, _ := h.c.(*remote.Client)
+		return now != client || h.remoteOn != on || h.voiceBinding != binding
+	}
+	save := q.Op == "select"
+	if save {
+		if q.Binding == "" || !q.Selection.Known() {
+			return voice.Result{}, phonon.ErrSelection
+		}
+		q.Op, q.Fallback = "validate", false
+	}
+	if q.Op == "speak" {
+		if q.Selection == (phonon.Selection{}) {
+			q.Selection, q.Fallback = h.VoiceSelection(), true
+		}
+		if send := q.PCM; send != nil {
+			q.PCM = func(b []byte) error {
+				if changed() {
+					return voice.ErrRunnerChanged
+				}
+				return send(b)
+			}
+		}
+	}
 	out, err := engine(ctx, q)
+	if changed() {
+		return voice.Result{}, voice.ErrRunnerChanged
+	}
+	if err != nil || out.Error != "" {
+		return out, err
+	}
 	if q.Op == "status" {
 		out.Binding = binding
+		if out.Ready {
+			out.Selection, err = phonon.Selected(out.Packs, h.VoiceSelection())
+		}
 	}
-	if q.Binding != "" {
+	if save {
+		if !out.Ready || out.Playback != voice.Playback || out.Selection != q.Selection {
+			return voice.Result{}, phonon.ErrSelection
+		}
+		if err := ctx.Err(); err != nil {
+			return voice.Result{}, err
+		}
+		p, err := config.ResolvePaths(h.paths)
+		if err != nil {
+			return voice.Result{}, err
+		}
+		// A runner change must not commit a preview intended for another host.
 		h.mu.RLock()
+		defer h.mu.RUnlock()
 		now, _ := h.c.(*remote.Client)
-		changed := now != client || h.remoteOn != on || h.voiceBinding != binding
-		h.mu.RUnlock()
-		if changed {
+		if now != client || h.remoteOn != on || h.voiceBinding != binding {
 			return voice.Result{}, voice.ErrRunnerChanged
 		}
+		if err := phonon.Save(p.ConfigDir, q.Selection); err != nil {
+			return voice.Result{}, err
+		}
+		out.Selection, out.Binding, out.Ready = q.Selection, binding, true
 	}
 	return out, err
 }

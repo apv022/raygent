@@ -22,7 +22,6 @@ import (
 	"github.com/apv022/raygent/internal/redact"
 	"github.com/apv022/raygent/internal/secrets"
 	"github.com/apv022/raygent/internal/version"
-	"github.com/apv022/raygent/internal/voice"
 	"github.com/apv022/sol/sdk/go/cliupdate"
 )
 
@@ -63,7 +62,10 @@ commands:
   ask <prompt>         send one prompt to the main model and stream the answer
   tui [--on ...] [--access ...] [--dir DIR] [prompt]
                        the terminal UI (what plain raygent opens)
-  kokoro install [--yes]  show optional Linux x64 pack requirements or approve download here
+  voice list           list local Phonon models, voices and selection
+  voice set [MODEL] VOICE
+                       save a local preset by name or catalog ID
+  voice sample TEXT    stream speech to stdout as 24 kHz mono PCM16LE
   chatgpt login|status|logout
                        opt-in: sign in with ChatGPT so your plan pays (no fallback)
   run [--on host|podman] [--access read|ask|full] [--dir DIR] [prompt]
@@ -176,11 +178,8 @@ func Run(ctx context.Context, args []string, env Env) int {
 		return report(env, cmdRun(terminalZone(ctx), g, cmdArgs, env))
 	case "tui":
 		return report(env, cmdTUI(terminalZone(ctx), g, cmdArgs, env))
-	case "kokoro":
-		if len(cmdArgs) < 1 || cmdArgs[0] != "install" || len(cmdArgs) > 2 || len(cmdArgs) == 2 && cmdArgs[1] != "--yes" {
-			return report(env, usageError{"usage: raygent kokoro install [--yes]"})
-		}
-		return report(env, voice.InstallKokoro(ctx, env.Stdout, len(cmdArgs) == 2))
+	case "voice":
+		return report(env, cmdVoice(ctx, g, cmdArgs, env))
 	case "chatgpt":
 		return report(env, cmdChatGPT(ctx, g, cmdArgs, env))
 	default:

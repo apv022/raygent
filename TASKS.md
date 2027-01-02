@@ -1,5 +1,14 @@
 # TASKS.md
 
+## Offline speech (January 2027)
+
+- [x] Replace the previous speaking engines and their installer with [Phonon](docs/PHONON.md). Toby is the default. The 42 English presets share one resident model. Ship local checksummed assets and notices with each desktop package. TinyASR still handles listening.
+- [x] Add preview and per-device selection for browser, Android and CLI. Pin calls to the selected runner and its streaming protocol. Test real PCM, cancellation, concurrent requests, restart and a changed voice through the paired hands-free route.
+- [x] Add a [native comparison](docs/PHONON-BENCH.md) against the two v0.3.36 routes. Verify four native archives through the pinned Sol packager in validation CI. A push whose head commit contains `[hold release]` retains the checks and package jobs and defers signing and publishing on that push only.
+- [ ] Check speaker latency, interruptions, network dropouts and recovery on physical Android and desktop hardware. Repeat with live microphone capture and simultaneous chat load. Validate optional owner-licensed 40M packs on a device where those files are available.
+
+Older voice measurements and completed milestones below describe their original releases.
+
 ## After the overhaul (December 26, 2026)
 
 See [docs/OVERHAUL.md](docs/OVERHAUL.md). Done: Host and Podman by choice (docs/EXECUTION.md), loop, shell, access levels, schedules, providers, Sol tools, offers, memory, skills, MCP, UI, voice calls, acceptance suite.
@@ -10,7 +19,7 @@ See [docs/OVERHAUL.md](docs/OVERHAUL.md). Done: Host and Podman by choice (docs/
 - [ ] Try the Anthropic and Google adapters with real keys.
 - [ ] Let the owner clear single "always" answers. Now only revoking access clears them.
 - [ ] On the home server and laptop: a chat on Host manages a real service and Sol share, `sudo` under Sol's own service, a background command across a Sol update (docs/EXECUTION.md).
-- [ ] Interrupting the phone's own call screen while it speaks.
+- [x] Add Stop speaking to the phone's call screen. Verify sound on a physical phone as above.
 
 ## Owner schedules and hooks
 
@@ -55,8 +64,7 @@ See [docs/OVERHAUL.md](docs/OVERHAUL.md). Done: Host and Podman by choice (docs/
 - [ ] Verify quiet interruptions, physical playback cutoff and microphone release on Pixel and Bluetooth. Check final delays under target runner load before rollout.
 
 - [x] Extend Base English through 11 s on four-thread AVX2 finals and skip all-zero recordings. On 36 matched synthetic dictations WER fell from 15.1% to 8.8% at a cost of 0.87 s median. Keep the eight-second threshold under load. See [measurements and limitations](docs/VOICE-BENCH.md#longer-english-dictation-on-linux-x86-64).
-- [x] Trim only exact leading zero samples from optional Kokoro playback with a 20 ms margin. Measure startup, prefetch and cancellation alongside Whisper. See [Kokoro timings](docs/VOICE-BENCH.md#kokoro-startup-and-contention).
-- [ ] Test Kokoro on the target runner during real paired audio. Compare one and two synthesis threads with 65 and 110 character chunks. Measure first sound, missed prefetch deadlines, interruption delay and loss of short opening syllables before tuning defaults.
+- [x] Trim only exact leading zero samples from optional Kokoro playback with a 20 ms margin. Measure startup, prefetch and cancellation alongside Whisper. See [Kokoro timings](https://github.com/apv022/raygent/blob/41f5202f81449bd9d8d1734ac10c496b0812795c/docs/VOICE-BENCH.md#kokoro-startup-and-contention).
 - [x] Dictate into Chat and Coder drafts with the composer microphone. Preserve the draft, use the selected speech runner and leave sending to the owner. See [VOICE-BENCH.md](docs/VOICE-BENCH.md).
 - [x] Integrate final-only vocabulary, adaptive noise handling, earlier previews and bounded recognition recovery. Check stale runners, muted and ended calls, and replay. See [VOICE-BENCH.md](docs/VOICE-BENCH.md).
 - [ ] Confirm microphone, speaker echo and foreground service behavior on a physical Pixel using the beta build.
@@ -205,8 +213,7 @@ Each item below needs a verified path in the Go agent and its relevant clients. 
 - [ ] Recheck Tasks and Calendar on a physical paired phone after Sol revocation. The beta 7 desktop-only per-chat grant issue was superseded by automatic availability on the runner. Verify same-chat revocation, no phone fallback and Sol approval for invitations and deletion.
 - [ ] On a physical phone, start a call with mic and notification access. After the ongoing notification appears, press Home and lock. Check two turns, return, mute, notification End and permission revocation. Repeat with notifications disabled (foreground only). Verify swipe-away stops the service. Force-stop and process death must never restart recording.
   Android now owns PCM capture and playback while the authenticated page coordinates turns. A stalled renderer ends the call. Check OEM background limits and Bluetooth separately.
-- [x] Optional local Kokoro on Linux x64. See [install, licensing and measurements](docs/VOICE-NOTICES.md#optional-english-kokoro-voice). Piper stays the default. Verified warm reuse, short chunks, interruption, paired synthesis and desktop/narrow Settings.
-- [ ] Verify Kokoro on actual runner and phone hardware, speaker dropouts, client switching and upgrades. Investigate gaps under sustained Whisper load. Require faster end-to-end speech, offline upgrade coverage and full redistribution clearance before considering a default change.
+- [x] Optional local Kokoro on Linux x64. See [install, licensing and measurements](https://github.com/apv022/raygent/blob/v0.3.36/docs/VOICE-NOTICES.md#optional-english-kokoro-voice). Piper was the default then. Verified warm reuse, short chunks, interruption, paired synthesis and desktop/narrow Settings.
 
 ## Beta release integration
 

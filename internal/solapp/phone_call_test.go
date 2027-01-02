@@ -22,6 +22,7 @@ import (
 	"github.com/apv022/raygent/internal/fakecore"
 	"github.com/apv022/raygent/internal/remote"
 	"github.com/apv022/raygent/internal/voice"
+	"github.com/apv022/raygent/internal/voice/phonon"
 	"github.com/apv022/sol/sdk/go/sol"
 	"github.com/apv022/sol/sdk/go/sol/memsol"
 )
@@ -153,7 +154,7 @@ func fixtureWAV(rate int) []byte {
 func (p *fixturePhone) Voice(ctx context.Context, q voice.Request) (voice.Result, error) {
 	switch q.Op {
 	case "status":
-		return voice.Result{Ready: true}, nil
+		return voice.Result{Ready: true, Playback: voice.Playback, Packs: []phonon.Pack{{Checkpoint: phonon.Checkpoints[0], Voices: []phonon.Preset{{ID: phonon.Toby}}}}}, nil
 	case "transcribe":
 		if !voice.ValidWAV(q.WAV) || bytes.Count(q.WAV[44:], []byte{0}) == len(q.WAV)-44 {
 			p.t.Error("expected nonzero PCM")
@@ -175,7 +176,7 @@ func (p *fixturePhone) Voice(ctx context.Context, q voice.Request) (voice.Result
 		if p.spoken != nil {
 			p.spoken = append(p.spoken, q.Text)
 			p.mu.Unlock()
-			return voice.Result{WAV: fixtureWAV(22050)}, nil
+			return voice.Result{}, q.PCM(fixtureWAV(16000)[44:])
 		}
 		p.mu.Unlock()
 		if q.Text != "synthetic answer" {
@@ -183,8 +184,16 @@ func (p *fixturePhone) Voice(ctx context.Context, q voice.Request) (voice.Result
 		}
 		p.mu.Lock()
 		p.played++
+		multiple := p.paired != nil
 		p.mu.Unlock()
-		return voice.Result{WAV: fixtureWAV(22050)}, nil
+		if multiple {
+			for i := 0; i < 3; i++ {
+				if err := q.PCM(fixtureWAV(16000)[44:]); err != nil {
+					return voice.Result{}, err
+				}
+			}
+		}
+		return voice.Result{}, q.PCM(fixtureWAV(16000)[44:])
 	}
 	panic("unexpected speech op")
 }
@@ -229,7 +238,15 @@ func TestPhonePCMWithJava(t *testing.T) {
 	a := New(nil, Config{Core: p, Settings: voiceControlSettings{}})
 	a.dev = "phone"
 	s := httptest.NewUnstartedServer(nil)
-	s.Config.Handler = a.AndroidExternalHandler(s.Listener.Addr().String(), "fixture", "native-fixture")
+	handler := a.AndroidExternalHandler(s.Listener.Addr().String(), "fixture", "native-fixture")
+	// The synthetic audio source can finish the next turn while a slow
+	// Stop speaking POST is still in flight. A late cut must not drop it.
+	s.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == androidVoicePrefix+"interrupt" {
+			time.Sleep(200 * time.Millisecond)
+		}
+		handler.ServeHTTP(w, r)
+	})
 	s.Start()
 	defer s.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
@@ -270,7 +287,7 @@ func TestPhonePCMWithJava(t *testing.T) {
 func phoneTalkFixture(t *testing.T, p *fixturePhone) (c *androidVoiceControl, end context.CancelFunc) {
 	ctx, cancel := context.WithCancel(t.Context())
 	current := func() bool { return !p.revoked.Load() }
-	call := &phoneCall{ctx: ctx, id: "exact", next: 1, target: p, speech: p, current: current, talk: newPhoneTalk(ctx, cancel, p, p, current)}
+	call := &phoneCall{ctx: ctx, id: "exact", next: 1, target: p, speech: p, current: current, talk: newPhoneTalk(ctx, cancel, p, p, current, phonon.Default())}
 	return &androidVoiceControl{phone: call}, cancel
 }
 

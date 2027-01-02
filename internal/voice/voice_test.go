@@ -1,10 +1,8 @@
 package voice
 
 import (
-	"bytes"
 	"context"
 	"os"
-
 	"strings"
 	"testing"
 )
@@ -31,12 +29,13 @@ func TestPackagedVoiceRoundTrip(t *testing.T) {
 	if err != nil || !strings.Contains(strings.ToLower(trans.Text), "fellow americans") {
 		t.Fatalf("unexpected transcription: %q %v", trans.Text, err)
 	}
-	spoken, err := Local(ctx, Request{Op: "speak", Text: "Raygent speech checks both microphones and speakers."})
-	if err != nil || len(spoken.WAV) < 10000 || !bytes.HasPrefix(spoken.WAV, []byte("RIFF")) {
-		t.Fatalf("invalid synthesis: %d bytes %v", len(spoken.WAV), err)
+	var pcm []byte
+	_, err = Local(ctx, Request{Op: "speak", Text: "Raygent speech checks both microphones and speakers.", PCM: func(p []byte) error { pcm = append(pcm, p...); return nil }})
+	if err != nil || len(pcm) < 10000 || len(pcm)%2 != 0 {
+		t.Fatalf("invalid synthesis: %d bytes %v", len(pcm), err)
 	}
 	if out := os.Getenv("RAYGENT_VOICE_TEST_OUT"); out != "" {
-		if err := os.WriteFile(out, spoken.WAV, 0600); err != nil {
+		if err := os.WriteFile(out, pcm, 0600); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -12,10 +12,10 @@ import { showPage } from '/pages.js';
 import { reader } from '/readaloud.js';
 import { runnerPanel } from '/runners.js';
 import { call, html, raw, render } from '/sol.js';
-import { speechSetup } from '/speech.js';
+import { speechSetup, stopSpeechPreview } from '/speech.js';
 import { $, $notes, fail, state } from '/state.js';
 import { renderTimeline } from '/timeline.js';
-import { endCall, usesKokoro, voice } from '/voice.js';
+import { endCall, voice } from '/voice.js';
 
 // ---------- status ----------
 
@@ -43,6 +43,7 @@ const NARROW = matchMedia('(max-width: 760px)');
 
 /** showSection opens one section. listed is false when a phone should show the list instead. */
 function showSection(name, deep = true) {
+  if (name !== "voice" || !deep) stopSpeechPreview();
   if (!has.includes(name)) name = has[0] || 'runner';
   section = name;
   $('settings').dataset.level = deep ? 'section' : 'list';
@@ -66,6 +67,7 @@ export async function openSettings(name = '') {
 
 document.addEventListener('leavepage', (e) => {
   if (e.detail !== 'settings') return;
+  stopSpeechPreview();
   const key = $('settings-body').querySelector('[data-runner-model] [name=key]');
   if (key) key.value = '';
 });
@@ -380,12 +382,21 @@ function sections(s, st) {
     </section>`,
     voice: html`<section class="sec">
       <h2>Speaking voice</h2>
-      <select class="select" data-speech aria-label="Speaking voice">
-        <option value="piper">Piper · default</option>
-        <option value="kokoro" disabled>Kokoro · English</option>
-      </select>
-      <p class="why" data-speech-note role="status">Checking the selected runner…</p>
-      <div class="row-actions" data-kokoro-actions></div>
+      <form data-speech-settings>
+        <label class="set-field">Model and language
+          <select class="select" data-speech-model disabled></select>
+        </label>
+        <label class="set-field">Voice
+          <select class="select" data-speech disabled></select>
+        </label>
+        <p class="why" data-speech-note role="status">Checking the selected runner…</p>
+        <div class="row-actions">
+          <button type="button" class="mini" data-speech-preview disabled>Preview</button>
+          <button type="submit" class="save" data-speech-save disabled>Save voice</button>
+          <button type="button" class="mini" data-speech-retry hidden>Check again</button>
+        </div>
+        <p class="why">Preview uses the selected runner. Install compatible model packs on that runner to add languages.</p>
+      </form>
     </section>`,
     tools: own || String(tools?.value ?? tools).trim() ? html`${tools}
     ${own ? html`<section class="sec"><h2>Coder and approvals</h2>
@@ -432,16 +443,8 @@ function sections(s, st) {
 }
 
 function afterSettingsRender() {
-  const picker = $('settings-body').querySelector('[data-speech]');
-  if (picker) {
-    const note = $('settings-body').querySelector('[data-speech-note]');
-    picker.value = usesKokoro() ? 'kokoro' : 'piper';
-    picker.onchange = () => {
-      localStorage.setItem('raygent.voice', picker.value);
-      reader.stop();
-    };
-    speechSetup(picker, note, $('settings-body').querySelector('[data-kokoro-actions]'));
-  }
+  const speech = $('settings-body').querySelector('[data-speech-settings]');
+  if (speech) speechSetup(speech);
   for (const f of $('settings-body').querySelectorAll('form.setup')) {
     cats.select(f.dataset.role, usesMain(f) ? '' : formBase(f));
     updatePicker(f);

@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit;
 // One round trip at a time. Android owns the audio clock. The authenticated
 // page still runs turn detection, cancellation and the paired-host protocol.
 final class CallPump extends Thread {
-    private static final int RATE = 16000, PCM = AudioFormat.ENCODING_PCM_16BIT;
+    private static final int RATE = 16000, PLAY_RATE = PhoneConversation.PLAY_RATE, PCM = AudioFormat.ENCODING_PCM_16BIT;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final VoiceService.Listener page;
     private final Runnable failed;
@@ -54,8 +54,8 @@ final class CallPump extends Thread {
             if (mic.getState() != AudioRecord.STATE_INITIALIZED) throw new IllegalStateException();
             if (AcousticEchoCanceler.isAvailable()) echo = AcousticEchoCanceler.create(mic.getAudioSessionId());
             boolean aec = echo != null && echo.setEnabled(true) == 0 && echo.getEnabled();
-            speaker = new AudioTrack(AudioManager.STREAM_MUSIC, RATE, output, PCM,
-                    Math.max(3840, AudioTrack.getMinBufferSize(RATE, output, PCM)), AudioTrack.MODE_STREAM);
+            speaker = new AudioTrack(AudioManager.STREAM_MUSIC, PLAY_RATE, output, PCM,
+                    Math.max(PhoneConversation.BUFFER_BYTES, AudioTrack.getMinBufferSize(PLAY_RATE, output, PCM)), AudioTrack.MODE_STREAM);
             if (speaker.getState() != AudioTrack.STATE_INITIALIZED) throw new IllegalStateException();
             // A foreground notification alone does not prove that the audio devices opened.
             main.post(() -> { if (!closed) page.ready(); });
@@ -84,7 +84,8 @@ final class CallPump extends Thread {
                 if (queued == 0 || lastHead != head) advanced = now;
                 else if (now - advanced > 3000) throw new IllegalStateException();
                 lastHead = head;
-                JSONObject next = exchange(capture + ",'" + pcm + "'," + aec + "," + playback + "," + queued);
+                JSONObject next = exchange(capture + ",'" + pcm + "'," + aec + "," + playback + "," + queued
+                        + "," + speaker.getBufferSizeInFrames());
                 int listen = next.getInt("capture");
                 if (listen != capture) {
                     if (capture >= 0) mic.stop();
@@ -105,14 +106,12 @@ final class CallPump extends Thread {
                     written = 0;
                 }
                 String data = next.optString("audio");
-                if (!data.isEmpty() && !closed) {
-                    byte[] bytes = Base64.decode(data, Base64.NO_WRAP);
-                    if (written == 0) {
-                        // A short confirmation may not fill the streaming start buffer.
-                        if (bytes.length < 3840)
-                            bytes = java.util.Arrays.copyOf(bytes, speaker.getBufferSizeInFrames() * 2);
-                        speaker.play();
-                    }
+                boolean pad = next.optBoolean("drain") && written > 0 && written < speaker.getBufferSizeInFrames();
+                if ((!data.isEmpty() || pad) && !closed) {
+                    byte[] bytes = pad ? new byte[2 * Math.min(PhoneConversation.BLOCK_BYTES / 2, speaker.getBufferSizeInFrames()-written)]
+                            : Base64.decode(data, Base64.NO_WRAP);
+                    if (bytes.length > PhoneConversation.BLOCK_BYTES || bytes.length % 2 != 0) throw new IllegalStateException();
+                    if (written == 0) speaker.play();
                     long deadline = android.os.SystemClock.elapsedRealtime() + 1000;
                     for (int offset = 0; !closed && offset < bytes.length;) {
                         int n = speaker.write(bytes, offset, bytes.length - offset, AudioTrack.WRITE_NON_BLOCKING);

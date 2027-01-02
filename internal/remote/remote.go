@@ -52,31 +52,31 @@ var errNoArchive = errors.New("the agent on that device can't archive chats yet 
 const Path = "/_raygent/remote"
 
 type request struct {
-	Zone       string                `json:"zone,omitempty"`
-	Jobs       *jobs.Request         `json:"jobs,omitempty"`
-	Automation *jobs.Action          `json:"automation,omitempty"`
-	Daily      *planning.Request     `json:"daily,omitempty"`
-	Deletion   *core.DeleteOptions   `json:"deletion,omitempty"`
-	Folder     *runner.FolderRequest `json:"folder,omitempty"`
-	Kokoro     *KokoroRequest        `json:"kokoro_setup,omitempty"`
-	Plan       *PlanRequest          `json:"plan,omitempty"`
-	Correction *learn.Correction     `json:"correction,omitempty"`
-	RequestID  string                `json:"request_id,omitempty"`
-	Device     string                `json:"device,omitempty"`
-	Voice      *voice.Request        `json:"voice,omitempty"`
-	Coding     *coding.Request       `json:"coding,omitempty"`
-	M          string                `json:"m"`
-	ID         core.SessionID        `json:"id,omitempty"`
-	Text       string                `json:"text,omitempty"`
-	After      int64                 `json:"after,omitempty"`
-	New        *core.NewSession      `json:"new,omitempty"`
-	ConfirmA   core.Answer           `json:"answer,omitempty"`
-	ConfirmI   string                `json:"confirm,omitempty"`
-	Art        *artReq               `json:"art,omitempty"`
-	Grants     []string              `json:"grants,omitempty"`
-	Change     *core.AccessChange    `json:"change,omitempty"`
-	Process    *core.ProcessQuery    `json:"process,omitempty"`
-	Max        int                   `json:"max,omitempty"`
+	Zone         string                `json:"zone,omitempty"`
+	Jobs         *jobs.Request         `json:"jobs,omitempty"`
+	Automation   *jobs.Action          `json:"automation,omitempty"`
+	Daily        *planning.Request     `json:"daily,omitempty"`
+	Deletion     *core.DeleteOptions   `json:"deletion,omitempty"`
+	Folder       *runner.FolderRequest `json:"folder,omitempty"`
+	Plan         *PlanRequest          `json:"plan,omitempty"`
+	Correction   *learn.Correction     `json:"correction,omitempty"`
+	RequestID    string                `json:"request_id,omitempty"`
+	Device       string                `json:"device,omitempty"`
+	VoiceBinding string                `json:"voice_binding,omitempty"`
+	Voice        *voice.Request        `json:"voice,omitempty"`
+	Coding       *coding.Request       `json:"coding,omitempty"`
+	M            string                `json:"m"`
+	ID           core.SessionID        `json:"id,omitempty"`
+	Text         string                `json:"text,omitempty"`
+	After        int64                 `json:"after,omitempty"`
+	New          *core.NewSession      `json:"new,omitempty"`
+	ConfirmA     core.Answer           `json:"answer,omitempty"`
+	ConfirmI     string                `json:"confirm,omitempty"`
+	Art          *artReq               `json:"art,omitempty"`
+	Grants       []string              `json:"grants,omitempty"`
+	Change       *core.AccessChange    `json:"change,omitempty"`
+	Process      *core.ProcessQuery    `json:"process,omitempty"`
+	Max          int                   `json:"max,omitempty"`
 }
 
 type answer struct {
@@ -125,6 +125,29 @@ func ServeLocalConn(ctx context.Context, c core.Core, conn net.Conn) {
 	serveConn(ctx, c, conn, sol.Caller{}, true)
 }
 
+// A distinct method prevents an older peer from synthesizing the wrong voice
+// or buffering a whole WAV in an RPC response.
+const streamSpeech = "speech-pcm-v1"
+const terminalVoice = "terminal-voice-v1"
+
+func (q request) streamsPCM() bool {
+	return q.M == streamSpeech || q.M == terminalVoice && q.Voice != nil && q.Voice.Op == "speak"
+}
+
+// Only the private, same-user endpoint may read/change the client's
+// preference and speak on its selected runner. Never forward a binding
+// to a peer or allow general voice requests on this socket.
+func validTerminalVoice(q *voice.Request, binding string) bool {
+	if q == nil || q.Preview || q.Fallback || len(q.WAV) != 0 || len(q.Terms) != 0 {
+		return false
+	}
+	if q.Op == "status" {
+		return q.Text == "" && binding == "" && q.Selection.Model == "" && q.Selection.Voice == ""
+	}
+	return binding != "" && q.Selection.Known() &&
+		(q.Op == "select" && q.Text == "" || q.Op == "speak" && voice.ValidText(q.Text))
+}
+
 func serveConn(ctx context.Context, c core.Core, conn net.Conn, caller sol.Caller, local bool) {
 	defer conn.Close()
 	br := bufio.NewReader(conn)
@@ -168,6 +191,12 @@ func serveConn(ctx context.Context, c core.Core, conn net.Conn, caller sol.Calle
 		switch req.M {
 		case "hello", "node", "events", "sessions", "session", "prompt", "prompt-receipt", "wait",
 			"cancel", "confirm", "access", "access-set", "chat-model", "chat-effort", "chat-compress", "grant_status", "grant", "sol-view", "offer":
+		case terminalVoice:
+			if len(line) > 16384 || !validTerminalVoice(req.Voice, req.VoiceBinding) {
+				writeLine(conn, answer{E: "invalid terminal voice request"})
+				return
+			}
+			req.Voice.Binding = req.VoiceBinding
 		case "start", "project-start", "placed-start":
 			if err := validateLocalStart(req); err != nil {
 				writeLine(conn, answer{E: err.Error()})
@@ -217,15 +246,24 @@ func serveConn(ctx context.Context, c core.Core, conn net.Conn, caller sol.Calle
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go func() { _, _ = io.Copy(io.Discard, br); cancel() }() // the caller hung up
-	if req.M == KokoroSetup {
-		host, ok := c.(KokoroHost)
-		if !ok || req.Kokoro == nil {
+	speech := voice.Local
+	if req.M == terminalVoice {
+		svc, ok := c.(voice.Service)
+		if !local || !ok {
+			writeLine(conn, answer{E: "terminal voice unavailable"})
 			return
 		}
-		ctx, stop := context.WithTimeout(ctx, 10*time.Second)
-		defer stop()
-		data, _ := json.Marshal(host.ManageKokoro(ctx, caller, *req.Kokoro))
-		writeLine(conn, answer{R: data})
+		speech = svc.Voice
+	}
+	if req.streamsPCM() {
+		if req.Voice == nil || req.Voice.Op != "speak" || len(line) > 16384 {
+			return
+		}
+		_ = conn.SetWriteDeadline(time.Now().Add(95 * time.Second))
+		req.Voice.PCM = func(b []byte) error { return voice.WriteFrame(conn, b) }
+		if _, err := speech(ctx, *req.Voice); err == nil && ctx.Err() == nil {
+			_ = voice.WriteFrame(conn, nil)
+		}
 		return
 	}
 	if req.M == PlanCapability {
@@ -303,7 +341,9 @@ func serveConn(ctx context.Context, c core.Core, conn net.Conn, caller sol.Calle
 		return
 	}
 	var res any
-	if local && (req.M == "hello" || req.M == "start" || req.M == "project-start" || req.M == "placed-start") {
+	if local && req.M == terminalVoice {
+		res, err = speech(ctx, *req.Voice)
+	} else if local && (req.M == "hello" || req.M == "start" || req.M == "project-start" || req.M == "placed-start") {
 		res, err = serveLocal(ctx, c, req)
 	} else {
 		res, err = serve(ctx, c, req)
@@ -351,8 +391,8 @@ func serve(ctx context.Context, c core.Core, q request) (any, error) {
 			return nil, errors.New("update Raygent on the selected runner to use chat controls")
 		}
 		return ctrl.ChatControl(ctx, q.ID, strings.TrimPrefix(q.M, "chat-"), q.Text)
-	case "voice", "kokoro":
-		if q.Voice == nil {
+	case "voice":
+		if q.Voice == nil || (q.Voice.Op != "status" && q.Voice.Op != "validate" && q.Voice.Op != "transcribe") {
 			return nil, errors.New("missing voice request")
 		}
 		return voice.Local(ctx, *q.Voice)
@@ -562,8 +602,11 @@ func (c *Client) call(ctx context.Context, q request, out any) error {
 	if q.M == "access-set" { // a move to Podman may build the container first
 		timeout = 16 * time.Minute
 	}
-	if q.M == "voice" || q.M == "kokoro" {
+	if q.M == "voice" || q.M == terminalVoice {
 		timeout = 60 * time.Second
+	}
+	if q.streamsPCM() {
+		timeout = 95 * time.Second
 	}
 	// Wait observes a running task, which may outlast an ordinary RPC.
 	// Bound its dial and request write, not the task itself. Only the caller
@@ -596,7 +639,7 @@ func (c *Client) call(ctx context.Context, q request, out any) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if q.M == "voice" || q.M == "kokoro" {
+		if q.M == "voice" || q.M == streamSpeech || q.M == terminalVoice {
 			return &HostError{Kind: KindUnavailable, Node: c.node, Err: fmt.Errorf("voice connection interrupted: %w", err)}
 		}
 		return err
@@ -605,11 +648,28 @@ func (c *Client) call(ctx context.Context, q request, out any) error {
 		_ = conn.SetWriteDeadline(time.Time{})
 	}
 	var reader io.Reader = conn
-	if q.M == "shared-index" || q.M == PlanCapability || q.M == KokoroSetup {
-		reader = io.LimitReader(conn, 512<<10)
+	if q.streamsPCM() {
+		var sinkErr error
+		err := voice.ReadPCM(reader, func(p []byte) error {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			sinkErr = q.Voice.PCM(p)
+			return sinkErr
+		})
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if sinkErr != nil {
+			return sinkErr
+		}
+		if err != nil {
+			return &HostError{Kind: KindUnavailable, Node: c.node, Err: fmt.Errorf("voice stream interrupted: %w", err)}
+		}
+		return nil
 	}
-	if q.M == "voice" || q.M == "kokoro" {
-		reader = io.LimitReader(conn, 23<<20)
+	if q.M == "shared-index" || q.M == PlanCapability || q.M == "voice" || q.M == terminalVoice {
+		reader = io.LimitReader(conn, 512<<10)
 	}
 	line, err := bufio.NewReader(reader).ReadBytes('\n')
 	if err != nil {
@@ -972,13 +1032,33 @@ func (c *Client) GrantStatus(ctx context.Context) []tools.GrantInfo {
 	return out
 }
 
+// TerminalVoice is for the same-user app socket only.
+func (c *Client) TerminalVoice(ctx context.Context, q voice.Request) (voice.Result, error) {
+	var out voice.Result
+	if !validTerminalVoice(&q, q.Binding) || (q.Op == "speak" && q.PCM == nil) {
+		return out, errors.New("invalid terminal voice request")
+	}
+	err := c.call(ctx, request{M: terminalVoice, Voice: &q, VoiceBinding: q.Binding}, &out)
+	if err == nil && q.Op != "speak" && out.Error == "" &&
+		(!out.Ready || out.Playback != voice.Playback || out.Binding == "" || !out.Selection.Known()) {
+		return out, errors.New("update Raygent on the selected runner to use Phonon")
+	}
+	return out, err
+}
+
 func (c *Client) Voice(ctx context.Context, q voice.Request) (voice.Result, error) {
 	var out voice.Result
 	method := "voice"
-	if q.Engine == "kokoro" {
-		method = "kokoro"
+	if q.Op == "speak" {
+		if !voice.ValidText(q.Text) || q.PCM == nil {
+			return out, errors.New("invalid speech request")
+		}
+		method = streamSpeech
 	}
 	err := c.call(ctx, request{M: method, Voice: &q}, &out)
+	if q.Op == "status" && out.Ready && (out.Playback != voice.Playback || len(out.Packs) == 0) {
+		return voice.Result{Error: "Update Raygent on the selected runner to use Phonon."}, nil
+	}
 	return out, err
 }
 

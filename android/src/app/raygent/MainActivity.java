@@ -334,6 +334,19 @@ public class MainActivity extends Activity implements Backend.Listener {
             return worker != null && id != null && id.equals(worker.id) ? worker.call.phase() : "";
         }
 
+        @JavascriptInterface public void interruptSpeech(String id) {
+            if (id == null || !id.matches("[0-9a-f]{32}")) return;
+            runOnUiThread(() -> {
+                WebView current = web;
+                if (!trustedVoicePage(current) || !current.hasWindowFocus()) return;
+                current.evaluateJavascript("globalThis.raygentInterrupt?.('" + id + "')", result -> {
+                    PhoneWorker worker = VoiceService.phone();
+                    if ("true".equals(result) && trustedVoicePage(current) && current.hasWindowFocus() &&
+                            worker != null && id.equals(worker.id)) worker.link.interruptSpeech();
+                });
+            });
+        }
+
         @JavascriptInterface public void stopPhoneCall(String id) {
             if (id == null || !id.matches("[0-9a-f]{32}")) return;
             runOnUiThread(() -> {
