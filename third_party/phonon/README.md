@@ -72,6 +72,17 @@ cut the stream. Private input text is never a command-line argument.
 * The executable uses the OS runtime libraries. There are no bundled
   dynamic inference libraries. Go uses its existing dependencies.
 
+## Native binary checksums
+
+The release build uses a private, empty Cargo home. After the tests
+have compiled the pinned dependencies, use the single local registry
+directory under that home to remap absolute crate paths to `vendor/`
+in the executable. This keeps the machine path, random build directory
+and Cargo registry cache key out of panic messages. The package smoke
+test rejects an embedded scratch directory name. The release invocation
+sets its own rustc flags. The compiler, linker and platform can still
+change the binary. Generate and verify the checksum on each builder.
+
 ## Build-time code
 
 The local crates have no build scripts. The following are the 14 scripts

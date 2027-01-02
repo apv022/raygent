@@ -5,6 +5,7 @@
 - [x] Replace the previous speaking engines and their installer with [Phonon](docs/PHONON.md). Toby is the default. The 42 English presets share one resident model. Ship local checksummed assets and notices with each desktop package. TinyASR still handles listening.
 - [x] Add preview and per-device selection for browser, Android and CLI. Pin calls to the selected runner and its streaming protocol. Test real PCM, cancellation, concurrent requests, restart and a changed voice through the paired hands-free route.
 - [x] Add a [native comparison](docs/PHONON-BENCH.md) against the two v0.3.36 routes. Verify four native archives through the pinned Sol packager in validation CI. A push whose head commit contains `[hold release]` retains the checks and package jobs and defers signing and publishing on that push only.
+- [x] Remove build-specific registry paths from the Phonon helper. Two isolated offline builds in different workspaces produced identical Linux amd64 executables with the same toolchain. Check for path leaks in each package.
 - [ ] Check speaker latency, interruptions, network dropouts and recovery on physical Android and desktop hardware. Repeat with live microphone capture and simultaneous chat load. Validate optional owner-licensed 40M packs on a device where those files are available.
 
 Older voice measurements and completed milestones below describe their original releases.

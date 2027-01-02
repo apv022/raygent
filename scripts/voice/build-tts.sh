@@ -17,7 +17,16 @@ export RAYGENT_TOKENIZER="$inputs/31m-en/tokenizer.json"
 XN_TEST_THREADS=1 cargo test --frozen --offline -p xn --lib
 XN_TEST_THREADS=2 cargo test --frozen --offline -p xn -p ptts --lib
 cargo test --frozen --offline --bin phonon
-cargo build --frozen --offline --release
+
+# The tests populated exactly one vendored source registry. Keep its
+# per-build scratch path and Cargo's directory hash out of panic locations.
+# One encoded flag also handles build paths containing spaces.
+set -- "$CARGO_HOME"/registry/src/*
+if [ "$#" != 1 ] || [ ! -d "$1" ]; then
+  echo "Missing or ambiguous local Cargo registry" >&2
+  exit 1
+fi
+CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$1=vendor" cargo build --frozen --offline --release
 cp "$tmp/target/release/phonon" "$tmp/out/phonon"
 (
   cd "$tmp/out"

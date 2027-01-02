@@ -205,6 +205,7 @@ sizes.
 * Measurements taken on 2 January 2027 with the locally packaged Linux
   helper (Rust 1.101.0,
   SHA-256 `a233d6898b5d13b3d223de5cd60fe164f03a54eb7f8b513f57f17f00777f0d1f`).
+  This build preceded the source path normalization in the packager.
   The original v0.3.36 app archive has SHA-256
   `932ddfdcb0ce261c195cb2b3bc5d81a48cc4cc0f238770983b7b5d41ceddc532`.
 * Twenty rounds rotate the five routes and alternate the first prompt.

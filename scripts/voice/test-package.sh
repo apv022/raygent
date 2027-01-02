@@ -9,6 +9,10 @@ trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 export HOME="$tmp/home" RAYGENT_NODE=voice-test XDG_CONFIG_HOME="$tmp/home/.config"
 export RAYGENT_CONFIG_DIR="$tmp/home/.config/raygent"
 mkdir -p "$HOME"
+if LC_ALL=C grep -aFq '.voice-build.' "$app/voice/phonon"; then
+  echo "Phonon contains a temporary builder path" >&2
+  exit 1
+fi
 run() {
   if [ "$(uname -s)" = Linux ] && command -v strace >/dev/null 2>&1; then
     status=0
